@@ -5839,7 +5839,11 @@ Methods named after shell functions use their Rust parameter names. Existing des
 use a string `thread` while shell operations take numeric `thread_id`.
 
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
-  preference, key bindings and `hidden` (the provider ids the model picker leaves out). Model defaults and per-thread permissions use the engine's own validated setters.
+  preference, key bindings and `hidden`. This string array accepts `<provider>` and `<provider>/<model>` to hide
+  picker entries, and `removed:<provider>` to also hide the Settings card and exclude the provider from new chats
+  and Pilot model controls. **Add provider > Restore** clears only the matching removal entry. Accounts, CLI
+  configuration and existing thread assignments stay intact. Model defaults and per-thread permissions use the
+  engine's own validated setters.
   `profile` is `{name?, photo?}`, the person's own face on this computer (Settings > General > Profile; shown in the
   rail and the profile menu): `name` is one already trimmed line of 1 to 64 characters with no control, zero-width,
   direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a

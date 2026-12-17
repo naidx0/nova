@@ -3850,12 +3850,14 @@ export function Station(props: PageProps) {
                 </div>
                 <div className="metrics" style={{ gridTemplateColumns: "auto minmax(0,1fr)" }}>
                   <PilotState state={props.live && status?.state !== "waiting" ? "working" : status?.state} />
-                  <PilotSettings
-                    key={pilot.id}
-                    pilot={pilot}
-                    providers={props.providers}
-                    refresh={refresh}
-                  />
+                  {!props.hidden?.includes(removedProvider(pilot.agent)) && (
+                    <PilotSettings
+                      key={pilot.id}
+                      pilot={pilot}
+                      providers={props.providers}
+                      refresh={refresh}
+                    />
+                  )}
                 </div>
                 {!(pilot as Data).device && <PilotFolder key={pilot.id} pilot={pilot} rev={rev} refresh={refresh} />}
                 {(pilot as Data).permission && (

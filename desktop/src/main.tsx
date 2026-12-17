@@ -801,15 +801,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const place = useRef({ key: "", visit: 0 });
   const here = page + "/" + thread;
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  const provider =
-    providers.find((p) => p.id === defaults?.provider) ||
-    providers.find((p) => p.id === "claude") ||
-    providers[0];
-  const model =
-    provider?.models.find((m) => m.id === defaults?.model) ||
-    provider?.models[0];
+  // An existing thread keeps its assignment. New chats can only start on a model the picker offers.
+  const choices = useMemo(
+    () => lands === "thread" ? providers : visibleProviders(providers, prefs.hidden).filter((p) => p.models.length),
+    [lands, providers, prefs.hidden],
+  );
+  const preferred = choices.find((p) => p.id === defaults?.provider);
+  const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
+  const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
+  const model = preferredModel || provider?.models[0];
+  const allHidden = !provider && providers.some((p) => p.models.length);
   const modelName = (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
-  const effort = model?.efforts.includes(defaults?.effort)
+  const effort = preferredModel?.efforts.includes(defaults?.effort)
     ? defaults.effort
     : model?.recommended || model?.efforts[0] || "";
   const sub = (id?: string) =>
@@ -1313,7 +1316,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
-  const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
+  const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
@@ -2286,8 +2289,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     className="mark"
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
-                  <h1>What should we build?</h1>
-                  <p>Pick a repo and computer, or just describe the change.</p>
+                  <h1>{allHidden ? "All models are hidden" : "What should we build?"}</h1>
+                  {allHidden ? (
+                    <p>{providers.some((p) => prefs.hidden.includes(removedProvider(p.id)))
+                      ? "Go to Settings > Providers > Add provider and choose Restore."
+                      : "Turn on a provider or model in Settings > Providers."}</p>
+                  ) : (
+                    <p>Pick a repo and computer, or just describe the change.</p>
+                  )}
                 </div>
               ) : (
                 <>
@@ -2396,7 +2405,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                             computer(m.key);
                             // A model that computer does not offer moves to one it does, before the send can fail.
                             const there = offered(providers, m.providers);
-                            if (there[0] && !there.includes(provider)) choose({ provider: there[0].id });
+                            const next = choices.find((p) => there.some((other) => other.id === p.id));
+                            if (next && !there.some((p) => p.id === provider?.id)) choose({ provider: next.id });
                             menu("");
                           }}
                         />
@@ -2630,7 +2640,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {(coding || (channel && task)) && (
+                    {(coding || (channel && task)) && (allHidden ? (
+                      <button className="model" onClick={() => openSettings("Providers")}>Manage providers</button>
+                    ) : (
                       <button
                         className="model"
                         disabled={!provider || !model}
@@ -2644,7 +2656,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         {modelName}{" "}
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
-                    )}
+                    ))}
                     {running && !text ? (
                       <button
                         className="primary send"
