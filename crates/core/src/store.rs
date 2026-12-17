@@ -3355,6 +3355,11 @@ impl Store {
                         "UPDATE threads SET parent_id=NULL, project=?2 WHERE id=?1",
                         params![kid, project],
                     )?;
+                    tx.execute(
+                        "INSERT INTO app_kv(key,value) VALUES(?1,?2)
+                         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        params![crate::team::detached_key(kid), now().to_string()],
+                    )?;
                 } else if !gone.iter().any(|(g, _)| *g == kid) {
                     gone.push((kid, project));
                 }
@@ -3379,6 +3384,7 @@ impl Store {
                 crate::sessions::runs_on_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
+                crate::team::detached_key(*g),
                 crate::agent_commands::thread_commands_key(*g),
                 crate::agent_commands::thread_mode_key(*g),
             ] {
@@ -4361,19 +4367,22 @@ impl Store {
     /// stamped with who sent it, and a guest's prompt has the guest's name: none counts. Nor does a longer id that
     /// starts the same.
     pub fn owner_mentions_thread(&self, thread_id: i64, target: i64) -> Result<bool> {
-        let needle = format!("@thread:{target}");
+        // Only a prompt no older than the thread it names (a deleted thread's id is given out again), and none from
+        // before this thread became a top thread of its own (`team::detached_key`: until then its lead's words).
         let mut s = self.conn.prepare_cached(
             "SELECT body FROM messages m WHERE thread_id=?1 AND role='user' AND kind='text'
              AND COALESCE(author,'') IN ('','me') AND instr(body, ?2) > 0
-             AND EXISTS (SELECT 1 FROM run_messages rm WHERE rm.msg_id=m.id)",
+             AND EXISTS (SELECT 1 FROM run_messages rm WHERE rm.msg_id=m.id)
+             AND m.created_at >= COALESCE((SELECT created_at FROM threads WHERE id=?3), 0)
+             AND m.created_at > COALESCE((SELECT CAST(value AS INTEGER) FROM app_kv WHERE key=?4), -1)",
         )?;
-        let bodies = s.query_map(params![thread_id, needle], |r| r.get::<_, String>(0))?;
+        let detached = crate::team::detached_key(thread_id);
+        let bodies = s.query_map(
+            params![thread_id, format!("@thread:{target}"), target, detached],
+            |r| r.get::<_, String>(0),
+        )?;
         for body in bodies {
-            let body = body?;
-            let whole = |(at, _): (usize, &str)| {
-                !body[at + needle.len()..].starts_with(|c: char| c.is_ascii_digit())
-            };
-            if body.match_indices(&needle).any(whole) {
+            if crate::team::mentions(&body?, target) {
                 return Ok(true);
             }
         }

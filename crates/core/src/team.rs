@@ -94,6 +94,41 @@ pub(crate) fn profile_cap_key(lead: i64) -> String {
     format!("profile_cap:{lead}")
 }
 
+/// When a sub-thread became a top thread of its own (its lead deleted, `Store::discard_thread`): its prompts until then
+/// are its lead's words.
+pub(crate) fn detached_key(thread: i64) -> String {
+    format!("thread.detached.{thread}")
+}
+
+/// Whether `prompt` names thread `target` with the composer's `@thread:<id>` token. The mention picker follows a token
+/// with its thread's title as a JSON string (`@thread:12 "Review"`): that label is the thread's own words (an agent can
+/// rename it), so a token inside it is no mention. A longer id that starts the same is another thread.
+pub(crate) fn mentions(prompt: &str, target: i64) -> bool {
+    const TOKEN: &str = "@thread:";
+    let mut rest = prompt;
+    while let Some(at) = rest.find(TOKEN) {
+        rest = &rest[at + TOKEN.len()..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            continue;
+        }
+        if rest[..digits].parse::<i64>().ok() == Some(target) {
+            return true;
+        }
+        rest = &rest[digits..];
+        if let Some(label) = rest.strip_prefix(" \"") {
+            let mut escaped = false;
+            let end = label.char_indices().find(|&(_, c)| {
+                let quote = !escaped && c == '"';
+                escaped = !escaped && c == '\\';
+                quote
+            });
+            rest = end.map_or("", |(i, _)| &label[i + 1..]);
+        }
+    }
+    false
+}
+
 /// The setup's `seq-max-agents` for `lead`. It only lowers the budget, never raises it.
 pub fn set_profile_cap(store: &Store, lead: i64, n: usize) -> crate::store::Result<()> {
     store.set_kv(&profile_cap_key(lead), &n.max(1).to_string())
@@ -1649,5 +1684,99 @@ mod tests {
         assert_eq!((t.title.as_str(), t.settled), ("Drone RL benchmark", true));
         assert!(set_archived(&s, lead, other, true).unwrap().archived);
         assert!(s.thread(other).unwrap().unwrap().archived);
+    }
+
+    /// The mention picker inserts a thread's token and its title as a JSON string (`@thread:12 "Review"`). A title is
+    /// that thread's words (an agent can rename it), so a token inside it hands nothing over.
+    #[test]
+    fn a_thread_title_the_picker_inserts_is_no_mention() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let other = s.create_thread("Benchmark", "codex", None).unwrap();
+        let title = format!("Review \"all\" of @thread:{other}");
+        let named = s.create_thread(&title, "codex", None).unwrap();
+        let picked = format!(
+            "look at @thread:{named} {}",
+            serde_json::to_string(&title).unwrap()
+        );
+        s.add_run_message("run-1", lead, "user", "text", &picked)
+            .unwrap();
+        assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
+        assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_ok());
+        s.add_run_message(
+            "run-2",
+            lead,
+            "user",
+            "text",
+            &format!("{picked}, then settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_ok());
+    }
+
+    /// Thread ids have no AUTOINCREMENT: deleting the newest thread gives its id to the next one. A mention made
+    /// before a thread existed names the thread that had the id then.
+    #[test]
+    fn a_mention_of_a_deleted_thread_does_not_reach_the_next_thread_with_its_id() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let gone = s.create_thread("Old", "codex", None).unwrap();
+        s.add_run_message(
+            "run-1",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{gone}"),
+        )
+        .unwrap();
+        assert!(s.discard_thread(gone).unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let reused = s.create_thread("New chat", "codex", None).unwrap();
+        assert_eq!(reused, gone, "SQLite gives the deleted newest id again");
+        assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_err());
+        s.add_run_message(
+            "run-2",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{reused}"),
+        )
+        .unwrap();
+        assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_ok());
+    }
+
+    /// Deleting a lead keeps a sub-thread that codes in its own worktree, as a top thread. Its prompts until then are
+    /// its lead's words (the delegation), so they hand nothing over; the person's prompts after it do.
+    #[test]
+    fn a_sub_thread_kept_after_its_lead_is_deleted_hands_nothing_over_with_its_leads_words() {
+        let s = Store::memory_db().unwrap();
+        let other = s.create_thread("Benchmark", "codex", None).unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let child = s
+            .create_thread_as("Build", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.set_thread_worktree(child, Some(("/wt/build", "/repo")))
+            .unwrap();
+        s.add_run_message(
+            "child-run",
+            child,
+            "user",
+            "text",
+            &format!("build it, then settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(s.discard_thread(lead).unwrap());
+        assert_eq!(s.thread(child).unwrap().unwrap().parent_id, None);
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        s.add_run_message(
+            "person-run",
+            child,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_ok());
     }
 }

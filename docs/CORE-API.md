@@ -1538,7 +1538,10 @@ by Codex". Three causes, three fixes:
   count, and only as a turn's prompt (a row bound to its run with no other author): a side thread's prompts are its
   lead's, a guest's prompt is not the owner's, a turn the app sends (a wake, a fix) names who sent it, and a row the app
   writes as the person's (a pull request's seed with its title, a shared message, a ticket line) is no turn's prompt.
-  A longer id that only starts the same is another thread. Any other thread is refused: "thread N is in another chat. The person
+  Only the token counts (`team::mentions`): the title the mention picker puts after it as a JSON string
+  (`@thread:12 "Review"`) is that thread's words, and a longer id that only starts the same is another thread. A prompt
+  older than the thread it names does not count (a deleted thread's id is given out again), nor does one from before
+  its thread became a top thread of its own (a sub-thread kept when its lead is deleted, `team::detached_key`). Any other thread is refused: "thread N is in another chat. The person
   can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name
   (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
   `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`
