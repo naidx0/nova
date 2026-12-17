@@ -45,9 +45,12 @@ export function resolveFileRef(text: string, files: readonly string[]): FileRef 
 // itself (a file the list leaves out, an ignored one), and the engine keeps every read inside the folder. An absolute
 // path elsewhere (a worktree's copy) names the listed file it ends with. A link that leaves the folder names none.
 export function linkedFile(href: string, files: readonly string[], root?: string): FileRef | null {
+  // A query, and a fragment other than a line (`#L12`), belong to the URL: they come off before the path is read.
+  const [, path, , hash = ""] = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(href.trim())!;
+  if (!path) return null;
   let target: string;
   try {
-    target = decodeURIComponent(href.trim()).replace(/\\/g, "/");
+    target = decodeURIComponent(path + (/^#L\d+(?:-L?\d+)?$/.test(hash) ? hash : "")).replace(/\\/g, "/");
   } catch {
     return null;
   }
@@ -67,6 +70,6 @@ export function linkedFile(href: string, files: readonly string[], root?: string
     }
     target = target.slice(base.length + 1);
   }
-  const ref = !/^[#?]/.test(target) && parseRef(target);
+  const ref = parseRef(target);
   return ref ? listed(ref, files) ?? ref : null;
 }

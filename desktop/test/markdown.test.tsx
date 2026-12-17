@@ -131,12 +131,19 @@ test("a link to a project file opens it in Files: from the folder, encoded, at a
   assert.deepEqual(clicked("file:///C:/dev/proj/README.md#L3").opened, [["README.md", 3]]);
   // A worktree's own copy of a listed file, by its absolute path: the listed file it ends with.
   assert.deepEqual(clicked("/home/me/wt/feature/src/app.ts").opened, [["src/app.ts", undefined]]);
+  // A query and a fragment other than a line belong to the URL, not the path: the file opens at its top.
+  assert.deepEqual(clicked("docs/USING.md#setup").opened, [["docs/USING.md", undefined]]);
+  assert.deepEqual(clicked("src/app.ts?raw=1").opened, [["src/app.ts", undefined]]);
+  assert.deepEqual(clicked("src/app.ts?plain=1#L4").opened, [["src/app.ts", 4]]);
+  assert.deepEqual(clicked("file:///C:/dev/proj/README.md?x#intro").opened, [["README.md", undefined]]);
+  // An encoded `#` is part of the name.
+  assert.deepEqual(clicked("notes%231.md").opened, [["notes#1.md", undefined]]);
 });
 
 test("a link that leaves the project opens nothing, and a web link still goes to the browser", () => {
   for (const href of ["../secret.env", "results/../../secret.env", "C:/dev/proj/../other/x.md", "C:/dev/other/x.md",
     "file:///etc/passwd", "/etc/passwd", "~/notes.md", "#heading", "mailto:me@example.com", "javascript:alert(1)", "",
-    "%E0%A4%A", "src//app.ts"]) {
+    "%E0%A4%A", "src//app.ts", "#L12", "?raw=1", "?x#L3"]) {
     const { followed, opened } = clicked(href);
     assert.deepEqual([followed, opened], [[], []], href);
   }
