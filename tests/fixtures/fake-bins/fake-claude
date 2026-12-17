@@ -688,7 +688,7 @@ for line in turns:
         continue
     # "USAGE LIMIT" in the person's own words (never the history a later turn carries): this turn ends on the plan's usage
     # limit, as FAKE_LIMIT does, so a capture can show the limit card in the real app.
-    if "USAGE LIMIT" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S) and "Name this chat in 2 to 6 words" not in text:
+    if "USAGE LIMIT" in new and "Name this chat in 2 to 6 words" not in text:
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
              "result": f"Claude AI usage limit reached|{RESET_5H}"})
         continue
@@ -730,7 +730,7 @@ for line in turns:
     if os.environ.get("FAKE_HOLD") and "Name this chat in 2 to 6 words" not in text: continue
     # FAKE_STUCK (or a "STUCK" line): the turn says a word, starts a shell command that never returns, and the CLI stops
     # reading stdin, so an interrupt control_request is never answered (a CLI blocked in a hung build or a dev server).
-    if (os.environ.get("FAKE_STUCK") or _re.search(r"^STUCK\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M)) \
+    if (os.environ.get("FAKE_STUCK") or _re.search(r"^STUCK\s*$", new, _re.M)) \
             and "Name this chat in 2 to 6 words" not in text:
         out({"type": "assistant", "message": {"id": f"msg_{n}s", "content": [
             {"type": "text", "text": "Starting the dev server."},
