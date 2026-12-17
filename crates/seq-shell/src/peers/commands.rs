@@ -2201,6 +2201,41 @@ pub fn wait_for_relay<T>(mut make: impl FnMut() -> R<T>) -> R<T> {
     }
 }
 
+/// A room invitation or a friend code used where a computer's pairing code goes.
+pub const NOT_DEVICE: &str =
+    "This is not a pairing code. A room or friend invitation goes in Join.";
+
+/// The second computer's side of a device code. `submit: false` (Check) only previews: a room or friend code is
+/// refused and its preview forgotten, so no later use joins with it. `submit: true` (Link) asks to link, only with a
+/// device code this computer previewed, and is then the yes to the peer notice (`peer_acknowledge`).
+pub async fn link_device(p: P<'_>, raw: String, submit: bool) -> R<Value> {
+    let code = parse_code(&raw)?;
+    if submit {
+        let device = p.with(|m| {
+            Ok(matches!(
+                m.offer_of(&code),
+                Some(Some(seq_peer::codes::Target::Device { .. }))
+            ))
+        })?;
+        if !device {
+            return Err("Check the pairing code first.".into());
+        }
+        if !p.with(|m| Ok(m.consented()))? {
+            peer_acknowledge(p)?;
+        }
+    }
+    let step = p.with(|m| m.redeem_start(&raw, submit, now_ms()))?;
+    let v = finish_redeem(p.clone(), step).await?;
+    if !submit && v.get("offer").is_some() && v["offer"]["target"]["into"] != "device" {
+        p.with(|m| {
+            m.forget_offer(&code);
+            Ok(())
+        })?;
+        return Err(NOT_DEVICE.into());
+    }
+    Ok(v)
+}
+
 pub async fn use_room_link(app: &Api, p: P<'_>, raw: String, join: bool) -> R<Value> {
     let code = parse_code(&raw)?;
     let step = p.with(|m| {

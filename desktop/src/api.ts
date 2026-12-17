@@ -912,7 +912,7 @@ export interface DesktopRpc {
   answer: [Answer, boolean];
   usage: [NoArgs, UsageSnapshot];
   machines: [NoArgs, { machines: Machine[]; online: number }];
-  devices_link: [{ code: string }, Data];
+  devices_link: [{ code: string; submit?: boolean }, Data];
   accounts_add: [
     { provider: string; label: string } & (
       | { kind: "cli" }

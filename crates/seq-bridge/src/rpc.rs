@@ -117,9 +117,9 @@ pub fn dispatch(
         }
         Ok::<_, String>(peers)
     };
-    // Linking the person's own computers starts the node on demand. Asking for a code or using one is the yes to the
-    // peer notice, as a room link's `consent` is, checked first so malformed input records nothing; answering a link
-    // only needs the node up.
+    // Linking the person's own computers starts the node on demand. Asking for a code or linking with one is the yes to
+    // the peer notice, as a room link's `consent` is, checked first so malformed input records nothing; checking a code
+    // and answering a link only need the node up.
     let device_peers = |consent: bool| {
         let live = api.live.get().ok_or("No peer runtime")?;
         if live.peers.get().is_none() {
@@ -145,16 +145,12 @@ pub fn dispatch(
             device_peers(false)?;
             crate::engine::dispatch(api, method, &p)?
         }
+        // Check (`submit` false) previews a device code; Link (`submit` true) asks with the one previewed, and is the yes.
         "devices_link" => {
             let code = s("code")?;
             rooms::parse_code(&code)?;
-            seq_shell::rt::block_on(rooms::redeem_invite(
-                device_peers(true)?,
-                code,
-                Some(true),
-                None,
-                None,
-            ))?
+            let submit = p["submit"] == true;
+            seq_shell::rt::block_on(rooms::link_device(device_peers(false)?, code, submit))?
         }
         "session.share" => rooms::share_session(api, room_peers(true)?, id()?)?,
         "session.snapshot" | "session.presence" | "session.send" | "session.cancel" => {

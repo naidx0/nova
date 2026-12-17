@@ -5591,21 +5591,34 @@ function CopyValue({ value, name }: { value: string; name: string }) {
 }
 
 type DeviceAsk = { request: string; name: string; pair_number: string | null };
-type DeviceOffer = { maker: { name: string }; target?: { into?: string } | null; pair_number?: string | null };
+type DeviceOffer = {
+  maker: { name: string };
+  target?: { into?: string; name?: string } | null;
+  pair_number?: string | null;
+};
 
-// Linking two of the person's own computers: one makes a code (`devices_pair`), the other checks it and asks to link
-// (`devices_link`, the same call twice: an offer first, then the ask), the first says yes (`devices_answer`), and the
-// second says yes once both screens show one number (`devices_confirm`).
+const refusedBecause = (why: unknown) =>
+  why === "declined" ? "The other computer said no." : "This code no longer works. Make a new one on the other computer.";
+
+// Linking two of the person's own computers: one makes a code (`devices_pair`); the other previews it (`devices_link`,
+// Check) and asks with it (`devices_link` with `submit`, Link); the first says yes (`devices_answer`); and the second
+// says yes once both screens show one number (`devices_confirm`). The engine refuses a room or friend code at Check.
 export const pairing = {
   make: () => rpc("devices_pair"),
-  async use(code: string): Promise<{ offer?: DeviceOffer; joining?: true }> {
-    const r = await rpc("devices_link", { code: code.trim() });
-    if (r.offer) {
-      if (r.offer.target?.into !== "device") throw Error("This is not a pairing code. A room or friend invitation goes in Join.");
-      return { offer: r.offer };
-    }
-    if (r.reply === "pending" || r.reply === "accepted") return { joining: true };
-    throw Error(r.why === "declined" ? "The other computer said no." : "This code no longer works. Make a new one on the other computer.");
+  async check(code: string): Promise<DeviceOffer> {
+    const r = await rpc("devices_link", { code: code.trim(), submit: false });
+    if (!r.offer) throw Error(refusedBecause(r.why));
+    return r.offer;
+  },
+  async link(code: string): Promise<void> {
+    const r = await rpc("devices_link", { code: code.trim(), submit: true });
+    if (r.reply !== "pending" && r.reply !== "accepted") throw Error(refusedBecause(r.why));
+  },
+  /** Why the link this computer waits on ended, from the event that said so (the other computer's Decline). */
+  refusal(topic: string, payload: any, offer?: DeviceOffer): string | undefined {
+    const target = payload?.target;
+    const ours = target?.into === "device" && target.name === offer?.target?.name;
+    return topic === "peers://redeemed" && payload.reply === "refused" && ours ? refusedBecause(payload.why) : undefined;
   },
   answer: (request: string, yes: boolean) => rpc("devices_answer", { request, yes }),
   confirm: (key: string, yes: boolean) => rpc("devices_confirm", { key, yes }),
@@ -5640,7 +5653,7 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
       </span>
     </Row>
   );
-  const other = offer?.maker.name || "the other computer";
+  const other = offer?.target?.name || "the other computer";
   return (
     <>
       <div className="line">
@@ -5686,7 +5699,7 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
         <div className="pairRow">
           {!offer && <input id="pair-code" name="code" required maxLength={256} value={code} disabled={busy || joining}
             placeholder="sequence://join/…" onChange={(e) => on.type(e.target.value)} />}
-          {offer && !joining && <button type="button" className="sq" disabled={busy} onClick={on.back}>Back</button>}
+          {offer && <button type="button" className="sq" disabled={busy} onClick={on.back}>Back</button>}
           <button className="sq solid" disabled={busy || joining || !code.trim()}>
             {joining ? "Waiting" : busy ? "Checking…" : offer ? "Link" : "Check"}
           </button>
@@ -5723,18 +5736,24 @@ export function Pairing() {
     setOffer(undefined);
     join(false);
   };
-  const use = async () => {
-    const r = await pairing.use(code);
-    if (r.offer) setOffer(r.offer);
-    join(!!r.joining);
-  };
+  // A wait the other computer ends (its Decline, the code running out) ends here with its reason.
+  useEffect(() => window.nova.listen(({ topic, payload }) => {
+    const why = joining ? pairing.refusal(topic, payload, offer) : undefined;
+    if (why) {
+      back();
+      fail(why);
+    }
+  }), [offer, joining]);
   return <PairingView pair={pair} waiting={(lists.data?.waiting || []) as DeviceAsk[]}
     confirm={(lists.data?.confirm || []) as DeviceAsk[]} code={code} offer={offer} joining={joining} busy={busy}
     error={error} on={{
       make: () => void run(async () => show(await pairing.make())),
       type,
-      check: () => void run(use),
-      join: () => void run(use),
+      check: () => void run(async () => setOffer(await pairing.check(code))),
+      join: () => void run(async () => {
+        await pairing.link(code);
+        join(true);
+      }),
       back,
       answer: (request, yes) => void run(() => pairing.answer(request, yes)),
       confirm: (key, yes) => void run(async () => {

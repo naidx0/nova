@@ -33,10 +33,10 @@ fn save_name(app: &crate::boot::Booted, name: &str) {
 fn link(a: &crate::boot::Booted, b: &crate::boot::Booted) {
     let code = call(a, "devices_pair", json!({})).unwrap();
     let link = code["link"].as_str().unwrap();
-    // The first use checks the code (the Join sheet's Check); the same code again joins.
-    let offer = call(b, "devices_link", json!({ "code": link })).unwrap();
+    // Check previews the code; Link asks with it.
+    let offer = call(b, "devices_link", json!({ "code": link, "submit": false })).unwrap();
     assert_eq!(offer["offer"]["target"]["into"], "device", "{offer}");
-    let r = call(b, "devices_link", json!({ "code": link })).unwrap();
+    let r = call(b, "devices_link", json!({ "code": link, "submit": true })).unwrap();
     assert_eq!(r["reply"], "pending", "{r}");
     wait(|| {
         devices(a)["waiting"]
@@ -247,4 +247,63 @@ fn a_rename_peer_chats_could_not_take_is_reported() {
     let renamed = save(json!({ "profile": { "name": "Ada" } }));
     assert!(renamed.is_err_and(|e| e.contains("not connected")));
     save(json!({ "theme": "dark" })).unwrap();
+}
+
+/// Under Computers, Check only previews and Link asks only with a device code it previewed: a room invitation or a
+/// friend code is refused at Check, however often, and Link with it never asks to join.
+#[test]
+fn a_room_or_friend_code_under_computers_is_refused_and_never_joins() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
+    let tid = (a.api.store.lock().unwrap())
+        .create_thread("Review", "codex", None)
+        .unwrap();
+    let room = call(
+        &a,
+        "room.invite.create",
+        json!({ "thread": tid.to_string(), "consent": true }),
+    )
+    .unwrap();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let friend = seq_shell::peers::commands::create_invite(
+        &a.api,
+        peers,
+        "friend".into(),
+        None,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    for made in [room, friend] {
+        let code = made["link"].as_str().unwrap();
+        for submit in [false, false, true] {
+            let r = call(
+                &b,
+                "devices_link",
+                json!({ "code": code, "submit": submit }),
+            );
+            assert!(r.is_err(), "{code} submit {submit}: {r:?}");
+            if !submit {
+                assert!(r.is_err_and(|e| e.contains("not a pairing code")));
+            }
+        }
+    }
+    // A join would wait on the host for its yes.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(
+        call(&a, "room.state", json!({})).unwrap()["pending"],
+        json!([])
+    );
+    let joins = peers.with(|m| Ok(m.pending_joins())).unwrap();
+    assert!(joins.is_empty(), "{joins:?}");
+    let guest = b.api.live.get().unwrap().peers.get().unwrap();
+    assert!(
+        !guest.with(|m| Ok(m.consented())).unwrap(),
+        "a code only checked is no yes"
+    );
+    stop(b);
+    stop(a);
 }

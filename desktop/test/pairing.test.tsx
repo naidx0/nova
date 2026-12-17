@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
 
 // Stylesheets and images are the bundler's: here each is an empty module.
 register(
@@ -30,9 +31,10 @@ const { queries } = await import("../src/api");
 
 const NUMBER = "1a2b 3c4d 5e6f 7a8b 9c0d 1e2f";
 const LINK = "sequence://join/ABCD-EFGH";
+// Ada's computer Birch made the code: the card is the person's, the target the computer's.
 const offer = {
-  maker: { key: "ab".repeat(32), name: "Birch", fingerprint: "ab12 cd34" }, kind: "invitation",
-  target: { into: "device", name: "Birch", kind: "computer" }, expires_at: 1, auto_accept: false, pair_number: NUMBER,
+  maker: { key: "ab".repeat(32), name: "Ada", fingerprint: "ab12 cd34" }, kind: "invitation",
+  target: { into: "device", name: "Birch" }, expires_at: 1, auto_accept: false, pair_number: NUMBER,
 };
 const tick = () => new Promise<void>((done) => setImmediate(done));
 
@@ -60,22 +62,48 @@ function handlers() {
 }
 const idle = { pair: undefined, waiting: [], confirm: [], code: "", offer: undefined, joining: false, busy: false, error: "" };
 
-test("a code pasted on the second computer is checked, then used: the same devices_link call, trimmed, twice", async () => {
+test("Check only previews a pasted code and Link asks with it: devices_link, trimmed, submit false then true", async () => {
   const seen: unknown[] = [];
   bridge = async (method, params) => {
     seen.push([method, params]);
-    return seen.length === 1 ? { offer } : { reply: "pending" };
+    return params.submit ? { reply: "pending" } : { offer };
   };
-  assert.deepEqual(await pages.pairing.use(`  ${LINK}  `), { offer });
-  assert.deepEqual(await pages.pairing.use(LINK), { joining: true });
-  assert.deepEqual(seen, [["devices_link", { code: LINK }], ["devices_link", { code: LINK }]]);
+  assert.deepEqual(await pages.pairing.check(`  ${LINK}  `), offer);
+  await pages.pairing.check(LINK);
+  await pages.pairing.link(LINK);
+  assert.deepEqual(seen, [
+    ["devices_link", { code: LINK, submit: false }],
+    ["devices_link", { code: LINK, submit: false }],
+    ["devices_link", { code: LINK, submit: true }],
+  ], "a second Check is still only a preview");
 });
 
-test("a room or friend code, or a refused one, is said plainly and links nothing", async () => {
-  bridge = async () => ({ offer: { ...offer, target: { into: "chat", title: "Review" } } });
-  await assert.rejects(pages.pairing.use(LINK), /not a pairing code/);
+test("a refused Check or Link is said plainly", async () => {
+  // The engine refuses a room or friend code at Check.
+  bridge = async () => { throw Error("This is not a pairing code. A room or friend invitation goes in Join."); };
+  await assert.rejects(pages.pairing.check(LINK), /not a pairing code/);
   bridge = async () => ({ reply: "refused", why: "expired" });
-  await assert.rejects(pages.pairing.use(LINK), /no longer works/);
+  await assert.rejects(pages.pairing.check(LINK), /no longer works/);
+  await assert.rejects(pages.pairing.link(LINK), /no longer works/);
+  bridge = async () => ({ reply: "refused", why: "declined" });
+  await assert.rejects(pages.pairing.link(LINK), /said no/);
+});
+
+test("a Decline that comes while the second computer waits ends the wait with its reason", () => {
+  const heard = (payload: unknown, topic = "peers://redeemed") => pages.pairing.refusal(topic, payload, offer);
+  const birch = { into: "device", name: "Birch" };
+  assert.equal(heard({ reply: "refused", why: "declined", target: birch }), "The other computer said no.");
+  assert.match(heard({ reply: "refused", why: "expired", target: birch })!, /no longer works/);
+  assert.equal(heard({ reply: "accepted", target: birch }), undefined);
+  assert.equal(heard({ reply: "refused", why: "declined", target: { into: "device", name: "Cedar" } }), undefined);
+  assert.equal(heard({ reply: "refused", why: "declined", target: { into: "chat", chat_id: "r:1" } }), undefined,
+    "a room's refusal is the Join sheet's");
+  assert.equal(heard({ reply: "refused", why: "declined", target: birch }, "peers://profile"), undefined);
+  // The page hears it while it is open.
+  const src = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
+  const page = src.slice(src.indexOf("export function Pairing()"), src.indexOf("// Closed until asked for"));
+  assert.match(page, /window\.nova\.listen\(/);
+  assert.match(page, /pairing\.refusal\(topic, payload, offer\)/);
 });
 
 test("the paste field checks the code; the offer names the computer and its number; Link and Back act on it", () => {
@@ -95,9 +123,13 @@ test("the paste field checks the code; the offer names the computer and its numb
   find(offered, (p) => p.onSubmit).props.onSubmit({ preventDefault() {} });
   find(offered, named("Back")).props.onClick();
   assert.deepEqual(said, ["type " + LINK, "check", "join", "back"]);
-  const joining = renderToStaticMarkup(pages.PairingView({ ...idle, code: LINK, offer, joining: true, on }));
+  assert.doesNotMatch(shown, /Ada/, "the computer's name, not the person's");
+  const waiting = pages.PairingView({ ...idle, code: LINK, offer, joining: true, on });
+  const joining = renderToStaticMarkup(waiting);
   assert.match(joining, /Waiting for Birch to say yes/);
   assert.match(joining, /<button[^>]*disabled=""[^>]*>Waiting<\/button>/);
+  find(waiting, named("Back")).props.onClick();
+  assert.equal(said.at(-1), "back", "Back stays while it waits");
   // Once it said yes, its Confirm row takes the place of the wait.
   const asked = renderToStaticMarkup(pages.PairingView({ ...idle, code: LINK, offer, joining: true, on,
     confirm: [{ request: "ab".repeat(32), name: "Birch", pair_number: NUMBER }] }));

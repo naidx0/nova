@@ -3177,6 +3177,14 @@ impl Machine {
         true
     }
 
+    /// Drop this code's preview, unless a join already waits on it: the next use of the code previews it again.
+    pub(crate) fn forget_offer(&mut self, code: &Code) {
+        if !self.room_joining(code) {
+            let id = code.display();
+            self.offers.retain(|(c, _)| *c != id);
+        }
+    }
+
     /// The maker whose preview of this code a join acts on.
     pub(crate) fn offered_by(&self, code: &Code) -> Option<KeyId> {
         self.offer(code).map(|o| o.maker)
