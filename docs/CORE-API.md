@@ -1538,8 +1538,10 @@ by Codex". Three causes, three fixes:
   count, and only as a turn's prompt (a row bound to its run with no other author): a side thread's prompts are its
   lead's, a guest's prompt is not the owner's, a turn the app sends (a wake, a fix) names who sent it, and a row the app
   writes as the person's (a pull request's seed with its title, a shared message, a ticket line) is no turn's prompt.
-  Only the token counts (`team::mentions`): the title the mention picker puts after it as a JSON string
-  (`@thread:12 "Review"`) is that thread's words, and a longer id that only starts the same is another thread. A prompt
+  Only a whole token counts (`team::thread_mentions`): `@` at the start or after a space, `thread:`, the digits, then
+  the end, a space, or a sentence mark before one. A word, path or link that holds one (`me@thread:4`,
+  `@thread:4/notes`, `@thread:4notes`), code (a span or a fence), the title the mention picker puts after a token as a
+  JSON string (`@thread:12 "Review"`, that thread's words) and a quoted file name (`@"my notes.md"`) name nothing. A prompt
   older than the thread it names does not count (a deleted thread's id is given out again), nor does one from before
   its thread became a top thread of its own (a sub-thread kept when its lead is deleted, `team::detached_key`). Any other thread is refused: "thread N is in another chat. The person
   can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name

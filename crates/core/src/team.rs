@@ -100,33 +100,87 @@ pub(crate) fn detached_key(thread: i64) -> String {
     format!("thread.detached.{thread}")
 }
 
-/// Whether `prompt` names thread `target` with the composer's `@thread:<id>` token. The mention picker follows a token
-/// with its thread's title as a JSON string (`@thread:12 "Review"`): that label is the thread's own words (an agent can
-/// rename it), so a token inside it is no mention. A longer id that starts the same is another thread.
+/// Whether `prompt` names thread `target` ([`thread_mentions`]).
 pub(crate) fn mentions(prompt: &str, target: i64) -> bool {
-    const TOKEN: &str = "@thread:";
-    let mut rest = prompt;
-    while let Some(at) = rest.find(TOKEN) {
-        rest = &rest[at + TOKEN.len()..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            continue;
-        }
-        if rest[..digits].parse::<i64>().ok() == Some(target) {
-            return true;
-        }
-        rest = &rest[digits..];
-        if let Some(label) = rest.strip_prefix(" \"") {
-            let mut escaped = false;
-            let end = label.char_indices().find(|&(_, c)| {
-                let quote = !escaped && c == '"';
-                escaped = !escaped && c == '\\';
-                quote
-            });
-            rest = end.map_or("", |(i, _)| &label[i + 1..]);
+    thread_mentions(prompt).contains(&target)
+}
+
+/// The threads `prompt` names with the composer's mention, in order. A mention is a whole token, as the composer writes
+/// it: `@` at the start or after a space, `thread:`, the digits, then the end, a space, or a full stop, comma or other
+/// sentence mark before one. So a word, path or link that only holds one (`me@thread:4`, `@thread:4/notes`,
+/// `@thread:4notes`), code (a span or a fence) and the quoted text the picker writes after a mention (its thread's
+/// title, which an agent can rename) or for a file name with spaces name nothing.
+pub(crate) fn thread_mentions(prompt: &str) -> Vec<i64> {
+    const TOKEN: &[u8] = b"@thread:";
+    let b = prompt.as_bytes();
+    let space = |i: usize| i >= b.len() || b[i].is_ascii_whitespace();
+    let mut found = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'`' {
+            i = past_code(b, i);
+        } else if b[i] == b'@' && (i == 0 || space(i - 1)) {
+            if b.get(i + 1) == Some(&b'"') {
+                i = past_quoted(b, i + 1);
+                continue;
+            }
+            if b[i..].starts_with(TOKEN) {
+                let at = i + TOKEN.len();
+                let end = at + b[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+                let closed = space(end)
+                    || (matches!(b[end], b'.' | b',' | b';' | b':' | b'!' | b'?')
+                        && space(end + 1));
+                if end > at && closed {
+                    found.extend(prompt[at..end].parse::<i64>().ok());
+                    i = match b[end..].starts_with(b" \"") {
+                        true => past_quoted(b, end + 1),
+                        false => end,
+                    };
+                    continue;
+                }
+            }
+            // Any other @ word (a file, a Pilot, a token with more after it) is skipped whole.
+            i += b[i..]
+                .iter()
+                .take_while(|c| !c.is_ascii_whitespace())
+                .count();
+        } else {
+            i += 1;
         }
     }
-    false
+    found
+}
+
+/// Past the JSON string that opens at `b[at]` (`"`); an unclosed one runs to the end.
+fn past_quoted(b: &[u8], at: usize) -> usize {
+    let mut i = at + 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 2,
+            b'"' => return i + 1,
+            _ => i += 1,
+        }
+    }
+    b.len()
+}
+
+/// Past the code that a run of backticks opens at `b[at]`: to the end of the same run. With no such run, a fence
+/// (three or more) is code to the end, as Markdown draws it, and a shorter run is a plain backtick.
+fn past_code(b: &[u8], at: usize) -> usize {
+    let run = b[at..].iter().take_while(|&&c| c == b'`').count();
+    let mut i = at + run;
+    while i < b.len() {
+        let next = b[i..].iter().take_while(|&&c| c == b'`').count();
+        if next == run {
+            return i + run;
+        }
+        i += next.max(1);
+    }
+    if run >= 3 {
+        b.len()
+    } else {
+        at + run
+    }
 }
 
 /// The setup's `seq-max-agents` for `lead`. It only lowers the budget, never raises it.
@@ -1684,6 +1738,44 @@ mod tests {
         assert_eq!((t.title.as_str(), t.settled), ("Drone RL benchmark", true));
         assert!(set_archived(&s, lead, other, true).unwrap().archived);
         assert!(s.thread(other).unwrap().unwrap().archived);
+    }
+
+    /// A mention is a whole `@thread:<id>` token, as the composer writes it: nothing that only holds one counts.
+    #[test]
+    fn a_thread_mention_is_a_whole_token() {
+        for (prompt, ids) in [
+            ("settle @thread:42", &[42][..]),
+            ("@thread:42", &[42]),
+            ("@thread:42.", &[42]),
+            ("@thread:42, then the docs", &[42]),
+            ("first @thread:1 and\n@thread:2", &[1, 2]),
+            ("@thread:", &[]),
+            ("@thread:x42", &[]),
+            ("me@thread:42", &[]),
+            ("docs/@thread:42", &[]),
+            ("@thread:42notes", &[]),
+            ("@thread:42/notes", &[]),
+            ("@thread:42.md", &[]),
+            ("@thread:42:12", &[]),
+            ("@thread:420", &[420]),
+            ("see https://host/@thread:42 for it", &[]),
+            ("[it](https://host/@thread:42)", &[]),
+            ("`@thread:42`", &[]),
+            ("``a ` @thread:42``", &[]),
+            ("```\nsettle @thread:42\n```\nand @thread:7", &[7]),
+            ("```\nunclosed @thread:42", &[]),
+            ("a stray ` then @thread:42", &[42]),
+            ("@thread:12 \"Review @thread:42\"", &[12]),
+            (
+                "@thread:12 \"Say \\\"@thread:42\\\" now\" and @thread:7",
+                &[12, 7],
+            ),
+            ("@\"notes @thread:42.md\"", &[]),
+            ("@docs/@thread:42.md", &[]),
+            ("@ada and @thread:7", &[7]),
+        ] {
+            assert_eq!(thread_mentions(prompt), ids, "{prompt:?}");
+        }
     }
 
     /// The mention picker inserts a thread's token and its title as a JSON string (`@thread:12 "Review"`). A title is
