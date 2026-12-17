@@ -20,8 +20,6 @@ test("Terminal Find and xterm search ship in the lazy terminal chunk", async () 
   const chunks = result.output.filter((file) => file.type === "chunk");
   const entry = chunks.find((chunk) => chunk.isEntry);
   assert.ok(entry);
-  // Production launch size on the updated main base, 357a3f19.
-  assert.ok(Buffer.byteLength(entry.code) <= 344_216, "launch chunk exceeds its pre-Find size");
   assert.ok(Buffer.byteLength(entry.code) < 380_000);
   const terminal = chunks.find((chunk) => chunk.facadeModuleId?.endsWith("/src/terminal.tsx"));
   assert.ok(terminal?.isDynamicEntry);
@@ -30,6 +28,15 @@ test("Terminal Find and xterm search ship in the lazy terminal chunk", async () 
       .map((chunk) => chunk.fileName),
     [terminal.fileName],
   );
+  // Build the same launch graph without bundling the addon. Unrelated launch changes affect both builds.
+  const control = await build({
+    logLevel: "error",
+    build: { write: false, rolldownOptions: { external: ["@xterm/addon-search"] } },
+  });
+  assert.ok("output" in control);
+  const controlEntry = control.output.find((file) => file.type === "chunk" && file.isEntry);
+  assert.ok(controlEntry?.type === "chunk");
+  assert.equal(Buffer.byteLength(entry.code), Buffer.byteLength(controlEntry.code), "search adds no launch bytes");
 });
 
 test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { timeout: 30_000 }, async () => {
