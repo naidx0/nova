@@ -3169,7 +3169,8 @@ each credential replaced by `[hidden]`, and skips it with that reason.
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
 `connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is
 asked with the typed headers, for its tools, as a count asks a saved connector (15 s). Nothing is saved and no value
-reaches the credential store; an `error` has every typed value scrubbed, and `sign_in` is true when the server answered
+reaches the credential store; the `tools` and an `error` have every typed value scrubbed (a server can echo what it was
+given; a saved HTTP server's count scrubs its kept headers the same way before it records anything), and `sign_in` is true when the server answered
 401 (it signs in once added). **A row's state** in `connectors_list` (`states`, by id) is the same answer `agent_tools`
 reads (`ok`, `needs_sign_in`, `broken` with `error`, `not_asked`), read with the credential store outside the store lock.
 

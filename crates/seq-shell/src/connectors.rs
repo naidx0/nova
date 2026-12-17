@@ -1308,7 +1308,7 @@ impl Api {
     /// The add sheet's Test connection: the draft's checks ([`cx::validate`], an error when they refuse), then its server
     /// started (a command, with the typed values in its environment) or asked (an address, with the typed headers) for
     /// its tools, as a count asks a saved one. Nothing is saved, and no value reaches the credential store; a typed value
-    /// is scrubbed from the error.
+    /// is scrubbed from the tools' names and the error (a server can echo what it was given).
     pub async fn connector_try(
         &self,
         draft: Draft,
@@ -1321,7 +1321,7 @@ impl Api {
             .iter()
             .map(|s| (s.key.clone(), s.value.clone()))
             .collect();
-        let got = if c.kind == cx::Kind::Http {
+        let got: Result<Vec<String>, String> = if c.kind == cx::Kind::Http {
             match Bridge::new(&c.url, &pairs, cx::PROBE_TIMEOUT) {
                 Ok(b) => b
                     .tools()
@@ -1337,7 +1337,7 @@ impl Api {
         let values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
         Ok(match got {
             Ok(tools) => TryResult {
-                tools,
+                tools: tools.iter().map(|t| cx::scrub(t, &values)).collect(),
                 error: None,
                 sign_in: false,
             },
@@ -2562,7 +2562,8 @@ where
     let got = if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
         let h = headers(&c);
-        match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
+        let sent: Vec<String> = h.iter().flatten().map(|(_, v)| v.clone()).collect();
+        let got = match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
             Ok(b) => {
                 let again = |ch| renew(app.store.clone(), c.clone(), ch);
                 let got = b.tools().await;
@@ -2571,7 +2572,16 @@ where
                     .map(cx::Probe::unmetered)
             }
             Err(err) => Err(err),
-        }
+        };
+        // A server can echo a header it was sent, in a tool's name or its error: none of it is kept or shown. (A stdio
+        // server's answer comes through the wrapper, which scrubs it.)
+        got.map(|mut p| {
+            p.tools
+                .iter_mut()
+                .for_each(|t| t.0 = cx::scrub(&t.0, &sent));
+            p
+        })
+        .map_err(|e| cx::scrub(&e, &sent))
     } else {
         let lv = app.live.get().ok_or("The app is still starting.")?.clone();
         let mut l = cx::launch(
