@@ -195,13 +195,13 @@ fn peer_name(peers_dir: &Path) -> String {
 
 /// Boot with the peer start and account session given (tests: an in-memory key and network, `account` false).
 pub fn boot_with(
-    paths: Paths,
+    opened: Opened,
     detect: Option<Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>>,
     peer_start: PeerStart,
     account: bool,
 ) -> Result<Booted, BootError> {
     boot_with_seqd(
-        paths,
+        opened,
         detect,
         Some(peer_start),
         seq_shell::seqd_path().into(),
@@ -254,25 +254,45 @@ fn short_socket(_: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Opening the store can overlap the handshake. Session recovery and services wait for authentication.
+pub struct Opened {
+    pub paths: Paths,
+    pub db: Store,
+    instance: Instance,
+}
+
+pub fn open_store(paths: Paths) -> Result<Opened, BootError> {
+    let instance = seq_shell::instance::claim(&paths.store, paths.guard_id.as_deref())
+        .map_err(|x| BootError::Failed(x.to_string()))?
+        .ok_or(BootError::AlreadyOpen)?;
+    let db = Store::open(paths.store.join("sequence.db"))
+        .map_err(|x| BootError::Failed(x.to_string()))?;
+    Ok(Opened {
+        paths,
+        db,
+        instance,
+    })
+}
+
 /// [`boot_with`] with the run engine's `seqd` at `seqd` (tests point it into a folder they own, so a shared
 /// target dir's deps/seqd.exe cannot leak into the test).
 pub(crate) fn boot_with_seqd(
-    paths: Paths,
+    opened: Opened,
     detect: Option<Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>>,
     peer_start: Option<PeerStart>,
     seqd: PathBuf,
     account: bool,
 ) -> Result<Booted, BootError> {
-    let instance = seq_shell::instance::claim(&paths.store, paths.guard_id.as_deref())
-        .map_err(|x| BootError::Failed(x.to_string()))?
-        .ok_or(BootError::AlreadyOpen)?;
+    let Opened {
+        paths,
+        db,
+        instance,
+    } = opened;
     let e = |x: &dyn std::fmt::Display| BootError::Failed(x.to_string());
-    std::fs::create_dir_all(&paths.store).map_err(|x| e(&x))?;
     std::fs::create_dir_all(&paths.data).map_err(|x| e(&x))?;
     // Local agents (#1238) come from this data folder's agents.json.
     sequence_core::providers::set_data_dir(&paths.data);
     let trace_db_path = paths.store.join("sequence.db");
-    let db = Store::open(&trace_db_path).map_err(|x| e(&x))?;
     db.clear_session_prompts().map_err(|x| e(&x))?;
     // Still-open S6: the programs the person pointed providers at, before anything detects a CLI.
     seq_shell::commands::load_program_paths(&db);
