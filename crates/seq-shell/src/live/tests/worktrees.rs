@@ -596,7 +596,17 @@ async fn a_watched_pr_is_told_once_per_verdict_and_fixed_at_most_three_times() {
     let queued = |t: i64| live.store.lock().unwrap().queue_list(t).unwrap();
 
     let w = live.pr_watch_set(tid, true, path.clone()).await.unwrap();
-    assert_eq!(w, json!({ "watching": true, "verdict": "red", "fixes": 1 }));
+    // The watch's state also says the head its count is for, that count, the cap and what it did (the PR panel).
+    assert_eq!(
+        (
+            &w["watching"],
+            &w["verdict"],
+            &w["fixes"],
+            &w["tries"],
+            &w["limit"]
+        ),
+        (&json!(true), &json!("red"), &json!(1), &json!(1), &json!(3))
+    );
     assert_eq!(notes(tid), ["PR #9: checks failed: test."]);
     let q = queued(tid);
     assert_eq!(q.len(), 1, "one fix turn waits behind the running turn");
