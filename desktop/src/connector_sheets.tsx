@@ -303,23 +303,23 @@ function Result({ tried, testing, plain }: { plain: boolean; tried?: Tried; test
 }
 
 export type Plan = { key: string; place: string; keep: "store" | "env" | "enter"; var?: string };
-export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null; digest?: string };
+export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null; digest: string };
 export type Scan = { source: string; label: string; path?: string; found: boolean; error?: string | null; servers: Found[] };
-type Values = Record<string, Record<string, Record<string, string>>>;
-const pick = (source: string, name: string) => source + "/" + name;
+type Values = Record<string, Record<string, string>>;
+const pick = (source: string, f: Found) => source + "/" + f.digest;
 
-/** Every server a scan offers (no reason to leave it out), as `source/name`. */
+/** Every server a scan offers (no reason to leave it out), bound to its source and reviewed digest. */
 export function importable(scans: Scan[]): Set<string> {
-  return new Set(scans.flatMap((s) => s.servers.filter((f) => !f.skip).map((f) => pick(s.source, f.name))));
+  return new Set(scans.flatMap((s) => s.servers.filter((f) => !f.skip).map((f) => pick(s.source, f))));
 }
 
 /** The first value a picked server still needs entered, in words, or null when every one is there. */
 export function missingValue(scans: Scan[], picked: Set<string>, values: Values): string | null {
   for (const s of scans)
     for (const f of s.servers)
-      if (!f.skip && picked.has(pick(s.source, f.name)))
+      if (!f.skip && picked.has(pick(s.source, f)))
         for (const p of f.secrets)
-          if (p.keep === "enter" && !values[s.source]?.[f.name]?.[p.key])
+          if (p.keep === "enter" && !values[pick(s.source, f)]?.[p.key])
             return "Enter " + p.key + " for " + f.name + ", or leave " + f.name + " out.";
   return null;
 }
@@ -340,23 +340,23 @@ export function ImportServers({ close, imported }: { close: () => void; imported
   const [everyone, share] = useState(true);
   const [busy, work] = useState(false);
   const [problem, report] = useState("");
-  const scan = () =>
+  const scan = (initial = false) =>
     rpc("connectors_import_scan")
       .then((s) => {
         const list = s as Scan[];
         load(list);
-        choose(importable(list));
+        if (initial) choose(importable(list));
       })
       .catch((e) => fail(why(e)));
-  useEffect(() => void scan(), []);
+  useEffect(() => void scan(true), []);
   const toggle = (key: string) => {
     const next = new Set(picked);
     if (!next.delete(key)) next.add(key);
     choose(next);
     report("");
   };
-  const enter = (source: string, name: string, key: string, value: string) => {
-    type({ ...values, [source]: { ...values[source], [name]: { ...values[source]?.[name], [key]: value } } });
+  const enter = (entry: string, key: string, value: string) => {
+    type({ ...values, [entry]: { ...values[entry], [key]: value } });
     report("");
   };
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -368,14 +368,27 @@ export function ImportServers({ close, imported }: { close: () => void; imported
       left: string[] = [];
     try {
       for (const s of scans || []) {
-        const chosen = s.servers.filter((f) => !f.skip && picked.has(pick(s.source, f.name)));
+        const chosen = s.servers.filter((f) => !f.skip && picked.has(pick(s.source, f)));
         if (!chosen.length) continue;
         // Each goes with the digest of the entry shown here: one changed since is left out, to be looked at again.
         const names = chosen.map((f) => f.name);
-        const digests = Object.fromEntries(chosen.map((f) => [f.name, f.digest || ""]));
-        const got = await rpc("connectors_import", { source: s.source, names, digests, values: values[s.source] || {}, agents: everyone ? ["agents"] : [] });
+        const digests = Object.fromEntries(chosen.map((f) => [f.name, f.digest]));
+        const entered = Object.fromEntries(chosen.flatMap((f) => {
+          const row = values[pick(s.source, f)];
+          return row ? [[f.name, row]] : [];
+        }));
+        const got = await rpc("connectors_import", { source: s.source, names, digests, values: entered, agents: everyone ? ["agents"] : [] });
+        // Retire submitted entries even if the rescan fails or a later source throws.
+        const submitted = new Set(chosen.map((f) => pick(s.source, f)));
+        type((old) => Object.fromEntries(Object.entries(old).filter(([key]) => !submitted.has(key))));
+        choose((old) => new Set([...old].filter((key) => !submitted.has(key))));
         added.push(...(got.added || []).map((c: Data) => c.name));
-        left.push(...(got.skipped || []).map((x: Data) => x.name + ": " + x.reason));
+        for (const x of got.skipped || []) {
+          const reason = x.reason.startsWith("It changed since you looked.")
+            ? "This server changed since you looked. Review it again."
+            : x.reason;
+          left.push(x.name + ": " + reason);
+        }
       }
       // What was added now reads as already in the connectors; what was left says why.
       if (left.length) {
@@ -407,7 +420,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
           {!s.error && !s.servers.length && <p>Lists no servers.</p>}
           {s.servers.map((f, i) => {
             // A name can come twice (the copy is skipped): `key` picks the one that can go, the row is its own.
-            const key = pick(s.source, f.name);
+            const key = pick(s.source, f);
             const on = picked.has(key);
             const where = f.kind === "http" ? f.url : [f.command, ...(f.args || [])].join(" ");
             return (
@@ -423,7 +436,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
                     <label className="connEnter" key={p.key}>
                       <span><span className="mono">{p.key}</span> <span className="muted">{planText(p, s.label)}</span></span>
                       <input type="password" aria-label={p.key + " for " + f.name} placeholder="Enter it to import" autoComplete="off" disabled={!on || busy}
-                        value={values[s.source]?.[f.name]?.[p.key] || ""} onChange={(e) => enter(s.source, f.name, p.key, e.target.value)} />
+                        value={values[key]?.[p.key] || ""} onChange={(e) => enter(key, p.key, e.target.value)} />
                     </label>
                   ) : (
                     <span className="muted" key={p.key}><span className="mono">{p.key}</span> {planText(p, s.label)}</span>

@@ -91,3 +91,35 @@ test("a plain HTTP 401 offers a header field and only HTTPS offers sign-in", asy
   await act(async () => button("Test connection").click());
   expect(host.querySelectorAll('[aria-label="Header name"]')).toHaveLength(1);
 });
+
+test("a changed destination needs a fresh selection and fresh credentials", async () => {
+  const sent = [];
+  const scan = (digest) => [{ source: "claude", label: "Claude Code", found: true, servers: [
+    { name: "docs", kind: "http", url: "https://" + digest + ".example.test", digest,
+      secrets: ["TOKEN", "KEY"].map((key) => ({ key, place: "header", keep: "enter" })) },
+  ] }];
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method === "connectors_import_scan") return scan(sent.length ? "new" : "old");
+    sent.push(params);
+    return { added: [], skipped: [{ name: "docs", reason: "It changed since you looked. Look again before you import it." }] };
+  });
+  await act(async () => root.render(<ImportServers close={() => {}} imported={() => {}} />));
+  const fields = () => [...host.querySelectorAll("input[type=password]")];
+  const fill = async (value) => {
+    for (const input of fields()) await act(async () => typeInto(input, value));
+  };
+  await fill("first");
+  await act(async () => button("Import 1").click());
+  expect(host.textContent).toContain("https://new.example.test");
+  expect(host.textContent).toContain("This server changed since you looked. Review it again.");
+  expect(fields().map((f) => f.value)).toEqual(["", ""]);
+  const pick = host.querySelector(".connFound input[type=checkbox]");
+  expect(pick.checked).toBe(false);
+  await act(async () => pick.click());
+  await act(async () => button("Import 1").click());
+  expect(sent).toHaveLength(1);
+  await fill("second");
+  await act(async () => button("Import 1").click());
+  expect(sent[1].digests).toEqual({ docs: "new" });
+  expect(sent[1].values).toEqual({ docs: { TOKEN: "second", KEY: "second" } });
+});

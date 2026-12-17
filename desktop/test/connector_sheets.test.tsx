@@ -108,20 +108,20 @@ test("the import picks: each importable server, and what must be entered before 
       label: "Claude Code",
       found: true,
       servers: [
-        { name: "github", secrets: [{ key: "GITHUB_TOKEN", place: "env", keep: "enter" }] },
-        { name: "old", secrets: [], skip: "An SSE server." },
+        { name: "github", digest: "g1", secrets: [{ key: "GITHUB_TOKEN", place: "env", keep: "enter" }] },
+        { name: "old", digest: "o1", secrets: [], skip: "An SSE server." },
       ],
     },
-    { source: "vscode", label: "VS Code", found: true, servers: [{ name: "fetch", secrets: [] }] },
+    { source: "vscode", label: "VS Code", found: true, servers: [{ name: "fetch", digest: "f1", secrets: [] }] },
   ];
   const picked = sheets.importable(scans);
-  assert.deepEqual([...picked].sort(), ["claude/github", "vscode/fetch"]);
+  assert.deepEqual([...picked].sort(), ["claude/g1", "vscode/f1"]);
   assert.equal(
     sheets.missingValue(scans, picked, {}),
     "Enter GITHUB_TOKEN for github, or leave github out.",
   );
-  assert.equal(sheets.missingValue(scans, picked, { claude: { github: { GITHUB_TOKEN: "t" } } }), null);
-  assert.equal(sheets.missingValue(scans, new Set(["vscode/fetch"]), {}), null);
+  assert.equal(sheets.missingValue(scans, picked, { "claude/g1": { GITHUB_TOKEN: "t" } }), null);
+  assert.equal(sheets.missingValue(scans, new Set(["vscode/f1"]), {}), null);
 });
 
 test("each installed server says what its server last answered, with the one thing to do about it", () => {
