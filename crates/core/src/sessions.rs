@@ -53,9 +53,9 @@ const LATEST_MAX: usize = 120;
 /// `data` is the app's data folder, needed only to read a session's worktree diff.
 pub fn rows(s: &Store, data: Option<&Path>, lead: i64) -> Result<Vec<SessionRow>, ApiError> {
     let mut kids: Vec<Thread> = s
-        .threads()?
+        .child_threads(lead)?
         .into_iter()
-        .filter(|t| t.parent_id == Some(lead) && t.kind == "chat")
+        .filter(|t| t.kind == "chat")
         .collect();
     crate::sort::by_key(&mut kids, |t| t.id);
     Ok(kids.iter().map(|t| row_of(s, data, t)).collect())

@@ -454,13 +454,23 @@ pub fn view(store: &Store, thread: i64) -> R<InboxView> {
         .map_err(db)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(db)?;
+    let (pending, delivered) = received(store, thread)?;
     Ok(InboxView {
         thread_id: thread,
-        pending: by_state(store, thread, "'pending','inflight'", None)?,
-        delivered: by_state(store, thread, "'delivered'", Some(10))?,
+        pending,
+        delivered,
         outgoing,
         team: team(store, thread),
     })
+}
+
+/// The handoffs sent to `thread`, each list oldest first: those waiting (pending or being delivered) and the newest 10
+/// delivered. [`view`]'s, without its team, which reads every thread.
+pub fn received(store: &Store, thread: i64) -> R<(Vec<Handoff>, Vec<Handoff>)> {
+    Ok((
+        by_state(store, thread, "'pending','inflight'", None)?,
+        by_state(store, thread, "'delivered'", Some(10))?,
+    ))
 }
 
 /// Step one of a delivery: move all of `thread`'s pending handoffs, oldest first, to `inflight` under a new token. `None`

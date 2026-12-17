@@ -563,11 +563,17 @@ fn build_thread_detail(
         .map(|p| (p.id.to_ascii_lowercase(), p))
         .collect();
 
-    let all_threads = s.threads().unwrap_or_default();
-    let thread_by_id: HashMap<i64, &Thread> = all_threads.iter().map(|t| (t.id, t)).collect();
-
     // 1. Subagents (side coding sessions).
     let session_rows = sequence_core::sessions::rows(s, data.as_deref(), tid).unwrap_or_default();
+    let handoffs = s.handoffs(tid).unwrap_or_default();
+    let (pending, delivered) = sequence_core::inbox::received(s, tid).unwrap_or_default();
+    // Only the threads this one names: its side threads, the threads it handed work to, its inbox's senders.
+    let named: Vec<i64> = (session_rows.iter().map(|r| r.id))
+        .chain(handoffs.iter().map(|h| h.thread_id))
+        .chain((pending.iter().chain(&delivered)).flat_map(|h| [h.from_thread, h.to_thread]))
+        .collect();
+    let named = s.threads_among(&named).unwrap_or_default();
+    let thread_by_id: HashMap<i64, &Thread> = named.iter().map(|t| (t.id, t)).collect();
     let mut subagents = Vec::with_capacity(session_rows.len());
     for row in &session_rows {
         let child = thread_by_id.get(&row.id).copied();
@@ -625,11 +631,7 @@ fn build_thread_detail(
 
     // 2. Relays: groupchat handoffs + inter-thread inbox handoffs.
     let mut relays = Vec::new();
-    let summary_row = s
-        .list_room_summaries()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|r| r.thread_id == Some(tid));
+    let summary_row = s.room_summary_of_thread(tid).ok().flatten();
     let thread_pr_url = s.session_pr(tid).ok().flatten();
     let thread_pr_num = summary_row
         .as_ref()
@@ -637,7 +639,7 @@ fn build_thread_detail(
         .and_then(|n| u32::try_from(n).ok())
         .or_else(|| thread_pr_url.as_deref().and_then(parse_pr_number));
 
-    for h in s.handoffs(tid).unwrap_or_default() {
+    for h in handoffs {
         let from_pilot = pilot_by_id.get(&h.from.to_ascii_lowercase()).copied();
         let to_pilot = pilot_by_id.get(&h.to.to_ascii_lowercase()).copied();
         let from_name = from_pilot
@@ -685,36 +687,34 @@ fn build_thread_detail(
         });
     }
 
-    if let Ok(view) = sequence_core::inbox::view(s, tid) {
-        for h in view.pending.into_iter().chain(view.delivered) {
-            let from_title = thread_by_id
-                .get(&h.from_thread)
-                .map(|t| t.title.clone())
-                .unwrap_or_else(|| format!("Thread {}", h.from_thread));
-            let to_thread = thread_by_id.get(&h.to_thread).copied();
-            let to_title = to_thread
-                .map(|t| t.title.clone())
-                .unwrap_or_else(|| format!("Thread {}", h.to_thread));
-            let to_is_pilot =
-                to_thread.is_some_and(|t| pilot_by_id.contains_key(&t.agent.to_ascii_lowercase()));
-            let status = match h.state.as_str() {
-                "pending" | "inflight" => V2RelayStatus::Waiting,
-                _ => V2RelayStatus::Delivered,
-            };
-            relays.push(V2RelayTrace {
-                id: format!("inbox-{}", h.id),
-                from_id: h.from_thread.to_string(),
-                from_name: from_title,
-                to_id: h.to_thread.to_string(),
-                to_name: to_title,
-                to_is_pilot,
-                timestamp: relative_age_label(now, thread.updated_at),
-                status,
-                message: h.body.clone(),
-                reply: None,
-                pr_number: parse_pr_number(&h.body).or(thread_pr_num),
-            });
-        }
+    for h in pending.into_iter().chain(delivered) {
+        let from_title = thread_by_id
+            .get(&h.from_thread)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| format!("Thread {}", h.from_thread));
+        let to_thread = thread_by_id.get(&h.to_thread).copied();
+        let to_title = to_thread
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| format!("Thread {}", h.to_thread));
+        let to_is_pilot =
+            to_thread.is_some_and(|t| pilot_by_id.contains_key(&t.agent.to_ascii_lowercase()));
+        let status = match h.state.as_str() {
+            "pending" | "inflight" => V2RelayStatus::Waiting,
+            _ => V2RelayStatus::Delivered,
+        };
+        relays.push(V2RelayTrace {
+            id: format!("inbox-{}", h.id),
+            from_id: h.from_thread.to_string(),
+            from_name: from_title,
+            to_id: h.to_thread.to_string(),
+            to_name: to_title,
+            to_is_pilot,
+            timestamp: relative_age_label(now, thread.updated_at),
+            status,
+            message: h.body.clone(),
+            reply: None,
+            pr_number: parse_pr_number(&h.body).or(thread_pr_num),
+        });
     }
 
     // 3. PR Summary with customer-routed work target (0-Pilot or Pilot-enabled).

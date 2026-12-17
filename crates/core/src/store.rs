@@ -3838,6 +3838,32 @@ impl Store {
         let r = s.query_map([], thread_row)?;
         r.collect()
     }
+    /// [`Store::threads`]' rows whose parent is `parent`, by the parent index: a view of one thread reads its own side
+    /// threads, never every thread (each of which may read its worktree's `.git`).
+    pub fn child_threads(&self, parent: i64) -> Result<Vec<Thread>> {
+        let mut s = self.conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLS} FROM threads WHERE parent_id=?1 AND {} AND {} ORDER BY updated_at DESC, id DESC",
+            crate::memlayers::oplog::not_dropped("threads.id"),
+            crate::memlayers::oplog::not_dropped("threads.parent_id"),
+        ))?;
+        let r = s.query_map([parent], thread_row)?;
+        r.collect()
+    }
+    /// [`Store::threads`]' rows among `ids`, each by its key.
+    pub fn threads_among(&self, ids: &[i64]) -> Result<Vec<Thread>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = serde_json::Value::from(ids).to_string();
+        let mut s = self.conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLS} FROM threads WHERE id IN (SELECT value FROM json_each(?1)) AND {} AND {}
+             ORDER BY updated_at DESC, id DESC",
+            crate::memlayers::oplog::not_dropped("threads.id"),
+            crate::memlayers::oplog::not_dropped("threads.parent_id"),
+        ))?;
+        let r = s.query_map([ids], thread_row)?;
+        r.collect()
+    }
     /// Whether `parent_id` has any child/side threads (uses the `threads_parent` index).
     pub fn has_child_threads(&self, parent_id: i64) -> Result<bool> {
         self.conn
