@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import type { Profile } from "./profile";
 export type Data = Record<string, any>;
+/** The limit error or pause holding a turn (docs/CORE-API.md, "The limit card"). */
+export type LimitHold = {
+  id: number;
+  provider: string;
+  resets_at_ms: number;
+  armed: boolean;
+  waiting: boolean;
+  switch_to?: string;
+};
 export type Thread = {
   id: string;
   title: string;
@@ -763,7 +772,7 @@ export interface DesktopRpc {
     { thread: string },
     {
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
-      detail: Data;
+      detail: Data & { limit: LimitHold | null };
       messages: Data[];
       members: ChatMember[];
       artifacts: Artifact[];
@@ -1403,7 +1412,7 @@ export interface DesktopRpc {
   thread_switch_now: [{ thread_id: number }, null];
   thread_limit_targets: [{ thread_id: number }, Array<string>];
   thread_limit_switch: [{ thread_id: number; to: string }, null];
-  thread_auto_resume: [{ thread_id: number; on: boolean }, import("./limit_card").LimitHold | null];
+  thread_auto_resume: [{ thread_id: number; on: boolean }, LimitHold | null];
   tickets_file: [{ thread_id: number; rows: Array<Data> }, Array<Data>];
   tickets_propose: [{ thread_id: number; pilot?: string | null }, Array<Data>];
   tool_switches_get: [NoArgs, Data];

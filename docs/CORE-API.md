@@ -543,19 +543,20 @@ There is no rollback or replay of tool calls, and an interrupted external operat
 
 ### The limit card (`seq_shell::v2_bridge::limits`)
 
-`v2_thread_detail.limit` is `{provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,
+`v2_thread_detail.limit` is `{id, provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,
 else null. It is read from the thread's newest rows: the turn's last word is a plan-limit `error`
 (`is_limit_message`) on a thread at rest (not working, not stopped) whose reset (`turn_next.resume_at`, else the
 message's own `reset_at`) is still ahead, or a `paused` row the running turn still waits in (`waiting: true`, `armed:
 true`, `switch_to` from it). A newer prompt, reply, `failover` or `provider_switch` row means none. `provider` is the
 turn's last `provider_switch` target, else the thread's agent. `armed` is true when the turn goes on by itself at the
-reset.
+reset. `id` is the message row ID of the error or pause. Toggling auto-resume keeps that ID for the same hold.
+A later hold has a different ID even when its provider and reset time match.
 
 | Desktop method (`engine.rs`) | params | result |
 |---|---|---|
 | `thread_limit_targets` | `{thread_id}` | `string[]`: providers "Switch now" may take: `Live::failover_candidates` for the held provider (another provider, signed in, with room; never another account of the same one); while waiting, the pause's `switch_to` |
 | `thread_limit_switch` | `{thread_id, to}` | `null`. `to` must be one of the targets, else an error and nothing moves. Waiting: `thread_switch_now`. Ended: under one store lock the hold must still be the very limit row it was read from, then the timed resume is cleared, `to` becomes the thread's agent (`turn_clear_model`), a `failover` note row is stored and the thread is `queued` (a send in the gap queues behind it); the last prompt runs again on `to`, on the account `to` was just checked on, with live `thread://event`s |
-| `thread_auto_resume` | `{thread_id, on}` | the hold after it. Sets `Store::set_auto_resume(on)` and, for an ended turn, `turn_resume_at(resets_at_ms)` or clears it; turning it off while waiting stops the turn |
+| `thread_auto_resume` | `{thread_id, on}` | the hold after it, or `null` if no limit holds the thread. Sets `Store::set_auto_resume(on)` and, for an ended turn, `turn_resume_at(resets_at_ms)` or clears it; turning it off while waiting stops the turn |
 
 ### CLI updates (`seq_shell::agents`)
 

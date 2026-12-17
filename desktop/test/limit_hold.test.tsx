@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import react from "@vitejs/plugin-react";
 import { build } from "vite";
-import type { LimitHold } from "../src/limit_card";
+import type { LimitHold } from "../src/api";
 import type { LimitTest } from "./limit_hold_fixture";
 
 declare global {
@@ -19,7 +19,7 @@ declare global {
 
 const world = realpathSync(mkdtempSync(join(tmpdir(), "thread-limit-test-")));
 const executablePath = createRequire(import.meta.url)("electron") as string;
-const armed = { provider: "claude", resets_at_ms: Date.now() + 3_600_000, armed: true, waiting: false };
+const armed = { id: 30, provider: "claude", resets_at_ms: Date.now() + 3_600_000, armed: true, waiting: false };
 const disarmed = { ...armed, armed: false };
 const live = { ...armed, waiting: true };
 
@@ -124,9 +124,36 @@ test("an acknowledged hold belongs to one visit to one thread and limit", async 
   await show("11", live);
   assert.equal(await auto.getAttribute("aria-pressed"), "true", "returning starts from the current detail");
   await auto.click();
-  const next = { ...live, resets_at_ms: live.resets_at_ms + 60_000 };
+  const next = { ...live, id: 31, resets_at_ms: live.resets_at_ms + 60_000 };
   await show("11", next);
   assert.equal(await auto.isEnabled(), true, "the new limit can be acted on while the old action is in flight");
   await acknowledge(null, 2);
   assert.equal(await auto.getAttribute("aria-pressed"), "true", "the late reply belongs to the previous limit");
+});
+
+test("a new pause can use the same provider and reset without an empty detail snapshot", async (t) => {
+  const { show, acknowledge, auto, card } = await openLimit(t);
+  await show("11", live);
+  await auto.click();
+  await acknowledge(null);
+  await card.waitFor({ state: "detached" });
+  await show("11", live);
+  assert.equal(await card.count(), 0, "a stale read of the cancelled pause stays hidden");
+
+  const next = { ...live, id: 31 };
+  await show("11", next);
+  assert.equal(await card.count(), 1, "the new occurrence is visible immediately");
+  assert.equal(await auto.getAttribute("aria-pressed"), "true");
+});
+
+test("a rejected hold action reports only on the visit that submitted it", async (t) => {
+  const { show, auto, page } = await openLimit(t);
+  await show("11", armed);
+  await auto.click();
+  await show("12", armed);
+  await show("11", armed);
+  assert.deepEqual(await page.evaluate(() => window.limitTest.reject("Earlier request failed")), []);
+
+  await auto.click();
+  assert.deepEqual(await page.evaluate(() => window.limitTest.reject("Current request failed")), ["Current request failed"]);
 });
