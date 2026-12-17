@@ -1173,6 +1173,15 @@ button.connectCopy {
 .connectFirst + .connectFirst {
   margin-top: 12px;
 }
+/* The two ways in read as the card's two questions. */
+.connectPanel .connectFirst .connectAsk {
+  font-size: var(--f13);
+  font-weight: 550;
+}
+/* The field stands as tall as its button. */
+.connectFirst form {
+  align-items: stretch;
+}
 .connectFirst input {
   flex: 1;
   min-width: 0;

@@ -374,9 +374,9 @@ test("with no server, Connect asks whether it is set up on another computer and 
   assert.match(field, /required=""/);
   assert.match(html, /aria-label="Link from Add a device, or your \w+ Connect address"/);
   // Where the address comes from: its shape, that the subdomain is enough, and where Cloudflare shows it.
-  assert.match(html, /<code>https:\/\/[a-z-]+\.&lt;your-subdomain&gt;\.workers\.dev<\/code>/);
-  assert.match(html, /the subdomain alone is enough/);
-  assert.match(html, /In Cloudflare, open Workers &amp; Pages, then [a-z-]+, and click Visit\./);
+  assert.match(html, /<code>https:\/\/[a-z-]+\.&lt;your-subdomain&gt;\.workers\.dev<\/code> and the subdomain alone is enough\./);
+  // Or no typing at all: the Worker's own page opens it here.
+  assert.match(html, /Or skip typing: in Cloudflare, open Workers &amp; Pages, then [a-z-]+, click Visit, then Open in \w+\./);
   // Connecting first, and the one primary; deploying waits under First computer?, and says what a taken name means.
   const ask = html.indexOf("on another computer?");
   const deploy = html.indexOf("First computer?");
@@ -394,6 +394,10 @@ test("with no server, Connect asks whether it is set up on another computer and 
   form.props.onSubmit(entered("connect", "not an address"));
   assert.equal(connected.length, 2);
   assert.deepEqual(errors, [`That is not a ${WORKER.split("-")[0].replace(/^./, (c) => c.toUpperCase())} Connect address. It looks like https://${WORKER}.<your-subdomain>.workers.dev.`]);
+  // A refusal is said right under the field it is about, not at the foot of the card.
+  const refused = renderToStaticMarkup(pages.ConnectFirst({ busy: false, connect() {}, fail() {}, error: "127.0.0.1:8 is not a Connect" }));
+  assert.match(refused, /<\/form><span class="red" role="status">127\.0\.0\.1:8 is not a Connect<\/span><p>/);
+  assert.doesNotMatch(html, /class="red"/, "nothing refused, nothing said");
   // While a check is on its way, Connect waits.
   assert.match(renderToStaticMarkup(pages.ConnectFirst({ busy: true, connect() {}, fail() {} })),
     /<button class="sq solid" disabled="">Checking…<\/button>/);

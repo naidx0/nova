@@ -5662,9 +5662,10 @@ export function connectAddress(typed: string): ConnectLink {
 
 // No server here and none found: Nova Connect may well run already, for another computer of the person's, so
 // connecting to it comes first. Deploying again only makes Cloudflare refuse the name, or, renamed, a second Worker
-// the other computers never see. `connect` checks the host before saving it (SignIn's useOffered).
-export function ConnectFirst({ busy, connect, fail }: {
-  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void;
+// the other computers never see. `connect` checks the host before saving it (SignIn's useOffered); `error`, why the
+// last try was refused, is said under the field.
+export function ConnectFirst({ busy, connect, fail, error }: {
+  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
   return <>
     <div className="connectFirst" role="group" aria-label="Connect to it">
@@ -5686,8 +5687,9 @@ export function ConnectFirst({ busy, connect, fail }: {
           placeholder="Link, address or subdomain" aria-label="Link from Add a device, or your Nova Connect address" />
         <button className="sq solid" disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
       </form>
-      <p>Your address looks like <code>{CONNECT_SHAPE}</code>, and the subdomain alone is enough. In Cloudflare,
-        open Workers &amp; Pages, then nova-connect, and click Visit.</p>
+      {error && <span className="red" role="status">{error}</span>}
+      <p>Your address looks like <code>{CONNECT_SHAPE}</code> and the subdomain alone is enough. Or skip typing: in
+        Cloudflare, open Workers &amp; Pages, then nova-connect, click Visit, then Open in Nova.</p>
     </div>
     <div className="connectFirst" role="group" aria-label="First computer">
       <p className="connectAsk">First computer?</p>
@@ -5900,6 +5902,8 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
   const unset = needsServer(server);
   const found = !failed && !challenge && !email && unset && server?.from === "none" && server.found !== passed
     ? server.found : undefined;
+  // ConnectFirst says its own refusals, under its field.
+  const first = unset && !failed && !challenge && !email && !found;
   return <section className="connectSign">
     <b>Nova Connect</b>
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
@@ -5918,7 +5922,8 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
         <button disabled={busy} className="primary">{challenge ? "Verify code" : "Send code"}</button>
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
-      : unset ? <ConnectFirst busy={busy} fail={fail} connect={(offer) => void useOffered(offer)} /> : <>
+      : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
           <button className="primary" disabled={busy} onClick={() => submit({ provider: "github" })}>
@@ -5929,7 +5934,7 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
         </div>
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
-    {error && <span className="red" role="status">{error}</span>}
+    {error && !first && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup}
       toggle={showSetup} fail={fail} saved={async (url) => {
         // A server saved by hand replaces the one a held invite was for.
