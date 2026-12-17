@@ -711,6 +711,31 @@ test("on macOS the traffic lights sit in a strip of their own above the rail, le
   assert.match(rule("header"), /\n\s*padding: 0 152px 0 12px;/);
 });
 
+test("on macOS a sidebar folded to nothing leaves the lights' strip as clear as no sidebar does", () => {
+  // Folded to 0 px the sidebar stays in the page, so the no-sidebar rules missed it: the panes' 1px edge ran up through
+  // the strip between the second and third light, and the header's first button sat under the third. The panels library
+  // gives the sidebar's edge the folded size as its aria-valuenow, 0.
+  const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
+  const x = Number(main.match(/trafficLightPosition: \{ x: (\d+), y: \d+ \}/)?.[1]);
+  const right = x + 3 * 12 + 2 * 8;
+  const edge = px(rule(".rail"), "width");
+  assert.ok(edge > x + 2 * 12 + 8 && edge < x + 2 * 12 + 2 * 8, `control: the folded edge (${edge}px) falls between the lights`);
+  assert.match(source, /<P\.Group className="split"[^>]*>\s*\{sidebar && \(\s*<P\.Panel key="side"[^>]*collapsible collapsedSize=\{0\}/);
+  assert.match(source, /<P\.Separator key="edge" className="edge"/);
+  const panels = readFileSync(new URL("../node_modules/react-resizable-panels/dist/react-resizable-panels.js", import.meta.url), "utf8");
+  assert.match(panels, /"aria-valuenow": \w+\.valueNow/);
+  // Folded reads as no sidebar: each rule names both, so the two cannot drift apart.
+  const folded = ':root[data-platform="macos"] .shell:has(.split > .edge[aria-valuenow="0"])';
+  const bare = ':root[data-platform="macos"] .shell:not(:has(.sidebar))';
+  const strip = rule(`${folded} .rail::before,\n${bare} .rail::before`);
+  const bg = (block: string) => block.match(/\n\s*background: (var\(--[\w-]+\));/)?.[1];
+  assert.equal(bg(strip), bg(rule("body")), "the strip wears the header's colour");
+  const header = rule(`${folded} header,\n${bare} header`);
+  assert.ok(edge + 1 + px(header, "padding-left") >= right + 8, "the header's first button clears the lights: " + header);
+  // The edge itself starts at the strip's foot, so nothing parts the lights.
+  assert.match(rule(':root[data-platform="macos"] .split > .edge[aria-valuenow="0"]'), /\n\s*clip-path: inset\(var\(--mac-bar\) 0 0\);/);
+});
+
 test("the transcript column is exactly as wide as the composer, and the strip under it lines up with its buttons", () => {
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.

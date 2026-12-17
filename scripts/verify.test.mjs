@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { testCheckout, recordHold, longJob, holdKey, LONG_HOLD_S, lightEnv, heavyHeld, holdTarget, cargoTests, cargoIncomplete, cargoTestCheck, cargoTestFacts, nextestSummary, nodeTests, sceneCompare, unexpectedScenes, packagesFor, listeners, portHolder, NOT_PROVED, main, wantCheck, needsHeavySlot, clippyNote, flagError, stepClass, deriveTimeouts, LIMIT_FLOOR_MS, LIMIT_CEIL_MS, warmTarget, pruneTargets, reclaimSlots, withSccache, cargoTestStart, redRerunCommands, pruneStaleObjects, healStaleOutputs, healTarget, claimReportId, healPool, Run, testCommand, classifyReds, knownRedFile, readKnownRed, recordKnownRed, waitForRam, vmStatAvailableMb, freeRamMb, MIN_FREE_MB, baseRunEnv, stepTimeouts, treeKey, pathsHash, readLedger, appendLedger, runClass, classifyRuns, statsFor, statsMain, samePass, warnIdentical, ledgerEntry, withDevVenv, runTiers, finish, awakeTimer, nextestReds, redFilter, redRunArgs, lastReds, liveReds, repeatReds } from "./verify.mjs";
 import { BIG_CHECKS } from "./batch.mjs";
+import { allScriptTests } from "./verify.mjs";
+import { buildContext, plan } from "./touched.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
 
@@ -2472,4 +2474,19 @@ test("merge train: a second train waits for the train checkout instead of sharin
   assert.equal(polls, 2, "it waited while the other train (pid 99) was alive");
   assert.deepEqual(res.green, ["l1"]);
   assert.equal(fs.existsSync(`${co}.lock`), false, "the lock is freed after the train");
+});
+
+test("a gate that runs every script test runs the Nova Connect Worker's too, as ci.yml's scripts job does", () => {
+  // A Worker change alongside one that selects every script test (.github/, a scripts/ file no test names), and verify
+  // fast and all, pass the step no file list: it runs allScriptTests(), which read scripts/ alone and left the Worker's out.
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const c = buildContext(root, { meta: { packages: [], workspace_members: [] } });
+  const mixed = plan(["deploy/nova-connect/src/relay.js", ".github/workflows/ci.yml"], c);
+  assert.equal(mixed.run.scriptTests, true, "control: the mixed change runs every script test");
+  const files = allScriptTests().map((f) => f.replaceAll("\\", "/"));
+  const worker = fs.readdirSync(path.join(root, "deploy", "nova-connect", "test")).filter((f) => f.endsWith(".test.mjs"));
+  assert.ok(worker.length >= 5, `control: the Worker's tests are on the tree: ${worker}`);
+  for (const f of worker) assert.ok(files.includes(`deploy/nova-connect/test/${f}`), `every script test includes the Worker's ${f}`);
+  assert.ok(files.includes("scripts/verify.test.mjs"), "control: the scripts' own tests stay");
+  assert.ok(!files.some((f) => f.endsWith("fakes.mjs")), "a helper is not a test");
 });

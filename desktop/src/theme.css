@@ -1059,7 +1059,8 @@ header button,
 /* macOS: its lights sit in a strip of their own at the window's top left. The rail starts under it and the strip
    drags the window; the sidebar's title and, with no sidebar, the header's first button start past the lights. There
    are no window controls on the right to leave room for. The rail's border would fall between the second and third
-   light, so the strip covers it in the colour beside it. */
+   light, so the strip covers it in the colour beside it. A sidebar folded to nothing (its edge's aria-valuenow is 0)
+   reads as no sidebar, and its edge, which would fall between the same two lights, starts at the strip's foot. */
 :root[data-platform="macos"] .rail {
   padding-top: var(--mac-bar);
 }
@@ -1071,8 +1072,12 @@ header button,
   background: var(--bg2);
   -webkit-app-region: drag;
 }
+:root[data-platform="macos"] .shell:has(.split > .edge[aria-valuenow="0"]) .rail::before,
 :root[data-platform="macos"] .shell:not(:has(.sidebar)) .rail::before {
   background: var(--bg);
+}
+:root[data-platform="macos"] .split > .edge[aria-valuenow="0"] {
+  clip-path: inset(var(--mac-bar) 0 0);
 }
 :root[data-platform="macos"] .sidebar > .line {
   padding-left: 28px;
@@ -1080,6 +1085,7 @@ header button,
 :root[data-platform="macos"] header {
   padding-right: 12px;
 }
+:root[data-platform="macos"] .shell:has(.split > .edge[aria-valuenow="0"]) header,
 :root[data-platform="macos"] .shell:not(:has(.sidebar)) header {
   padding-left: 28px;
 }

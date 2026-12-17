@@ -49,7 +49,7 @@ is, and each runs the command beside it:
 |---|---|---|
 | changes | Linux | `node scripts/ci-changes.mjs reach <base> <head>`: does the change reach the Electron desktop, the root workspace's macOS-only or Windows-only code, the site or the formal specs |
 | lint | Linux | `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow) |
+| scripts | Linux | `node --test 'scripts/*.test.mjs'` (Python with pyyaml and pillow), then `node --test 'deploy/nova-connect/test/*.test.mjs'` (the Nova Connect Worker) |
 | site | Linux | `npm ci --prefix site`, `npm run build --prefix site`, then `node --test` on `site/tests` (but `browser.test.mjs`) and `site-nova/tests` |
 | formal | Linux | `TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs` (TLA+ and Lean) |
 | rust | Linux, in five parts | `cargo nextest run --workspace --locked --profile ci` (the `ci` profile is the default one plus a JUnit report) |

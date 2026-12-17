@@ -171,3 +171,36 @@ test("each installed connector offers Inspect, and the inspector loads only when
   assert.doesNotMatch(source, /^import[^;]*from "\.\/mcp_inspector"/m, "never a static import");
   assert.match(source, /import\("\.\/mcp_inspector"\)/);
 });
+
+test("the inspector's stylesheet styles only its own dialog, never the Details pane", () => {
+  // The Details pane is a .scroll.inspector (pages.tsx). A bare .inspector rule here made that pane an 880 px grid,
+  // 600 px tall with its scroll cut off, once this lazy sheet loaded; and theme.css's .inspector rules reached the dialog.
+  const html = renderToStaticMarkup(
+    <inspector.InspectorView
+      name="GitHub"
+      listing={{ tools: [search] }}
+      tool={search}
+      args="{}"
+      running={false}
+      edit={() => {}}
+      pick={() => {}}
+      run={() => {}}
+      retry={() => {}}
+      close={() => {}}
+    />,
+  );
+  const classes = html.match(/^<div class="([^"]*)"/)?.[1].split(" ") ?? [];
+  assert.ok(classes.includes("mcpInspector"), `the dialog wears its own class: ${classes}`);
+  assert.ok(!classes.includes("inspector"), "the dialog never wears the Details pane's class");
+  const sheet = readFileSync(new URL("../src/mcp_inspector.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(sheet, /@/, "no at-rule: every rule is a plain selector list this test reads");
+  const selectors = [...sheet.matchAll(/([^{}]+)\{[^{}]*\}/g)].flatMap((m) => m[1].split(",").map((s) => s.trim()));
+  assert.ok(selectors.length >= 10, `control: the sheet's selectors are read (${selectors.length})`);
+  for (const s of selectors) {
+    assert.match(s, /^\.mcpInspector(?![\w-])/, `${s} starts at the inspector dialog`);
+    assert.doesNotMatch(s, /\.inspector(?![\w-])/, `${s} never names the Details pane's .inspector`);
+  }
+  // The tool's heading took its margin from theme.css's .inspector h3; without it the page-wide h3 margin pushed the
+  // output out of the dialog. The column's gap spaces it, as every other row there.
+  assert.match(sheet, /\n\.mcpInspector \.tool h3 \{\n  margin: 0;\n/);
+});

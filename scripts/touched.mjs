@@ -6,6 +6,7 @@
 //   tools-verify    tools/verify/**                            tools tests
 //   tools          tools/** (the rest)                        tools tests
 //   site            site/**, site-nova/**                      the site checks (deploy config and the site page tests)
+//   nova-connect    deploy/nova-connect/**                     the Worker's own tests (deploy/nova-connect/test), as script tests
 //   pages-compat    app/**, root package*.json, .nvmrc         the hosted-Pages compat stubs (site script tests)
 //   agent-skills    .claude/skills/**, .agents/skills/**,      guards and the skill eval tests
 //                   skills-lock.json
@@ -32,7 +33,9 @@ export const GUARD_ROOTS = ["crates/", "tests/", "docs/", "scripts/", "desktop/"
 
 /** The folders and files each kind of check reads, before the paths its code names (the result cache's inputs). */
 export const RUST_INPUTS = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml", "tests"];
-export const SCRIPT_INPUTS = ["scripts", "tests/fixtures"];
+export const SCRIPT_INPUTS = ["scripts", "tests/fixtures", "deploy/nova-connect"];
+/** The Nova Connect Worker's tests, which run with the script tests (ci.yml's scripts job runs both). */
+export const WORKER_TESTS = /^deploy\/nova-connect\/test\/[^/]+\.test\.mjs$/;
 export const SITE_INPUTS = ["site", "site-nova"];
 export const DESKTOP_INPUTS = ["desktop", "Nova-Electron.cmd", "scripts/desktop-check.mjs", ".claude/skills/verify-nova/verify-nova.mjs", "docs/design/v2", "docs/brand", "assets", "tests/fixtures"];
 
@@ -176,6 +179,12 @@ export function plan(changed, ctx) {
     } else if (/^tools\/verify\//.test(f)) { rule = "tools-verify"; run.tools = true; add("tools tests", `${f} (tools-verify)`); }
     else if (/^tools\//.test(f)) { rule = "tools"; run.tools = true; add("tools tests", `${f} (tools)`); }
     else if (/^(site|site-nova)\//.test(f)) { rule = "site"; run.scriptTests = true; run.siteTests = true; add("script tests", `${f} (site pages, deploy config and tests live under site/)`); add("site tests", `${f} (site pages and deploy config live under site/)`); }
+    else if (/^deploy\/nova-connect\//.test(f)) {
+      rule = "nova-connect";
+      const worker = [...ctx.files].filter((x) => WORKER_TESTS.test(x));
+      for (const t of worker) scriptTest(t, `${f} is the Nova Connect Worker, which its own tests cover`);
+      if (!worker.length) { run.scriptTests = true; add("script tests", `${f} (no Worker test found, so every script test)`); }
+    }
     else if (/^\.(claude|agents)\/skills\//.test(f) || f === "skills-lock.json") { rule = "agent-skills"; scriptTest("scripts/skill-evals.test.mjs", `${f} is checked by the skill eval tests`); }
     else if (/^\.(claude|agents)\//.test(f)) rule = "agent-docs";
     else if (/^docs\//.test(f) || /\.md$/.test(f) || /^(design|shots)\//.test(f) || f === "TICKET.txt") rule = "docs";
@@ -251,7 +260,7 @@ function skipReason(check) {
     clippy: "no changed path under crates/, and no Cargo.lock or shared input",
     "rust tests": "no changed path under crates/, no fixture or shared input, and no crate names a changed path",
     guards: "no changed path under a guard scan root (crates/, tests/, docs/, scripts/, desktop/, Cargo.toml)",
-    "script tests": "no changed path under scripts/, site/, .github/ or tests/, and no script names a changed path",
+    "script tests": "no changed path under scripts/, site/, .github/, tests/ or deploy/nova-connect/, and no script names a changed path",
     "formal checks": "no formal spec or modelled state machine changed",
     "site tests": "no changed path under site/ or site-nova/",
     "tools tests": "no changed path under tools/",

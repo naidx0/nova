@@ -4,7 +4,7 @@
 #              it reaches what they build or read, and rust-macos and rust-windows only when it reaches the root
 #              workspace's macOS-only or Windows-only code
 #   lint       fmt and clippy of the root workspace (on a Linux runner, as the next three)
-#   scripts    the script tests
+#   scripts    the script tests, and the Nova Connect Worker's (deploy/nova-connect/test)
 #   site       the site's build and tests (when the change reaches site/, site-nova/ or what they read)
 #   formal     the TLA+ specs and the Lean proof (when it reaches docs/formal/ or the script that checks them)
 #   rust       the root workspace's tests, in five parts
@@ -113,6 +113,8 @@ jobs:
         run: python -m pip install pyyaml==6.0.3 pillow==12.2.0
       - name: node --test scripts
         run: node --test 'scripts/*.test.mjs'
+      - name: node --test the Nova Connect Worker
+        run: node --test 'deploy/nova-connect/test/*.test.mjs'
 
   # A failed download from outside the repository (npm, PyPI, a pinned tool) fails its step with "could not check" and the
   # source: it says nothing about the change, and a re-run is the remedy.
