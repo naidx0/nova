@@ -1023,6 +1023,100 @@ async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
     assert_eq!(shown.len(), 51);
 }
 
+/// The child finishes after the window showed the second piece but before the pump's timer can save it.
+#[tokio::test(start_paused = true)]
+async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let TestApp { live, .. } = live_app(dir.path(), vec![]);
+    let (lead, child) = {
+        let s = live.store.guard();
+        let lead = s.create_thread("lead", "claude", None).unwrap();
+        let child = s.create_thread("side", "codex", Some(lead)).unwrap();
+        (lead, child)
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let into = seen.clone();
+    let _tap = live
+        .taps
+        .watch(lead, Arc::new(move |e| into.guard().push(e.clone())));
+    let (shown, mut view) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(8);
+    let pump = tokio::spawn(pump_events_hiding_for_run(
+        "lead-run".into(),
+        seq_usage::RunClass::ChatTurn,
+        live.store.clone(),
+        None,
+        lead,
+        "claude".into(),
+        "account".into(),
+        |_| "account".into(),
+        rx,
+        move |ev| shown.send(ev).is_ok(),
+        crate::peers::sanitize::Hide::default(),
+        Some(live.taps.clone()),
+        None,
+    ));
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    for piece in ["Before ", "the report."] {
+        tx.send(text(piece)).await.unwrap();
+        assert_eq!(view.recv().await.unwrap(), text(piece));
+    }
+    assert_eq!(stored_text(&live.store.guard(), lead), "Before ");
+    let (task, _rx) = watch::channel(TaskResult::new("t", TaskStatus::Running, ""));
+    live.finish_child(
+        child,
+        lead,
+        "codex",
+        "side",
+        "Ready.",
+        None,
+        TaskStatus::Done,
+        ThreadStatus::Done,
+        None,
+        "t",
+        &task,
+        None,
+    );
+    tx.send(text("After.")).await.unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let s = live.store.guard();
+    let rows = s.messages(lead, 0, 10).unwrap();
+    assert_eq!(
+        rows.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(),
+        ["text", "report", "text"]
+    );
+    assert_eq!(text_rows(&s, lead), ["Before the report.", "After."]);
+    let seen = seen.guard();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].uid.is_some());
+    assert_eq!(seen[0].uid, s.reply_uid_of(rows[0].id).unwrap());
+    assert_eq!(seen[1].uid, seen[0].uid);
+    assert_ne!(seen[2].uid, seen[0].uid);
+    assert_eq!(seen[2].uid, s.reply_uid_of(rows[2].id).unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_pieces_count_toward_the_write_limit() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    tx.send(text("first")).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    tx.send(text("second")).await.unwrap();
+    for _ in 0..254 {
+        tx.send(text("")).await.unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    assert_eq!(shown.guard().len(), 256);
+    assert_eq!(text_rows(&store.guard(), thread), ["first"]);
+    tx.send(text("")).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    assert_eq!(shown.guard().len(), 257);
+    assert_eq!(text_rows(&store.guard(), thread), ["first", "second"]);
+    drop(tx);
+    pump.await.unwrap().unwrap();
+}
+
 /// Everything streamed before another event is stored before that event is: a step, a question, a failure, a stop.
 /// The run's words never trail what follows them, and a stopped run keeps every word it said.
 #[tokio::test(start_paused = true)]
