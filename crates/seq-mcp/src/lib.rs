@@ -1102,6 +1102,21 @@ pub trait Harness: Send + Sync {
             "this harness has no connectors".into(),
         ))
     }
+    /// MCP elicitation: connector `connector`'s stdio server asked a question in the middle of a tool call (the
+    /// `params` of its `elicitation/create`). The answer is the server's `ElicitResult`: `{"action": "accept",
+    /// "content"}` or a decline. Only the app can ask the person; other harnesses refuse, and `seqd connector-run` then
+    /// declines (fail closed).
+    async fn connector_elicit(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        params: &Value,
+    ) -> Result<Value, HarnessError> {
+        let _ = (caller, connector, params);
+        Err(HarnessError::Failed(
+            "this harness has nobody to ask".into(),
+        ))
+    }
     /// One of the caller's writing sub-agents' git worktree (`sequence_core::worktree`, polish 3.1): `diff`, `commit`
     /// (`message`), `merge` (the project's gates first, then the worktree is removed) or `discard`, which never drops
     /// uncommitted changes (only the person can force that, outside this tool). A harness with no worktrees refuses.

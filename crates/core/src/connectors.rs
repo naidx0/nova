@@ -2424,10 +2424,23 @@ where
 {
     let keep = |_: &[String]| async { Renew::Keep };
     relay_renewing(
-        child, input, output, name, secrets, refuse, approve, keep, None,
+        child,
+        input,
+        output,
+        name,
+        secrets,
+        refuse,
+        approve,
+        keep,
+        None,
+        None::<NoElicit>,
     )
     .await
 }
+
+/// [`relay_renewing`]'s `elicit` where nobody can answer a server's question: none is declared, and a server's
+/// `elicitation/create` goes on to the agent as any other message.
+pub type NoElicit = fn(Value) -> std::future::Ready<Value>;
 
 /// What [`relay_renewing`]'s `renew` says before a call goes to the server (#1051: a Google sign-in's token lasts an
 /// hour, and a stdio server reads it from its environment once).
@@ -2495,8 +2508,12 @@ async fn handshake(
 /// [`relay_scoped`] with `renew(started)` asked after the hub allowed a call, while no request is in flight (an answer
 /// the old server owes is never lost): `started` is what the running server was started with (at first `secrets`). It
 /// may restart the server, refuse the call or stop the server ([`Renew`]).
+///
+/// With `elicit`, the agent's `initialize` tells the server it may ask a form (`capabilities.elicitation`), and a
+/// server's `elicitation/create` is answered with what `elicit(params)` gives (the person's card, or a decline); the
+/// agent never sees it. It is awaited as `approve` is: nothing else moves until it is answered.
 #[allow(clippy::too_many_arguments)]
-pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut>(
+pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut, E, Eut>(
     mut child: Box<dyn ChildWrapper>,
     input: R,
     mut output: W,
@@ -2506,6 +2523,7 @@ pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut>(
     approve: F,
     renew: N,
     search_over: Option<usize>,
+    elicit: Option<E>,
 ) -> std::io::Result<()>
 where
     R: tokio::io::AsyncBufRead + Unpin,
@@ -2516,6 +2534,8 @@ where
     Fut: std::future::Future<Output = bool>,
     N: Fn(&[String]) -> Nut,
     Nut: std::future::Future<Output = Renew>,
+    E: Fn(Value) -> Eut,
+    Eut: std::future::Future<Output = Value>,
 {
     let (mut to_server, mut server) = pipes(child.as_mut())?;
     let mut secrets = secrets.to_vec();
@@ -2537,7 +2557,7 @@ where
                     if l.trim().is_empty() {
                         continue;
                     }
-                    let (msg, v) = match client_value(&l) {
+                    let (msg, mut v) = match client_value(&l) {
                         Ok(mut v) => match deferral.from_agent(&mut v) {
                             Some(found) => (ClientMsg::Refuse(found.to_string()), v),
                             None => (client_msg(&v), v),
@@ -2550,7 +2570,14 @@ where
                         continue;
                     }
                     match v["method"].as_str() {
-                        Some("initialize") => init = Some(v.clone()),
+                        Some("initialize") => {
+                            let params = v.get_mut("params").and_then(Value::as_object_mut);
+                            let caps = params.map(|p| p.entry("capabilities").or_insert_with(|| json!({})));
+                            if let (Some(_), Some(caps)) = (&elicit, caps.and_then(Value::as_object_mut)) {
+                                caps.insert("elicitation".into(), json!({"form": {}}));
+                            }
+                            init = Some(v.clone());
+                        }
                         Some("notifications/initialized") => initialized = Some(v.clone()),
                         // A cancelled request may never be answered: it no longer holds a restart back.
                         Some("notifications/cancelled") => {
@@ -2638,6 +2665,18 @@ where
                 }
                 l = server.next_line(), if stopped.is_none() => {
                     let Some(l) = l? else { break };
+                    if let Some(elicit) = &elicit {
+                        let asked = crate::json_from_str::<Value>(&l).ok().filter(|m| {
+                            m["method"] == "elicitation/create" && m.get("id").is_some()
+                        });
+                        if let Some(m) = asked {
+                            let result = elicit(m["params"].clone()).await;
+                            let answer = json!({"jsonrpc": "2.0", "id": m["id"], "result": result});
+                            to_server.write_all(format!("{answer}\n").as_bytes()).await?;
+                            to_server.flush().await?;
+                            continue;
+                        }
+                    }
                     let out = server_line(&l, name, &mut calls, &secrets);
                     let out = deferral.to_agent(out, name);
                     // A reply settles its request, read from what goes on, never the raw line: an over-long or

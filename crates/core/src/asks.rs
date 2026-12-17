@@ -347,6 +347,14 @@ pub fn label_for(tool: &str, input: &Value) -> String {
             format!("{label}: {target}")
         };
     }
+    // A form's card says what is asked: its fields alone do not say who asks or why.
+    if tool == "elicitation" {
+        let message = input["message"].as_str().map(str::trim).unwrap_or_default();
+        return match message.is_empty() {
+            true => "A form to fill in".into(),
+            false => message.chars().take(200).collect(),
+        };
+    }
     if matches!(tool, "" | "other") {
         let title = input
             .get("title")
@@ -506,6 +514,165 @@ pub fn edit_paths(input: &Value) -> Option<Vec<String>> {
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// One field of a form elicitation (an ACP agent's, or an MCP server's through `seqd connector-run`): its key, how it
+/// answers, and its choices as (label, value).
+pub struct Asked {
+    key: String,
+    question: String,
+    kind: &'static str,
+    choices: Vec<(String, Value)>,
+}
+
+/// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know). No `mode` is a
+/// form: an MCP server of the 2025-06-18 spec sends none.
+pub fn elicited(params: &Value) -> Option<Vec<Asked>> {
+    if params.get("mode").is_some_and(|m| m != "form") {
+        return None;
+    }
+    let props = params["requestedSchema"]["properties"].as_object()?;
+    let labelled = |list: &Value, key: &str| -> Vec<(String, Value)> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|o| {
+                let value = o.get(key).cloned().unwrap_or_else(|| o.clone());
+                let label = o["title"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| value.as_str().map(String::from))
+                    .unwrap_or_default();
+                (label, value)
+            })
+            .collect()
+    };
+    props
+        .iter()
+        .map(|(key, s)| {
+            let question = s["title"]
+                .as_str()
+                .or(s["description"].as_str())
+                .unwrap_or(key)
+                .to_string();
+            let (kind, choices) = match s["type"].as_str()? {
+                "boolean" => (
+                    "toggle",
+                    vec![("Yes".into(), json!(true)), ("No".into(), json!(false))],
+                ),
+                "integer" | "number" => (
+                    if s["type"] == "integer" {
+                        "integer"
+                    } else {
+                        "number"
+                    },
+                    vec![],
+                ),
+                "array" => (
+                    "picks",
+                    if s["items"]["anyOf"].is_array() {
+                        labelled(&s["items"]["anyOf"], "const")
+                    } else {
+                        labelled(&s["items"]["enum"], "")
+                    },
+                ),
+                "string" if s["oneOf"].is_array() => ("pick", labelled(&s["oneOf"], "const")),
+                "string" if s["enum"].is_array() => ("pick", labelled(&s["enum"], "")),
+                "string" => ("text", vec![]),
+                _ => return None,
+            };
+            Some(Asked {
+                key: key.clone(),
+                question,
+                kind,
+                choices,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|f| !f.is_empty())
+        .map(|mut fields| {
+            // The schema's properties arrive without their order; its `required` list keeps the agent's.
+            let required: Vec<&str> = params["requestedSchema"]["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            fields.sort_by_key(|f| {
+                required
+                    .iter()
+                    .position(|r| *r == f.key)
+                    .unwrap_or(usize::MAX)
+            });
+            fields
+        })
+}
+
+/// The fields as the card's questions (the `elicitation` vendor ask).
+pub fn elicited_questions(fields: &[Asked], message: &str) -> Value {
+    let questions: Vec<Value> = fields
+        .iter()
+        .map(|f| {
+            let mut q = json!({"id": f.key, "question": f.question});
+            if !f.choices.is_empty() {
+                q["options"] = f.choices.iter().map(|c| json!({"label": c.0})).collect();
+                q["multiSelect"] = (f.kind == "picks").into();
+            }
+            q
+        })
+        .collect();
+    json!({"message": message, "questions": questions})
+}
+
+/// The card's answers (by question text) as the form's content, or `None` when one is missing or does not fit.
+pub fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<Value> {
+    let v: Value = crate::json_from_str(message?).ok()?;
+    let mut out = Map::new();
+    for f in fields {
+        let said = v["answers"][f.question.as_str()].as_str()?;
+        let of = |label: &str| f.choices.iter().find(|c| c.0 == label).map(|c| c.1.clone());
+        let value = match f.kind {
+            "pick" | "toggle" => of(said)?,
+            "picks" => Value::Array(
+                f.choices
+                    .iter()
+                    .filter(|c| said.split(", ").any(|s| s == c.0))
+                    .map(|c| c.1.clone())
+                    .collect(),
+            ),
+            "integer" => said.trim().parse::<i64>().ok()?.into(),
+            "number" => said.trim().parse::<f64>().ok()?.into(),
+            _ => said.into(),
+        };
+        out.insert(f.key.clone(), value);
+    }
+    Some(Value::Object(out))
+}
+
+/// The `ElicitResult` of a question nobody answered: a decline.
+pub fn elicit_declined() -> Value {
+    json!({"action": "decline"})
+}
+
+/// What a connector's server is answered when it asks a question in the middle of a tool call (MCP
+/// `elicitation/create`, through `seqd connector-run`): `ask(input)` puts the `elicitation` card, its message naming
+/// `server`, and gives the answers on a yes. Every field answered is an accept with them as its content; a no, a timeout,
+/// nobody to ask or a missing field is a decline. A form the card cannot draw (a link to open, a type it does not know)
+/// is declined without asking.
+pub async fn elicit_answer<A, Fut>(server: &str, params: &Value, ask: A) -> Value
+where
+    A: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    let Some(fields) = elicited(params) else {
+        return elicit_declined();
+    };
+    let message = params["message"].as_str().unwrap_or_default();
+    let input = elicited_questions(&fields, &format!("{server}: {message}"));
+    match elicited_content(&fields, ask(input).await.as_deref()) {
+        Some(content) => json!({"action": "accept", "content": content}),
+        None => elicit_declined(),
+    }
 }
 
 #[cfg(test)]

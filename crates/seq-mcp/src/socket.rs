@@ -378,6 +378,18 @@ impl Harness for SocketHarness {
         serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
     }
 
+    async fn connector_elicit(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        params: &Value,
+    ) -> Result<Value, HarnessError> {
+        self.call(
+            json!({"op":"connector_elicit","caller":caller,"connector":connector,"params":params}),
+        )
+        .await
+    }
+
     async fn research(
         &self,
         caller: &Caller,
@@ -500,6 +512,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                 | "connector_http"
                 | "connector_denied"
                 | "connector_grant"
+                | "connector_elicit"
         );
         if run_id != &caller.run_id
             || !connector_op
@@ -733,6 +746,10 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                 h.connector_grant(&caller, &s("connector"))
                     .await
                     .map(|g| serde_json::to_value(g).unwrap_or_default()),
+            ),
+            "connector_elicit" => wrap(
+                h.connector_elicit(&caller, &s("connector"), &v["params"])
+                    .await,
             ),
             "research" => wrap(h.research(&caller, &s("method"), v["args"].clone()).await),
             "worktree" => wrap(

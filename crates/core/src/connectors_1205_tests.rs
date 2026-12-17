@@ -279,6 +279,7 @@ async fn a_withheld_over_long_reply_does_not_stop_the_next_renewal() {
                 async { Renew::Keep }
             },
             None,
+            None::<NoElicit>,
         )
         .await
     });
