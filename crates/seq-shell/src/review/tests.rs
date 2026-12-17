@@ -798,3 +798,52 @@ async fn a_nested_projects_review_reads_from_the_top_and_keeps_its_folders_place
         "the reviewer reads from the repository's top"
     );
 }
+
+/// A thread that runs on a linked computer is never reviewed here, though its folder's path is this computer's: a side
+/// thread sent there (its receipt, or only the destination kept after the receipt is pruned) and a thread pinned to
+/// run there. Nothing of this disk is read in its name.
+#[tokio::test]
+async fn a_thread_that_runs_on_a_linked_computer_is_never_reviewed_here() {
+    let a = boot("elsewhere", None, None);
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    let folder = a.folder.to_string_lossy().into_owned();
+    let lead = a.thread();
+    let (sent, kept, pinned) = {
+        let s = a.store.lock().unwrap();
+        let (sent, _) = s
+            .create_remote_task_on(
+                "Their part",
+                "claude",
+                lead,
+                Some(&folder),
+                "do it there",
+                "",
+                Some("Studio"),
+                None,
+            )
+            .unwrap();
+        let kept = s
+            .create_thread_as("Older part", "claude", Some(lead), "chat", Some(&folder))
+            .unwrap();
+        sequence_core::sessions::set_runs_on(&s, kept, "Studio").unwrap();
+        let pinned = s
+            .create_thread_as("Over there", "claude", None, "chat", Some(&folder))
+            .unwrap();
+        s.set_kv(&crate::peers::devices::run_on_key(pinned), "studio-key")
+            .unwrap();
+        (sent, kept, pinned)
+    };
+    for t in [sent, kept, pinned] {
+        let why = a.api.code_review_start(t, unnamed()).await.unwrap_err();
+        assert!(
+            why.contains("Studio") || why == crate::peers::thread_files::NOT_LOCAL,
+            "{t}: {why}"
+        );
+        let v = a.api.code_review(t).unwrap();
+        assert_eq!(v.review.state, State::Idle, "{t}");
+        assert!(
+            v.review.run_thread.is_none(),
+            "{t}: no side thread was made"
+        );
+    }
+}

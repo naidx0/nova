@@ -63,6 +63,24 @@ pub(crate) fn not_held(agent: &str) -> String {
     format!("{agent} cannot be held to reads, so it does not run in a code review.")
 }
 
+/// Where `thread` runs, as a review must know it before it touches anything: on this computer, in its folder here (`None`
+/// when it has none). Refused for a copy of another computer's thread or a shared guest's
+/// ([`crate::peers::thread_files::local_folder`]), a side thread sent to a linked computer (its receipt, or the
+/// destination kept after the receipt is pruned: [`sequence_core::sessions::check_local_resume`]) and a thread pinned to
+/// run on one (Run here, New on another computer). A store that cannot say refuses too.
+pub(crate) fn runs_here(s: &sequence_core::Store, thread: i64) -> Result<Option<String>, String> {
+    let folder = crate::peers::thread_files::local_folder(s, thread)?;
+    let row = (s.thread(thread).map_err(|e| e.to_string())?).ok_or("That thread is gone.")?;
+    sequence_core::sessions::check_local_resume(s, &row).map_err(|e| e.message)?;
+    let pin = s
+        .kv(&crate::peers::devices::run_on_key(thread))
+        .map_err(|e| e.to_string())?;
+    if pin.is_some_and(|k| !k.trim().is_empty()) {
+        return Err(crate::peers::thread_files::NOT_LOCAL.into());
+    }
+    Ok(folder)
+}
+
 /// Whether `provider` can run a review: a chat agent Nova holds to reads ([`holds_reads`]).
 fn can_review(provider: &str) -> bool {
     seq_providers::chat_runnable(provider) && holds_reads(provider)
@@ -130,8 +148,9 @@ impl Live {
     /// What `thread` changed: its worktree's branch against the merge base, else its git folder against `HEAD`.
     /// Blocking (git).
     fn change_of(&self, thread: i64) -> Result<Change, String> {
-        // Another computer's thread changed its folder there: nothing of this disk is read for it, even at the same path.
-        let local = crate::peers::thread_files::local_folder(&self.store.guard(), thread)?;
+        // A thread that runs on another computer changed its folder there: nothing of this disk is read for it, even at
+        // the same path.
+        let local = runs_here(&self.store.guard(), thread)?;
         let recorded = self
             .store
             .guard()
