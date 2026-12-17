@@ -82,6 +82,7 @@ import {
   tools,
   olderModels,
   effortLabel,
+  removedProvider,
   visibleProviders,
   said,
   label,
@@ -952,7 +953,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
   const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
-  const pilotProvider = pilot && providers.find((p) => p.id === pilot.agent);
+  const pilotProvider = pilot && !prefs.hidden.includes(removedProvider(pilot.agent)) && providers.find((p) => p.id === pilot.agent);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
   const sidebar = work || coding;

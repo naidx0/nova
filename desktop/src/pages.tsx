@@ -66,6 +66,7 @@ import {
   type CliUpdate,
   type Defaults,
   providerModels,
+  removedProvider,
   visibleProviders,
   type AnchorCount,
   type CapabilityCard,
@@ -845,7 +846,7 @@ export function ContinuityView({
   const failover = prefs.auto_failover === true;
   const first = prefs.failover_order?.find((p) => providers.includes(p)) || "";
   return (
-    <section className="group continuity" aria-label="Continuity">
+    <section className="group continuity mt-3" aria-label="Continuity">
       <div className="line continuityHead">
         <b>Continuity</b>
         <span className="muted">When a plan runs out mid-turn</span>
@@ -4456,7 +4457,7 @@ export function ProviderCard({
       data-provider={id}
       onClick={toggle}
     >
-      <span className="providerCardHead">
+      <span className="providerCardHead pr-12">
         <ProviderLogo id={id} className="size-5" />
         <b className="truncate">{name}</b>
         <i
@@ -4881,7 +4882,7 @@ export function ProviderSettings({
   providers,
   accounts,
   refresh,
-  hidden,
+  hidden = [],
   hide,
   defaults,
 }: {
@@ -5006,10 +5007,12 @@ export function ProviderSettings({
     });
   }
   // Every provider the model picker can list, and any other that holds an account.
-  const listed = [
+  const cards = [
     ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
     ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
   ];
+  const removed = (id: string) => hidden.includes(removedProvider(id));
+  const listed = cards.filter((id) => !removed(id));
   const open = listed.includes(opened) ? opened : "";
   const accountsOf = (id: string): Data[] => accounts.find((g) => g.provider === id)?.accounts || [];
   const nameOf = (id: string) => providers.find((p) => p.id === id)?.name || label(id);
@@ -5089,7 +5092,22 @@ export function ProviderSettings({
                   Close
                 </button>
               </div>
-              {providers.map((p) => (
+              {cards.filter(removed).map((id) => (
+                <button
+                  className="wide py-3!"
+                  key={id}
+                  aria-label={"Restore " + nameOf(id)}
+                  onClick={() => {
+                    hide?.(hidden.filter((key) => key !== removedProvider(id)));
+                    clear();
+                  }}
+                >
+                  <ProviderLogo id={id} />
+                  {nameOf(id)}
+                  <span className="ml-auto">Restore</span>
+                </button>
+              ))}
+              {providers.filter((p) => !removed(p.id) || !cards.includes(p.id)).map((p) => (
                 <button
                   className="wide py-3!"
                   key={p.id}
@@ -5224,18 +5242,33 @@ export function ProviderSettings({
         <div className="providerGrid">
           {providerGrid(listed, open).map((item) =>
             typeof item === "string" ? (
-              <ProviderCard
-                key={item}
-                id={item}
-                name={nameOf(item)}
-                provider={providers.find((p) => p.id === item)}
-                accounts={accountsOf(item)}
-                hidden={!!hidden?.includes(item)}
-                open={item === open}
-                toggle={() => openProvider(toggleProvider(open, item))}
-                cli={clis.data?.find((c) => c.name === item)}
-                defaults={defaults}
-              />
+              <div className="relative flex min-w-0" key={item}>
+                <ProviderCard
+                  id={item}
+                  name={nameOf(item)}
+                  provider={providers.find((p) => p.id === item)}
+                  accounts={accountsOf(item)}
+                  hidden={hidden.includes(item)}
+                  open={item === open}
+                  toggle={() => openProvider(toggleProvider(open, item))}
+                  cli={clis.data?.find((c) => c.name === item)}
+                  defaults={defaults}
+                />
+                {hide && (
+                  <button
+                    className="absolute right-2 top-2 text-(--quiet)"
+                    aria-label={"Hide " + nameOf(item) + " from list"}
+                    title="Hide from Providers and model pickers. Keep accounts and restore with Add provider."
+                    disabled={!!busy}
+                    onClick={() => {
+                      if (open === item) openProvider("");
+                      hide([...hidden, removedProvider(item)]);
+                    }}
+                  >
+                    Hide
+                  </button>
+                )}
+              </div>
             ) : (
               <ProviderDetail
                 key={"panel:" + open}

@@ -112,6 +112,8 @@ export function providerModels(models: Model[]) {
 // Whether a picker row is the thread's model: by id, since a provider with a hidden model is a copy (visibleProviders).
 export const samePick = (provider: { id: string } | undefined, model: { id: string } | undefined, p: { id: string }, m: { id: string }) =>
   provider?.id === p.id && model?.id === m.id;
+// Bare ids hide only picker rows. Removing the card also hides the provider when it is the current pick.
+export const removedProvider = (id: string) => "removed:" + id;
 // The providers the model picker lists: every one the person has not hidden, and the one the thread runs on. A model
 // is hidden as "<provider>/<model>" (Settings > Providers), except the one the thread runs on.
 export function visibleProviders<P extends { id: string; models?: Model[] }>(
@@ -122,7 +124,7 @@ export function visibleProviders<P extends { id: string; models?: Model[] }>(
 ) {
   const off = (p: P, m: Model) => !(p.id === current && m.id === model) && !!hidden?.includes(p.id + "/" + m.id);
   return providers
-    .filter((p) => p.id === current || !hidden?.includes(p.id))
+    .filter((p) => !hidden?.includes(removedProvider(p.id)) && (p.id === current || !hidden?.includes(p.id)))
     .map((p) => (p.models?.some((m) => off(p, m)) ? { ...p, models: p.models.filter((m) => !off(p, m)) } : p));
 }
 // The newest message of a channel or a Pilot's DM, as `home` gives it.
@@ -188,7 +190,7 @@ export const initial = {
   stars: [] as string[],
   // The permission mode kept for each provider, by provider id: every new thread on it starts there.
   modes: {} as Record<string, string>,
-  // Providers the person hid from the model picker, by id.
+  // Picker exclusions (provider or provider/model) and removed cards (removed:provider).
   hidden: [] as string[],
 };
 export type Prefs = typeof initial & {

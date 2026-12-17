@@ -2,7 +2,7 @@ import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { inflateSync } from "node:zlib";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -221,6 +221,63 @@ test("Settings > Providers draws every provider as a card in a two-column grid, 
   assert.match(html, /<button class="sq row"[^>]*><svg[^]*?<\/svg>Add provider<\/button>/);
   assert.match(html, /<button class="sq row"[^>]*><svg[^]*?<\/svg>Refresh models<\/button>/);
   assert.doesNotMatch(html, /class="sq solid"[^>]*>[^]*?Add provider/);
+});
+
+test("Remove from list survives a reload in Settings and both model pickers, then Add provider restores it", async () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const dom = new JSDOM("<main></main>", { url: "https://nova.test" });
+  const { document, localStorage } = dom.window as Window;
+  const host = document.querySelector("main")!;
+  const machines = [{ this: true, providers: withEfforts }];
+  const original = ["claude/fable"];
+  const load = () => JSON.parse(localStorage.getItem("appearance") || "{}").hidden || original;
+  const check = (ids: string[]) => {
+    assert.deepEqual(grid(host.innerHTML), ids);
+    assert.deepEqual(api.visibleProviders(withEfforts, load(), "kiro").map(p => p.id), ids);
+    assert.deepEqual(pages.pilotProviders(withEfforts, machines, load()).map(p => p.id), ids);
+  };
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === label || b.textContent === label);
+    assert.ok(button, label);
+    await React.act(async () => button.click());
+  };
+  const previous = g.window;
+  g.window = Object.assign(dom.window, { nova: g.nova });
+  g.document = document;
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  function Settings() {
+    const [hidden, set] = React.useState<string[]>(load);
+    return <pages.ProviderSettings providers={withEfforts} accounts={accounts} refresh={() => {}} hidden={hidden}
+      hide={(hidden) => {
+        localStorage.setItem("appearance", JSON.stringify({ hidden }));
+        set(hidden);
+      }} />;
+  }
+  try {
+    await React.act(async () => root.render(<Settings />));
+    check(["claude", "codex", "kiro"]);
+    await click("Hide Kiro from list");
+    check(["claude", "codex"]);
+    await React.act(async () => root.render(<Settings key="reload" />));
+    check(["claude", "codex"]);
+    await click("Add provider");
+    await click("Restore Kiro");
+    check(["claude", "codex", "kiro"]);
+    assert.deepEqual(load(), original, "individual model choices survive");
+    await click("Hide Claude Code from list");
+    await click("Add provider");
+    await click("Restore Claude Code");
+    assert.match(host.textContent!, /2 accounts/);
+    assert.deepEqual(load(), original);
+  } finally {
+    await React.act(() => root.unmount());
+    dom.window.close();
+    g.window = previous;
+    delete g.document;
+    delete g.IS_REACT_ACT_ENVIRONMENT;
+  }
 });
 
 test("a provider card's footer gives its CLI version and says when an update waits", () => {

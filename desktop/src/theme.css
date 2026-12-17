@@ -2537,14 +2537,7 @@ article .fileRef:hover > code {
 .switchLine[data-failed] {
   color: var(--del-text);
 }
-/* Settings > Usage > Continuity: the same translucent card, under the plan limits. */
-.continuity {
-  margin-top: 16px;
-  border-radius: var(--r-xs);
-  background: color-mix(in srgb, var(--s1) 72%, transparent);
-  box-shadow: inset 0 0 0 1px var(--line);
-  backdrop-filter: blur(16px) saturate(1.2);
-}
+/* Settings > Providers: Continuity follows the provider grid. */
 .continuityHead {
   gap: 8px;
 }
@@ -3957,6 +3950,8 @@ button.sq.solid.danger:disabled {
   gap: 12px;
 }
 .providerCard {
+  width: 100%;
+  min-width: 0;
   flex-direction: column;
   align-items: stretch;
   gap: 12px;
@@ -3988,7 +3983,6 @@ button.sq.solid.danger:disabled {
   min-width: 0;
 }
 .providerCardHead b {
-  flex: 1;
   min-width: 0;
   font-size: var(--f14);
   font-weight: 550;
