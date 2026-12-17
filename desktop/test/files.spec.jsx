@@ -8,10 +8,10 @@ vi.mock("../src/editor", () => ({ default: () => null }));
 vi.mock("../src/file_preview", async (original) => ({ ...(await original()), default: () => null }));
 const { Files } = await import("../src/workbench");
 
-const files = ["README.md", "results/sweep.md", "src/app.ts"];
-let host, root, scrolled;
+let files, host, root, scrolled;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  files = ["README.md", "results/sweep.md", "src/app.ts"];
   window.nova.call.mockImplementation(async (method) => (method === "files" ? files : null));
   scrolled = [];
   Element.prototype.scrollIntoView = function () { scrolled.push(this.title); };
@@ -26,8 +26,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const show = (name) => act(async () => {
-  root.render(<Files scope={{ thread: "1" }} prefs={{ theme: "light" }} rev={0} changes={[]} name={name} select={() => {}} hidden={false} />);
+const show = (name, thread = "1") => act(async () => {
+  root.render(<Files scope={{ thread }} prefs={{ theme: "light" }} rev={0} changes={[]} name={name} select={() => {}} hidden={false} />);
   await new Promise((done) => setTimeout(done, 0));
 });
 const row = (path) => host.querySelector(`button[title="${path}"]`);
@@ -52,4 +52,27 @@ test("a file a link opens unfolds its folder, comes into view and stays marked a
   expect(row("results/sweep.md").getAttribute("aria-current")).toBe("true");
   expect(row("README.md").getAttribute("aria-current")).toBe("false");
   expect(scrolled).toEqual(["results/sweep.md"]);
+});
+
+test("a file a link opens shows even when the filter hides it or the list runs past its first 300 rows", async () => {
+  await show(undefined);
+  const find = host.querySelector('input[aria-label="Find a file"]');
+  const type = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+  await act(async () => {
+    type.call(find, "app");
+    find.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(row("results/sweep.md")).toBeNull();
+  await show("results/sweep.md");
+  expect(find.value).toBe("");
+  expect(row("results/sweep.md").getAttribute("aria-current")).toBe("true");
+
+  root.unmount();
+  root = createRoot(host);
+  files = ["README.md", ...Array.from({ length: 400 }, (_, i) => `big/f${String(i).padStart(3, "0")}.md`)];
+  scrolled = [];
+  await show("big/f350.md", "2");
+  expect(row("big/f350.md").getAttribute("aria-current")).toBe("true");
+  expect(scrolled).toContain("big/f350.md");
+  expect(host.textContent).toContain("Show more");
 });

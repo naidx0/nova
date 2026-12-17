@@ -602,6 +602,7 @@ export function Files({ scope, prefs, rev, name, line, changes, select, hidden }
     if (!name) return;
     keep(name);
     fold((f) => Object.fromEntries(Object.entries(f).filter(([dir]) => !name.startsWith(dir))));
+    if (query && !name.toLowerCase().includes(query)) search("");
   }, [name]);
   const query = filter.trim().toLowerCase();
   const tree = useMemo(() => fileTree((data || []).filter((p) => p.toLowerCase().includes(query))), [data, query]);
@@ -610,11 +611,14 @@ export function Files({ scope, prefs, rev, name, line, changes, select, hidden }
   // A new selection, or the list shown again, brings its row into view.
   const reveal = useCallback((el: HTMLButtonElement | null) => el?.scrollIntoView({ block: "nearest" }), [selected, name]);
   const items: React.ReactNode[] = [];
+  // The list stops at `limit` rows, past the selected row when it lies further down.
+  let at = -1;
+  const full = () => (at >= 0 || !selected) && items.length > Math.max(limit, at + 1);
   const row = "wide min-h-6! h-6.5 pl-[calc(var(--spacing)*(2+3.5*var(--depth)))]! gap-1.5! py-0! text-xs font-normal! [&_svg]:size-3.5!";
   function visit(dir: Folder, base: string, depth: number) {
     const style = { "--depth": depth } as React.CSSProperties;
     for (const [label, child] of dir.folders) {
-      if (items.length > limit) return;
+      if (full()) return;
       const path = base + label + "/";
       const expanded = folds[path] ?? (!!query || !!selected?.startsWith(path));
       items.push(
@@ -627,9 +631,10 @@ export function Files({ scope, prefs, rev, name, line, changes, select, hidden }
       if (expanded) visit(child, path, depth + 1);
     }
     for (const label of dir.files) {
-      if (items.length > limit) return;
+      if (full()) return;
       const path = base + label;
       const diff = changed.get(path);
+      if (path === selected) at = items.length;
       items.push(
         <button key={path} className={row + " aria-current:bg-(--s2)!"} title={path} style={style}
           aria-current={selected === path} ref={selected === path ? reveal : undefined} onClick={() => select(path)}>
@@ -641,6 +646,7 @@ export function Files({ scope, prefs, rev, name, line, changes, select, hidden }
     }
   }
   visit(tree, "", 0);
+  const shown = Math.max(limit, at + 1);
   const head = (selected: string) => (
     <>
       <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
@@ -667,8 +673,8 @@ export function Files({ scope, prefs, rev, name, line, changes, select, hidden }
           </label>
           <div className="scroll">
             {error ? <Offline error={error} /> : !data ? <small>Reading files…</small>
-              : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, limit)}
-            {items.length > limit && <button onClick={() => show(limit + 300)}>Show more</button>}
+              : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, shown)}
+            {items.length > shown && <button onClick={() => show(shown + 300)}>Show more</button>}
           </div>
         </div>
         {selected && (
