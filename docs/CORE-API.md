@@ -543,19 +543,20 @@ There is no rollback or replay of tool calls, and an interrupted external operat
 
 ### The limit card (`seq_shell::v2_bridge::limits`)
 
-`v2_thread_detail.limit` is `{provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,
+`v2_thread_detail.limit` is `{id, provider, resets_at_ms, armed, waiting, switch_to?}` while a plan limit holds the thread,
 else null. It is read from the thread's newest rows: the turn's last word is a plan-limit `error`
 (`is_limit_message`) on a thread at rest (not working, not stopped) whose reset (`turn_next.resume_at`, else the
 message's own `reset_at`) is still ahead, or a `paused` row the running turn still waits in (`waiting: true`, `armed:
 true`, `switch_to` from it). A newer prompt, reply, `failover` or `provider_switch` row means none. `provider` is the
 turn's last `provider_switch` target, else the thread's agent. `armed` is true when the turn goes on by itself at the
-reset.
+reset. `id` is the message row ID of the error or pause. Toggling auto-resume keeps that ID for the same hold.
+A later hold has a different ID even when its provider and reset time match.
 
 | Desktop method (`engine.rs`) | params | result |
 |---|---|---|
 | `thread_limit_targets` | `{thread_id}` | `string[]`: providers "Switch now" may take: `Live::failover_candidates` for the held provider (another provider, signed in, with room; never another account of the same one); while waiting, the pause's `switch_to` |
 | `thread_limit_switch` | `{thread_id, to}` | `null`. `to` must be one of the targets, else an error and nothing moves. Waiting: `thread_switch_now`. Ended: under one store lock the hold must still be the very limit row it was read from, then the timed resume is cleared, `to` becomes the thread's agent (`turn_clear_model`), a `failover` note row is stored and the thread is `queued` (a send in the gap queues behind it); the last prompt runs again on `to`, on the account `to` was just checked on, with live `thread://event`s |
-| `thread_auto_resume` | `{thread_id, on}` | the hold after it. Sets `Store::set_auto_resume(on)` and, for an ended turn, `turn_resume_at(resets_at_ms)` or clears it; turning it off while waiting stops the turn |
+| `thread_auto_resume` | `{thread_id, on}` | the hold after it, or `null` if no limit holds the thread. Sets `Store::set_auto_resume(on)` and, for an ended turn, `turn_resume_at(resets_at_ms)` or clears it; turning it off while waiting stops the turn |
 
 ### CLI updates (`seq_shell::agents`)
 
@@ -3603,7 +3604,7 @@ item's `data.last_run` keeps `{thread_id, at}`. App commands: `control_assign_ma
 - The turn guard waits for delegated tasks at most `Host::settle_deadline()` (default 30 minutes); then the lead is told they are still running (`runs::still_running`) and may check, message or stop them. The reminder counts against `MAX_CONTINUE`. Stop wins over the wait and over a pending approval: the question is answered Deny, the CLI is interrupted, and a dropped question leaves no pending id.
 - `ApprovalHub::set_run_root(run, folder)`: a peer run reads (Read, Grep, Glob) without a question only inside that folder (`.` and `..` resolved by name); anywhere else, or with no folder set, a read is a question. Peer turns get none of the owner's memory notes. An unattended chat run is held (`set_run_held`, 10 minutes) instead of waiting for ever.
 - The harness `memory` search action applies the calling run's project: the global notes and that project's own, never another's.
-- A link (`sequence://join/CODE` or `https://trysequence.app/join#CODE`) opens the Join sheet with the code filled in; it dials nobody until the person presses Check. `sequence://connect/<host>` (a Nova Connect Worker's own page) opens Nova Connect asking whether to use that host; on yes the app checks `https://<host>/health` (http only for loopback) answers `{"ok":true,"service":"nova-connect"}`, then calls `account_set_url` and starts GitHub sign-in. It is asked only once `account_url` has answered, and never while signed in, while Connect's status cannot be read, or when `account_url` says `from: "env"`; then it says why it was not used. `sequence://connect/<host>#<invite>` comes from the Worker's `GET /add` page, where an Add a device link (`https://<host>/add#<invite>`) opens on the new computer: the page's own script reads the invite from the fragment (which the browser never sends) and offers **Open in Nova** with it, or **Copy link** for Join. Signed out, yes adopts the host as above and keeps the invite in the window's memory only (never saved or logged, ten minutes at most); once Connect's status says this computer waits to be admitted, the app calls `connect.invite_join` with `https://<host>/add#<invite>` (http only for loopback), and lets the invite go when the status says it is active or removed, or the sign-in is cancelled or fails. Signed in and waiting on that same host (the host of `account_url`'s `url`), it asks "Join <host> with this invite?" and on yes calls `connect.invite_join`; signed in otherwise it is never used. With no server set (`from: "none"`) and `account_url`'s `found`, the app asks "Use Nova Connect at <found>?" and on yes takes the same `/health` check and `account_set_url`. `autostart_get` and `autostart_set { on }` start the app at login in the tray (`--background`).
+- A link (`sequence://join/CODE` or `https://trysequence.app/join#CODE`) opens the Join sheet with the code filled in; it dials nobody until the person presses Check. `sequence://connect/<host>` (a Nova Connect Worker's own page) opens Nova Connect asking whether to use that host; on yes the app checks `https://<host>/health` (http only for loopback) answers `{"ok":true,"service":"nova-connect"}`, then calls `account_set_url` and starts GitHub sign-in. It is asked only once `account_url` has answered, and never while signed in, while Connect's status cannot be read, or when `account_url` says `from: "env"`; then it says why it was not used. `sequence://connect/<host>#<invite>` comes from the Worker's `GET /add` page, where an Add a device link (`https://<host>/add#<invite>`) opens on the new computer: the page's own script reads the invite from the fragment (which the browser never sends) and offers **Open in Nova** with it, or **Copy link** for Join. Signed out, yes adopts the host as above and keeps the invite in the window's memory only (never saved or logged, ten minutes at most); once Connect's status says this computer waits to be admitted, the app calls `connect.invite_join` with `https://<host>/add#<invite>` (http only for loopback), and lets the invite go when the status says it is active or removed, or the sign-in is cancelled or fails. Signed in and waiting on that same host (the host of `account_url`'s `url`), it asks "Join <host> with this invite?" and on yes calls `connect.invite_join`; signed in otherwise it is never used. With no server set (`from: "none"`) and `account_url`'s `found`, the app asks "Use Nova Connect at <found>?" and on yes takes the same `/health` check and `account_set_url`. With no server set and nothing found, the app first asks whether Nova Connect is already set up on another computer: its field takes the link Add a device copied (its invite kept as above), a `sequence://connect` link, an address, or the bare workers.dev subdomain (read as `nova-connect.<subdomain>.workers.dev`), and takes the same `/health` check and `account_set_url`, saving nothing when the check refuses; deploying a new one is offered only for a first computer. `autostart_get` and `autostart_set { on }` start the app at login in the tray (`--background`).
 - Bounded work: `seqd watch` takes `--status-every MS` (default 300000, the CLI status check per account), `--rescan-every MS` (default 600000, the safety-net full scan; new log lines are ingested when the file changes) and `--interval MS` (limit poll). `project_check { path }` returns `null` or one of `home`, `root`, `synced`, `large` (the agents search the whole folder: the picker may warn; the copy waits for a PNG proposal). `rules_files` entries gain `too_large` (a device, a FIFO or a file over 1 MB: shown as present, never read) and `rules_save` refuses a link that points outside the project. Commands that touch the disk (`project_add`, `list_skills`, `save_attachment`, `agent_settings_get`, `computer_frame`) are async and answer with an error after five seconds instead of freezing the window. Git calls stop after 10 s (read-only calls) or 60 s (fetch).
 - Artifact listing separates identity from bytes: `list_artifacts { thread_id, before_id? }` returns `{ items, next_before_id }`, a newest-first page of at most 200 versions and 512 KiB serialized metadata. Artifact keys and paths are capped at 4 KiB, titles at 1 KiB, and kind/language at 128 bytes when written. Metadata includes (`id`, `thread_id`, `key`, `version`, `title`, `path`, `kind`, `language`, `added`, `removed`, `size`, `sha256`, `truncated`) and no `content`. Items within each page are oldest-first; pass `next_before_id` as `before_id` for the next older page, and null means there are no more versions. The pane requests `artifact_content { id }` only for the selected version; it returns that stored content or `null` if the version was removed. Stored bodies are capped at 512 KiB, while `size`, `sha256`, and `truncated` describe the original write. The UI discards a response when selection changes, and caches fetched content by artifact ID for the current pane session.
 - `save_file { name, text }` opens the native save dialog and writes the chosen copy atomically. It returns the path only after the write succeeds, returns `null` when the person cancels, and returns an error when the dialog or write fails.
@@ -5895,6 +5896,65 @@ use a string `thread` while shell operations take numeric `thread_id`.
   goes through the refusals above and lights the Browser's "Agent inspecting" badge; a screenshot answers an image block,
   anything else the page's content fenced as untrusted data. Socket op `{"op":"preview_inspect","caller":{...},"what":...}`
   -> `{"ok": <answer>}`; `Harness::preview_inspect` defaults to a refusal (`seqd` has no preview).
+- Project actions (`seq_bridge::actions`) are the commands a project is worked with. `actions.list` takes a stored
+  project or thread (a thread's worktree wins; a copy of another computer's thread is refused as above, and a thread
+  whose worktree is not made yet answers "Project folder unavailable") and returns `{folder, actions, primary, error,
+  runs}`. Each action is `{name, command, kind, icon, source, trusted, runOnWorktreeCreate}`; `kind` is `setup`, `dev`,
+  `test`, `build`, `lint` or `other`, the order the list is in. Found actions are named by their command: `<manager>
+  install` and `<manager> run <script>` for each plain-word `package.json` script that is not one of npm's own hooks
+  (`manager` by lockfile, as the preview's), `cargo fetch|build|test|clippy` (and `cargo run` for a package with
+  `src/main.rs`), `make <target>` for each plain target of a Makefile, `just <recipe>` for each public recipe of a
+  justfile that takes no arguments, `uv sync`/`poetry install`/`python -m pip install -e .` with `pytest` and `ruff
+  check` where `pyproject.toml` configures them, `go mod download` and `go build|test|vet ./...`, `gradlew` (or
+  `gradle`) `build|test`, and `mvn package|test`; a file lends at most 24, and no found name starts with `-` (it would
+  read as an option). `primary` is the action the shortcut runs
+  before any has run: the preview's own dev script, else the first `dev` action.
+- A project lists its own actions in a committed `.nova/actions.json`, at most 64 KiB: a JSON object with `actions`
+  (at most 32 objects `{name, command, kind, icon?, runOnWorktreeCreate?}`) and an optional `detect` (default true;
+  false lists only these). A name is 1 to 48 characters, unique case aside; a command is 1 to 2000 bytes; neither has
+  a control character or an invisible format character (any Unicode Cf: bidi overrides and isolates, zero-width
+  characters, the byte order mark), so the Approve dialog shows what runs. `icon` is one of `play`, `plug`, `shield`, `lightning`, `search`, `terminal`, `globe`, `code`,
+  `refresh`; `runOnWorktreeCreate` only on one `setup` action. Any other shape, an unknown key included, refuses the
+  whole file: `error` says why, none of its actions are listed, and the found ones still are. The project's own come
+  first in each kind, and a found action with the name or command of one of them is left out. `.nova/preview.json`
+  still names the preview's script and address.
+- `actions.run({project | thread, name, approve?, command?})` runs the action of that name the folder offers now; a
+  command never runs because the window named it. A found action runs what the project's own files run. A project's
+  own command runs only once the person approved that exact command: `trusted` is false until then. The window's yes
+  is `approve: true` with the `command` it showed; when a yes names any other command than the name runs now (the
+  project changed it since), even one trusted already, or a project's own command comes with no yes, nothing runs and
+  nothing is approved, and the call answers `{approve: <action>}` (the
+  action as `actions.list` lists it) for the window to show. A yes to the command the name runs records the approval
+  for that project and command (the 64 latest are kept), so a changed command asks again. Approvals go by the
+  thread's project, else the repository its worktree was made from (`seq_shell::live::thread_project`), the same key
+  for the Actions menu, the harness and a new worktree's setup; a thread with neither approves nothing. The command runs through the system shell (`cmd /d /s /c` on Windows, `sh -c` on Unix) in the folder, as the
+  preview's dev server does: no console window, input empty, output piped, in a kill-on-close job on Windows and its
+  own process group on Unix, with `BROWSER=none` and colours forced. Running an action that runs already in that
+  folder stops it and starts it fresh; at most 8 run at once (counted and started under one lock). It returns the run `{id, folder, name, command, kind,
+  state, code, started, ended}`, `state` one of `running`, `succeeded`, `failed` (with the exit `code`, null for a
+  signal) or `stopped`. `actions.run` events carry each run's view when it starts and when it ends; `actions.output`
+  events carry `{id, at, end, data}`, its output in order, `at` and `end` byte offsets into the whole stream.
+  `actions.output({run})` returns `{run, at, end, data}`, the last 256 KiB kept, so a pane opened late draws it and
+  then only events from `end` on. `actions.stop({run})` ends a run and everything it started (a control call: it
+  has permits of its own) and returns whether it ran. The bridge keeps every running run and at most 16 runs in all:
+  a run that a later run of its action replaced goes first, then the oldest that ended. Ending the bridge ends every
+  run.
+- When a thread's new worktree is made (`Live::work_folder`), the bridge looks for a `setup` action with
+  `runOnWorktreeCreate` there: approved, it runs at once and shows in that thread's Actions, and the thread's first
+  turn waits for it to end (at most 10 minutes; past that the turn starts and the setup runs on), so its agent finds the
+  project set up. Not yet approved, the window gets `actions.setup {thread, folder, name, command}` and shows the
+  command with a Run, which calls `actions.run` with `approve: true` and that `command`; the turn does not wait for a
+  person.
+- Agents run them with the `seq` harness tool `project_actions {action: list | run | status | stop, name?, run?}`,
+  deferred behind `find_tools`/`use_tool` where the host runs actions (`Caps.actions`: the desktop app, for a run that
+  is not read only, not a teammate's direct message, and not started by another computer's prompt: neither a friend's
+  run nor one the person's own paired computer asked for, `ApprovalHub::is_peer`). It works in the folder its thread works in. `list`
+  answers as `actions.list`; `run {name}` starts the action as `actions.run` does (a project's own command the person
+  has not approved is refused: they run it once first), waits for it to end (at most 30 seconds, a `dev` action 5) and
+  answers `{run, output, note}`, `output` the last 4000 characters with colour codes taken out; `status {run}` waits
+  the same way for a run of its folder (a `dev` action 5 seconds); `stop {run}` stops one. A read only run may `list` and ask `status` only
+  (`sequence_core::approval::seq_call_read`). Socket op `{"op":"project_actions","caller":{...},"args":{...}}` ->
+  `{"ok": <answer>}`; `Harness::project_actions` defaults to a refusal (`seqd` runs no actions).
 
 ## Parallax and Witness
 

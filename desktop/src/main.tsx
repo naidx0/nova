@@ -147,6 +147,8 @@ const loadBench = () => import("./workbench");
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
 const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
+// The project's one-click actions load with the first coding thread, not at launch.
+const ActionsButton = lazy(() => import("./actions").then((m) => ({ default: m.ActionsButton })));
 // The in-app update and secondary popups ride the same after-first-paint load (workbench.tsx re-exports them).
 const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
 const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
@@ -1110,7 +1112,10 @@ function App() {
       // A click on an OS notification (notices.cjs): the window came forward, now open what it is about.
       if (topic === "notice" && typeof payload?.thread === "string")
         return now.current.go(payload.page === "Pilots" ? "Pilots" : "Thread", payload.thread);
-      if (topic.startsWith("terminal://")) return;
+      // A new worktree's project asks for its setup: the actions chunk loads to ask the person.
+      if (topic === "actions.setup") return void import("./actions").then((m) => m.askSetup(payload ?? {}));
+      // A run's output and state are the Actions menu's and the Terminal's alone.
+      if (topic.startsWith("terminal://") || topic.startsWith("actions.")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
       if (topic === "offline") {
@@ -2090,6 +2095,11 @@ function App() {
           {!!children.length && (
             <Suspense fallback={null}>
               <SideThreads agents={children} pending={home.pending} open={open} />
+            </Suspense>
+          )}
+          {coding && !guest && scope.project && (
+            <Suspense fallback={null}>
+              <ActionsButton scope={{ thread, project: scope.project }} open={open} mac={mac} />
             </Suspense>
           )}
           {(channel || (coding && current && shared !== "member")) && (

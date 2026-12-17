@@ -706,6 +706,16 @@ try {
         .querySelector(".xterm-rows")
         ?.textContent.split("terminal-ready-check").length >= 3,
   );
+  await page.keyboard.press("ControlOrMeta+f");
+  const terminalFind = page.getByRole("textbox", { name: "Find in terminal" });
+  await terminalFind.fill("terminal-ready-check");
+  await page.locator(".terminalFind [role=status]").filter({ hasText: /\d+ \/ \d+/ }).waitFor();
+  await snap("terminal-find-pty");
+  await terminalFind.press("Escape");
+  assert.equal(await terminalFind.count(), 0);
+  await page.waitForFunction(() =>
+    document.activeElement?.classList.contains("xterm-helper-textarea"),
+  );
   await click("Close tools");
   // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
   // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.

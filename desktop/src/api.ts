@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import type { Profile } from "./profile";
 export type Data = Record<string, any>;
+/** The limit error or pause holding a turn (docs/CORE-API.md, "The limit card"). */
+export type LimitHold = {
+  id: number;
+  provider: string;
+  resets_at_ms: number;
+  armed: boolean;
+  waiting: boolean;
+  switch_to?: string;
+};
 export type Thread = {
   id: string;
   title: string;
@@ -162,6 +171,8 @@ export type Panel = {
   thread?: string;
   // The changed file a page was opened from: its source opens read-only in the diff.
   file?: string;
+  // The project action run the Terminal shows in front.
+  run?: number;
 };
 export const initial = {
   theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
@@ -269,6 +280,35 @@ export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.sl
 export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
 
 export type ProjectScope = { thread?: string; project?: string };
+// A project's one-click action and a run of one (`actions.*`, docs/CORE-API.md).
+export type ActionKind = "setup" | "dev" | "test" | "build" | "lint" | "other";
+export type ProjectAction = {
+  name: string;
+  command: string;
+  kind: ActionKind;
+  icon: string | null;
+  source: string;
+  trusted: boolean;
+  runOnWorktreeCreate: boolean;
+};
+export type ActionRun = {
+  id: number;
+  folder: string;
+  name: string;
+  command: string;
+  kind: ActionKind;
+  state: "running" | "succeeded" | "failed" | "stopped";
+  code: number | null;
+  started: number;
+  ended: number | null;
+};
+export type ActionList = {
+  folder: string;
+  actions: ProjectAction[];
+  primary: string | null;
+  error: string | null;
+  runs: ActionRun[];
+};
 // A guest of a shared coding thread (scope.session) reads the host's workspace through the session, never this disk.
 const viaSession = { files: "session.files.list", changes: "session.changes", read: "session.files.read" } as const;
 export const via = (method: keyof typeof viaSession, scope: Data) => (scope.session ? viaSession[method] : method);
@@ -778,7 +818,7 @@ export interface DesktopRpc {
     { thread: string },
     {
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
-      detail: Data & { subagents: Subagent[] };
+      detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
       messages: Data[];
       members: ChatMember[];
       artifacts: Artifact[];
@@ -843,6 +883,10 @@ export interface DesktopRpc {
   "preview.share": [{ on: boolean }, PreviewLink];
   "preview.inspect": [{ what: "state" | "console" | "screenshot" | "dom" }, Data];
   "preview.answer": [{ id: number; gen: number; result?: Data; error?: string }, null];
+  "actions.list": [ProjectScope, ActionList];
+  "actions.run": [ProjectScope & { name: string; approve?: boolean; command?: string }, ActionRun | { approve: ProjectAction }];
+  "actions.stop": [{ run: number }, boolean];
+  "actions.output": [{ run: number }, { run: ActionRun; at: number; end: number; data: string }];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
   home: [NoArgs, Home];
@@ -1418,7 +1462,7 @@ export interface DesktopRpc {
   thread_switch_now: [{ thread_id: number }, null];
   thread_limit_targets: [{ thread_id: number }, Array<string>];
   thread_limit_switch: [{ thread_id: number; to: string }, null];
-  thread_auto_resume: [{ thread_id: number; on: boolean }, import("./limit_card").LimitHold | null];
+  thread_auto_resume: [{ thread_id: number; on: boolean }, LimitHold | null];
   tickets_file: [{ thread_id: number; rows: Array<Data> }, Array<Data>];
   tickets_propose: [{ thread_id: number; pilot?: string | null }, Array<Data>];
   tool_switches_get: [NoArgs, Data];

@@ -703,6 +703,11 @@ pub struct RunCheckpoint {
     pub work: String,
 }
 
+/// A streamed text batch that another writer on the same store must commit before its own message.
+pub trait PendingText: Send + Sync {
+    fn write(&self, store: &Store, thread_id: i64) -> Result<()>;
+}
+
 pub struct Store {
     pub(crate) conn: Connection,
     /// Per-thread JSONL run log beside the database (`{parent}/runlogs`). `None` for an in-memory store.
@@ -711,6 +716,8 @@ pub struct Store {
     pub(crate) hook: Option<crate::changes::ChangeHook>,
     /// Coalesces [`crate::changes::Change::Messages`] over a stream.
     pub(crate) message_tell: crate::changes::MessageTell,
+    pub(crate) pending_text:
+        std::cell::RefCell<std::collections::HashMap<i64, std::sync::Weak<dyn PendingText>>>,
     /// Automation run ids this process's workers own in this store; shared so a worker token can
     /// release its run without the store lock.
     pub(crate) workers: std::sync::Arc<crate::sync::Mutex<std::collections::HashSet<i64>>>,
@@ -2679,6 +2686,7 @@ impl Store {
             steps_here: false,
             auto_thread_backfill: false,
             message_tell: Default::default(),
+            pending_text: Default::default(),
             workers: Default::default(),
         };
         // Linking a device must not copy every local thread into the op log. Persist the flag before any
@@ -2713,6 +2721,7 @@ impl Store {
             steps_here: false,
             auto_thread_backfill: false,
             message_tell: Default::default(),
+            pending_text: Default::default(),
             workers: Default::default(),
         })
     }
@@ -2726,6 +2735,7 @@ impl Store {
             steps_here: false,
             auto_thread_backfill: false,
             message_tell: Default::default(),
+            pending_text: Default::default(),
             workers: Default::default(),
         };
         s.set_auto_thread_backfill(false);
@@ -3875,6 +3885,32 @@ impl Store {
         let r = s.query_map([], thread_row)?;
         r.collect()
     }
+    /// [`Store::threads`]' rows whose parent is `parent`, by the parent index: a view of one thread reads its own side
+    /// threads, never every thread (each of which may read its worktree's `.git`).
+    pub fn child_threads(&self, parent: i64) -> Result<Vec<Thread>> {
+        let mut s = self.conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLS} FROM threads WHERE parent_id=?1 AND {} AND {} ORDER BY updated_at DESC, id DESC",
+            crate::memlayers::oplog::not_dropped("threads.id"),
+            crate::memlayers::oplog::not_dropped("threads.parent_id"),
+        ))?;
+        let r = s.query_map([parent], thread_row)?;
+        r.collect()
+    }
+    /// [`Store::threads`]' rows among `ids`, each by its key.
+    pub fn threads_among(&self, ids: &[i64]) -> Result<Vec<Thread>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = serde_json::Value::from(ids).to_string();
+        let mut s = self.conn.prepare_cached(&format!(
+            "SELECT {THREAD_COLS} FROM threads WHERE id IN (SELECT value FROM json_each(?1)) AND {} AND {}
+             ORDER BY updated_at DESC, id DESC",
+            crate::memlayers::oplog::not_dropped("threads.id"),
+            crate::memlayers::oplog::not_dropped("threads.parent_id"),
+        ))?;
+        let r = s.query_map([ids], thread_row)?;
+        r.collect()
+    }
     /// Whether `parent_id` has any child/side threads (uses the `threads_parent` index).
     pub fn has_child_threads(&self, parent_id: i64) -> Result<bool> {
         self.conn
@@ -3918,7 +3954,32 @@ impl Store {
         }
         Ok(())
     }
+    /// Register before showing the first piece. Only the pump owns the batch, so cancelling it cannot leave
+    /// words for a later writer to resurrect.
+    pub fn defer_text<T: PendingText + 'static>(
+        &self,
+        thread_id: i64,
+        batch: &std::sync::Arc<T>,
+    ) -> Result<()> {
+        self.flush_text(thread_id)?;
+        let mut pending = self.pending_text.borrow_mut();
+        pending.retain(|_, batch| batch.strong_count() != 0);
+        let weak = std::sync::Arc::downgrade(batch);
+        pending.insert(thread_id, weak);
+        Ok(())
+    }
+
+    /// Take the batch first: its own event goes through the same write path.
+    pub fn flush_text(&self, thread_id: i64) -> Result<()> {
+        let pending = self.pending_text.borrow_mut().remove(&thread_id);
+        if let Some(batch) = pending.and_then(|b| b.upgrade()) {
+            batch.write(self, thread_id)?;
+        }
+        Ok(())
+    }
+
     pub fn add_message(&self, thread_id: i64, role: &str, kind: &str, body: &str) -> Result<i64> {
+        self.flush_text(thread_id)?;
         let t = now();
         self.conn.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,?3,?4,?5)",
@@ -4001,6 +4062,7 @@ impl Store {
         body: &str,
         author: Option<&str>,
     ) -> Result<i64> {
+        self.flush_text(thread_id)?;
         let tx = self.conn.unchecked_transaction()?;
         let (msg_id, _) =
             Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, author)?;
@@ -4050,6 +4112,7 @@ impl Store {
         folders: (&str, &str),
         handoff: Option<&crate::context_handoff::Plan>,
     ) -> Result<()> {
+        self.flush_text(thread)?;
         let tx = self.conn.unchecked_transaction()?;
         if self.imported_key(thread)?.is_some() {
             return Err(read_only());
@@ -4203,6 +4266,7 @@ impl Store {
         if deltas.is_empty() {
             return Ok(());
         }
+        self.flush_text(thread_id)?;
         let tx = self.conn.unchecked_transaction()?;
         let t = now();
         {
@@ -4260,6 +4324,7 @@ impl Store {
         if deltas.is_empty() {
             return Ok(Vec::new());
         }
+        self.flush_text(thread_id)?;
         let tx = self.conn.unchecked_transaction()?;
         let at = now();
         let mut ids = Vec::with_capacity(deltas.len());
@@ -5387,6 +5452,7 @@ impl Store {
         day: &str,
         ev: &AgentEvent,
     ) -> Result<Option<i64>> {
+        self.flush_text(thread_id)?;
         self.runlog_sink_event(thread_id, agent, Some(run_id), ev);
         self.note_place(thread_id, Some(run_id), ev);
         if ends_reply(ev) {
@@ -6363,6 +6429,7 @@ impl Store {
         day: &str,
         ev: &AgentEvent,
     ) -> Result<Option<i64>> {
+        self.flush_text(thread_id)?;
         self.runlog_sink_event(thread_id, agent, None, ev);
         self.note_place(thread_id, None, ev);
         if ends_reply(ev) {
@@ -6491,6 +6558,7 @@ impl Store {
         ev: &AgentEvent,
         author: Option<&str>,
     ) -> Result<Option<i64>> {
+        self.flush_text(thread_id)?;
         if ends_reply(ev) {
             self.fold_reply(thread_id);
         }

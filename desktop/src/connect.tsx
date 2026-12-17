@@ -133,9 +133,10 @@ export const inviteFor = (invite: ConnectLink | undefined, server?: ConnectServe
 
 // Yes to sequence://connect/<host>: main.cjs checks the host's /health answers as Nova Connect and gives back the address
 // (https, or http only for this computer), and only then is it saved. A failed check saves nothing.
-export async function adoptConnect(host: string, check = window.nova.connectCheck) {
+export async function adoptConnect(host: string, check = window.nova.connectCheck, current = () => true) {
   if (!check) throw Error("This version of Nova cannot check a Nova Connect address");
   const url = await check(host);
+  if (!current()) return;
   await rpc("account_set_url", { url });
   return url;
 }

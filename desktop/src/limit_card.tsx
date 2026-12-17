@@ -1,15 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { label, reason, rpc, useQuery } from "./api";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { label, reason, rpc, useQuery, type LimitHold } from "./api";
 import { Clock } from "./icons";
-
-/** A turn a plan limit stopped: the engine's `detail.limit` (docs/CORE-API.md, "The limit card"). */
-export type LimitHold = {
-  provider: string;
-  resets_at_ms: number;
-  armed: boolean;
-  waiting: boolean;
-  switch_to?: string;
-};
 
 /** "Resets in 1h 14m": whole minutes, rounded up, so it never says 0 while there is time left. Past a week, the date,
  * as the Usage page says it. */
@@ -124,39 +115,55 @@ export function LimitCard({
   );
 }
 
-/** [`LimitCard`] for the open thread: its switch targets, the calls each answer makes, and a dismiss that lasts until
- * the next limit. */
-export function ThreadLimit({
-  thread,
-  hold,
-  refresh,
-  report,
-}: {
+type ThreadLimitProps = {
   thread: string;
-  hold?: LimitHold;
+  hold?: LimitHold | null;
   refresh: () => void;
   report: (message: string) => void;
-}) {
-  const [gone, dismiss] = useState("");
+};
+
+/** [`LimitCard`] for the open thread: its switch targets, the calls each answer makes, and a dismiss that lasts until
+ * the next limit. */
+export function ThreadLimit({ hold, ...props }: ThreadLimitProps) {
+  if (!hold) return null;
+  const key = JSON.stringify([props.thread, hold.id]);
+  return <ThreadLimitInstance key={key} {...props} hold={hold} />;
+}
+
+function ThreadLimitInstance({ thread, hold: detail, refresh, report }: ThreadLimitProps & { hold: LimitHold }) {
+  const [dismissed, dismiss] = useState(false);
   const [busy, setBusy] = useState(false);
-  const key = hold ? thread + ":" + hold.resets_at_ms : "";
+  const [acknowledged, setAcknowledged] = useState<{ hold: LimitHold | null; before: LimitHold }>();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // A read started before the toggle can still repeat the old state. Let detail take over once it catches up.
+  const caughtUp = acknowledged && detail !== acknowledged.before && detail.armed === acknowledged.hold?.armed;
+  if (caughtUp) setAcknowledged(undefined);
+  const hold = acknowledged && !caughtUp ? acknowledged.hold : detail;
   const thread_id = Number(thread);
-  const ask = !!hold && !hold.waiting && gone !== key;
+  const ask = !!hold && !hold.waiting && !dismissed;
   const targets = useQuery<string[]>(ask ? "thread_limit_targets" : "", { thread_id }, hold?.resets_at_ms);
   if (!hold) return null;
   const act = (sent: Promise<unknown>) => {
     setBusy(true);
-    sent.then(refresh, (e) => report(reason(e))).finally(() => setBusy(false));
+    sent.then(refresh, (e) => {
+      if (mounted.current) report(reason(e));
+    }).finally(() => setBusy(false));
   };
   return (
     <LimitCard
       hold={hold}
       targets={hold.waiting ? (hold.switch_to ? [hold.switch_to] : []) : targets.data || []}
       busy={busy}
-      dismissed={gone === key}
-      onAuto={(on) => act(rpc("thread_auto_resume", { thread_id, on }))}
+      dismissed={dismissed}
+      onAuto={(on) => act(rpc("thread_auto_resume", { thread_id, on }).then((confirmed) => {
+        if (!confirmed || confirmed.id === detail.id) setAcknowledged({ hold: confirmed, before: detail });
+      }))}
       onSwitch={(to) => act(rpc("thread_limit_switch", { thread_id, to }))}
-      onDismiss={() => dismiss(key)}
+      onDismiss={() => dismiss(true)}
       onExpire={refresh}
     />
   );

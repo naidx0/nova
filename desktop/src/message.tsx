@@ -1,7 +1,7 @@
 import { Component, Suspense, lazy, memo, useContext, useMemo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Data, TurnArtifact } from "./api";
-import { inlineWidget, reasons, type InlineV1 } from "./inline_ui";
+import { inlineData, WIDGET_MAX, reasons, type InlineV1 } from "./inline_ui";
 import {
   Artifact,
   Brain,
@@ -40,11 +40,9 @@ export {
   type ThreadHost,
   type Toast,
 } from "./message_base";
-export const shortCount = (n: number) =>
-  new Intl.NumberFormat("en-US", {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(n);
+const compactCount = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+export const shortCount = (n: number) => compactCount.format(n);
+
 export function title(input: string) {
   const head = input
     .trim()
@@ -342,26 +340,29 @@ const toStep = (row: StepInput): Step => {
   const step = asStep(row.text, row.kind);
   return row.failed ? { ...step, failed: true, failures: 1 } : step;
 };
-// The kind a stored step event says it is.
-const eventKind = (row: Data): string | undefined => {
-  if (row.kind !== "step") return undefined;
+// Cache plain messages too, but notice a replaced body. Both entries expire with the snapshot.
+const bodies = new WeakMap<Data, Data | null>();
+const sources = new WeakMap<Data, string>();
+export function parsedBody(row: Data) {
+  const { body } = row;
+  if (typeof body !== "string") return null;
+  if (sources.get(row) === body) return bodies.get(row)!;
+  let value: Data | null = null;
   try {
-    const kind = JSON.parse(row.body)?.kind;
-    return typeof kind === "string" ? kind : undefined;
-  } catch {
-    return undefined;
-  }
+    const event = JSON.parse(body);
+    if (event && typeof event === "object") value = event;
+  } catch { /* Older messages are plain text. */ }
+  sources.set(row, body);
+  bodies.set(row, value);
+  return value;
+}
+const eventKind = (row: Data): string | undefined => {
+  const kind = row.kind === "step" && parsedBody(row)?.kind;
+  return typeof kind === "string" ? kind : undefined;
 };
 const rowStep = (row: Data) => asStep(storedText(row), eventKind(row));
 // A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
-const failedRow = (row: Data) => {
-  if (row.kind === "error") return true;
-  try {
-    return JSON.parse(row.body)?.status === "failed";
-  } catch {
-    return false;
-  }
-};
+const failedRow = (row: Data) => row.kind === "error" || parsedBody(row)?.status === "failed";
 const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].includes(m.kind);
 // The steps of one turn, as Steps takes them: each tool call once, at its latest state.
 export const stepRows = (turn: Data[]): StepInput[] =>
@@ -602,7 +603,7 @@ const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: 
 // Live: earlier steps fold under a count, the last one stays, then the one line happening now.
 // Done: one line, how long and what it did; it opens to every step. Folds stay mounted
 // once opened so closing animates instead of vanishing.
-export function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
+export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
   rows: StepInput[];
   seconds: number;
   active?: boolean;
@@ -664,7 +665,7 @@ export function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
       {fold(steps)}
     </div>
   );
-}
+});
 
 // One chip per page or doc a turn made: a file it wrote again is its newest version, in the place of its first. A
 // code file it edited makes none: Files changed lists it. A published SVG, CSV or JSON (a page of blocks) is stored
@@ -778,24 +779,13 @@ const sideWork = (a: Data): Background => ({
   id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
   machine: a.machine_name, since: a.started_at_ms ?? undefined,
 });
-const callId = (row: Data): string | undefined => {
-  try {
-    return JSON.parse(row.body)?.id;
-  } catch {
-    return undefined;
-  }
-};
+const callId = (row: Data): string | undefined => parsedBody(row)?.id;
 // The command a live turn is still running: its newest step runs a command that has not finished. It counts from the
 // first row of that call, not its latest update.
 export function runningCommand(turn: Data[]): Background | undefined {
   const row = mergeSteps(turn).findLast((r) => r.role !== "user");
   if (row?.kind !== "step") return undefined;
-  let event: Data;
-  try {
-    event = JSON.parse(row.body);
-  } catch {
-    return undefined;
-  }
+  const event = parsedBody(row);
   if (event?.kind !== "term" || event.status !== "running") return undefined;
   const command = String(event.target || event.label || "");
   const first = event.id ? turn.find((r) => r.kind === "step" && r.run_id === row.run_id && callId(r) === event.id) : row;
@@ -913,7 +903,7 @@ export function pilotVerb(turn: Data[], writing = false) {
 // A Pilot's DM while its turn is in flight, from the moment it is sent: the Pilot's mark moves, what it does now
 // shimmers beside the clock, and the last few steps it took this turn show under it as they land. Once the reply
 // streams in, its bubble's byline carries the mark, so the line under it takes the working ring instead.
-export function PilotLive({ face, turn, since, writing = false, leaving = false, stop }: {
+export const PilotLive = memo(function PilotLive({ face, turn, since, writing = false, leaving = false, stop }: {
   face: React.ReactNode;
   turn: Data[];
   since?: number;
@@ -950,10 +940,10 @@ export function PilotLive({ face, turn, since, writing = false, leaving = false,
       )}
     </div>
   );
-}
+});
 // The line under a live turn: what it is doing, shimmering, and how long the turn has run, a tick a second. A Pilot's
 // DM shows the Pilot's own moving mark in place of the glyph.
-export function Working({ since, verb, face }: { since?: number; verb: string; face?: React.ReactNode }) {
+export const Working = memo(function Working({ since, verb, face }: { since?: number; verb: string; face?: React.ReactNode }) {
   const [opened] = useState(Date.now);
   const start = since ?? opened;
   const [now, tick] = useState(Date.now);
@@ -975,26 +965,22 @@ export function Working({ since, verb, face }: { since?: number; verb: string; f
       <span className="elapsed num">{duration(Math.max(0, Math.floor((now - start) / 1000)))}</span>
     </div>
   );
-}
+});
 
 // Only agent events are encoded. A user's example can itself be valid JSON.
 export function storedText(row: Record<string, any>) {
   if (row.role === "user") return row.body;
-  try {
-    const event = JSON.parse(row.body);
-    if (event?.type === "text" && typeof event.delta === "string")
-      return event.delta;
-    if (event?.type === "thinking") return event.text;
-    if (event?.type === "step")
-      return [event.label, event.target, event.detail]
-        .filter(Boolean)
-        .join("  ");
-    if (event?.type === "error")
-      return event.message || event.error || row.body;
-    if (["done", "session", "usage", "result"].includes(event?.type)) return "";
-  } catch {
-    /* Plain messages from older stores. */
-  }
+  const event = parsedBody(row);
+  if (event?.type === "text" && typeof event.delta === "string")
+    return event.delta;
+  if (event?.type === "thinking") return event.text;
+  if (event?.type === "step")
+    return [event.label, event.target, event.detail]
+      .filter(Boolean)
+      .join("  ");
+  if (event?.type === "error")
+    return event.message || event.error || row.body;
+  if (["done", "session", "usage", "result"].includes(event?.type)) return "";
   return row.body;
 }
 
@@ -1055,7 +1041,9 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
       continue;
     }
     lastAuthor = undefined;
-    const data = inlineWidget(m);
+    if (m.kind !== "widget" || m.role === "user" || typeof m.body !== "string" || m.body.length > WIDGET_MAX) continue;
+    const event = parsedBody(m);
+    const data = event?.type === "widget" && event.kind === "inline" && inlineData(event.data);
     if (data) visuals.push({ at: runsSoFar, key: "w" + m.id, data });
   }
   const shown = visuals.length > 0 || runs.some((r) => visualFence.test(r));
@@ -1088,8 +1076,7 @@ export function mergeSteps(rows: Data[]) {
   for (const row of rows) {
     if (row.role === "user") calls.clear();
     if (row.kind === "step") {
-      let id: string | undefined;
-      try { id = JSON.parse(row.body)?.id; } catch { /* Older steps are plain text. */ }
+      const id = callId(row);
       if (id) {
         const key = JSON.stringify([row.run_id, id]);
         const prior = calls.get(key);

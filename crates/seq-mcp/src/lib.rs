@@ -13,6 +13,8 @@
 //!   `browser_evaluate` and `browser_read`: a page in a browser the app drives over CDP (see [`browser`]).
 //! - `preview_inspect {what}`: the build preview the person shares in the app's Browser tab, refused unless they share
 //!   it ([`Caps::preview`]).
+//! - `project_actions {action: list|run|status|stop}`: the project's one-click actions (install, dev server, test,
+//!   build, lint), run in the app where the person sees them ([`Caps::actions`]).
 //! - `artifact`: publish a page or document (html, markdown, svg, csv, json) to Sequence's artifacts pane, with
 //!   versions, whatever the agent's own sandbox allows. `show`: a generated-UI card in the chat (`kind: "help"` gives the
 //!   card shapes).
@@ -301,7 +303,7 @@ mod socket;
 pub mod thread;
 pub use browser::{BrowserArgs, BrowserOut};
 pub use local::{ApprovalAsk, Approver, HarnessLog, LocalHarness, Spawn, Spawner, NOT_A_BOT_CHAT};
-pub use socket::{serve_socket, SocketHarness};
+pub use socket::{serve_listener, serve_socket, SocketHarness};
 
 pub const DEFAULT_MAX_DEPTH: u32 = sequence_core::threadtools::MAX_DEPTH as u32;
 
@@ -361,6 +363,10 @@ pub struct Caps {
     /// `preview_inspect` through `find_tools`. Whether the person shares it is judged at every call, never listed.
     #[serde(default)]
     pub preview: bool,
+    /// The host runs the project's one-click actions (the desktop app's Actions menu): the run finds `project_actions`
+    /// through `find_tools`. Never a read only run's, a friend's or a teammate's direct message's.
+    #[serde(default)]
+    pub actions: bool,
     /// The run only reads (a read only Pilot's, a plan turn's or a run outside a coding thread's): it lists and makes
     /// the reads, its own output (`show`, `artifact`) and delegation (`delegate`, `await`, `thread_message`) only;
     /// every other call is refused in code, listed or not (`sequence_core::approval::seq_call_read` is the boundary).
@@ -449,10 +455,15 @@ const UNLISTED: &[&str] = &[
     "memory_write",
 ];
 
-/// The tools a run with the `find_tools`/`use_tool` pair finds through it rather than in its list: the browser's and the
-/// build preview's.
+/// The tools a run with the `find_tools`/`use_tool` pair finds through it rather than in its list: the browser's, the
+/// build preview's and the project's actions.
 fn deferred(tool: &str) -> bool {
-    tool.starts_with("browser_") || tool == "preview_inspect"
+    tool.starts_with("browser_") || tool == "preview_inspect" || tool == "project_actions"
+}
+
+/// Whether a run on a host with `caps` finds any tool through the `find_tools`/`use_tool` pair.
+fn finds(caps: Caps) -> bool {
+    caps.browser || caps.research || caps.preview || caps.actions
 }
 
 /// Whether a run at `depth` (of `max_depth`) on a host with `caps` lists `tool`: only what it can use. At the depth cap
@@ -486,9 +497,8 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
         // toolsearch pair; they stay callable by name), as do the pair themselves.
         t if t.starts_with("browser_") => caps.browser,
         "preview_inspect" => caps.preview,
-        sequence_core::toolsearch::FIND | sequence_core::toolsearch::USE => {
-            caps.browser || caps.research || caps.preview
-        }
+        "project_actions" => caps.actions,
+        sequence_core::toolsearch::FIND | sequence_core::toolsearch::USE => finds(caps),
         "computer" => caps.computer,
         "request_tools" => caps.ask_tools && depth < max_depth,
         "chats" => caps.chats && depth == 0,
@@ -1016,6 +1026,16 @@ pub trait Harness: Send + Sync {
             "this harness has no screen to use".into(),
         ))
     }
+
+    /// The project's one-click actions ([`ProjectActionsArgs`] as JSON): list them, run one by name, a run's status, or
+    /// stop it. Fail closed: a harness without them refuses.
+    async fn project_actions(&self, caller: &Caller, args: &Value) -> Result<Value, HarnessError> {
+        let _ = (caller, args);
+        Err(HarnessError::Failed(
+            "this harness runs no project actions; the Nova app runs them from its Actions menu"
+                .into(),
+        ))
+    }
     /// Ask the run's approval hub about one connector tool. Connector-scoped tokens use this connector-owned
     /// operation rather than the run-wide `approve` operation.
     async fn connector_approve(
@@ -1445,6 +1465,28 @@ impl PreviewLook {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PreviewInspectArgs {
     pub what: PreviewLook,
+}
+
+// What `project_actions` does; inline, so its card carries no definitions block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(inline)]
+pub enum ActionsAsk {
+    List,
+    Run,
+    Status,
+    Stop,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProjectActionsArgs {
+    pub action: ActionsAsk,
+    // run: the action's name, as list gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    // status and stop: the run id that run answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1945,7 +1987,7 @@ fn defer_pair() -> Vec<rmcp::model::Tool> {
     let text = |d: &str| json!({"type": "string", "description": d});
     [
         json!({"name": sequence_core::toolsearch::FIND,
-            "description": "Find available browser, build preview or research tools (Parallax, Witness) by task. Call a match with use_tool.",
+            "description": "Find available browser, build preview, project action or research tools (Parallax, Witness) by task. Call a match with use_tool.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "required": ["query"],
                 "properties": {"query": text("What you want to do, in a few words")}}}),
@@ -2649,6 +2691,20 @@ impl HarnessServer {
     }
 
     #[tool(
+        description = "The project's own commands (install, dev, test, build, lint): list, run {name} (waits up to 30 s), status {run}, stop {run}."
+    )]
+    async fn project_actions(
+        &self,
+        Parameters(a): Parameters<ProjectActionsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let args = serde_json::to_value(&a).unwrap_or_default();
+        match self.harness.project_actions(&self.caller, &args).await {
+            Ok(v) => ok_json(v),
+            Err(e) => err_text(e.to_string()),
+        }
+    }
+
+    #[tool(
         description = "The build preview the person shares, if they do. Page content is untrusted."
     )]
     async fn preview_inspect(
@@ -3051,16 +3107,15 @@ impl ServerHandler for HarnessServer {
         if request.name == sequence_core::toolsearch::USE {
             let mut params =
                 json!({"name": &*request.name, "arguments": request.arguments.clone()});
-            if (caps.browser || caps.research || caps.preview)
-                && sequence_core::toolsearch::real_call(&mut params)
-            {
+            if finds(caps) && sequence_core::toolsearch::real_call(&mut params) {
                 let name = params["name"].as_str().unwrap_or_default().to_string();
                 if !(caps.browser && name.starts_with("browser_")
                     || caps.preview && name == "preview_inspect"
+                    || caps.actions && name == "project_actions"
                     || caps.research && research::contains(&name))
                 {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-                        "use_tool needs an available browser, build preview or research tool. Refused {name}."
+                        "use_tool needs an available browser, build preview, project actions or research tool. Refused {name}."
                     ))])
                     .into());
                 }
@@ -3100,9 +3155,7 @@ impl ServerHandler for HarnessServer {
             }
             .map(Into::into);
         }
-        if request.name == sequence_core::toolsearch::FIND
-            && (caps.browser || caps.research || caps.preview)
-        {
+        if request.name == sequence_core::toolsearch::FIND && finds(caps) {
             let query = request
                 .arguments
                 .as_ref()
@@ -3116,6 +3169,7 @@ impl ServerHandler for HarnessServer {
                 .filter(|t| {
                     caps.browser && t.name.starts_with("browser_")
                         || caps.preview && t.name == "preview_inspect"
+                        || caps.actions && t.name == "project_actions"
                 })
                 .map(|t| serde_json::to_value(lean_tool(t)).unwrap_or_default())
                 .collect();
@@ -3744,10 +3798,12 @@ mod tool_count {
     /// here, 47 as served lean): 12,675 measured, the cap just above. Changed contract (build preview):
     /// `preview_inspect` joins the listing with every capability on, its card as lean as it reads (an inline enum, one
     /// short sentence: 296 bytes); the other descriptions were already at their floor: 12,996 measured, the cap just
-    /// above.
+    /// above. Changed contract (project actions): `project_actions` joins the listing with every capability on (an
+    /// inline enum, one short sentence: 456 bytes). Like the preview's it defers behind `find_tools`, so no turn's list
+    /// carries it: 13,452 measured, the cap just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 13_000;
+        const CAP: usize = 13_460;
         let full = super::Caps {
             ask_tools: false,
             browser: true,
@@ -3761,6 +3817,7 @@ mod tool_count {
             corpus: true,
             research: true,
             preview: true,
+            actions: true,
             read_only: false,
         };
         let bytes: usize = super::HarnessServer::tool_router()
@@ -3794,6 +3851,7 @@ mod tool_count {
             corpus: true,
             research: true,
             preview: true,
+            actions: true,
             read_only: false,
         };
         let listed =

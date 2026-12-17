@@ -44,6 +44,14 @@ you see its steps as they happen, and they fold into one line when it's done.
 server prints it; **Stop** ends it and everything it started. Switch the page between **Desktop**, **Tablet** and
 **Phone** widths, and open **Console** to see the page's errors and failed loads; the pill counts them.
 
+**Actions** in a coding thread's header lists the commands the project is worked with: its install, dev server,
+tests, build and lint, found in `package.json` (through the package manager its lockfile names), `Cargo.toml`, a
+Makefile or justfile, `pyproject.toml`, `go.mod`, Gradle or Maven. Click one and it runs in the **Terminal**, in a tab
+beside the shell, with its output, whether it is running, succeeded or failed, and **Stop**. **Ctrl+Shift+B**
+(**Cmd+Shift+B** on a Mac) runs the last one again. A project can list its own in a committed `.nova/actions.json`;
+Nova shows such a command in full and asks before it first runs. One marked `runOnWorktreeCreate` sets up each new
+worktree, and Pilots can list and run the same actions.
+
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread.png#gh-light-mode-only)
 ![A coding thread: the request, the Pilot's steps, and the diff of three changed files](images/thread-dark.png#gh-dark-mode-only)
 
@@ -118,12 +126,18 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 
 ## Your computers and your friends
 
-Open **Settings > Computers & Mesh** or **Command Center > Machines**. With no account server yet, select
-**Set up Nova Connect**: Cloudflare deploys it to your own free account. When it finishes, click **Visit** (top right),
-then click **Open in Nova**. Nova asks before it uses it, checks it, and starts GitHub sign-in. Nova does not use it
-while this computer is signed in, while Nova cannot check whether it is, or while `SEQUENCE_ID_URL` is set. To type an
-address instead, open **Enter an address**; `SEQUENCE_ID_URL` overrides it. A different address signs this computer out
-of the old one. The first person to sign in owns that Nova Connect. Use the same one and account on each computer.
+Open **Settings > Computers & Mesh** or **Command Center > Machines**. With no account server yet, Nova first asks
+whether Nova Connect is **Already set up on another computer**. If it is, select **Add a device** on that computer, then
+**Copy link**, paste the link into the field here and select **Connect**. The address works too, or only its workers.dev
+subdomain: it looks like `https://nova-connect.<your-subdomain>.workers.dev`, and Cloudflare shows it under
+**Workers & Pages**, then **nova-connect**, then **Visit**. Nova checks that it answers as Nova Connect before it saves it,
+and says why when it does not. Only on your **First computer**, select **Set up Nova Connect**: Cloudflare deploys it to
+your own free account. When it finishes, click **Visit** (top right), then click **Open in Nova**. If Cloudflare says the
+name already exists, it is already set up: connect to it instead of renaming it, which would make a second, separate one.
+Nova asks before it uses it, checks it, and starts GitHub sign-in. Nova does not use it while this computer is signed
+in, while Nova cannot check whether it is, or while `SEQUENCE_ID_URL` is set. To type the address of an account server
+of your own without that check, open **Another account server**; `SEQUENCE_ID_URL` overrides it. A different address
+signs this computer out of the old one. The first person to sign in owns that Nova Connect. Use the same one and account on each computer.
 Once one of your computers uses a Nova Connect, another one signed in to the same GitHub account with none set asks
 **Use Nova Connect at** that address, and checks it the same way before it uses it.
 For GitHub, select **Copy code and open GitHub** and paste the code there. Nova checks for approval automatically. Email uses

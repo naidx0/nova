@@ -693,8 +693,15 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
   const rpc = read("../../../desktop/src/api.ts")
     .split("export interface DesktopRpc {")[1]
     .split("\n}")[0];
+  // rpc.rs hands every `actions.*` call to actions.rs, whose own match arms are its `dispatch`.
+  const actions = read("../src/actions.rs").split("\npub fn dispatch(")[1].split("\n}\n")[0];
+  assert.deepEqual(
+    [...handlers(actions)].sort(),
+    ["actions.list", "actions.output", "actions.run", "actions.stop"],
+  );
   const rust = ["rpc", "engine", "terminal", "preview"]
     .map((name) => read("../src/" + name + ".rs"))
+    .concat(actions)
     .join("\n");
   assert.deepEqual(contracts(rpc), handlers(rust));
 });

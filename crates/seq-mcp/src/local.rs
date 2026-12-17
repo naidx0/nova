@@ -116,6 +116,7 @@ pub struct ApprovalAsk {
 
 /// Human decision callback. Must fail closed (Deny) when no UI is attached.
 pub type Approver = Arc<dyn Fn(ApprovalAsk) -> BoxFuture<'static, Decision> + Send + Sync>;
+type LogSink = Box<dyn Fn(HarnessLog) + Send + Sync>;
 /// What a side thread is started with: the agent and the CLI flags for the model and effort the lead asked for
 /// (`sequence_core::providers::delegate_args`).
 #[derive(Clone, Default, PartialEq)]
@@ -233,7 +234,7 @@ pub struct LocalHarness {
     threads: Mutex<HashMap<String, i64>>,
     next: AtomicU64,
     max_depth: u32,
-    log: Option<mpsc::UnboundedSender<HarnessLog>>,
+    log: Option<LogSink>,
     /// How many side threads of one lead run at once; the others wait as `queued`.
     slots: TeamSlots,
     /// The `browser` tool, once a driver is given ([`LocalHarness::use_browser`]); without one the tool refuses.
@@ -327,31 +328,14 @@ impl LocalHarness {
         spawner: Spawner,
         max_depth: u32,
     ) -> Arc<Self> {
-        Arc::new(LocalHarness {
-            secrets: Mutex::default(),
-            connector_secrets: Mutex::default(),
-            connector_runs: Mutex::default(),
-            store: Mutex::new(store),
+        Self::build(
+            store,
             approver,
             spawner,
-            tasks: Mutex::default(),
-            stops: Mutex::default(),
-            task_runs: Mutex::default(),
-            run_fences: Mutex::default(),
-            closed_runs: Mutex::default(),
-            require_managed_runs: AtomicBool::new(false),
-            threads: Mutex::default(),
-            next: AtomicU64::new(1),
             max_depth,
-            log: None,
-            slots: TeamSlots::default(),
-            browser: Mutex::default(),
-            run_ids: Default::default(),
-            asking: Arc::default(),
-            chats: AtomicBool::new(false),
-            brain: Mutex::default(),
-            corpus: Mutex::default(),
-        })
+            None,
+            TeamSlots::default(),
+        )
     }
     pub fn with_log(
         store: sequence_core::Store,
@@ -360,31 +344,26 @@ impl LocalHarness {
         max_depth: u32,
         log: mpsc::UnboundedSender<HarnessLog>,
     ) -> Arc<Self> {
-        Arc::new(LocalHarness {
-            secrets: Mutex::default(),
-            connector_secrets: Mutex::default(),
-            connector_runs: Mutex::default(),
-            store: Mutex::new(store),
+        Self::with_log_sink(store, approver, spawner, max_depth, move |event| {
+            let _ = log.send(event);
+        })
+    }
+    /// Deliver events inline so callers can order their output with approval callbacks.
+    pub fn with_log_sink(
+        store: sequence_core::Store,
+        approver: Approver,
+        spawner: Spawner,
+        max_depth: u32,
+        log: impl Fn(HarnessLog) + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Self::build(
+            store,
             approver,
             spawner,
-            tasks: Mutex::default(),
-            stops: Mutex::default(),
-            task_runs: Mutex::default(),
-            run_fences: Mutex::default(),
-            closed_runs: Mutex::default(),
-            require_managed_runs: AtomicBool::new(false),
-            threads: Mutex::default(),
-            next: AtomicU64::new(1),
             max_depth,
-            log: Some(log),
-            slots: TeamSlots::default(),
-            browser: Mutex::default(),
-            run_ids: Default::default(),
-            asking: Arc::default(),
-            chats: AtomicBool::new(false),
-            brain: Mutex::default(),
-            corpus: Mutex::default(),
-        })
+            Some(Box::new(log)),
+            TeamSlots::default(),
+        )
     }
     /// A team of at most `limit` running threads per lead (the default is `sequence_core::team::TEAM_LIMIT`).
     /// A further `delegate` is refused until one finishes.
@@ -396,6 +375,25 @@ impl LocalHarness {
         log: mpsc::UnboundedSender<HarnessLog>,
         limit: usize,
     ) -> Arc<Self> {
+        Self::build(
+            store,
+            approver,
+            spawner,
+            max_depth,
+            Some(Box::new(move |event| {
+                let _ = log.send(event);
+            })),
+            TeamSlots::new(limit),
+        )
+    }
+    fn build(
+        store: sequence_core::Store,
+        approver: Approver,
+        spawner: Spawner,
+        max_depth: u32,
+        log: Option<LogSink>,
+        slots: TeamSlots,
+    ) -> Arc<Self> {
         Arc::new(LocalHarness {
             secrets: Mutex::default(),
             connector_secrets: Mutex::default(),
@@ -412,8 +410,8 @@ impl LocalHarness {
             threads: Mutex::default(),
             next: AtomicU64::new(1),
             max_depth,
-            log: Some(log),
-            slots: TeamSlots::new(limit),
+            log,
+            slots,
             browser: Mutex::default(),
             run_ids: Default::default(),
             asking: Arc::default(),
@@ -885,8 +883,8 @@ impl LocalHarness {
         });
     }
     fn emit(&self, l: HarnessLog) {
-        if let Some(tx) = &self.log {
-            let _ = tx.send(l);
+        if let Some(log) = &self.log {
+            log(l);
         }
     }
     async fn ask(&self, a: ApprovalAsk) -> Decision {

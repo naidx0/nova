@@ -29,7 +29,7 @@ enum Ask {
 
 /// The connection the owner reads.
 enum Source {
-    Own(Store),
+    Own(Box<Store>),
     Writer(Weak<Mutex<Store>>),
 }
 
@@ -60,6 +60,7 @@ impl StoreActor {
             .spawn(move || {
                 let source = path
                     .and_then(|p| Store::open_read_only(p).ok())
+                    .map(Box::new)
                     .map_or(Source::Writer(weak), Source::Own);
                 OWNER.with(|o| o.set(id));
                 serve(source, rx, &builds);
