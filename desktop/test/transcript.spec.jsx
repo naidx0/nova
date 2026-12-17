@@ -123,6 +123,73 @@ test.each(["shorter pane", "longer reply"])("a queued scroll keeps following a %
   expect(pane.scrollTop).toBe(15560);
 });
 
+test("a scroll clamped between the live reply and the question still follows the new bottom", async () => {
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(691);
+  const viewport = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(528);
+  const props = { messages: [{ id: 1, role: "user", body: "NARRATE ASK", created_at: 1 }],
+    changes: [], artifacts: [], open: vi.fn() };
+  await act(async () => root.render(<Transcript {...props} working live="Running the tests" />));
+  const pane = host.querySelector(".transcript");
+  expect(pane.scrollTop).toBe(163);
+  // The live block folds before the question and files appear in the same frame.
+  height.mockReturnValue(648);
+  pane.scrollTop = 163;
+  expect(pane.scrollTop).toBe(120);
+  height.mockReturnValue(826);
+  viewport.mockReturnValue(320);
+  await act(async () => root.render(<Transcript {...props} working={false} live="" />));
+  pane.dispatchEvent(new Event("scroll"));
+  expect(pane.scrollTop).toBe(506);
+});
+
+test("a question re-pins a clamped pane even when the observer sees no net resize", async () => {
+  const props = { messages: [{ id: 1, role: "user", body: "NARRATE ASK", created_at: 1 }],
+    live: "", changes: [], artifacts: [], open: vi.fn() };
+  const render = (working) => act(async () => root.render(<Transcript {...props} working={working} />));
+  await render(true);
+  const pane = host.querySelector(".transcript");
+  pane.dispatchEvent(new Event("scroll"));
+  // Chromium clamps the offset during an intermediate layout. Its scroll event is still queued.
+  pane.scrollTop = 32;
+  await render(false);
+  pane.dispatchEvent(new Event("scroll"));
+  expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+
+  pane.scrollTop = 32;
+  pane.dispatchEvent(new Event("scroll"));
+  await render(true);
+  await render(false);
+  expect(pane.scrollTop).toBe(32);
+});
+
+test("only a selection inside the transcript suspends following", async () => {
+  const outside = document.body.appendChild(document.createElement("span"));
+  outside.textContent = "other text";
+  const selection = window.getSelection();
+  const messages = [{ id: 1, role: "user", body: "Prompt", created_at: 1 }];
+  const render = (working) => act(async () => root.render(<Transcript messages={messages} working={working}
+    live="" changes={[]} artifacts={[]} open={vi.fn()} />));
+  try {
+    selection.selectAllChildren(outside);
+    expect(selection.isCollapsed).toBe(false);
+    await render(true);
+    const pane = host.querySelector(".transcript");
+    expect(pane.scrollTop).toBe(15360);
+    selection.selectAllChildren(pane.querySelector(".prompt"));
+    expect(selection.isCollapsed).toBe(false);
+    pane.scrollTop = 100;
+    await render(false);
+    expect(pane.scrollTop).toBe(100);
+    selection.removeAllRanges();
+    vi.spyOn(window, "getSelection").mockReturnValueOnce(null);
+    await render(true);
+    expect(pane.scrollTop).toBe(15360);
+  } finally {
+    selection.removeAllRanges();
+    outside.remove();
+  }
+});
+
 test.each([false, true])("a cached thread stays put until a new prompt is sent (restored: %s)", async (restored) => {
   const position = { id: 1, offset: 120 };
   const props = { position, working: true, changes: [], artifacts: [], open: vi.fn() };

@@ -299,7 +299,9 @@ export const Transcript = memo(function Transcript({
   const keep = useCallback(() => {
     const pane = el.current;
     if (!pane) return;
-    if (follow.current && window.getSelection()?.isCollapsed) {
+    const selection = window.getSelection();
+    const selecting = selection && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(pane);
+    if (follow.current && !selecting) {
       pane.scrollTop = pane.scrollHeight;
       pinned.current = pane.scrollTop;
     }
@@ -364,8 +366,10 @@ export const Transcript = memo(function Transcript({
       follow.current = true;
     }
     previous.current = prompt;
+    // A question swaps the working line for changed files. Chromium can clamp the offset
+    // between layouts even if the final boxes have the same size and no resize fires.
     keep();
-  }, [height, prompt, keep]);
+  }, [height, prompt, working, keep]);
   const visible = nearHistory ? rows.getVirtualItems() : [];
   // Save the first visible turn on departure. Its absolute scroll position can change when the
   // virtualizer replaces estimates with measurements, so restore relative to its message id.
