@@ -149,8 +149,10 @@ fn full() -> Teammate {
                 time: "09:00".into(),
                 weekdays: vec![1],
                 since: Some(1),
+                tz: None,
             }),
             since: Some(1),
+            ..Default::default()
         }),
         routines: vec![RoutineProfile::default()],
         device: Some(Device {
@@ -843,6 +845,7 @@ fn generated(seed: &mut Seed) -> Store {
                     time: "09:00".into(),
                     weekdays: vec![1, 2, 3],
                     since: None,
+                    tz: None,
                 }),
                 prompt: "Plan the day.".into(),
                 enabled: true,

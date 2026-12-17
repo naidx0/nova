@@ -845,6 +845,10 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
         project: _,
         at,
         since: _,
+        // Not in the file's schema: a routine brought in starts paused, with the Pilot's own access.
+        name: _,
+        access: _,
+        missed: _,
     } = r;
     let on = match on.as_deref() {
         None => None,
@@ -859,6 +863,7 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
                 time,
                 weekdays,
                 since: _,
+                tz: _,
             } = a;
             FileAt {
                 time: time.clone(),
@@ -1189,9 +1194,9 @@ impl Store {
                     at: r.at.as_ref().map(|a| At {
                         time: a.time.clone(),
                         weekdays: a.weekdays.clone(),
-                        since: None,
+                        ..Default::default()
                     }),
-                    since: None,
+                    ..Default::default()
                 };
                 t.routine = Some(
                     crate::teammates::check_routine_at(None, &routine, now())

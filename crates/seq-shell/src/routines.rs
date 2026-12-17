@@ -2405,6 +2405,7 @@ mod tests {
                 time: "09:00".into(),
                 weekdays: vec![1, 2, 3, 4, 5],
                 since: Some(ms("2026-10-26T08:00:00Z")),
+                tz: None,
             }),
             enabled: true,
             prompt: "Morning brief".into(),

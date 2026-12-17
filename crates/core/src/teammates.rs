@@ -68,6 +68,55 @@ pub struct Routine {
     /// field reads as `None` and runs exactly as it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
+    /// What the Routines list calls it; absent reads as the start of the prompt ([`routine_title`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What a run may do with nobody watching ([`Access`]); absent is the Pilot's own access, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
+    /// What a slot missed while this computer slept or the app was closed owes ([`Missed`]); absent is one run on wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<Missed>,
+}
+
+/// What a routine's run may do with nobody watching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// Look and report: the run only reads, as a Read only Pilot's does.
+    Read,
+    /// The Pilot's own access: a run of the person's own (a Read only Pilot stays read only).
+    Work,
+}
+
+impl<'de> Deserialize<'de> for Access {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        // Fail closed: a value this build does not know reads as the narrowest.
+        Ok(match String::deserialize(d)?.as_str() {
+            "work" => Access::Work,
+            _ => Access::Read,
+        })
+    }
+}
+
+/// What a slot owes when it passed while this computer slept or the app was closed ([`owed_late`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Missed {
+    /// One run when the app is back, however many slots passed (the run's trigger is "late").
+    Run,
+    /// No run: one "missed" record says so, and the next slot runs as usual.
+    Skip,
+}
+
+impl<'de> Deserialize<'de> for Missed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        // Fail closed: a value this build does not know runs nothing it was not asked to.
+        Ok(match String::deserialize(d)?.as_str() {
+            "run" => Missed::Run,
+            _ => Missed::Skip,
+        })
+    }
 }
 
 /// A routine in the shared bot shape: trigger, sources, unattended capability, run budget and folder.
@@ -105,8 +154,9 @@ pub enum Capability {
     Work,
 }
 
-/// A local time of day, on some weekdays or every day. The clock is the machine's own timezone at the time it is read, so a
-/// DST change moves nothing the person set: "09:00" stays 09:00 on the wall.
+/// A local time of day, on some weekdays or every day. The clock is its own zone (`tz`) when it names one this computer
+/// knows, else the machine's own timezone at the time it is read, so a DST change moves nothing the person set: "09:00"
+/// stays 09:00 on the wall.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct At {
     /// "HH:MM", 24 hours.
@@ -118,6 +168,9 @@ pub struct At {
     /// routine for 09:00 does not run at once. Stamped by [`check_routine_at`]; a value sent by a caller is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
+    /// The IANA zone the time is in ("America/New_York"); absent follows this computer's zone ([`zone_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
 }
 
 /// The events a routine can wake on (the blueprint's triggers): a closed set, so a word outside it is refused when set
@@ -431,6 +484,15 @@ pub fn check_routine_at(
     if prompt.chars().count() > 4000 {
         return Err("Keep the routine's prompt to 4000 characters.".into());
     }
+    let name = r
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(String::from);
+    if name.as_ref().is_some_and(|n| n.chars().count() > 60) {
+        return Err("Keep the name to 60 characters.".into());
+    }
     let on =
         r.on.as_deref()
             .map(str::trim)
@@ -468,15 +530,27 @@ pub fn check_routine_at(
             if weekdays.len() == 7 {
                 weekdays.clear();
             }
+            let tz =
+                a.tz.as_deref()
+                    .map(str::trim)
+                    .filter(|z| !z.is_empty())
+                    .map(String::from);
+            if tz
+                .as_deref()
+                .is_some_and(|z| jiff::tz::TimeZone::get(z).is_err())
+            {
+                return Err("Pick a time zone this computer knows.".into());
+            }
             let kept = prev
                 .filter(|p| p.enabled)
                 .and_then(|p| p.at.as_ref())
-                .filter(|p| p.time == a.time.trim() && p.weekdays == weekdays)
+                .filter(|p| p.time == a.time.trim() && p.weekdays == weekdays && p.tz == tz)
                 .and_then(|p| p.since);
             Some(At {
                 time: a.time.trim().to_string(),
                 weekdays,
                 since: Some(kept.unwrap_or(now_ms)),
+                tz,
             })
         }
     };
@@ -489,6 +563,9 @@ pub fn check_routine_at(
         every_minutes: every,
         on,
         prompt,
+        name,
+        access: r.access,
+        missed: r.missed,
         enabled: r.enabled,
         project: r
             .project
@@ -656,16 +733,117 @@ pub fn due_at(
     now_ms: i64,
     tz: &jiff::tz::TimeZone,
 ) -> bool {
-    let Some(at) = r.at.as_ref().filter(|_| r.enabled) else {
-        return false;
-    };
-    let Some(slot) = latest_at(at, now_ms, tz) else {
-        return false;
-    };
+    owed_slot(r, last_started, now_ms, tz).is_some()
+}
+
+/// The slot a time-of-day routine owes now ([`due_at`]), read in its own zone ([`zone_of`]).
+fn owed_slot(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    let at = r.at.as_ref().filter(|_| r.enabled)?;
+    let slot = latest_at(at, now_ms, &zone_of(at, tz))?;
     match last_started.max(at.since) {
-        Some(base) => slot > base,
-        None => now_ms - slot < AT_GRACE_MS,
+        Some(base) => (slot > base).then_some(slot),
+        None => (now_ms - slot < AT_GRACE_MS).then_some(slot),
     }
+}
+
+/// The zone `at` is read in: its own when this computer knows it, else `machine` (a zone a newer build stored that this
+/// one does not know follows the machine, as an automation's schedule does).
+pub fn zone_of(at: &At, machine: &jiff::tz::TimeZone) -> jiff::tz::TimeZone {
+    at.tz
+        .as_deref()
+        .and_then(|z| jiff::tz::TimeZone::get(z).ok())
+        .unwrap_or_else(|| machine.clone())
+}
+
+/// How long after its slot a run is late: the slot passed while this computer slept or the app was closed, not within the
+/// minute tick that starts it ([`owed_late`]).
+pub const MISSED_AFTER_MS: i64 = 10 * 60_000;
+
+/// When the run `r` owes now was owed: its time-of-day slot, or the end of its interval. `None` when nothing is owed, or
+/// when an interval has no stamp to count from (owed at once, never late).
+fn owed_since(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    if let Some(slot) = owed_slot(r, last_started, now_ms, tz) {
+        return Some(slot);
+    }
+    let every = r.every_minutes.filter(|_| due(r, last_started, now_ms))?;
+    last_started
+        .or(r.since)
+        .map(|base| base + i64::from(every) * 60_000)
+}
+
+/// Whether the run `r` owes now is for a slot that passed [`MISSED_AFTER_MS`] or more ago: this computer slept or the app
+/// was closed through it, and the routine's [`Missed`] policy decides whether it runs late or is skipped.
+pub fn owed_late(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> bool {
+    owed_since(r, last_started, now_ms, tz).is_some_and(|at| now_ms - at >= MISSED_AFTER_MS)
+}
+
+/// When `r` next runs on its own: now when a run is owed, else its next time-of-day slot or the end of its interval.
+/// `None` for a routine that is off or only wakes on an event.
+pub fn next_run(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    if !r.enabled {
+        return None;
+    }
+    if due_at(r, last_started, now_ms, tz) || due(r, last_started, now_ms) {
+        return Some(now_ms);
+    }
+    if let Some(at) = &r.at {
+        return next_at(at, now_ms, &zone_of(at, tz));
+    }
+    let every = r.every_minutes?;
+    last_started
+        .or(r.since)
+        .map(|base| base + i64::from(every) * 60_000)
+}
+
+/// What the Routines list calls `r`: its name, else its prompt's first line cut at a word near 48 characters.
+pub fn routine_title(r: &Routine) -> String {
+    if let Some(name) = r.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    let line = r
+        .prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.is_empty() {
+        return "Routine".into();
+    }
+    if line.chars().count() <= 48 {
+        return line.to_string();
+    }
+    let mut out = String::new();
+    for word in line.split_whitespace() {
+        if !out.is_empty() && out.chars().count() + 1 + word.chars().count() > 48 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    let cut: String = out.chars().take(48).collect();
+    format!("{cut}\u{2026}")
 }
 
 /// Whether an event wakes this routine now (`last_started` keeps two wakes at least [`MIN_EVERY_MINUTES`] apart).
@@ -733,6 +911,19 @@ pub struct RoutineRun {
     pub note: String,
     pub started_at: i64,
     pub ended_at: Option<i64>,
+}
+
+/// The runs of one routine its history keeps: a new run drops the oldest ended ones past this, never one still open.
+pub const ROUTINE_RUNS_KEPT: usize = 50;
+
+/// Make room for one more run of `teammate`'s routine within [`ROUTINE_RUNS_KEPT`].
+fn prune_routine_runs(c: &rusqlite::Connection, teammate: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM routine_runs WHERE teammate=?1 AND ended_at IS NOT NULL AND id NOT IN (
+           SELECT id FROM routine_runs WHERE teammate=?1 AND ended_at IS NOT NULL ORDER BY id DESC LIMIT ?2)",
+        params![teammate, (ROUTINE_RUNS_KEPT - 1) as i64],
+    )?;
+    Ok(())
 }
 
 /// How long a routine's question waits for the owner before it is denied (wave 35; a setting, 1 to 168 hours).
@@ -1205,6 +1396,7 @@ impl Store {
         status: &str,
         note: &str,
     ) -> Result<i64> {
+        prune_routine_runs(&self.conn, teammate)?;
         self.conn.execute(
             "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at) VALUES(?1, ?2, ?3, ?4, ?5, CASE WHEN ?3='running' THEN NULL ELSE ?5 END)",
             params![teammate, trigger, status, note, now()],
@@ -1246,6 +1438,7 @@ impl Store {
         if tx.execute("DELETE FROM app_kv WHERE key=?1", [key])? == 0 {
             return Ok(None);
         }
+        prune_routine_runs(&tx, teammate)?;
         tx.execute(
             "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at) VALUES(?1, ?2, 'running', '', ?3, NULL)",
             params![teammate, trigger, now()],
@@ -2231,6 +2424,7 @@ mod tests {
             time: time.into(),
             weekdays: weekdays.to_vec(),
             since: None,
+            tz: None,
         }
     }
     fn timed(a: At) -> Routine {
@@ -3301,5 +3495,363 @@ mod tests {
         assert!(failed.is_err());
         assert!(s.resume_intents().unwrap().is_empty());
         assert_eq!(s.held_pending_count().unwrap(), 1, "still waiting");
+    }
+
+    /// A time of day may name its own zone: "09:00 New York" runs at 09:00 in New York whatever this computer's zone is,
+    /// across New York's own DST change. A zone this computer does not know is refused on save; one a newer build stored
+    /// follows this computer's zone, as an automation's schedule does.
+    #[test]
+    fn a_time_of_day_in_its_own_zone_runs_on_that_zones_wall_clock() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let nine_ny = At {
+            tz: Some("America/New_York".into()),
+            ..at("09:00", &[])
+        };
+        // This computer is on UTC; 09:00 in New York in October is 13:00 UTC, after fall back it is 14:00 UTC.
+        assert_eq!(
+            next_run(
+                &since_at(nine_ny.clone(), "2026-10-30T00:00:00Z"),
+                None,
+                ms("2026-10-30T12:00:00Z"),
+                &utc
+            ),
+            Some(ms("2026-10-30T13:00:00Z"))
+        );
+        assert_eq!(
+            next_run(
+                &since_at(nine_ny.clone(), "2026-10-30T00:00:00Z"),
+                Some(ms("2026-10-31T13:00:05Z")),
+                ms("2026-10-31T13:01:00Z"),
+                &utc
+            ),
+            Some(ms("2026-11-01T14:00:00Z"))
+        );
+        let r = since_at(nine_ny.clone(), "2026-10-30T00:00:00Z");
+        assert!(
+            !due_at(&r, None, ms("2026-10-30T09:30:00Z"), &utc),
+            "09:00 UTC is not 09:00 in New York"
+        );
+        assert!(due_at(&r, None, ms("2026-10-30T13:00:00Z"), &utc));
+        // Saved: a known zone is kept, trimmed; an unknown one is refused.
+        let saved = check_routine_at(
+            None,
+            &timed(At {
+                tz: Some(" America/New_York ".into()),
+                ..at("09:00", &[])
+            }),
+            5,
+        )
+        .unwrap();
+        assert_eq!(saved.at.unwrap().tz.as_deref(), Some("America/New_York"));
+        assert_eq!(
+            check_routine_at(
+                None,
+                &timed(At {
+                    tz: Some("Mars/Olympus_Mons".into()),
+                    ..at("09:00", &[])
+                }),
+                5
+            )
+            .unwrap_err(),
+            "Pick a time zone this computer knows."
+        );
+        // Changing only the zone is a new schedule: it owes from the change, not from the old stamp.
+        let moved = check_routine_at(
+            Some(&since_at(at("09:00", &[]), "2026-10-01T00:00:00Z")),
+            &timed(nine_ny.clone()),
+            ms("2026-10-30T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(moved.at.unwrap().since, Some(ms("2026-10-30T00:00:00Z")));
+        // Stored by a newer build with a zone this one does not know: this computer's zone.
+        let unknown = since_at(
+            At {
+                tz: Some("Mars/Olympus_Mons".into()),
+                ..at("09:00", &[])
+            },
+            "2026-10-30T00:00:00Z",
+        );
+        assert!(due_at(&unknown, None, ms("2026-10-30T09:00:00Z"), &utc));
+        // An older row has no zone and writes none.
+        assert!(!crate::json_to_string(&timed(at("09:00", &[])))
+            .unwrap()
+            .contains("\"tz\""));
+    }
+
+    fn since_at(a: At, when: &str) -> Routine {
+        timed(At {
+            since: Some(ms(when)),
+            ..a
+        })
+    }
+
+    /// The list says when a routine next runs on its own: the next slot of a time of day, the end of an interval (now
+    /// when it is already owed), and nothing for a routine that only wakes on an event or is off.
+    #[test]
+    fn next_run_is_the_next_slot_or_the_end_of_the_interval() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let weekdays = since("09:00", &[1, 2, 3, 4, 5], "2026-10-26T00:00:00Z");
+        // Friday 10:00 after Friday's run: Monday 09:00.
+        assert_eq!(
+            next_run(
+                &weekdays,
+                Some(ms("2026-10-30T09:00:05Z")),
+                ms("2026-10-30T10:00:00Z"),
+                &utc
+            ),
+            Some(ms("2026-11-02T09:00:00Z"))
+        );
+        // Owed and not run yet (asleep through it): it runs now.
+        assert_eq!(
+            next_run(
+                &weekdays,
+                Some(ms("2026-10-29T09:00:05Z")),
+                ms("2026-10-30T10:00:00Z"),
+                &utc
+            ),
+            Some(ms("2026-10-30T10:00:00Z"))
+        );
+        // DST: the next 09:00 in New York after fall back is 25 hours after the one before.
+        let daily = since("09:00", &[], "2026-10-26T00:00:00Z");
+        assert_eq!(
+            next_run(
+                &daily,
+                Some(ms("2026-10-31T13:00:05Z")),
+                ms("2026-10-31T13:05:00Z"),
+                &ny()
+            ),
+            Some(ms("2026-11-01T14:00:00Z"))
+        );
+        let every = |since: Option<i64>| Routine {
+            every_minutes: Some(30),
+            since,
+            enabled: true,
+            prompt: "Check CI".into(),
+            ..Default::default()
+        };
+        // An interval: 30 minutes after it last started, else after it was set.
+        assert_eq!(
+            next_run(&every(Some(0)), Some(60_000), 120_000, &utc),
+            Some(60_000 + 1_800_000)
+        );
+        assert_eq!(
+            next_run(&every(Some(0)), None, 120_000, &utc),
+            Some(1_800_000)
+        );
+        // Past due (asleep through it): now. A hand-written row with no stamp is owed at once.
+        assert_eq!(
+            next_run(&every(Some(0)), Some(0), 9_000_000, &utc),
+            Some(9_000_000)
+        );
+        assert_eq!(next_run(&every(None), None, 7, &utc), Some(7));
+        let event = Routine {
+            on: Some("ci_failed".into()),
+            enabled: true,
+            prompt: "Fix it".into(),
+            ..Default::default()
+        };
+        assert_eq!(next_run(&event, None, 0, &utc), None);
+        let off = Routine {
+            enabled: false,
+            ..every(Some(0))
+        };
+        assert_eq!(next_run(&off, None, 0, &utc), None);
+    }
+
+    /// A run owed for a slot that passed 10 minutes or more before now was missed: this computer slept or the app was
+    /// closed through it. A run that starts within the minute tick of its slot was not.
+    #[test]
+    fn a_run_owed_long_after_its_slot_was_missed() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let daily = since("09:00", &[], "2026-10-26T00:00:00Z");
+        let last = Some(ms("2026-10-29T09:00:05Z"));
+        assert!(!owed_late(&daily, last, ms("2026-10-30T09:00:30Z"), &utc));
+        assert!(!owed_late(&daily, last, ms("2026-10-30T09:09:59Z"), &utc));
+        assert!(owed_late(&daily, last, ms("2026-10-30T09:10:00Z"), &utc));
+        assert!(owed_late(&daily, last, ms("2026-10-30T14:00:00Z"), &utc));
+        // Not owed at all: not late either.
+        assert!(!owed_late(
+            &daily,
+            Some(ms("2026-10-30T09:00:05Z")),
+            ms("2026-10-30T14:00:00Z"),
+            &utc
+        ));
+        let every = Routine {
+            every_minutes: Some(60),
+            since: Some(0),
+            enabled: true,
+            prompt: "Check CI".into(),
+            ..Default::default()
+        };
+        // Last started at 0: owed at 60 min, late from 70 min.
+        assert!(!owed_late(&every, Some(0), 3_600_000 + 60_000, &utc));
+        assert!(owed_late(&every, Some(0), 3_600_000 + 600_000, &utc));
+        // A row with no stamp and no run is owed at once and never late.
+        let bare = Routine {
+            since: None,
+            ..every.clone()
+        };
+        assert!(!owed_late(&bare, None, 99_000_000, &utc));
+    }
+
+    /// The fields the Routines list and editor add: a name, what an unattended run may do and what a missed slot owes.
+    /// Each is written only when set, so an older row reads and writes as it did; an unknown value a newer build wrote
+    /// fails closed (a run that only looks, a missed slot skipped).
+    #[test]
+    fn a_routines_name_access_and_missed_policy_round_trip_and_fail_closed() {
+        let saved = check_routine_at(
+            None,
+            &Routine {
+                name: Some("  Morning triage ".into()),
+                access: Some(Access::Read),
+                missed: Some(Missed::Skip),
+                ..timed(at("08:00", &[]))
+            },
+            5,
+        )
+        .unwrap();
+        assert_eq!(saved.name.as_deref(), Some("Morning triage"));
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json["access"], "read");
+        assert_eq!(json["missed"], "skip");
+        let back: Routine = serde_json::from_value(json).unwrap();
+        assert_eq!(back, saved);
+        // Blank names are no name; a long one is refused.
+        let blank = check_routine_at(
+            None,
+            &Routine {
+                name: Some("   ".into()),
+                ..timed(at("08:00", &[]))
+            },
+            5,
+        )
+        .unwrap();
+        assert_eq!(blank.name, None);
+        assert_eq!(
+            check_routine_at(
+                None,
+                &Routine {
+                    name: Some("x".repeat(61)),
+                    ..timed(at("08:00", &[]))
+                },
+                5
+            )
+            .unwrap_err(),
+            "Keep the name to 60 characters."
+        );
+        let older = crate::json_to_string(&timed(at("08:00", &[]))).unwrap();
+        for key in ["\"name\"", "\"access\"", "\"missed\""] {
+            assert!(!older.contains(key), "{key} in {older}");
+        }
+        let newer: Routine = crate::json_from_str(
+            r#"{"prompt":"x","enabled":true,"every_minutes":30,"access":"sudo","missed":"queue"}"#,
+        )
+        .unwrap();
+        assert_eq!(newer.access, Some(Access::Read));
+        assert_eq!(newer.missed, Some(Missed::Skip));
+    }
+
+    /// The title the list shows: the routine's own name, else the prompt's first line cut at a word near 48 characters.
+    #[test]
+    fn a_routines_title_is_its_name_else_the_start_of_its_prompt() {
+        let named = Routine {
+            name: Some("Inbox".into()),
+            prompt: "Go through my inbox".into(),
+            ..Default::default()
+        };
+        assert_eq!(routine_title(&named), "Inbox");
+        let short = Routine {
+            prompt: "Check CI\nthen report".into(),
+            ..Default::default()
+        };
+        assert_eq!(routine_title(&short), "Check CI");
+        let long = Routine {
+            prompt:
+                "Go through the pull requests opened yesterday and summarise what changed in each"
+                    .into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            routine_title(&long),
+            "Go through the pull requests opened yesterday…"
+        );
+        assert_eq!(routine_title(&Routine::default()), "Routine");
+    }
+
+    /// Run history is kept per routine: the newest 50 ended runs stay, older ones go as a new run starts, and a run that
+    /// has not ended is never dropped.
+    #[test]
+    fn run_history_keeps_the_newest_runs_of_each_routine() {
+        let s = Store::memory_db().unwrap();
+        let open = s
+            .begin_routine_run("juniper", "every", "running", "")
+            .unwrap();
+        for i in 0..ROUTINE_RUNS_KEPT + 5 {
+            let id = s
+                .begin_routine_run("juniper", "every", "running", "")
+                .unwrap();
+            s.end_routine_run(id, "done", &format!("run {i}")).unwrap();
+        }
+        s.begin_routine_run("miso", "every", "skipped", "Paused")
+            .unwrap();
+        let runs = s.routine_runs(Some("juniper"), 500).unwrap();
+        let ended: Vec<&RoutineRun> = runs.iter().filter(|r| r.ended_at.is_some()).collect();
+        assert_eq!(ended.len(), ROUTINE_RUNS_KEPT);
+        assert_eq!(ended[0].note, format!("run {}", ROUTINE_RUNS_KEPT + 4));
+        assert_eq!(ended.last().unwrap().note, "run 5");
+        assert!(runs.iter().any(|r| r.id == open), "the open run stays");
+        assert_eq!(
+            s.routine_runs(Some("miso"), 10).unwrap().len(),
+            1,
+            "another routine's history is its own"
+        );
+        // A missed slot recorded under the skip policy counts as the slot's run, so the next slot is owed normally.
+        s.begin_routine_run("tide", "every", "missed", "Missed")
+            .unwrap();
+        assert!(s.last_routine_start("tide").is_some());
+    }
+
+    /// The starting points the editor offers: each is a routine the store accepts as it is, with a folder added.
+    #[test]
+    fn every_template_expands_to_a_routine_the_store_accepts() {
+        let all = crate::routine_templates::all();
+        let ids: std::collections::BTreeSet<&str> = all.iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), all.len(), "ids are unique");
+        assert_eq!(
+            ids.into_iter().collect::<Vec<_>>(),
+            ["ci", "deps", "inbox", "prs", "standup"]
+        );
+        for t in &all {
+            let r = crate::routine_templates::expand(t.id, Some("C:/src/app"), 1_000).unwrap();
+            assert!(r.enabled, "{}", t.id);
+            assert_eq!(r.project.as_deref(), Some("C:/src/app"));
+            assert_eq!(r.name.as_deref(), Some(t.name));
+            assert!(
+                t.name.chars().count() <= 60 && !t.blurb.is_empty(),
+                "{}",
+                t.id
+            );
+            assert_eq!(check_routine_at(None, &r, 1_000).unwrap(), r, "{}", t.id);
+        }
+        let get = |id| crate::routine_templates::expand(id, None, 1_000).unwrap();
+        let inbox = get("inbox");
+        assert_eq!(
+            inbox
+                .at
+                .as_ref()
+                .map(|a| (a.time.as_str(), a.weekdays.len())),
+            Some(("08:00", 0))
+        );
+        assert_eq!(inbox.access, Some(Access::Read));
+        let ci = get("ci");
+        assert_eq!(ci.on.as_deref(), Some("ci_failed"));
+        assert_eq!(ci.access, Some(Access::Work));
+        let deps = get("deps");
+        assert_eq!(deps.at.as_ref().map(|a| a.weekdays.clone()), Some(vec![1]));
+        assert_eq!(deps.access, Some(Access::Work));
+        assert_eq!(get("standup").missed, Some(Missed::Skip));
+        assert_eq!(get("prs").access, Some(Access::Read));
+        assert_eq!(get("prs").project, None);
+        assert!(crate::routine_templates::expand("nope", None, 0).is_err());
     }
 }

@@ -1888,7 +1888,23 @@ and role at the top of its prompt.
   "agent": "claude", "model": "default", "effort": null,
   "routing": null,                 // when a lead should hand it work; not in the form; the lead's prompt uses it, else the role
   "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
-               "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987 } },
+               "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987, "tz": "America/New_York" },
+               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip" },
+                                   // `name` (at most 60 characters, trimmed; blank is none), `access`, `missed` and `at.tz` are
+                                   // optional and written only when set, so an older row reads and writes as it did.
+                                   // `name`: what the Routines list calls it; absent, the list shows the prompt's first line cut
+                                   // at a word near 48 characters (`teammates::routine_title`).
+                                   // `access`: what a run may do with nobody watching. "read" runs it read only, as a Read only
+                                   // Pilot's run is (a Pilot on another computer refuses it on save: the wire cannot carry a
+                                   // read-only seat). "work" and absent are the Pilot's own access. An unknown value reads as "read".
+                                   // `missed`: what a slot owes when it passed 10 minutes or more before the run could start
+                                   // (`teammates::MISSED_AFTER_MS`: this computer slept or the app was closed through it). "run"
+                                   // and absent: one run when the app is back, however many slots passed, recorded with trigger
+                                   // "late". "skip": no run; one run record with status "missed" says so and counts as the slot's
+                                   // run, so the next slot is owed as usual. An unknown value reads as "skip".
+                                   // `at.tz`: the IANA zone the time is in; absent follows this computer's zone, as does a zone
+                                   // this build does not know. A zone this computer does not know is refused on save ("Pick a
+                                   // time zone this computer knows."); changing it restarts `since`.
                                    // `at` (ticket 92) is optional: a local time of day, 0 = Sunday to 6 = Saturday, empty `weekdays` =
                                    // every day; written only when set, so an older row reads with no `at` and runs as it did. Not
                                    // with `every_minutes`. `since` is stamped by the store (set, changed, or switched on) and
@@ -1918,8 +1934,11 @@ and role at the top of its prompt.
 // one over 32 characters, a first word an agent or the viewer answers to (claude, codex, gemini, opencode, cursor, grok, me,
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
-// RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email", status: "running" |
-//   "done" | "failed" | "skipped", thread_id, note, started_at, ended_at }
+// RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "late" | "manual" | "resume" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email",
+//   status: "running" | "done" | "failed" | "skipped" | "missed", thread_id, note, started_at, ended_at }
+// "every" is an interval or time-of-day run on time, "late" one for a slot missed while this computer slept or the app was
+// closed, "manual" Run now, "resume" an approved prior-session question's relaunch. A routine keeps its newest 50 ended runs
+// (`teammates::ROUTINE_RUNS_KEPT`): a new run drops the oldest ended ones, never one still open.
 ```
 
 | App command | args | returns |
@@ -1927,7 +1946,7 @@ and role at the top of its prompt.
 | `teammates_list` | `{ workspace?: string }` | `Teammate[]`, oldest first; with a workspace, only profiles homed there (profiles without a recorded home are excluded) |
 | `teammate_save` | `{ draft, id?, workspace?: string, project?: string or null }` | the saved `Teammate` (no `id`: a new one; routing and routine are kept on an edit); when `workspace` is present it becomes the profile home. The desktop `pilot` call uses `space` for this field and accepts a validated `draft.mark`. Creation stores one local agent greeting in the DM without a run. A `project` sets the DM working folder on this computer, null clears it, and omission keeps it. Unbound DMs use the active project or `~/Nova Workspace` on each turn. Emits `teammates://changed` |
 | `teammate_remove` | `{ id }` | `bool`. Removal is local and needs no connection to the Pilot's computer. Synced profiles log a removal for the next sync. |
-| `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6 |
+| `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6, an `at.tz` this computer does not know, a name over 60 characters, `access: "read"` for a Pilot on another computer |
 | `teammate_ask` | `{ thread_id, teammate, prompt, mode }` | `{ thread_id, task_id }`: the prompt is stored in the chat, then a side thread of it runs the teammate, judged in `mode` (the person's mode for that chat); `thread://spawned` as for `delegate` |
 | `routine_runs` | `{ teammate?, limit? }` | `RoutineRun[]`, newest first |
 | `routines_state` | `{}` | `{ brake_hours, seen_at, braked }` |
