@@ -3703,10 +3703,12 @@ mod tool_count {
     /// here, 47 as served lean): 12,675 measured, the cap just above. Changed contract (build preview):
     /// `preview_inspect` joins the listing with every capability on, its card as lean as it reads (an inline enum, one
     /// short sentence: 296 bytes); the other descriptions were already at their floor: 12,996 measured, the cap just
-    /// above.
+    /// above. Changed contract (project actions): `project_actions` joins the listing with every capability on (an
+    /// inline enum, one short sentence: 456 bytes). Like the preview's it defers behind `find_tools`, so no turn's list
+    /// carries it: 13,452 measured, the cap just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 13_000;
+        const CAP: usize = 13_460;
         let full = super::Caps {
             ask_tools: false,
             browser: true,
