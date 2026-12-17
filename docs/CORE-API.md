@@ -1945,9 +1945,9 @@ and role at the top of its prompt.
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
 // A start stores `routine_runs.rev` locally (schema 58). No version comes from the routine JSON. The version is the
-// first 16 bytes of SHA-256 in hex over a JSON array of Pilot id, agent, device, approval, tools, permission, ask_before,
-// sandbox, prompt, access (default read), project, every_minutes, on and [time, weekdays, tz] or null. Names of the Pilot
-// and routine, enabled, missed, since and notice are excluded. An earlier session's Allow and its saved relaunch both
+// first 16 bytes of SHA-256 in hex over the serialized Teammate (compact JSON with sorted object keys, including
+// unknown fields). Exclude only name, color, head, mark, created_at and the routine's enabled, name, missed, since,
+// notice and at.since. An earlier session's Allow and its saved relaunch both
 // require an enabled routine with the same hash as the run that asked. A missing hash refuses either (`teammates::may_resume`).
 // RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "late" | "manual" | "resume" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email",
 //   status: "running" | "done" | "failed" | "skipped" | "missed", thread_id, note, started_at, ended_at }

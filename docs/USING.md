@@ -125,7 +125,8 @@ for a yes-or-no question or **Answer** to pick or type a response in the thread.
 are declined after four hours.
 
 After you reopen Nova, **Allow** can start a new run. It appears only if the routine is on and Nova can verify that
-the instructions, folder, schedule, access and Pilot restrictions still match the run that asked. An edit synced
+the folder, schedule, access and Pilot settings (including model, instructions, memory and review) still match
+the run that asked. An edit synced
 from elsewhere counts even if it was made offline before the run started. Renaming the routine or changing how it
 handles missed runs keeps the answer valid.
 

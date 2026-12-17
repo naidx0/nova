@@ -108,23 +108,20 @@ impl<'de> Deserialize<'de> for Access {
 /// Fingerprint the work, trigger and Pilot restrictions at launch. A synced edit can predate the run that asked
 /// for approval, so a timestamp cannot tell whether an answer still applies.
 pub fn routine_rev(t: &Teammate) -> Option<String> {
-    let r = t.routine.as_ref()?;
-    let what = serde_json::json!([
-        t.id,
-        t.agent,
-        t.device,
-        t.approval,
-        t.tools,
-        t.pilot.permission,
-        t.pilot.ask_before,
-        t.pilot.sandbox,
-        r.prompt,
-        r.access.unwrap_or(Access::Read),
-        r.project,
-        r.every_minutes,
-        r.on,
-        r.at.as_ref().map(|a| (&a.time, &a.weekdays, &a.tz)),
-    ]);
+    // New Pilot settings, including fields from a newer build, must invalidate an old answer by default.
+    let mut what = serde_json::to_value(t).ok()?;
+    let pilot = what.as_object_mut()?;
+    for key in ["name", "color", "head", "mark", "created_at"] {
+        pilot.remove(key);
+    }
+    let routine = pilot.get_mut("routine")?.as_object_mut()?;
+    for key in ["enabled", "name", "missed", "since", "notice"] {
+        routine.remove(key);
+    }
+    if let Some(at) = routine.get_mut("at").and_then(Value::as_object_mut) {
+        at.remove("since");
+    }
+    what.sort_all_objects();
     let mut rev = crate::proof::sha256_hex(what.to_string().as_bytes());
     rev.truncate(32);
     Some(rev)
@@ -4284,6 +4281,43 @@ mod tests {
         ] {
             assert_ne!(changed, first);
         }
+        // Exercise every serialized field, including optional Pilot settings and an unknown future field.
+        let mut full = serde_json::to_value(&t).unwrap();
+        full.as_object_mut().unwrap().extend(serde_json::json!({
+            "role":"research", "job":"report", "model":"small", "effort":"high", "routing":"news",
+            "pilot_uid":"stable", "routines":[{}], "sandbox":"local", "spend_cap_month_usd":12,
+            "skills":["search"], "paused":true, "voice":{"cite":true}, "instructions":"read",
+            "done_when":"tested", "rules":["test"], "memory":{"read":["own"],"write":"off"},
+            "review":{"reviewer":"auto"}, "future_setting":true,
+            "mark":{"family":"arc","lines":3,"angle":0}
+        }).as_object().unwrap().clone());
+        let profile: Teammate = serde_json::from_value(full).unwrap();
+        let full = serde_json::to_value(&profile).unwrap();
+        let rev = routine_rev(&profile).unwrap();
+        for key in full.as_object().unwrap().keys() {
+            let mut change = full.clone();
+            match key.as_str() {
+                "id" | "agent" | "name" | "color" => change[key] = "different".into(),
+                "head" => change[key] = "triangle".into(),
+                "created_at" => change[key] = 999.into(),
+                _ => {
+                    change.as_object_mut().unwrap().remove(key);
+                }
+            }
+            let edited: Teammate = serde_json::from_value(change).unwrap();
+            let cosmetic = matches!(
+                key.as_str(),
+                "name" | "color" | "head" | "mark" | "created_at"
+            );
+            assert_eq!(
+                routine_rev(&edited).as_ref() == Some(&rev),
+                cosmetic,
+                "{key}"
+            );
+        }
+        let mut writing = profile.clone();
+        writing.pilot.memory.as_mut().unwrap().write = Some("unreviewed".into());
+        assert_ne!(routine_rev(&writing).unwrap(), rev);
         assert!(may_resume(&t, Some(&first)));
         assert!(!may_resume(&t, Some("an earlier version")), "changed");
         assert!(!may_resume(&t, None), "no version recorded");
