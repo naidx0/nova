@@ -142,3 +142,20 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
   assert.match(off, /<button[^>]*disabled=""[^>]*title="Turn it on to run it"/);
   assert.doesNotMatch(off, /Run history/);
 });
+
+test("a zone this computer does not know reads on this computer's clock, and its row still renders", () => {
+  const evening = Date.UTC(2026, 11, 17, 20, 0);
+  const at = Date.UTC(2026, 11, 19, 8, 0);
+  assert.equal(r.nextWords(at, evening, "Mars/Olympus_Mons"), r.nextWords(at, evening));
+  const row = {
+    id: "atlas", pilot: "Atlas", agent: "claude", title: "Morning triage", tz: "Mars/Olympus_Mons",
+    routine: routine({ at: { time: "09:00", weekdays: [], tz: "Mars/Olympus_Mons" } }),
+    next_at: at, runs: [], needs_you: null,
+  };
+  const render = (over: object) => renderToStaticMarkup(
+    <r.RoutineItem row={{ ...row, ...over } as any} now={evening} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  ).replace(/<[^>]+>/g, "");
+  assert.ok(render({}).includes("Next " + r.nextWords(at, evening)));
+  // The row reads the zone the schedule runs in, which the backend resolves even when the routine names none.
+  assert.ok(render({ tz: "Asia/Tokyo", routine: routine({ at: { time: "17:00", weekdays: [] } }) }).includes("Next Tomorrow 17:00"));
+});
