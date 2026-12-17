@@ -3885,4 +3885,29 @@ mod tests {
         assert_eq!(access("legacy"), Some(Access::Work));
         assert_eq!(access("looks"), Some(Access::Read));
     }
+
+    #[test]
+    fn a_run_waiting_on_a_question_keeps_its_routine_busy_after_a_skip() {
+        let s = Store::memory_db().unwrap();
+        let waiting = s
+            .begin_routine_run("juniper", "every", "running", "")
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(waiting, thread).unwrap();
+        s.set_thread_status(thread, crate::threadstatus::ThreadStatus::Waiting, 1)
+            .unwrap();
+        s.begin_routine_run(
+            "juniper",
+            "every",
+            "skipped",
+            "Skipped: the last run is still going",
+        )
+        .unwrap();
+        assert!(s.routine_running("juniper"));
+        s.begin_routine_run("tide", "every", "running", "").unwrap();
+        assert!(
+            s.routine_running("tide"),
+            "claimed, its thread not made yet"
+        );
+    }
 }
