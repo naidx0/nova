@@ -1,12 +1,12 @@
 .routineLead {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-16);
   font-size: var(--f13);
 }
 .routines > .seg {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-4);
 }
 .station .group.routineList {
-  padding: 0 16px;
+  padding: 0 var(--space-16);
 }
 .routineItem + .routineItem {
   border-top: 1px solid var(--line);
@@ -15,15 +15,15 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-16);
   min-height: 64px;
 }
 :root .routineOpen {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
   min-width: 0;
-  padding: 8px 0;
+  padding: var(--space-8) 0;
   border-radius: var(--r-ctl);
   background: transparent;
   text-align: left;
@@ -47,7 +47,7 @@
 .routineMeta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 12px;
+  gap: 0 var(--space-12);
   font-size: var(--f12);
   font-weight: 400;
   color: var(--t3);
@@ -64,7 +64,7 @@
 :root .routineState {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   min-width: 112px;
   padding: 0;
   font-size: var(--f12);
@@ -93,15 +93,15 @@
 .routineActions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-8);
 }
 .routineAsk {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 0 0 12px 34px;
-  padding: 8px 12px;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-12) 34px;
+  padding: var(--space-8) var(--space-12);
   border-radius: var(--r-sm);
   background: var(--planw);
   font-size: var(--f13);
@@ -116,13 +116,13 @@
   color: var(--plan);
 }
 .routineError {
-  margin: 0 0 12px 34px;
+  margin: 0 0 var(--space-12) 34px;
   font-size: var(--f12);
 }
 .routineHistory {
   display: grid;
   gap: 0;
-  margin: 0 0 12px 34px;
+  margin: 0 0 var(--space-12) 34px;
   padding: 0;
   list-style: none;
   font-size: var(--f12);
@@ -131,7 +131,7 @@
   display: grid;
   grid-template-columns: 112px 120px 96px 48px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-12);
   min-height: 36px;
 }
 .routineHistory > li + li {
@@ -148,21 +148,21 @@
   white-space: nowrap;
 }
 .routineStart h3 {
-  margin: 8px 0 12px;
+  margin: var(--space-8) 0 var(--space-12);
   font-size: var(--f14);
   font-weight: 550;
 }
 .templateGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 8px;
+  gap: var(--space-8);
 }
 :root .templateCard {
   display: grid;
   align-content: start;
-  gap: 4px;
+  gap: var(--space-4);
   min-height: 96px;
-  padding: 12px;
+  padding: var(--space-12);
   border-radius: var(--r-xs);
   background: var(--s1);
   font-size: var(--f12);
@@ -194,5 +194,5 @@
   border-radius: var(--pill);
 }
 :root .routineRemove {
-  margin-top: 16px;
+  margin-top: var(--space-16);
 }
