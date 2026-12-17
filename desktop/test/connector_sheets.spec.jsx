@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+// The Add server and Import sheets as a person uses them: typing, Test connection, Import.
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { AddServer, ImportServers } from "../src/connector_sheets";
+
+vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
+
+let host, root;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  window.nova.call.mockReset();
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const typeInto = (input, value) => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const button = (name) => [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === name);
+
+test("a Test connection answer for an address changed since is never shown", async () => {
+  let answer;
+  window.nova.call.mockImplementation((method) =>
+    method === "connector_try" ? new Promise((done) => (answer = done)) : Promise.resolve(null));
+  await act(async () => root.render(<AddServer taken={[]} close={() => {}} added={() => {}} />));
+  await act(async () => typeInto(host.querySelector("input[name=name]"), "Docs"));
+  await act(async () => button("URL").click());
+  await act(async () => typeInto(host.querySelector("input[name=url]"), "https://one.example.test/mcp"));
+  await act(async () => button("Test connection").click());
+  await act(async () => typeInto(host.querySelector("input[name=url]"), "https://two.example.test/mcp"));
+  await act(async () => answer({ tools: ["from_one"], error: null, sign_in: false }));
+  expect(host.textContent).not.toContain("from_one");
+  expect(host.textContent).not.toContain("Connected");
+  // The address on the sheet now is tested and its answer shown.
+  await act(async () => button("Test connection").click());
+  await act(async () => answer({ tools: ["from_two"], error: null, sign_in: false }));
+  expect(host.textContent).toContain("from_two");
+});
+
+test("a server listed twice goes once, and the copy left out asks for nothing", async () => {
+  const scan = [{ source: "claude", label: "Claude Code", found: true, servers: [
+    { name: "notes", kind: "stdio", command: "node", args: ["notes.js"], secrets: [], skip: null, digest: "d1" },
+    { name: "notes", kind: "stdio", command: "node", args: ["other.js"], secrets: [{ key: "TOKEN", place: "env", keep: "enter" }],
+      skip: "Listed twice; the first one is used.", digest: "d2" },
+  ] }];
+  const sent = [];
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method === "connectors_import_scan") return scan;
+    if (method === "connectors_import") {
+      sent.push(params);
+      return { added: [{ name: "notes" }], skipped: [] };
+    }
+    return null;
+  });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const imported = vi.fn();
+  await act(async () => root.render(<ImportServers close={() => {}} imported={imported} />));
+  expect(button("Import 1")).toBeTruthy();
+  await act(async () => host.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+  expect(host.textContent).not.toContain("Enter TOKEN");
+  expect(sent).toEqual([{ source: "claude", names: ["notes"], digests: { notes: "d1" }, values: {}, agents: ["agents"] }]);
+  expect(imported).toHaveBeenCalledWith(["notes"]);
+  expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+});

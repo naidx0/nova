@@ -1131,12 +1131,17 @@ export interface DesktopRpc {
     },
     { tools: string[]; error?: string | null; sign_in: boolean },
   ];
+  connector_headers: [
+    { id: string; secrets: Array<{ key: string; place: "header"; value: string }> },
+    Connector,
+  ];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
     {
       source: string;
       names: Array<string>;
+      digests: Record<string, string>;
       values?: Record<string, Record<string, string>>;
       agents: Array<string>;
     },

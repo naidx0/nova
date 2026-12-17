@@ -1,7 +1,7 @@
 // Customize > Connectors: the Add server sheet (a command or an address, its variables or headers, Test connection) and
 // the Import sheet (the servers other apps on this computer already list, previewed before anything is added). Loaded
 // only when the person opens one, so the launch chunk never carries it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, rpc, type Data } from "./api";
 import { Check, Plus, Ring, X } from "./icons";
 import "./connector_sheets.css";
@@ -151,17 +151,22 @@ export function AddServer({ name = "", taken, close, added }: {
   const [testing, test] = useState(false);
   const [saving, save] = useState(false);
   const [problem, report] = useState("");
+  // Each test and each edit takes the next number: an answer is shown only while its test is the last thing done.
+  const last = useRef(0);
   const edit = (p: Partial<Draft>) => {
+    last.current++;
     set({ ...d, ...p });
     record(undefined);
     report("");
   };
   const stdio = d.kind === "stdio";
   async function check() {
+    const mine = ++last.current;
     test(true);
     record(undefined);
     report("");
-    record(await testDraft(d, taken));
+    const got = await testDraft(d, taken);
+    if (mine === last.current) record(got);
     test(false);
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -222,6 +227,44 @@ export function AddServer({ name = "", taken, close, added }: {
   );
 }
 
+/** A saved address's headers, for a server that wants a key and cannot sign in (plain http): kept in place of the ones
+ * it had, the row's id and who has it unchanged. */
+export function SetHeaders({ c, close, saved }: { c: Data; close: () => void; saved: () => void }) {
+  const [rows, set] = useState<Pair[]>([{ key: "", value: "" }]);
+  const [busy, work] = useState(false);
+  const [problem, report] = useState("");
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const bad = checkDraft({ name: c.name, kind: "http", command: "", url: c.url, env: [], headers: rows }, []);
+    if (bad) return report(bad);
+    const pairs = filled(rows);
+    if (!pairs.length) return report("Enter the header the server wants.");
+    work(true);
+    try {
+      const secrets = pairs.map((p) => ({ key: p.key.trim(), place: "header" as const, value: p.value }));
+      await rpc("connector_headers", { id: c.id, secrets });
+      saved();
+    } catch (err) {
+      report(why(err));
+    } finally {
+      work(false);
+    }
+  }
+  return (
+    <Sheet label={"Headers for " + c.name} close={close} busy={busy} onSubmit={submit}>
+      <p>Its server wants a sign-in, and sign-in needs https. Give it the header it takes instead, such as its API key.</p>
+      <span className="mono muted truncate" title={c.url}>{c.url}</span>
+      <Pairs title="Headers" noun="Header" rows={rows} set={(next) => (set(next), report(""))} />
+      <small className="muted">Values are kept in this computer's credential store, never in a file.</small>
+      {problem && <p className="red" role="alert">{problem}</p>}
+      <div className="connActions">
+        <button type="button" className="sq" disabled={busy} onClick={close}>Cancel</button>
+        <button className="sq solid" disabled={busy}>{busy ? "Saving" : "Save headers"}</button>
+      </div>
+    </Sheet>
+  );
+}
+
 function Result({ tried, testing }: { tried?: Tried; testing: boolean }) {
   if (testing)
     return (
@@ -254,7 +297,7 @@ function Result({ tried, testing }: { tried?: Tried; testing: boolean }) {
 }
 
 export type Plan = { key: string; place: string; keep: "store" | "env" | "enter"; var?: string };
-export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null };
+export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null; digest?: string };
 export type Scan = { source: string; label: string; path?: string; found: boolean; error?: string | null; servers: Found[] };
 type Values = Record<string, Record<string, Record<string, string>>>;
 const pick = (source: string, name: string) => source + "/" + name;
@@ -268,7 +311,7 @@ export function importable(scans: Scan[]): Set<string> {
 export function missingValue(scans: Scan[], picked: Set<string>, values: Values): string | null {
   for (const s of scans)
     for (const f of s.servers)
-      if (picked.has(pick(s.source, f.name)))
+      if (!f.skip && picked.has(pick(s.source, f.name)))
         for (const p of f.secrets)
           if (p.keep === "enter" && !values[s.source]?.[f.name]?.[p.key])
             return "Enter " + p.key + " for " + f.name + ", or leave " + f.name + " out.";
@@ -278,6 +321,7 @@ export function missingValue(scans: Scan[], picked: Set<string>, values: Values)
 function planText(p: Plan, label: string) {
   if (p.keep === "store") return p.var ? "from " + p.var + " in this app's environment" : "copied";
   if (p.keep === "env") return "read from the environment when the server runs";
+  if (p.var) return p.var + " is not set in this app's environment";
   return "not copied from " + label + ": it looks like a secret";
 }
 
@@ -318,9 +362,12 @@ export function ImportServers({ close, imported }: { close: () => void; imported
       left: string[] = [];
     try {
       for (const s of scans || []) {
-        const names = s.servers.filter((f) => picked.has(pick(s.source, f.name))).map((f) => f.name);
-        if (!names.length) continue;
-        const got = await rpc("connectors_import", { source: s.source, names, values: values[s.source] || {}, agents: everyone ? ["agents"] : [] });
+        const chosen = s.servers.filter((f) => !f.skip && picked.has(pick(s.source, f.name)));
+        if (!chosen.length) continue;
+        // Each goes with the digest of the entry shown here: one changed since is left out, to be looked at again.
+        const names = chosen.map((f) => f.name);
+        const digests = Object.fromEntries(chosen.map((f) => [f.name, f.digest || ""]));
+        const got = await rpc("connectors_import", { source: s.source, names, digests, values: values[s.source] || {}, agents: everyone ? ["agents"] : [] });
         added.push(...(got.added || []).map((c: Data) => c.name));
         left.push(...(got.skipped || []).map((x: Data) => x.name + ": " + x.reason));
       }
@@ -352,12 +399,13 @@ export function ImportServers({ close, imported }: { close: () => void; imported
           <h3>{s.label}</h3>
           {s.error && <p className="red">{s.error}</p>}
           {!s.error && !s.servers.length && <p>Lists no servers.</p>}
-          {s.servers.map((f) => {
+          {s.servers.map((f, i) => {
+            // A name can come twice (the copy is skipped): `key` picks the one that can go, the row is its own.
             const key = pick(s.source, f.name);
             const on = picked.has(key);
             const where = f.kind === "http" ? f.url : [f.command, ...(f.args || [])].join(" ");
             return (
-              <div className="connFound" key={key} data-skip={f.skip ? "" : undefined}>
+              <div className="connFound" key={key + ":" + i} data-skip={f.skip ? "" : undefined}>
                 <label className="connPick">
                   <input type="checkbox" checked={on && !f.skip} disabled={!!f.skip || busy} onChange={() => toggle(key)} />
                   <b>{f.name}</b>

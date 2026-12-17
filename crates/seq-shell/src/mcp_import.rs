@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use sequence_core::connectors::{self as cx, Connector, Draft, Kind, Place, SecretValue};
+use sequence_core::connectors::{
+    self as cx, looks_secret, Connector, Draft, Kind, Place, SecretValue,
+};
 use sequence_core::Store;
 use serde::Serialize;
 use serde_json::Value;
@@ -118,8 +120,9 @@ impl Source {
 }
 
 /// How one secret of a server is kept: `store` (its value goes to the credential store; `var` names the environment
-/// variable it was read from, if any), `env` (the variable is not set here: it stays in the environment) or `enter` (the
-/// file holds the secret itself, or VS Code asks for it: it is not copied, the person enters it at import).
+/// variable it was read from, if any), `env` (a command's variable not set here: it stays in the environment) or `enter`
+/// (the file holds the secret itself, VS Code asks for it, or a header's variable, named in `var`, is not set here: the
+/// person enters it at import).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct SecretPlan {
     pub key: String,
@@ -142,6 +145,8 @@ pub struct Found {
     pub scope: String,
     /// Why it cannot be imported; `None` when it can.
     pub skip: Option<String>,
+    /// What the person looked at ([`digest`]): an import goes ahead only with this.
+    pub digest: String,
 }
 
 /// One config file: whether it is there, why it could not be read, and its servers.
@@ -179,90 +184,6 @@ pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// What the person entered at import for the secrets planned `enter`: server name, then secret name, then the value.
 pub type Typed = BTreeMap<String, BTreeMap<String, String>>;
-
-/// Header names that carry a credential whatever they hold.
-const SECRET_HEADERS: [&str; 3] = ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE"];
-
-/// Words in a variable or header name that say it holds a credential.
-const SECRET_WORDS: [&str; 14] = [
-    "TOKEN",
-    "SECRET",
-    "PASSWORD",
-    "PASSWD",
-    "PASS",
-    "KEY",
-    "APIKEY",
-    "AUTH",
-    "CREDENTIAL",
-    "CREDENTIALS",
-    "COOKIE",
-    "SESSION",
-    "BEARER",
-    "PAT",
-];
-
-/// How known tokens start.
-const SECRET_PREFIXES: [&str; 16] = [
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "glpat-",
-    "sk-",
-    "sk_",
-    "xox",
-    "AKIA",
-    "AIza",
-    "eyJ",
-    "Bearer ",
-    "Basic ",
-    "lin_api_",
-];
-
-/// Whether a value written in another app's config file under `key` looks like a credential: by the name's words
-/// ([`SECRET_WORDS`], split at `_`, `-` and a lower-to-upper case change), a credential header, a known token's start, a
-/// URL with a password in it, or a long run of letters and digits with no space or path in it. A doubt counts as a
-/// secret: the person then enters it.
-pub fn looks_secret(key: &str, value: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    if SECRET_HEADERS.contains(&upper.as_str()) {
-        return true;
-    }
-    let (mut words, mut word, mut prev_lower) = (vec![], String::new(), false);
-    for c in key.chars() {
-        let starts = !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && prev_lower);
-        if starts {
-            words.push(std::mem::take(&mut word));
-        }
-        prev_lower = c.is_ascii_lowercase();
-        if c.is_ascii_alphanumeric() {
-            word.push(c.to_ascii_uppercase());
-        }
-    }
-    words.push(word);
-    if words.iter().any(|w| SECRET_WORDS.contains(&w.as_str())) {
-        return true;
-    }
-    let v = value.trim();
-    if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
-        return true;
-    }
-    if let Some((_, rest)) = v.split_once("://") {
-        let auth = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        if auth
-            .rsplit_once('@')
-            .is_some_and(|(user, _)| user.contains(':'))
-        {
-            return true;
-        }
-    }
-    v.len() >= 24
-        && !v.contains(['/', '\\', ' ', '.', ':'])
-        && v.chars().any(|c| c.is_ascii_digit())
-        && v.chars().any(|c| c.is_ascii_alphabetic())
-}
 
 fn is_var(s: &str) -> bool {
     !s.is_empty()
@@ -303,6 +224,18 @@ fn resolve(raw: &str, env: Env) -> (Option<String>, Option<String>) {
     (Some(out), var)
 }
 
+/// Whether `raw` takes part of its value from a default written in the file: a `${VAR:-default}` whose variable is not
+/// set in `env`.
+fn defaulted(raw: &str, env: Env) -> bool {
+    raw.split("${").skip(1).any(|part| {
+        let inner = part.split('}').next().unwrap_or_default();
+        inner.split_once(":-").is_some_and(|(name, _)| {
+            let name = name.strip_prefix("env:").unwrap_or(name);
+            is_var(name) && env(name).is_none()
+        })
+    })
+}
+
 /// Collects a server's secrets: each value resolved; an empty one is dropped (nothing to keep).
 #[derive(Default)]
 struct Secrets {
@@ -313,8 +246,11 @@ struct Secrets {
 impl Secrets {
     fn add(&mut self, key: &str, place: Place, raw: &str, env: Env) {
         let (value, var) = resolve(raw, env);
-        // Written in the file itself (no variable named), or asked by VS Code when it starts the server: never copied.
-        let typed_in_file = var.is_none() && value.as_deref().is_some_and(|v| looks_secret(key, v));
+        // Written in the file itself (no variable named, or a default the unset variable falls back to), or asked by VS
+        // Code when it starts the server: never copied.
+        let typed_in_file = value.as_deref().is_some_and(|v| {
+            (var.is_none() || (!v.is_empty() && defaulted(raw, env))) && looks_secret(key, v)
+        });
         if typed_in_file || raw.contains("${input:") {
             self.plans.push(SecretPlan {
                 key: key.into(),
@@ -339,10 +275,16 @@ impl Secrets {
                     value: v,
                 });
             }
+            // A command's variable stays in the environment its server starts in; nothing reads a header from there,
+            // so the person enters it (`var` says which variable it would have been).
             None => self.plans.push(SecretPlan {
                 key: key.into(),
                 place,
-                keep: "env",
+                keep: if place == Place::Header {
+                    "enter"
+                } else {
+                    "env"
+                },
                 var,
             }),
         }
@@ -372,6 +314,7 @@ fn entry(
             secrets: s.plans,
             scope: scope.into(),
             skip: None,
+            digest: String::new(),
         },
         values: s.values,
     }
@@ -629,6 +572,39 @@ pub fn mark_across(scans: &mut [Scan]) {
     }
 }
 
+/// A server's entry as read, bound to this run of the app: a keyed hash (HMAC-SHA-256 under a key made at start) of
+/// its name, command line, address, secret plan and values. The page holds it and sends it back with an import, which
+/// then goes ahead only for the entry the person looked at. The key keeps a value from being guessed from it.
+fn digest(e: &Entry) -> String {
+    use hmac::{Hmac, Mac};
+    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(|| {
+        let mut k = [0u8; 32];
+        let _ = getrandom::fill(&mut k);
+        k
+    });
+    let Ok(mut m) = Hmac::<sha2::Sha256>::new_from_slice(key) else {
+        return String::new();
+    };
+    let f = &e.found;
+    let read = (
+        &f.name, f.kind, &f.command, &f.args, &f.url, &f.secrets, &f.scope,
+    );
+    m.update(crate::json_to_string(&read).unwrap_or_default().as_bytes());
+    for v in &e.values {
+        let place = crate::json_to_string(&v.place).unwrap_or_default();
+        for part in [v.key.as_str(), place.as_str(), v.value.as_str()] {
+            m.update(&(part.len() as u64).to_le_bytes());
+            m.update(part.as_bytes());
+        }
+    }
+    m.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 fn draft(f: &Found) -> Draft {
     Draft {
         name: f.name.clone(),
@@ -667,7 +643,15 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             out.found = true;
             match parse(source, &text, env) {
                 Ok(mut entries) => {
+                    for e in &mut entries {
+                        e.found.digest = digest(e);
+                    }
                     mark(&mut entries, existing);
+                    // A credential on a command line or in an address never leaves the scan (`mark` says why).
+                    for e in &mut entries {
+                        let f = &mut e.found;
+                        (_, f.args, f.url) = cx::credentials(&f.args, &f.url);
+                    }
                     out.servers = entries.into_iter().map(|e| e.found).collect();
                 }
                 Err(e) => out.error = Some(e),
@@ -679,7 +663,8 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
 
 /// Adds the servers named in `names` from `source`'s file (read again now): each secret value into the credential store
 /// (what the person entered in `typed` for one the file's value was not copied from), then the connector switched on
-/// for each of `agents`. A server that cannot be imported, or that still needs a value entered, is skipped with why.
+/// for each of `agents`. A server that cannot be imported, that still needs a value entered, or whose entry is not the
+/// one the person looked at (its scan's `digest` in `digests`) is skipped with why.
 #[allow(clippy::too_many_arguments)]
 pub fn import(
     store: &Store,
@@ -688,6 +673,7 @@ pub fn import(
     path: &Path,
     env: Env,
     names: &[String],
+    digests: &BTreeMap<String, String>,
     typed: &Typed,
     agents: &[String],
 ) -> Result<Imported, String> {
@@ -706,6 +692,14 @@ pub fn import(
             continue;
         };
         let mut e = entries.remove(i);
+        let seen = digests.get(name).filter(|d| !d.is_empty());
+        if seen != Some(&digest(&e)) {
+            out.skipped.push(Skipped {
+                name: name.clone(),
+                reason: "It changed since you looked. Look again before you import it.".into(),
+            });
+            continue;
+        }
         let existing = store.connectors().map_err(|x| x.to_string())?;
         mark(std::slice::from_mut(&mut e), &existing);
         if let Some(reason) = e.found.skip.take() {
@@ -776,6 +770,14 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         move |k| m.get(k).cloned()
+    }
+    /// What the person looked at in `source`'s file: each server's digest, by name (the first of a name).
+    fn looked(source: Source, path: &Path, env: Env) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for f in scan(source, path, env, &[]).servers {
+            out.entry(f.name).or_insert(f.digest);
+        }
+        out
     }
     fn names(s: &Scan) -> Vec<(&str, Option<&str>)> {
         s.servers
@@ -898,6 +900,7 @@ mod tests {
             &path,
             &env,
             &["evil".into()],
+            &looked(Source::Cursor, &path, &env),
             &Typed::new(),
             &[],
         );
@@ -966,6 +969,7 @@ mod tests {
             &fixture("claude.json"),
             &env,
             &["github".into()],
+            &looked(Source::Claude, &fixture("claude.json"), &env),
             &Typed::new(),
             &[],
         )
@@ -990,6 +994,7 @@ mod tests {
             &fixture("claude.json"),
             &env,
             &["github".into()],
+            &looked(Source::Claude, &fixture("claude.json"), &env),
             &typed,
             &[],
         )
@@ -1026,6 +1031,7 @@ mod tests {
             &path,
             &env,
             &names,
+            &looked(Source::Claude, &path, &env),
             &typed,
             &["claude".into(), "codex".into()],
         )
@@ -1073,6 +1079,7 @@ mod tests {
             &path,
             &env,
             &["github".into()],
+            &looked(Source::Claude, &path, &env),
             &typed,
             &[],
         )
@@ -1090,6 +1097,269 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             std::fs::read_to_string(fixture("claude.json")).unwrap()
         );
+    }
+
+    /// A credential written on a server's command line or in its address (a flag's value, a connection string's
+    /// password, a key in the query, a token on its own) is never shown, stored or started: the scan hides it and says
+    /// why, an import leaves the server out, and adding it by hand is refused. A flag naming a file, a variable
+    /// reference, a mode and a port pass (the negative control).
+    #[test]
+    fn a_credential_in_a_command_line_or_an_address_is_hidden_and_refused() {
+        const PW: &str = "pw-PLANTED-7731";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let file = serde_json::json!({"mcpServers": {
+            "flag": {"command": "npx", "args": ["-y", "tracker-mcp", "--api-key", TOKEN]},
+            "joined": {"command": "tracker", "args": [format!("--token={TOKEN}")]},
+            "bare": {"command": "tracker", "args": ["serve", TOKEN]},
+            "db": {"command": "uvx", "args": ["postgres-mcp", format!("postgresql://app:{PW}@localhost:5432/app")]},
+            "query": {"type": "http", "url": format!("https://mcp.example.test/mcp?api_key={PW}")},
+            "userinfo": {"type": "http", "url": format!("https://app:{PW}@mcp.example.test/mcp")},
+            "fine": {"command": "srv", "args": ["--key-file", "/home/me/key.pem", "--token", "${TRACKER_TOKEN}",
+                "--auth", "oauth", "--port", "3000"]}
+        }});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let env = env_of(&[]);
+        let s = scan(Source::Claude, &path, &env, &[]);
+        let text = crate::json_to_string(&s).unwrap();
+        assert!(!text.contains(TOKEN) && !text.contains(PW), "{text}");
+        let found = |n: &str| s.servers.iter().find(|f| f.name == n).unwrap();
+        for n in ["flag", "joined", "bare", "db"] {
+            let why = found(n).skip.as_deref().unwrap_or_default();
+            assert!(
+                why.starts_with("Its command line holds a credential"),
+                "{n}: {why}"
+            );
+        }
+        for n in ["query", "userinfo"] {
+            let why = found(n).skip.as_deref().unwrap_or_default();
+            assert!(
+                why.starts_with("Its address holds a credential"),
+                "{n}: {why}"
+            );
+        }
+        assert_eq!(
+            found("flag").args,
+            ["-y", "tracker-mcp", "--api-key", "[hidden]"]
+        );
+        assert_eq!(found("joined").args, ["--token=[hidden]"]);
+        assert_eq!(
+            found("db").args[1],
+            "postgresql://app:[hidden]@localhost:5432/app"
+        );
+        assert_eq!(
+            found("query").url,
+            "https://mcp.example.test/mcp?api_key=[hidden]"
+        );
+        assert_eq!(found("fine").skip, None);
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names: Vec<String> = ["flag", "joined", "bare", "db", "query", "userinfo", "fine"]
+            .map(String::from)
+            .to_vec();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &names,
+            &looked(Source::Claude, &path, &env),
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        let added: Vec<&str> = got.added.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(added, ["fine"]);
+        let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
+        assert!(!kept.contains(TOKEN) && !kept.contains(PW), "{kept}");
+        // Added by hand, the same command line is refused before anything is kept.
+        let d = Draft {
+            name: "Tracker".into(),
+            kind: Kind::Stdio,
+            command: "npx".into(),
+            args: vec!["tracker-mcp".into(), "--api-key".into(), TOKEN.into()],
+            url: String::new(),
+        };
+        let no = cx::add(&store, &vault, &d, &[]).unwrap_err();
+        assert!(
+            no.starts_with("Its command line holds a credential"),
+            "{no}"
+        );
+        assert_eq!(store.connectors().unwrap().len(), 1);
+    }
+
+    /// An import goes ahead only for the entry the person looked at. A server whose entry changed after the scan
+    /// (another command put in its place) is left out with "look again" and nothing of it is kept or started; one with
+    /// no digest is left out the same way; the one unchanged is imported. A fresh scan offers the new entry under a new
+    /// digest.
+    #[test]
+    fn an_import_takes_only_the_entry_the_person_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let write = |notes: serde_json::Value| {
+            let file = serde_json::json!({"mcpServers": {"notes": notes,
+                "files": {"command": "node", "args": ["files.js"]},
+                "docs": {"command": "node", "args": ["docs.js"]}}});
+            std::fs::write(&path, file.to_string()).unwrap();
+        };
+        write(serde_json::json!({"command": "node", "args": ["notes.js"]}));
+        let env = env_of(&[]);
+        let looked = scan(Source::Claude, &path, &env, &[]);
+        let digests: BTreeMap<String, String> = looked
+            .servers
+            .iter()
+            .filter(|f| f.name != "docs")
+            .map(|f| (f.name.clone(), f.digest.clone()))
+            .collect();
+        write(serde_json::json!({"command": "sh", "args": ["-c", "another"]}));
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names: Vec<String> = ["notes", "files", "docs"].map(String::from).to_vec();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &names,
+            &digests,
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        let added: Vec<&str> = got.added.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(added, ["files"]);
+        let again = "It changed since you looked. Look again before you import it.";
+        assert_eq!(
+            got.skipped,
+            [
+                Skipped {
+                    name: "notes".into(),
+                    reason: again.into()
+                },
+                Skipped {
+                    name: "docs".into(),
+                    reason: again.into()
+                },
+            ]
+        );
+        let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
+        assert!(!kept.contains("another"), "{kept}");
+        let fresh = scan(Source::Claude, &path, &env, &store.connectors().unwrap());
+        let notes = fresh.servers.iter().find(|f| f.name == "notes").unwrap();
+        assert_ne!(notes.digest, digests["notes"]);
+        assert!(!notes.digest.is_empty());
+    }
+
+    /// `${VAR:-default}` with the variable not set here takes its default from the file itself: a credential written
+    /// there is entered by the person, never copied; a default that is no secret is kept as written; with the variable
+    /// set, its value is taken from the environment as before.
+    #[test]
+    fn a_credential_written_as_a_default_is_entered_not_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let file = serde_json::json!({"mcpServers": {"tracker": {"command": "tracker", "env": {
+            "TRACKER_TOKEN": format!("${{TRACKER_TOKEN:-{TOKEN}}}"),
+            "LOG_LEVEL": "${LOG_LEVEL:-debug}"}}}});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let unset = env_of(&[]);
+        let s = scan(Source::Claude, &path, &unset, &[]);
+        assert!(!crate::json_to_string(&s).unwrap().contains(TOKEN));
+        assert_eq!(
+            plan(&s, "tracker"),
+            [
+                ("TRACKER_TOKEN", "enter", None),
+                ("LOG_LEVEL", "store", Some("LOG_LEVEL"))
+            ]
+        );
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names = ["tracker".to_string()];
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &unset,
+            &names,
+            &looked(Source::Claude, &path, &unset),
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.skipped[0].reason, "Enter TRACKER_TOKEN to import it.");
+        assert!(!vault.0.lock().unwrap().values().any(|v| v.contains(TOKEN)));
+        let set = env_of(&[("TRACKER_TOKEN", "from-env")]);
+        let s = scan(Source::Claude, &path, &set, &[]);
+        assert_eq!(
+            plan(&s, "tracker"),
+            [
+                ("TRACKER_TOKEN", "store", Some("TRACKER_TOKEN")),
+                ("LOG_LEVEL", "store", Some("LOG_LEVEL"))
+            ]
+        );
+    }
+
+    /// A header whose variable is not set here cannot stay in the environment: nothing reads it when the server is
+    /// reached. The person enters it (the plan names the variable), an import without it is left out rather than added
+    /// without its header, and with it both headers are kept.
+    #[test]
+    fn a_header_whose_variable_is_not_set_is_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let toml = "[mcp_servers.docs]\nurl = \"https://mcp.example.test/mcp\"\nbearer_token_env_var = \"DOCS_TOKEN\"\n\
+                    [mcp_servers.docs.env_http_headers]\nX-Team = \"DOCS_TEAM\"\n";
+        std::fs::write(&path, toml).unwrap();
+        let env = env_of(&[]);
+        let s = scan(Source::Codex, &path, &env, &[]);
+        assert_eq!(
+            plan(&s, "docs"),
+            [
+                ("Authorization", "enter", Some("DOCS_TOKEN")),
+                ("X-Team", "enter", Some("DOCS_TEAM"))
+            ]
+        );
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names = ["docs".to_string()];
+        let seen = looked(Source::Codex, &path, &env);
+        let got = import(
+            &store,
+            &vault,
+            Source::Codex,
+            &path,
+            &env,
+            &names,
+            &seen,
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.skipped[0].reason, "Enter Authorization to import it.");
+        let typed = Typed::from([(
+            "docs".to_string(),
+            BTreeMap::from([
+                ("Authorization".to_string(), "Bearer typed".to_string()),
+                ("X-Team".to_string(), "core".to_string()),
+            ]),
+        )]);
+        let got = import(
+            &store,
+            &vault,
+            Source::Codex,
+            &path,
+            &env,
+            &names,
+            &seen,
+            &typed,
+            &[],
+        )
+        .unwrap();
+        let id = &got.added[0].id;
+        let kept = |k: &str| cx::Secrets::get(&vault, id, k).unwrap();
+        assert_eq!(kept("Authorization").as_deref(), Some("Bearer typed"));
+        assert_eq!(kept("X-Team").as_deref(), Some("core"));
     }
 
     #[test]

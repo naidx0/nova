@@ -697,6 +697,7 @@ impl Api {
                     &path,
                     &env,
                     std::slice::from_ref(&name),
+                    &std::collections::BTreeMap::from([(name.clone(), f.digest.clone())]),
                     &mcp_import::Typed::new(),
                     &[],
                 )?

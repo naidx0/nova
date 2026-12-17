@@ -3118,10 +3118,11 @@ Service with the same attributes); the profile keeps their names.
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
+| `connector_headers` | `{ id, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers in place of the ones it kept (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
-| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip? }] }]` |
-| `connectors_import` | `{ source, names, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
+| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import` | `{ source, names, digests: { <server>: digest }, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
 
 **Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
 connector `id` is reached, never a command or address the caller names; an unknown id fails with `That connector is
@@ -3147,8 +3148,10 @@ in Claude Code's `~/.claude.json` (`mcpServers`, then each project's), Claude De
 user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read-only (the files are never written). A scan
 carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
 `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
-it), else left in the environment (`keep: "env"`). A value written in the file that looks like a secret
-(`mcp_import::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
+it), else left in the environment (`keep: "env"`), which only a command's variable can be: a header's variable that is
+not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here falls back to a
+default written in the file, so that default is judged as a value written in the file. A value written in the file that looks like a secret
+(`connectors::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
 `Cookie` header, a known token's start, a URL with a password, a long run of letters and digits), and a VS Code
 `${input:...}`, is never copied out of another app's file (AGENTS.md "Vendor terms"): it reads `keep: "enter"`, the person types it
 on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
@@ -3156,12 +3159,25 @@ one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_
 in the credential store as every connector value is. `skip` says why a server is not imported: already a connector (by
 name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
 same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
-`validate` refuses. A parse error never quotes the file.
+`validate` refuses. A parse error never quotes the file. Each server's `digest` binds an import to what the person looked
+at: an HMAC-SHA-256, under a key the app makes when it starts, of the entry as read (name, command line, address, secret
+plan and values). `connectors_import` reads the file again and imports a server only when its entry's digest is the one in
+`digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
+before you import it.`, and nothing of it is kept or started.
+
+**A credential on a command line or in an address** (`connectors::credentials`) is refused by `validate`, so by
+`connector_add`, `connector_try` and an import alike: a flag named like a credential (`connectors::named_secret`) with a
+value (`--token v`, `--api-key=v`; a variable reference, a path, a number or a mode word such as `oauth` is no value), an
+address with a password (`postgresql://app:pw@host`) or a credential key in its query (`?api_key=v`), or a known token's
+start. The reason reads `Its command line holds a credential (...). Pass it in an environment variable instead.` or `Its
+address holds a credential (...). Send it in a header instead.`; a scan shows such a server's arguments and address with
+each credential replaced by `[hidden]`, and skips it with that reason.
 
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
 `connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is
 asked with the typed headers, for its tools, as a count asks a saved connector (15 s). Nothing is saved and no value
-reaches the credential store; an `error` has every typed value scrubbed, and `sign_in` is true when the server answered
+reaches the credential store; the `tools` and an `error` have every typed value scrubbed (a server can echo what it was
+given; a saved HTTP server's count scrubs its kept headers the same way before it records anything), and `sign_in` is true when the server answered
 401 (it signs in once added). **A row's state** in `connectors_list` (`states`, by id) is the same answer `agent_tools`
 reads (`ok`, `needs_sign_in`, `broken` with `error`, `not_asked`), read with the credential store outside the store lock.
 

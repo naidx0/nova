@@ -244,12 +244,16 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         }
         "github_sign_in_cancel" => json!(seq_shell::github_app::here::open_cancel()),
         "connector_test" => json!(block_on(api.connector_test(get(p, "id")?))?),
+        "connector_headers" => json!(block_on(
+            api.connector_headers(get(p, "id")?, get(p, "secrets")?)
+        )?),
         "connector_try" => json!(block_on(
             api.connector_try(get(p, "draft")?, get(p, "secrets")?)
         )?),
         "connectors_import" => json!(block_on(api.connectors_import(
             get(p, "source")?,
             get(p, "names")?,
+            get::<Option<_>>(p, "digests")?.unwrap_or_default(),
             get::<Option<_>>(p, "values")?.unwrap_or_default(),
             get(p, "agents")?
         ))?),
