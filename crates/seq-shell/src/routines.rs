@@ -2711,4 +2711,84 @@ mod tests {
         work.pilot.permission = Some(Permission::FullAutonomy);
         assert_eq!(run_mate(&work), work);
     }
+
+    fn live_on() -> (
+        Arc<Live>,
+        Arc<sequence_core::sync::Mutex<sequence_core::Store>>,
+        tempfile::TempDir,
+        impl Sized,
+    ) {
+        let (hub, asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let dir = tempfile::Builder::new()
+            .prefix("seq-routine-")
+            .tempdir()
+            .unwrap();
+        let store = Arc::new(sequence_core::sync::Mutex::new(
+            sequence_core::Store::memory_db().unwrap(),
+        ));
+        let live = Live::new_in(
+            store.clone(),
+            hub,
+            Arc::new(sequence_core::runs::RunRegistry::default()),
+            dir.path().join("socket"),
+            dir.path().join("seqd"),
+            Arc::new(crate::NoEvents),
+            dir.path().join("data"),
+            dir.path().join("home"),
+            Box::new(Vec::new),
+        );
+        (live, store, dir, asks)
+    }
+
+    fn hourly(access: tm::Access) -> Teammate {
+        mate(Routine {
+            every_minutes: Some(60),
+            enabled: true,
+            prompt: "Check CI".into(),
+            access: Some(access),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn a_start_reads_the_routine_again_and_claims_it_under_one_lock() {
+        let (live, store, _dir, _asks) = live_on();
+        let t = hourly(tm::Access::Work);
+        let mut off = t.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        store.lock().unwrap().put_teammate(&off).unwrap();
+        let e = run_with(&live, &t, "every", None).unwrap_err();
+        assert!(e.contains("is off"), "{e}");
+        assert!(store
+            .lock()
+            .unwrap()
+            .routine_runs(Some(&t.id), 5)
+            .unwrap()
+            .is_empty());
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        {
+            let s = store.lock().unwrap();
+            let waiting = s.begin_routine_run(&t.id, "every", "running", "").unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(waiting, thread).unwrap();
+            s.set_thread_status(thread, sequence_core::store::ThreadStatus::Waiting, 1)
+                .unwrap();
+            s.begin_routine_run(&t.id, "every", "skipped", "Skipped")
+                .unwrap();
+        }
+        for why in ["every", "manual", "late"] {
+            let e = run_with(&live, &t, why, None).unwrap_err();
+            assert!(e.contains("already running"), "{why}: {e}");
+        }
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .routine_runs(Some(&t.id), 5)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
 }
