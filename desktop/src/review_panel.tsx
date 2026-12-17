@@ -252,7 +252,12 @@ export function Row({ f, chosen, toggle, open }: {
         >
           {place(f)}
         </button>
-        {f.fix && <p className="findingFix">{f.fix}</p>}
+        {f.fix && (
+          <p className="findingFix">
+            <b>Fix</b>
+            {" " + f.fix}
+          </p>
+        )}
       </div>
       {f.status !== "open" && <span className="findingStatus">{STATUS[f.status]}</span>}
     </li>

@@ -136,6 +136,14 @@
 .findingText > p.findingFix {
   color: var(--t3);
 }
+.findingFix > b {
+  font-weight: 550;
+  color: var(--t2);
+}
+/* Choosing a finding is a plain selection: the neutral ink of Fix selected, never the browser's blue. */
+.review input[type="checkbox"] {
+  accent-color: var(--t1);
+}
 button.findingPlace {
   align-self: flex-start;
   min-height: 0;
@@ -157,8 +165,9 @@ button.findingPlace:hover {
   font-size: var(--f11);
   color: var(--t3);
 }
+/* A sent fix needs nothing of the person, so it stays neutral: violet is only for what does. */
 .finding[data-status="fixing"] .findingStatus {
-  color: var(--plan);
+  color: var(--t2);
 }
 .finding[data-status="fixed"] .findingStatus {
   color: var(--add-text);

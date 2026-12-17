@@ -63,7 +63,8 @@ test("a row says its severity, title, why, place and fix, and where it stands", 
   assert.match(open, /<b>Title f1<\/b>/);
   assert.match(open, /<p>Why f1<\/p>/);
   assert.match(open, />src\/cart.js:2-3</);
-  assert.match(open, /class="findingFix">Apply it once.</);
+  // The suggested fix leads with a quiet label, so it never reads as a second why.
+  assert.match(open, /class="findingFix"><b>Fix<\/b> Apply it once.</);
   assert.match(open, /type="checkbox"[^>]*checked=""/);
   assert.doesNotMatch(open, /findingStatus/, "an open finding needs no word");
   assert.match(row(finding("f2", { status: "fixing" })), /class="findingStatus">Fix sent</);

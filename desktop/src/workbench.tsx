@@ -856,7 +856,7 @@ export function Workbench({
                 {reviewable && (
                   <button className="sq row" title="Review these changes before you merge" onClick={() => open({ tool: "Review" })}>
                     <ScanSearch />
-                    Review
+                    Code review
                   </button>
                 )}
                 <SelectPill
