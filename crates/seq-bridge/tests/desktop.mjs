@@ -977,3 +977,15 @@ test("output_file resolves only this local thread's stored artifact or file widg
   await assert.rejects(lookup({ artifact_id: stored }));
   await assert.rejects(lookup({ message_id }));
 });
+
+test("output_handler_roots includes projects, other worktrees and the application stores", async (t) => {
+  const { call, project, env } = await session(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const store = join(env.SEQUENCE_DEBUG_PROFILE, "app");
+  const db = new DatabaseSync(join(store, "sequence.db"));
+  t.after(() => db.close());
+  const other = join(project, "..", "other"), tree = join(project, "..", "tree");
+  db.prepare("INSERT INTO threads(title,agent,project,worktree,created_at,updated_at) VALUES('Other','claude',?,?,1,1)").run(other, tree);
+  const roots = await call("output_handler_roots");
+  for (const path of [project, other, tree, store, env.SEQUENCE_DATA]) assert.ok(roots.includes(path), path);
+});

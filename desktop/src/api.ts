@@ -224,7 +224,7 @@ declare global {
       // A PDF's bytes to a private file the preview view may show; its file: URL (main.cjs).
       previewDocument: (bytes: Uint8Array, name: string) => Promise<string>;
       // A thread's file opened by the system's own app, or shown in its folder; the engine names it (file_locate).
-      outputAction: (ref: OutputRef, action: OutputAction, id?: string) => Promise<OutputApp[] | { path?: string } | void>;
+      outputAction: (ref: OutputRef, action: OutputAction, id?: string) => Promise<OutputApp[] | { path: string } | { stored: true } | void>;
       openFile: (file: { thread?: string; project?: string; path: string }) => Promise<void>;
       showFile: (file: { thread?: string; project?: string; path: string }) => Promise<void>;
       update?: UpdateBridge;
@@ -939,6 +939,7 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
+  output_handler_roots: [NoArgs, string[]];
   output_file: [OutputRef, DesktopRpc["file_locate"][1] & { root: string; stored?: boolean }];
   file_locate: [ProjectScope & { path: string }, { path: string; size: number; opens: boolean; modified: number | null; probe: string | null }];
   pasted_picture: [{ thread: string; path: string }, { mime: string; data: string }];

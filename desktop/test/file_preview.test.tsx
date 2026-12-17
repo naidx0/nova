@@ -590,6 +590,7 @@ test("output actions recheck the engine path for every handoff and never open sc
     platform: "darwin", shell: { openPath: record("open"), showItemInFolder: record("show") },
     clipboard: { writeText: record("text"), writeBuffer: record("buffer") },
     win: { previewFile: record("look") }, share: record("share"),
+    roots: async () => [], policy: () => (id: string) => ["reader", "chosen"].includes(id),
     copyFile: record("file"), choose: async () => "chosen",
     apps: async () => [{ name: "Reader", id: "reader" }], openWith: record("with"),
   };
@@ -613,6 +614,7 @@ test("output actions recheck the engine path for every handoff and never open sc
   calls.length = 0;
   os.platform = "win32";
   assert.deepEqual(await act("look"), { path });
+  assert.deepEqual(await act("look", { ...file, stored: true } as typeof file), { stored: true });
   await act("copy");
   await act("with");
   assert.deepEqual(calls.splice(0), [["file", path], ["with", path, "chosen"]]);
@@ -642,4 +644,70 @@ test("output actions recheck the engine path for every handoff and never open sc
   if (process.platform !== "win32") symlinkSync(join(root, "old.md"), path);
   await assert.rejects(act("copy"));
   assert.deepEqual(calls, []);
+});
+
+const output = createRequire(import.meta.url)("../output.cjs");
+
+test("only canonical installed applications may receive an output, including chooser picks", async (t) => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "handlers-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, "project");
+  const bundle = (dir: string, name = "TextEdit") => {
+    const id = join(home, dir, name + ".app");
+    mkdirSync(id, { recursive: true });
+    return { name, id };
+  };
+  const planted = bundle("project"), cache = bundle(".cache"), legit = bundle("Applications");
+  const twin = bundle("Applications/Other");
+  const link = join(home, "Applications", "Alias.app");
+  symlinkSync(cache.id, link, "junction");
+  const path = join(root, "memo.md");
+  writeFileSync(path, "memo");
+  const file = { path, root, opens: true, size: 4, modified: null, probe: createHash("sha256").update("memo").digest("hex") };
+  const calls: unknown[] = [];
+  const run = async (exe: string, args: string[]) => {
+    if (exe === "/usr/bin/osascript") return { stdout: JSON.stringify([planted, cache, legit, twin, { ...legit, id: link }]) };
+    calls.push([exe, args]);
+  };
+  let choice = cache.id;
+  const os = { ...output.native("darwin", run, home), platform: "darwin", roots: async () => [], choose: async () => choice };
+  const action = (how: string, id?: string, lookup = async () => file) =>
+    host.outputAction({ thread: "1", artifact_id: 2 }, how, id, lookup, os);
+  const apps = await action("apps");
+  assert.deepEqual(apps.map((a: any) => a.id).sort(), [legit.id, twin.id].sort());
+  for (const app of apps) assert.ok(app.name.includes(app.id));
+  for (const blocked of [planted.id, cache.id, link]) {
+    choice = blocked;
+    await assert.rejects(action("with", blocked));
+    await assert.rejects(action("with"));
+  }
+  choice = legit.id;
+  let reads = 0;
+  const other = join(root, "other.md");
+  writeFileSync(other, "memo");
+  await assert.rejects(action("with", undefined, async () => ++reads === 1 ? file : { ...file, path: other }), /changed/);
+  assert.deepEqual(calls, []);
+  await action("with", legit.id);
+  await action("with");
+  assert.deepEqual(calls, Array(2).fill(["/usr/bin/open", ["-a", legit.id, "--", path]]));
+});
+
+test("Windows handler checks exclude projects, worktrees, app data and redirected executables", () => {
+  const excluded = ["C:\\Work", "D:\\Other", "D:\\Tree", "C:\\Nova"];
+  const allowed = output.handlerPolicy("win32", excluded, "", (path: string) =>
+    path === "C:\\Alias.exe" ? "D:\\Tree\\Alias.exe" : path);
+  for (const dir of excluded) assert.equal(allowed(dir.toLowerCase() + "\\evil.exe"), false);
+  for (const path of ["C:\\Alias.exe", "C:\\Tools\\reader.cmd", "\\\\host\\share\\reader.exe", "NotAnExecutable"])
+    assert.equal(allowed(path), false);
+  assert.equal(allowed("C:\\Worker\\reader.exe"), true);
+});
+
+if (process.platform === "win32") test("the Windows Shell enumerates actual text handlers without invoking one", async (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "win-handlers-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "Notes.txt");
+  writeFileSync(file, "test");
+  const apps = await output.native("win32").apps(file);
+  assert.ok(apps.length > 0);
+  for (const app of apps) assert.ok(app.id && app.name);
 });

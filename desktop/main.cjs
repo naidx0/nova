@@ -619,7 +619,9 @@ else app
     });
     // A thread's file opened by the system's own app, or shown in its folder: the engine names it (preview.cjs).
     handle("outputAction", (ref, action, id) => outputAction(ref, action, id, request, {
-      ...require("./output.cjs"), platform: process.platform, win, shell, clipboard,
+      ...require("./output.cjs").native(process.platform),
+      roots: async () => [...await request("output_handler_roots", {}), app.getPath("userData"), app.getAppPath()],
+      platform: process.platform, win, shell, clipboard,
       share: (path) => new ShareMenu({ filePaths: [path] }).popup({ window: win }),
     }));
     handle("openFile", (spec) => systemOpen(spec, false, request, shell));

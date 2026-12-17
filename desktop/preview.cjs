@@ -254,12 +254,25 @@ async function outputAction(ref, action, app, request, os) {
   };
   let file = await resolve();
   const { path } = file;
+  const policy = async () => os.policy([file.root, ...await os.roots()]);
+  const handlers = async () => {
+    const rows = await os.apps(path).catch(() => []);
+    const allowed = await policy();
+    const unique = new Map();
+    for (const { id, name } of rows) if (allowed(id)) unique.set(id, name);
+    const names = [...unique.values()];
+    return [...unique].map(([id, name]) => ({
+      id, name: names.indexOf(name) === names.lastIndexOf(name) ? name : name + " (" + id + ")",
+    }));
+  };
+  let allowed;
   if (action === "with") {
     if (file.opens !== true) throw Error("Cannot open this file");
     if (app === undefined) {
       app = await os.choose(path);
       if (!app) return;
-    } else if (!(await os.apps(path)).some(({ id }) => id === app)) throw Error("Unknown application");
+    } else if (!(await handlers()).some(({ id }) => id === app)) throw Error("Unknown application");
+    allowed = await policy();
     file = await resolve();
     if (file.path !== path || file.opens !== true) throw Error("The file changed");
   }
@@ -269,8 +282,10 @@ async function outputAction(ref, action, app, request, os) {
         if (file.opens === true) return openDocument(os.shell, path);
         return os.shell.showItemInFolder(path);
       case "show": return os.shell.showItemInFolder(path);
-      case "apps": return file.opens === true ? os.apps(path).catch(() => []) : [];
-      case "with": return os.openWith(path, app);
+      case "apps": return file.opens === true ? handlers() : [];
+      case "with":
+        if (!allowed(app)) throw Error("Application outside the allowed folders");
+        return os.openWith(path, app);
       case "path": return os.clipboard.writeText(path);
       case "copy":
         if (os.platform === "darwin") return os.clipboard.writeBuffer("public.file-url", Buffer.from(pathToFileURL(path).href));
@@ -278,7 +293,7 @@ async function outputAction(ref, action, app, request, os) {
         break;
       case "look":
         if (os.platform === "darwin") return os.win.previewFile(path);
-        if (os.platform === "win32") return file.stored ? {} : { path };
+        if (os.platform === "win32") return file.stored ? { stored: true } : { path };
         break;
       case "share":
         if (os.platform === "darwin") return os.share(path);

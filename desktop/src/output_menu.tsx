@@ -52,7 +52,7 @@ function Actions({ file, at, close, preview, label }: {
         if (found.length) list(found);
         else await pick("with");
       }
-      if (action === "look" && !mac && found && !Array.isArray(found)) preview(found.path);
+      if (action === "look" && !mac && found && !Array.isArray(found)) preview("path" in found ? found.path : undefined);
     } catch (error) {
       close();
       const message = reason(error);
