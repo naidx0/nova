@@ -58,6 +58,11 @@ pub(crate) fn holds_reads(provider: &str) -> bool {
     )
 }
 
+/// Why a review's side thread, or a thread under it, is not sent to a linked computer, whose agent Nova cannot hold to
+/// reads.
+pub(crate) const STAYS_HERE: &str =
+    "A code review runs on this computer only: its threads are never sent to a linked computer.";
+
 /// Why `agent` does not run in a review's side thread or under it ([`sequence_core::review::under_review`]).
 pub(crate) fn not_held(agent: &str) -> String {
     format!("{agent} cannot be held to reads, so it does not run in a code review.")
@@ -79,6 +84,29 @@ pub(crate) fn runs_here(s: &sequence_core::Store, thread: i64) -> Result<Option<
         return Err(crate::peers::thread_files::NOT_LOCAL.into());
     }
     Ok(folder)
+}
+
+/// Who may run in `thread` when it is a review's side thread or under one ([`review::under_review`], which a store
+/// error answers yes): a run on this computer ([`runs_here`]) on an agent Nova holds to reads ([`holds_reads`]).
+/// `here` is false for a turn that would go to a linked computer, refused whatever its agent. Ok: whether `thread` is
+/// under a review (a thread under none is not judged).
+pub(crate) fn seat(
+    s: &sequence_core::Store,
+    thread: i64,
+    agent: &str,
+    here: bool,
+) -> Result<bool, String> {
+    if !review::under_review(s, thread) {
+        return Ok(false);
+    }
+    if !here {
+        return Err(STAYS_HERE.into());
+    }
+    runs_here(s, thread)?;
+    if !holds_reads(agent) {
+        return Err(not_held(agent));
+    }
+    Ok(true)
 }
 
 /// Whether `provider` can run a review: a chat agent Nova holds to reads ([`holds_reads`]).

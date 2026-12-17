@@ -3799,7 +3799,9 @@ that is not a read), whoever sends it a message and across a restart. It fails c
 that does not parse, or a store that cannot read it, holds the run read only too. So does every thread under the side
 thread (what a review run delegates: `review::under_review`). Only an agent Nova itself holds to reads reviews or runs
 there: Claude and Codex. An ACP agent keeps its own settings and MCP servers, and Pi asks nothing, so a session of either
-never opens in or under a review's side thread. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
+never opens in or under a review's side thread. Nor is any of those threads sent to a linked computer, whose agent Nova
+cannot hold (`review::seat`): Run here refuses to pin one there, and every ask of a linked computer (a pinned turn, a
+Pilot placed there, a delegate to one) refuses one before anything is made or sent. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
 uncommitted and new files; a thread without a worktree, its folder's changes against `HEAD`, new files named to read),
 cut at 48 KB with every changed file named to read, and the files the diff touches. Only a thread that runs on this
 computer is reviewed (`review::runs_here`, before any diff): a copy of another computer's thread or a shared guest's

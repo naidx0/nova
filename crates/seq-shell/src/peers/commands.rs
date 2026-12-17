@@ -1068,6 +1068,8 @@ fn ask_target(
     pick: Option<&super::devices::DevicePick>,
     depth: Option<u32>,
 ) -> R<(i64, String)> {
+    // Every ask of a linked computer comes here: a code review's threads never go (`review::seat`), whatever the door.
+    crate::review::seat(&*live.store.lock().map_err(crate::e)?, parent, agent, false)?;
     // Settings, Devices: a linked computer switched off gets no asks (T3 Code's per-environment switch); nothing is made
     // here and nothing is sent. The link, the circle and memory sync stay.
     if sequence_core::settings::device_off(&live.store.lock().unwrap(), &d.key) {

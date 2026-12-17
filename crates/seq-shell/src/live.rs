@@ -965,11 +965,8 @@ impl Live {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
         // A code review's side thread, and every thread under it, reads only, whoever sends it a message and across a
-        // restart (`review::mark_run`); an agent Nova cannot hold to reads never opens there.
-        let reviewing = sequence_core::review::under_review(&self.store.guard(), thread_id);
-        if reviewing && !crate::review::holds_reads(agent) {
-            return Err(crate::review::not_held(agent));
-        }
+        // restart (`review::mark_run`), on this computer and an agent Nova holds to reads (`review::seat`).
+        let reviewing = crate::review::seat(&self.store.guard(), thread_id, agent, true)?;
         let (chat, mate, pilot) = match how {
             Opening::Chat(pilot) => (true, None, pilot),
             Opening::Continuation(_) => (true, None, None),

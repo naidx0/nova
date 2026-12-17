@@ -1434,6 +1434,10 @@ impl Api {
         s.thread(thread_id)
             .map_err(|e| e.to_string())?
             .ok_or("That chat is gone.")?;
+        if !device.trim().is_empty() {
+            // A code review's threads run on this computer only (`review::seat`).
+            crate::review::seat(&s, thread_id, "", false)?;
+        }
         if device.trim().is_empty() {
             s.set_kv(&run_on_key(thread_id), "")
                 .map_err(|e| e.to_string())?;

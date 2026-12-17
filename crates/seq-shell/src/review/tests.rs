@@ -847,3 +847,88 @@ async fn a_thread_that_runs_on_a_linked_computer_is_never_reviewed_here() {
         );
     }
 }
+
+/// A review's side thread, and every thread under it, runs on this computer only: no door sends it to a linked computer,
+/// whose agent Nova cannot hold to reads. Run here refuses to pin it there; a turn of it already pinned (the person's
+/// own, through `run_agent`), an ask of a Pilot placed there and a delegate to a linked computer (the harness's
+/// `ask_machine`) are each refused before anything is made or sent.
+#[tokio::test]
+async fn a_reviews_threads_are_never_sent_to_a_linked_computer() {
+    let a = boot("routes", None, None);
+    let folder = a.folder.to_string_lossy().into_owned();
+    let key = "5a7d10".repeat(8);
+    let lead = a.thread();
+    let pilot: sequence_core::teammates::Teammate = serde_json::from_value(
+        json!({ "id": "home", "name": "Home", "agent": "gemini", "device": { "key": key, "name": "Studio" } }),
+    )
+    .unwrap();
+    let (side, under) = {
+        let s = a.store.lock().unwrap();
+        s.put_teammate(&pilot).unwrap();
+        let side = s
+            .create_thread_as(TITLE, "claude", Some(lead), "chat", Some(&folder))
+            .unwrap();
+        review::mark_run(&s, side, lead).unwrap();
+        let under = s
+            .create_thread_as("helper", "claude", Some(side), "chat", Some(&folder))
+            .unwrap();
+        (side, under)
+    };
+    let threads = || a.store.lock().unwrap().threads().unwrap().len();
+    let before = threads();
+    let pinned = |t: i64| {
+        let s = a.store.lock().unwrap();
+        crate::peers::devices::run_on(&s, t)
+    };
+    for t in [side, under] {
+        let why = a.api.device_run_turn(key.clone(), t).unwrap_err();
+        assert_eq!(why, STAYS_HERE, "{t}");
+        assert_eq!(pinned(t), None, "{t}: not pinned");
+    }
+    for t in [side, under] {
+        // Pinned before (a store another version wrote): its turn still never leaves.
+        let s = a.store.lock().unwrap();
+        s.set_kv(&crate::peers::devices::run_on_key(t), &key)
+            .unwrap();
+        drop(s);
+        let why = a
+            .api
+            .run_agent(
+                t,
+                "Fix it there.".into(),
+                "gemini".into(),
+                Mode::Auto,
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+                None,
+                Arc::new(|_| true),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(why, STAYS_HERE, "{t}");
+    }
+    let live = a.live.clone();
+    let device = pilot.device.clone().unwrap();
+    for t in [side, under] {
+        let why =
+            crate::peers::commands::ask_device(&live, t, &pilot, "hi", Mode::Auto).unwrap_err();
+        assert_eq!(why, STAYS_HERE, "{t}");
+        let pick = crate::peers::devices::DevicePick {
+            provider: "gemini".into(),
+            model: None,
+            effort: None,
+        };
+        let why =
+            crate::peers::commands::ask_machine(&live, t, &device, "hi", Mode::Auto, pick, Some(1))
+                .unwrap_err();
+        assert_eq!(why, STAYS_HERE, "{t}");
+    }
+    assert_eq!(
+        threads(),
+        before,
+        "no side thread was made for a linked computer"
+    );
+}
