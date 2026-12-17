@@ -1280,9 +1280,9 @@ impl Harness for Arc<LocalHarness> {
             .known_thread_of(&caller.run_id)
             .ok_or_else(|| HarnessError::NoTeam("you have started no sub-agents".into()))?;
         let s = self.store.lock().unwrap();
-        team::owned(&s, lead, thread_id).map_err(HarnessError::NoTeam)?;
+        let target = team::stop_view(&s, lead, thread_id).map_err(HarnessError::NoTeam)?;
         self.stop_signal(thread_id).notify_one();
-        team::owned_view(&s, lead, thread_id).map_err(HarnessError::NoTeam)
+        Ok(target)
     }
 
     async fn thread_message(

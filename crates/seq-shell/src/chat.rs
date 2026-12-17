@@ -830,6 +830,7 @@ impl Api {
                     false,
                     sent_for,
                     None,
+                    &[],
                 )
                 .await;
             if let Err(why) = ran {
@@ -1012,6 +1013,7 @@ impl Api {
                     true,
                     None,
                     None,
+                    &r.mentions,
                 )
                 .await
                 .is_err()

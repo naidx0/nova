@@ -155,9 +155,9 @@ fn review1200_a_leads_turn_after_a_mention_is_no_pilots() {
 }
 
 /// A lead stops its own side thread while it works (the child's stop fires, as the person's Stop does); a thread
-/// that is not one of its side threads is refused and keeps running.
+/// outside the chat keeps running until the owner selects it.
 #[tokio::test]
-async fn thread_stop_ends_the_leads_own_side_thread_and_nothing_else() {
+async fn thread_stop_ends_a_side_thread_or_one_the_owner_selected() {
     let dir = scratch("thread-stop");
     let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
     let live = &app.live;
@@ -176,6 +176,8 @@ async fn thread_stop_ends_the_leads_own_side_thread_and_nothing_else() {
     assert!(live.children.register(side, lead, tx));
     let (tx2, mut rx2) = tokio::sync::oneshot::channel();
     assert!(live.children.register(other, 0, tx2));
+    let (tx, mut turn) = tokio::sync::oneshot::channel();
+    live.run_ids.register("target", other, tx);
     let caller = Caller {
         run_id: "stop-lead".into(),
         depth: 0,
@@ -199,6 +201,28 @@ async fn thread_stop_ends_the_leads_own_side_thread_and_nothing_else() {
         got => panic!("a thread that is not the lead's must be refused: {got:?}"),
     }
     assert!(rx2.try_recv().is_err(), "another thread was stopped");
+    assert!(turn.try_recv().is_err());
+    {
+        let s = live.store.lock().unwrap();
+        let chip = sequence_core::store::ThreadMention {
+            thread_uid: s.room_by_thread_id(other).unwrap().unwrap().room_uid,
+        };
+        s.add_run_message_from(
+            "stop-lead",
+            lead,
+            "user",
+            "text",
+            "stop this",
+            sequence_core::store::PromptOrigin::Composer(&[chip]),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        h.thread_stop(&caller, other).await.unwrap().thread_id,
+        other
+    );
+    assert!(rx2.try_recv().is_ok());
+    assert!(turn.try_recv().is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

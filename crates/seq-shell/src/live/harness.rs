@@ -1621,8 +1621,7 @@ impl Harness for AppHarness {
         Ok(json!({"id": t.id, "name": t.name, "agent": t.agent}))
     }
 
-    /// The lead ends one of its own side threads while it works, as the person's Stop does: its runs, what it delegated
-    /// however deep, and its warm CLI session.
+    /// Stop a side thread or a selected chat, including its running turn and delegated work.
     async fn thread_stop(
         &self,
         caller: &Caller,
@@ -1630,15 +1629,15 @@ impl Harness for AppHarness {
     ) -> Result<TeamThread, HarnessError> {
         let caller = &self.at(caller);
         let lead = self.lead_of(caller)?;
-        sequence_core::team::owned(&self.0.store.guard(), lead, thread_id)
-            .map_err(HarnessError::NoTeam)?;
-        self.owner_allows(caller, || self.side_ask(lead, thread_id, "stop"))
+        self.owner_allows(caller, || self.edit_ask(lead, Some(thread_id), "stop"))
             .await?;
+        let target = sequence_core::team::stop_view(&self.0.store.guard(), lead, thread_id)
+            .map_err(HarnessError::NoTeam)?;
+        self.0.run_ids.stop_thread(thread_id);
         let stopped = self.0.stop_delegated(thread_id, true);
         self.0.close_thread_session(thread_id).await;
         stopped.map_err(HarnessError::Failed)?;
-        let s = self.0.store.guard();
-        sequence_core::team::owned_view(&s, lead, thread_id).map_err(HarnessError::NoTeam)
+        Ok(target)
     }
 
     /// A new turn in an earlier side thread: its history and memory are packed around the prompt as for a turn the person
@@ -1729,10 +1728,8 @@ impl Harness for AppHarness {
             // `packed` starts a fresh vendor session, `continued` goes into a resumed one.
             let packed = turn_prompt(&t.agent, false, brief.as_deref(), &packed);
             let continued = turn_prompt(&t.agent, true, brief.as_deref(), &continued);
-            let folder = t
-                .project
-                .clone()
-                .filter(|p| !p.trim().is_empty())
+            let folder = sequence_core::sessions::working_folder(&s, &t)
+                .map_err(|e| HarnessError::Failed(e.to_string()))?
                 .map(PathBuf::from);
             (t, packed, continued, run, folder)
         };
@@ -2757,12 +2754,20 @@ pub(super) fn side_folder(
             .and_then(|t| t.project)
             .filter(|p| !p.trim().is_empty())
     });
-    let lead_dir = s
-        .thread_worktree(parent)
-        .ok()
-        .flatten()
-        .map(|(dir, _)| PathBuf::from(dir))
-        .filter(|dir| dir.is_dir() && !named);
+    let lead_dir = if named {
+        None
+    } else {
+        s.thread(parent)
+            .ok()
+            .flatten()
+            .and_then(|t| {
+                sequence_core::sessions::working_folder(s, &t)
+                    .ok()
+                    .flatten()
+            })
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+    };
     let folder = lead_dir.or(project.clone().map(PathBuf::from));
     (project, folder)
 }

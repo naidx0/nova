@@ -311,6 +311,22 @@ async fn a_run_renames_its_thread_and_settles_one_the_person_mentioned() {
         "own-run",
     )
     .unwrap();
+    assert!(h.thread_edit(&own, Some(other), &settle).await.is_err());
+    {
+        let s = live.store.lock().unwrap();
+        let chip = sequence_core::store::ThreadMention {
+            thread_uid: s.room_by_thread_id(other).unwrap().unwrap().room_uid,
+        };
+        s.add_run_message_from(
+            "own-run",
+            chat,
+            "user",
+            "text",
+            "settle this",
+            sequence_core::store::PromptOrigin::Composer(&[chip]),
+        )
+        .unwrap();
+    }
     let t = tokio::time::timeout(WAIT, h.thread_edit(&own, Some(other), &settle))
         .await
         .expect(at_once)

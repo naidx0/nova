@@ -643,6 +643,9 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
   copies. On start, `Store::recover_pilot_tasks` settles a task a crash left pending: its first run's saved
   settlement supplies one Pilot-authored text reply in the DM, and a stopped, failed or unconfirmed run reports that
   outcome instead.
+- Workbench thread rows carry `thread_uid`, the stable room UUID. The local composer's `send` request
+  (`V2PromptRequest`) accepts optional `mentions: [{thread_uid}]` alongside `text`. Only a selection in the
+  @ picker supplies an entry. Removing a chip drops its entry. Missing mentions mean an empty list.
 - `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
   A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
@@ -1465,7 +1468,7 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   include `machine_name`. These fields keep the computer's name after restart and are omitted for local work.
   The session row uses the same name for `runs_on`, or `this computer` locally. Both rows also carry `parent_folder`:
   true only for a child that runs on this computer (no destination, named or not, and no receipt of work sent away),
-  has no worktree of its own and keeps its lead's project (`sessions::in_lead_folder`). Only then does the desktop open
+  works in the same canonical directory as its lead (`sessions::in_lead_folder`). Only then does the desktop open
   the lead's Files for a link in the child's replies; no `machine_name` alone is not proof the child runs here.
 - An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet, so the tool's schema does not list it (it still parses, so a call that sends one is refused by name).
 - `Harness::delegate(&self, caller, &DelegateArgs)` (was `agent, prompt, account_id`); `LocalHarness`'s `Spawner` takes a
@@ -1532,30 +1535,22 @@ by Codex". Three causes, three fixes:
   threads whose parent it is. Adjacent streamed text deltas are joined into one message, while persisted non-text events keep
   turn boundaries intact. A thread that is not the caller's is refused ("not one of your side threads"). `thread://resumed`
   `{parent, thread_id, task_id, prompt, queued}` tells the UI a lead started a new turn in a side thread.
-- **Stop.** Harness tool `thread` `{action: "stop", thread_id}` ends one of the lead's side threads while it
+- **Stop.** Harness tool `thread` `{action: "stop", thread_id}` ends a side thread or a thread selected in the owner's picker while it
   works, as the person's Stop does: its runs, what it delegated however deep, and its warm CLI session; returns the thread
-  as the list shows it. A thread that is not the lead's is refused. `await` reports a stopped side thread `stopped`, never
+  as the list shows it. Other chats are refused without a grant. `await` reports a stopped side thread `stopped`, never
   `failed`, and its result says who stopped it: "You stopped it before it finished." after this tool (in the app and in
   `seqd`'s harness, which stops the turn at once), "The person stopped it before it finished." after the person's Stop
   (`runs::ChildStops::stopped_by_lead`). Socket op `thread_stop` `{caller, thread_id}`.
 - **Rename and settle.** Harness tool `thread` `{action: "rename", title, thread_id?}` and `{action: "settle", thread_id?}`
   rename or settle a thread and return `{thread_id, title, settled, archived}` (the person's next message to a settled
   thread unsettles it, as before). With no `thread_id` the call acts on the caller's own thread. Rename, settle and archive reach the caller's own thread,
-  its side threads, and a thread the person named with `@thread:<id>` (the composer's thread mention) in a prompt of the
-  chat's top thread (`team::editable`, `inbox::root_of`, `Store::owner_mentions_thread`). Only the owner's words there
-  count, and only as a turn's prompt (a row bound to its run with no other author): a side thread's prompts are its
-  lead's, a guest's prompt is not the owner's, a turn the app sends (a wake, a fix) names who sent it, and a row the app
-  writes as the person's (a pull request's seed with its title, a shared message, a ticket line) is no turn's prompt.
-  Only a whole token counts (`team::thread_mentions`): `@` at the start or after a space, `thread:`, the digits, then
-  the end, a space, or a sentence mark before one. A word, path or link that holds one (`me@thread:4`,
-  `@thread:4/notes`, `@thread:4notes`), code (a span or a fence), the title the mention picker puts after a token as a
-  JSON string (`@thread:12 "Review"`, that thread's words) and a quoted file name (`@"my notes.md"`) name nothing. The prompt
-  writes the grant as it is stored (a `thread_mentions` row, `Store::insert_run_message`), and only while its thread is
-  a chat's top thread. A row goes with the prompt, the chat or the thread it names: a thread that later takes a deleted
-  thread's id (ids are given out again), made here or brought in from another computer, inherits nothing, and a
-  sub-thread's prompts (its lead's words) grant nothing even once it stands on its own. A prompt stored before this
-  rule wrote no row, so the person mentions the thread again. Any other thread is refused: "thread N is in another chat. The person
-  can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name
+  its side threads, and a thread selected with a chip in the top chat's local composer (`team::editable`,
+  `Store::owner_mentions_thread`). The store records the selected room UUIDs with the prompt. A room, chat or
+  prompt deletion removes those grants. A replacement with the same numeric id inherits nothing. Retry and timed
+  resume carry the stored selections of that prompt, resolved again by UUID. Editing text creates no selections.
+  Display names and text, including literal `@thread:12`, titles, quoted code, imports and synced messages,
+  grant nothing. Guest, peer, remote and agent prompts cannot supply chips, even after a child becomes a top chat.
+  The refusal directs the person to the @ picker. A title gets the rules of a chat's own name
   (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
   `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`
   `{caller, thread_id?, edit}`, `edit` one of `{"rename": {title}}` and `"settle"` (`seq_mcp::ThreadEdit`). A harness with no store of threads refuses it.

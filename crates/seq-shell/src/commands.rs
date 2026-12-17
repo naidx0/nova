@@ -3,7 +3,7 @@
 //! chat turn (`run_agent`). Moved from the Tauri shell's lib.rs; the shell keeps one wrapper each (cmd.rs).
 use crate::{
     blocking, browser, dm, e, live, live_of, project_key, routines, start_automation_turn,
-    start_turn, worktree_call, Api, Emit, Turn, NO_PROJECT, R,
+    worktree_call, Api, Emit, Turn, NO_PROJECT, R,
 };
 use seq_clis::detect;
 use sequence_core::approval::{Decision, Mode};
@@ -1570,8 +1570,21 @@ impl Api {
         emit: Emit,
     ) -> R<()> {
         self.run_agent_as(
-            thread_id, prompt, agent, mode, model, effort, project, unattended, role, teammate,
-            emit, false, None, None,
+            thread_id,
+            prompt,
+            agent,
+            mode,
+            model,
+            effort,
+            project,
+            unattended,
+            role,
+            teammate,
+            emit,
+            false,
+            None,
+            None,
+            &[],
         )
         .await
     }
@@ -1597,6 +1610,7 @@ impl Api {
         resumed: bool,
         sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
         picked: Option<crate::dm::Picked>,
+        mentions: &[sequence_core::store::ThreadMention],
     ) -> R<()> {
         let (who, origin) = match sent_for {
             Some((w, o)) => (Some(w), o),
@@ -1776,24 +1790,13 @@ impl Api {
             teammate,
             class: seq_usage::RunClass::ChatTurn,
         };
-        if let Some(picked) = picked {
-            return crate::turn::start_bound_turn(
-                self,
-                turn,
-                emit,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(picked),
-            )
-            .await;
-        }
-        match who {
-            Some(w) => crate::turn::start_turn_from(self, turn, &w, emit, origin).await,
-            None => start_turn(self, turn, emit, None).await,
-        }
+        use sequence_core::store::PromptOrigin;
+        let source = match who.as_deref() {
+            None if !mentions.is_empty() => PromptOrigin::Composer(mentions),
+            author => PromptOrigin::Other(author),
+        };
+        crate::turn::start_bound_turn(self, turn, emit, None, None, source, origin, None, picked)
+            .await
     }
 
     /// "Switch now" on a paused thread's status row: continue on the agent the notice named, through the normal switch.

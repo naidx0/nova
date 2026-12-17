@@ -13,6 +13,30 @@ const KEEP_REMOTE_TASK_HISTORY: i64 = 256;
 
 pub type Result<T> = rusqlite::Result<T>;
 
+/// A selection from the local composer's thread picker, identified by room UUID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ThreadMention {
+    pub thread_uid: String,
+}
+
+/// Only the local send path or a replay of its stored selections can supply chips.
+#[derive(Clone, Copy)]
+pub enum PromptOrigin<'a> {
+    Composer(&'a [ThreadMention]),
+    Guest(&'a str),
+    Other(Option<&'a str>),
+}
+
+impl<'a> PromptOrigin<'a> {
+    pub fn author(self) -> Option<&'a str> {
+        match self {
+            Self::Composer(_) => None,
+            Self::Guest(name) => Some(name),
+            Self::Other(author) => author,
+        }
+    }
+}
+
 /// A Pilot's recent work, opened by artifact key or by local coding thread.
 pub enum PilotOutput {
     Artifact {
@@ -782,6 +806,8 @@ CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS messages_thread_text ON messages(thread_id, id) WHERE kind='text';
 CREATE INDEX IF NOT EXISTS messages_teammate ON messages(thread_id, id) WHERE kind='teammate';
 CREATE INDEX IF NOT EXISTS messages_handoff ON messages(created_at) WHERE kind='handoff';
+CREATE TABLE IF NOT EXISTS session_folders(
+  thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, folder TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS run_messages(
   run_id TEXT NOT NULL, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   msg_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -790,17 +816,15 @@ CREATE INDEX IF NOT EXISTS run_messages_thread ON run_messages(thread_id, run_id
 -- A row's run by the row's id (the reply binding's triggers, `reply_uid_of`, the sweep's fold): without it each lookup
 -- read the whole table, once per streamed piece. Older stores gain it on open.
 CREATE INDEX IF NOT EXISTS run_messages_msg ON run_messages(msg_id, run_id);
--- The threads the person named (`team::thread_mentions`) in a turn's prompt in a chat's top thread, written with that
--- prompt (`Store::insert_run_message`). A row goes with the prompt, the chat or the thread it names, so a thread that
--- later takes a deleted thread's id, made here or brought in from another computer, inherits nothing, and a prompt
--- written in a sub-thread (its lead's words) has none, even once the sub-thread stands on its own.
-CREATE TABLE IF NOT EXISTS thread_mentions(
+-- Discard grants inferred from text by earlier builds. They have no proof of a picker selection.
+DROP TABLE IF EXISTS thread_mentions;
+CREATE TABLE IF NOT EXISTS thread_chips(
   thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-  target INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  thread_uid TEXT NOT NULL REFERENCES rooms(room_uid) ON DELETE CASCADE,
   msg_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-  PRIMARY KEY(thread_id, target, msg_id));
-CREATE INDEX IF NOT EXISTS thread_mentions_target ON thread_mentions(target);
-CREATE INDEX IF NOT EXISTS thread_mentions_msg ON thread_mentions(msg_id);
+  PRIMARY KEY(thread_id, thread_uid, msg_id));
+CREATE INDEX IF NOT EXISTS thread_chips_target ON thread_chips(thread_uid);
+CREATE INDEX IF NOT EXISTS thread_chips_msg ON thread_chips(msg_id);
 CREATE TRIGGER IF NOT EXISTS run_messages_thread_guard BEFORE INSERT ON run_messages
 WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.msg_id AND thread_id=NEW.thread_id)
 BEGIN SELECT RAISE(ABORT, 'run message thread mismatch'); END;
@@ -4073,13 +4097,32 @@ impl Store {
         body: &str,
         author: Option<&str>,
     ) -> Result<i64> {
+        self.add_run_message_from(
+            run_id,
+            thread_id,
+            role,
+            kind,
+            body,
+            PromptOrigin::Other(author),
+        )
+    }
+
+    pub fn add_run_message_from(
+        &self,
+        run_id: &str,
+        thread_id: i64,
+        role: &str,
+        kind: &str,
+        body: &str,
+        origin: PromptOrigin<'_>,
+    ) -> Result<i64> {
         self.flush_text(thread_id)?;
         let tx = self.conn.unchecked_transaction()?;
         let (msg_id, _) =
-            Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, author)?;
+            Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, origin)?;
         tx.commit()?;
         if role == "user" && kind == "text" {
-            self.runlog_sink_user(thread_id, body, author);
+            self.runlog_sink_user(thread_id, body, origin.author());
         }
         self.message_written(thread_id, !streamed_piece(role, kind, body));
         Ok(msg_id)
@@ -4091,8 +4134,9 @@ impl Store {
         role: &str,
         kind: &str,
         body: &str,
-        author: Option<&str>,
+        origin: PromptOrigin<'_>,
     ) -> Result<(i64, i64)> {
+        let author = origin.author();
         let at = now();
         tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,author,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -4107,15 +4151,13 @@ impl Store {
             "INSERT INTO run_messages(run_id,thread_id,msg_id) VALUES(?1,?2,?3)",
             params![run_id, thread_id, msg_id],
         )?;
-        // A turn's prompt with no other author is the person's own: a guest's carries the guest's name, and a turn
-        // the app sends names who sent it.
-        if role == "user" && kind == "text" && matches!(author, None | Some("" | "me")) {
-            for target in crate::team::thread_mentions(body) {
+        if let ("user", "text", PromptOrigin::Composer(chips)) = (role, kind, origin) {
+            for chip in chips {
                 tx.execute(
-                    "INSERT OR IGNORE INTO thread_mentions(thread_id,target,msg_id)
-                     SELECT c.id, t.id, ?3 FROM threads c, threads t
-                     WHERE c.id=?1 AND c.parent_id IS NULL AND t.id=?2",
-                    params![thread_id, target, msg_id],
+                    "INSERT OR IGNORE INTO thread_chips(thread_id,thread_uid,msg_id)
+                     SELECT c.id, r.room_uid, ?3 FROM threads c, rooms r
+                     WHERE c.id=?1 AND c.parent_id IS NULL AND r.room_uid=?2 AND r.thread_id IS NOT NULL",
+                    params![thread_id, chip.thread_uid, msg_id],
                 )?;
             }
         }
@@ -4126,11 +4168,13 @@ impl Store {
     }
 
     /// Keep the previous checkpoint resumable until the entire new turn is durable.
+    #[allow(clippy::too_many_arguments)]
     pub fn start_checkpoint_turn(
         &self,
         thread: i64,
         run: &str,
         prompt: &str,
+        origin: PromptOrigin<'_>,
         side: &crate::context_handoff::Side,
         folders: (&str, &str),
         handoff: Option<&crate::context_handoff::Plan>,
@@ -4143,7 +4187,7 @@ impl Store {
         if let Some(plan) = handoff {
             self.record_context_handoff(thread, plan, run, None)?;
         }
-        let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, None)?;
+        let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, origin)?;
         self.set_kv(
             &crate::turnqueue::own_prompt_key(thread),
             &format!("{id}:{at}"),
@@ -4378,14 +4422,12 @@ impl Store {
         self.message_written(thread_id, false);
         Ok(ids)
     }
-    /// Whether the device's owner named thread `target` in one of thread `thread_id`'s prompts while it was a chat's top
-    /// thread: the `thread_mentions` row that prompt wrote ([`Self::insert_run_message`]). Rows the app writes as the
-    /// person's (a pull request's seed, a shared message, a ticket line) are no turn's prompt, a turn the app sends is
-    /// stamped with who sent it, and a guest's prompt has the guest's name: none wrote one.
+    /// Resolve the target again at use time. A reused numeric id names a different room.
     pub fn owner_mentions_thread(&self, thread_id: i64, target: i64) -> Result<bool> {
         self.conn
             .prepare_cached(
-                "SELECT 1 FROM thread_mentions WHERE thread_id=?1 AND target=?2 LIMIT 1",
+                "SELECT 1 FROM thread_chips c JOIN rooms r ON c.thread_uid=r.room_uid
+                 WHERE c.thread_id=?1 AND r.thread_id=?2 LIMIT 1",
             )?
             .exists(params![thread_id, target])
     }

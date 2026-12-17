@@ -94,84 +94,6 @@ pub(crate) fn profile_cap_key(lead: i64) -> String {
     format!("profile_cap:{lead}")
 }
 
-/// The threads `prompt` names with the composer's mention, in order. A mention is a whole token, as the composer writes
-/// it: `@` at the start or after a space, `thread:`, the digits, then the end, a space, or a full stop, comma or other
-/// sentence mark before one. So a word, path or link that only holds one (`me@thread:4`, `@thread:4/notes`,
-/// `@thread:4notes`), code (a span or a fence) and the quoted text the picker writes after a mention (its thread's
-/// title, which an agent can rename) or for a file name with spaces name nothing.
-pub(crate) fn thread_mentions(prompt: &str) -> Vec<i64> {
-    const TOKEN: &[u8] = b"@thread:";
-    let b = prompt.as_bytes();
-    let space = |i: usize| i >= b.len() || b[i].is_ascii_whitespace();
-    let mut found = vec![];
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'`' {
-            i = past_code(b, i);
-        } else if b[i] == b'@' && (i == 0 || space(i - 1)) {
-            if b.get(i + 1) == Some(&b'"') {
-                i = past_quoted(b, i + 1);
-                continue;
-            }
-            if b[i..].starts_with(TOKEN) {
-                let at = i + TOKEN.len();
-                let end = at + b[at..].iter().take_while(|c| c.is_ascii_digit()).count();
-                let closed = space(end)
-                    || (matches!(b[end], b'.' | b',' | b';' | b':' | b'!' | b'?')
-                        && space(end + 1));
-                if end > at && closed {
-                    found.extend(prompt[at..end].parse::<i64>().ok());
-                    i = match b[end..].starts_with(b" \"") {
-                        true => past_quoted(b, end + 1),
-                        false => end,
-                    };
-                    continue;
-                }
-            }
-            // Any other @ word (a file, a Pilot, a token with more after it) is skipped whole.
-            i += b[i..]
-                .iter()
-                .take_while(|c| !c.is_ascii_whitespace())
-                .count();
-        } else {
-            i += 1;
-        }
-    }
-    found
-}
-
-/// Past the JSON string that opens at `b[at]` (`"`); an unclosed one runs to the end.
-fn past_quoted(b: &[u8], at: usize) -> usize {
-    let mut i = at + 1;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 2,
-            b'"' => return i + 1,
-            _ => i += 1,
-        }
-    }
-    b.len()
-}
-
-/// Past the code that a run of backticks opens at `b[at]`: to the end of the same run. With no such run, a fence
-/// (three or more) is code to the end, as Markdown draws it, and a shorter run is a plain backtick.
-fn past_code(b: &[u8], at: usize) -> usize {
-    let run = b[at..].iter().take_while(|&&c| c == b'`').count();
-    let mut i = at + run;
-    while i < b.len() {
-        let next = b[i..].iter().take_while(|&&c| c == b'`').count();
-        if next == run {
-            return i + run;
-        }
-        i += next.max(1);
-    }
-    if run >= 3 {
-        b.len()
-    } else {
-        at + run
-    }
-}
-
 /// The setup's `seq-max-agents` for `lead`. It only lowers the budget, never raises it.
 pub fn set_profile_cap(store: &Store, lead: i64, n: usize) -> crate::store::Result<()> {
     store.set_kv(&profile_cap_key(lead), &n.max(1).to_string())
@@ -653,16 +575,15 @@ pub fn open_note(store: &Store, lead: i64) -> Option<String> {
     })
 }
 
-/// Archive (or restore) `lead`'s side thread `thread` (`thread_archive`). A thread that is still working is refused: it
-/// is not finished, and the lead would lose sight of it. Returns the thread as the lead now sees it.
-/// One of the lead's side threads as the lead sees it, or why it is not the lead's.
-pub fn owned_view(store: &Store, lead: i64, thread: i64) -> Result<TeamThread, String> {
-    owned(store, lead, thread).map(|t| view(store, t))
+/// The target of Stop must be a side thread or a thread the owner selected.
+pub fn stop_view(store: &Store, lead: i64, thread: i64) -> Result<TeamThread, String> {
+    if lead == thread {
+        return Err("A thread cannot stop itself.".into());
+    }
+    editable(store, lead, Some(thread)).map(|t| view(store, t))
 }
 
-/// The thread `lead`'s run may rename, settle or archive: its own (`None`), one of its side threads, or a thread the
-/// person named with `@thread:<id>` in a prompt of this chat's top thread. Only the person's words there count: a side
-/// thread's prompts are its lead's (`delegate`, a thread message), an agent's. Any other thread stays the person's.
+/// Only a chip picked in the top chat can authorize an action in another chat.
 pub fn editable(
     store: &Store,
     lead: i64,
@@ -688,7 +609,7 @@ pub fn editable(
         }
     }
     Err(format!(
-        "thread {id} is in another chat. The person can hand it to you by mentioning it here as @thread:{id}."
+        "thread {id} is in another chat. Ask the person to select @thread:{id} from the @ picker here."
     ))
 }
 
@@ -1616,6 +1537,22 @@ mod tests {
             .is_some_and(|m| m.settled_at.is_some())
     }
 
+    fn select(s: &Store, chat: i64, target: i64, text: &str) -> crate::store::ThreadMention {
+        let chip = crate::store::ThreadMention {
+            thread_uid: s.room_by_thread_id(target).unwrap().unwrap().room_uid,
+        };
+        s.add_run_message_from(
+            "pick",
+            chat,
+            "user",
+            "text",
+            text,
+            crate::store::PromptOrigin::Composer(std::slice::from_ref(&chip)),
+        )
+        .unwrap();
+        chip
+    }
+
     /// Dogfooding: "is this the right title for this thread? and settle our thread @thread:2". A lead renames its own
     /// thread and settles, renames or archives another chat's thread once the person @-mentioned it in this chat (a side
     /// thread of the chat too). Before that mention, and for a guest's mention or a longer id that only starts with it,
@@ -1722,6 +1659,7 @@ mod tests {
         )
         .unwrap();
         refused(&s);
+        select(&s, lead, other, "settle this");
         let t = edit(&s, lead, Some(other), &settle).unwrap();
         assert!(t.settled && settled(&s, other));
         let t = edit(&s, side, Some(other), &rename("Drone RL benchmark")).unwrap();
@@ -1734,7 +1672,7 @@ mod tests {
     #[test]
     fn prompt_text_never_grants_a_thread() {
         let s = Store::memory_db().unwrap();
-        for n in 1..=43 {
+        for n in 1..=420 {
             assert_eq!(s.create_thread("Chat", "claude", None).unwrap(), n);
         }
         for prompt in [
@@ -1775,7 +1713,7 @@ mod tests {
             let id = s
                 .add_run_message("run", 43, "user", "text", prompt)
                 .unwrap();
-            for target in [1, 2, 7, 12, 42] {
+            for target in [1, 2, 7, 12, 42, 420] {
                 assert!(!s.owner_mentions_thread(43, target).unwrap(), "{prompt:?}");
             }
             assert!(id > 0);
@@ -1799,8 +1737,7 @@ mod tests {
         assert!(!s.owner_mentions_thread(chat, target).unwrap());
     }
 
-    /// The mention picker inserts a thread's token and its title as a JSON string (`@thread:12 "Review"`). A title is
-    /// that thread's words (an agent can rename it), so a token inside it hands nothing over.
+    /// Even the picker label is untrusted. An agent can rename the thread it describes.
     #[test]
     fn a_thread_title_the_picker_inserts_is_no_mention() {
         let s = Store::memory_db().unwrap();
@@ -1816,6 +1753,8 @@ mod tests {
             .unwrap();
         assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
         assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_err());
+        select(&s, lead, named, &picked);
+        assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_ok());
         s.add_run_message(
             "run-2",
             lead,
@@ -1842,6 +1781,8 @@ mod tests {
             &format!("settle @thread:{gone}"),
         )
         .unwrap();
+        let chip = select(&s, lead, gone, "settle this");
+        assert!(s.owner_mentions_thread(lead, gone).unwrap());
         assert!(s.discard_thread(gone).unwrap());
         let reused = s.create_thread("New chat", "codex", None).unwrap();
         assert_eq!(reused, gone, "SQLite gives the deleted newest id again");
@@ -1857,6 +1798,17 @@ mod tests {
             &format!("settle @thread:{reused}"),
         )
         .unwrap();
+        s.add_run_message_from(
+            "stale",
+            lead,
+            "user",
+            "text",
+            "same chip",
+            crate::store::PromptOrigin::Composer(&[chip]),
+        )
+        .unwrap();
+        assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_err());
+        select(&s, lead, reused, "new selection");
         assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_ok());
     }
 
@@ -1899,6 +1851,8 @@ mod tests {
             &format!("settle @thread:{other}"),
         )
         .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        select(&s, child, other, "settle this");
         assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_ok());
     }
 
@@ -1917,6 +1871,7 @@ mod tests {
             &format!("settle @thread:{gone}"),
         )
         .unwrap();
+        select(&s, lead, gone, "settle this");
         assert!(s.discard_thread(gone).unwrap());
         // As the device sync makes a thread it brings in (`memlayers::oplog::make`).
         s.conn
@@ -1963,6 +1918,8 @@ mod tests {
             &format!("settle @thread:{other}"),
         )
         .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        select(&s, child, other, "settle this");
         assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_ok());
     }
 }

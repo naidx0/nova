@@ -97,6 +97,7 @@ import {
   type Model,
   type Provider,
   type Thread,
+  type ThreadMention,
   type Subagent,
   type DesktopRpc,
 } from "./api";
@@ -1091,6 +1092,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [drafts] = useState(new Map<string, string>());
   const [photos, setPhotos] = useState(new Map<string, File[]>());
   const draftKey = thread || "new";
+  type Chip = ThreadMention & { id: string; title: string };
+  const [chips, setChips] = useState(new Map<string, Chip[]>());
+  const chipKey = current?.thread_uid || draftKey;
+  const selected = chips.get(chipKey) || [];
+  function pickThreads(next: Chip[]) {
+    setChips(prev => {
+      const map = new Map(prev);
+      if (next.length) map.set(chipKey, next);
+      else map.delete(chipKey);
+      return map;
+    });
+  }
   const pictures = photos.get(draftKey) || [];
   function updatePictures(change: (files: File[]) => File[]) {
     setPhotos((prev) => {
@@ -1242,7 +1255,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     slash && coding && provider ? "agent_commands" : "", { ...scope, provider: provider?.id },
   );
   const matchesToken = (s: string) => s.toLowerCase().includes(mention![2].toLowerCase());
-  type Suggestion = { label: string; hint?: string; icon: React.ComponentType; insert?: string };
+  type Suggestion = { label: string; hint?: string; icon: React.ComponentType; insert?: string; chip?: Chip };
   const groups = new Map<string, Suggestion[]>();
   const cli = new Map<string, string>();
   if (slash) {
@@ -1273,10 +1286,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (docs.length === 20 && images.length === 20) break;
     }
     groups.set("Files", docs);
-    groups.set("Threads", ranked(rows.filter((t) => t.id !== thread), typed, (t) => [t.title, t.workspace])
+    if (!/^thread:/i.test(typed)) groups.set("Threads", ranked(rows.filter((t) => t.id !== thread && t.thread_uid &&
+      !selected.some(c => c.thread_uid === t.thread_uid)), typed, (t) => [t.title, t.workspace])
       .slice(0, 12)
       .map((t) => ({
-        label: t.title, hint: t.workspace, icon: MessageSquare, insert: "thread:" + t.id + " " + JSON.stringify(t.title),
+        label: t.title, hint: "#" + t.id + "  " + t.workspace, icon: MessageSquare,
+        ...(coding && !guest && (thread ? current?.machine_transport : machine) === "local"
+          ? { chip: { id: t.id, title: t.title, thread_uid: t.thread_uid! } }
+          : { insert: "thread:" + t.id + " " + JSON.stringify(t.title) }),
       })));
     groups.set("Images", images);
   }
@@ -1308,15 +1325,17 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       } else menu("Plan");
     } else if (t === "/clear") {
       updatePictures(() => []);
+      pickThreads([]);
       go("New thread");
       drafts.delete(thread || "new");
     } else return false;
     return true;
   }
-  function complete({ label, insert }: Suggestion) {
+  function complete({ label, insert, chip }: Suggestion) {
     const start = before.slice(0, -token.length);
     let next = start;
-    if (insert) next += "@" + insert + " ";
+    if (chip) pickThreads([...selected, chip]);
+    else if (insert) next += "@" + insert + " ";
     else if (label.startsWith("/")) {
       if (!localSlash(label)) next += label + " ";
     } else command(label);
@@ -1328,7 +1347,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
-  const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  const canSend = (text.trim() || selected.length || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
     if (snapshots.error || models.error) queued.current = undefined;
     if (!ready) return;
@@ -1339,12 +1358,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   async function send() {
     if (!ready && newThread) {
       if (snapshots.error || models.error) return;
-      if (text.trim() || pictures.length || pendingPastes) queued.current = draftVersion.current;
+      if (text.trim() || selected.length || pictures.length || pendingPastes) queued.current = draftVersion.current;
       return;
     }
     if (!canSend || !model) return;
     queued.current = undefined;
-    if (!pictures.length && localSlash(text.trim())) {
+    if (!selected.length && !pictures.length && localSlash(text.trim())) {
       type("");
       setCaret(undefined);
       return;
@@ -1369,7 +1388,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : undefined;
       const blocked = away && switchNote(seat?.agent, provider.id, away);
       if (blocked) return report(blocked);
-      const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
+      // Labels tell the agent what was picked. Only the separate uid list carries authority.
+      const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
+      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
@@ -1407,12 +1428,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         model: model.id,
         effort,
         text: prompt,
+        mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
         permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
         throw err;
       });
+      pickThreads([]);
       updatePictures(() => []);
       if (place.current.visit !== visit) return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
@@ -2454,7 +2477,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           const Icon = t.icon;
                           return (
                             <button
-                              key={t.insert || t.label}
+                              key={t.chip?.thread_uid || t.insert || t.label}
                               type="button"
                               role="option"
                               id={"suggestion-" + i}
@@ -2475,6 +2498,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           );
                         })}
                       </div>
+                    ))}
+                  </div>
+                )}
+                {!!selected.length && (
+                  <div className="threadChips">
+                    {selected.map(c => (
+                      <button key={c.thread_uid} disabled={busy} aria-label={"Remove thread " + c.title}
+                        title={"Remove thread " + c.title} onClick={() => {
+                          editDraft();
+                          pickThreads(selected.filter(item => item !== c));
+                          input.current?.focus();
+                        }}>
+                        <MessageSquare /><span>{c.title}</span><X />
+                      </button>
                     ))}
                   </div>
                 )}
@@ -2536,9 +2573,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       }
                     }}
                     onFocus={() => hush("")}
-                    onInput={() => {
+                    onInput={(e) => {
                       setCaret(input.current!.selectionStart);
-                      hush("");
+                      hush((e.nativeEvent as InputEvent).inputType === "insertFromPaste" ? input.current!.value : "");
                       type(input.current!.value);
                     }}
                     onKeyDown={(e) => {
@@ -2645,7 +2682,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
                     )}
-                    {running && !text ? (
+                    {running && !text && !selected.length ? (
                       <button
                         className="primary send"
                         title={stopping === thread ? "Stopping" : "Stop"}

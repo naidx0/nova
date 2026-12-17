@@ -12,7 +12,10 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
+export type ThreadMention = { thread_uid: string };
 export type Thread = {
+  thread_uid?: string;
+  machine_transport?: string;
   id: string;
   title: string;
   /** The project it is filed under: its repository's name on every computer, else its folder's. */
@@ -855,6 +858,7 @@ export interface DesktopRpc {
       machine?: string;
       worktree?: boolean;
       permission_mode?: string;
+      mentions?: ThreadMention[];
       text: string;
     },
     string,

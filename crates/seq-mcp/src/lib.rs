@@ -1870,7 +1870,8 @@ pub struct TeamArgs {
 pub const THREAD_DUPLICATES: [&str; 2] = ["agent_spawn", "agent_wait"];
 /// The thread server's write tools: a read-only thread scope (`SEQUENCE_THREAD_READ_ONLY`) neither lists them nor
 /// answers a call to one (`tool_check` in the store already refused the write; the list now matches).
-pub const THREAD_WRITES: [&str; 6] = [
+pub const THREAD_WRITES: [&str; 7] = [
+    "agent_spawn",
     "approval_ask",
     "goal_set",
     "settings_change",

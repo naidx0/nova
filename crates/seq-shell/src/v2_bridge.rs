@@ -46,6 +46,7 @@ pub enum V2ThreadStatus {
 /// One top-level thread row projected for the `NovaV2` workbench.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2ThreadRow {
+    pub thread_uid: Option<String>,
     pub id: String,
     /// The project it is filed under: its repository's name when its folder is in a git repository (here, or on the
     /// computer that owns it), the same on every computer; else the folder's name, its workspace, or Main.
@@ -257,6 +258,8 @@ pub struct V2ProcessRow {
 /// Live composer prompt submission request from `NovaV2`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2PromptRequest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<sequence_core::store::ThreadMention>,
     /// Picker identity. Older callers supplied the model alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -1237,6 +1240,7 @@ impl Api {
                 ),
             };
             threads.push(V2ThreadRow {
+                thread_uid: summary.map(|r| r.room_uid.clone()),
                 id: t.id.to_string(),
                 workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
                 folder: folder.unwrap_or_default(),
@@ -1613,7 +1617,7 @@ impl Api {
                 crate::rt::spawn(async move {
                     let _start = reservation;
                     let run = app
-                        .run_agent(
+                        .run_agent_as(
                             tid,
                             text_owned,
                             agent,
@@ -1625,6 +1629,10 @@ impl Api {
                             None,
                             None,
                             emit,
+                            false,
+                            None,
+                            None,
+                            &req.mentions,
                         )
                         .await;
                     if let Err(why) = run {
@@ -2290,6 +2298,14 @@ mod tests {
         assert_eq!(row.id, tid.to_string());
         assert_eq!(row.workspace, "nova");
         assert_eq!(row.title, "Fix retry loop");
+        let room = api
+            .store
+            .lock()
+            .unwrap()
+            .room_by_thread_id(tid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.thread_uid.as_ref(), Some(&room.room_uid));
         assert!(row.pinned);
         assert_eq!(row.running_subagents, 1);
 
@@ -2662,6 +2678,7 @@ mod tests {
             crate::new_project::create_in("atlas", tmp.path(), Some(("Test", "test@example.com")))
                 .unwrap();
         let ask = |project: &std::path::Path, worktree: bool| V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: None,
             project: Some(project.to_string_lossy().into_owned()),
@@ -2792,6 +2809,7 @@ mod tests {
             .id
             .clone();
         let sent = api.v2_send_prompt(V2PromptRequest {
+            mentions: vec![],
             provider: Some("codex".into()),
             thread_id: None,
             project: Some("/work/nova".into()),
@@ -2841,6 +2859,7 @@ mod tests {
     fn v2_send_prompt_keeps_the_picked_permission_mode() {
         let api = test_api();
         let ask = |mode: &str| V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: None,
             project: Some("/work/nova".into()),
@@ -2869,6 +2888,7 @@ mod tests {
         let api = test_api();
         let err = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
@@ -2892,6 +2912,7 @@ mod tests {
         // New thread creation with customer's model, effort, and project.
         let created_id = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
@@ -2917,6 +2938,7 @@ mod tests {
         // Existing thread routing appends to the same thread id.
         let same_id = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: Some(created_id.clone()),
                 project: None,
@@ -2939,6 +2961,7 @@ mod tests {
         // Unknown thread id fails cleanly.
         let err = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: Some("999999".into()),
                 project: None,
@@ -3010,6 +3033,7 @@ mod tests {
         api.v2_set_default_model("codex".into(), model.clone(), "high".into())
             .unwrap();
         let req = |thread_id: Option<String>| V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id,
             project: Some("/work/nova".into()),
