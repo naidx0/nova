@@ -4016,4 +4016,50 @@ mod tests {
         };
         assert!(may_resume(&legacy, 0));
     }
+
+    #[test]
+    fn a_question_that_asks_for_a_choice_cannot_be_allowed_with_a_yes() {
+        let s = Store::memory_db().unwrap();
+        let choice = serde_json::json!({ "questions": [{
+            "question": "Which runtime should the brief assume?",
+            "options": [{ "label": "Node" }, { "label": "Bun" }]
+        }] });
+        s.put_held(
+            "a1",
+            "r1",
+            None,
+            "juniper",
+            "AskUserQuestion",
+            "Which runtime?",
+            &choice,
+            i64::MAX,
+        )
+        .unwrap();
+        s.put_held(
+            "a2",
+            "r1",
+            None,
+            "juniper",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        let page = s.held_pending_page(None, 10).unwrap();
+        let by = |ask: &str| {
+            page.items
+                .iter()
+                .find(|i| i.label.contains(ask))
+                .cloned()
+                .unwrap()
+        };
+        let choice = by("runtime");
+        assert!(!choice.can_allow);
+        assert_eq!(
+            choice.allow_unavailable_reason.as_deref(),
+            Some(ANSWER_IN_THREAD)
+        );
+        assert!(by("npm").can_allow);
+    }
 }

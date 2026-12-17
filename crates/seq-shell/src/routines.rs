@@ -2895,4 +2895,33 @@ mod tests {
             .iter()
             .all(|r| r.trigger != "resume"));
     }
+
+    #[test]
+    fn a_yes_cannot_answer_a_question_that_asks_for_a_choice() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let choice = serde_json::json!({ "questions": [{
+            "question": "Which runtime should the brief assume?",
+            "options": [{ "label": "Node" }, { "label": "Bun" }]
+        }] });
+        let id = store
+            .lock()
+            .unwrap()
+            .put_held(
+                "a1",
+                "r1",
+                None,
+                "juniper",
+                "AskUserQuestion",
+                "Which runtime?",
+                &choice,
+                i64::MAX,
+            )
+            .unwrap();
+        assert_eq!(answer(&live, id, true).unwrap_err(), tm::ANSWER_IN_THREAD);
+        assert_eq!(
+            store.lock().unwrap().held(id).unwrap().unwrap().state,
+            "pending"
+        );
+    }
 }
