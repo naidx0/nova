@@ -1438,7 +1438,7 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
 // (the CLI's default, as before).
 ```
 
-- An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet.
+- An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet, so the tool's schema does not list it (it still parses, so a call that sends one is refused by name).
 - `Harness::delegate(&self, caller, &DelegateArgs)` (was `agent, prompt, account_id`); `LocalHarness`'s `Spawner` takes a
   `Spawn { agent, account_id, args }` whose `args` go to the CLI; `HarnessLog::Delegated` carries `model` and `effort`.
 - Polish 0.8: `delegate` takes no `account_id` (the field is gone from the tool schema, the

@@ -1481,7 +1481,9 @@ pub struct DelegateArgs {
     /// teammate id from prompt
     #[serde(default)]
     pub teammate: Option<String>,
+    // Refused whenever it is sent, so the listing does not offer it; it still parses, so the refusal names it.
     #[serde(default)]
+    #[schemars(skip)]
     pub profile: Option<String>,
     // true: it only reads, so it shares your folder; a writer in a git project gets its own worktree.
     #[serde(default)]

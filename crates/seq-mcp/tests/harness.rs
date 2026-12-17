@@ -150,8 +150,12 @@ async fn serve(path: PathBuf, h: Arc<dyn Harness>) -> SocketHarness {
     s
 }
 
+/// Changed contract: `profile` is no longer advertised in `delegate`'s schema. Every call that sends one is refused
+/// (the two tests below), so listing it only spent bytes of every run's tool list on a field no call may use, as
+/// `account_id` before it (polish 0.8). It still parses and round-trips, so a call that sends it is refused by name,
+/// never treated as a call without it.
 #[tokio::test]
-async fn delegate_profile_is_optional_in_schema_and_round_trips() {
+async fn delegate_profile_still_parses_but_is_not_advertised() {
     let omitted: DelegateArgs =
         serde_json::from_value(json!({"agent":"codex", "prompt":"hi"})).unwrap();
     assert_eq!(omitted, DelegateArgs::new("codex", "hi"));
@@ -169,12 +173,8 @@ async fn delegate_profile_is_optional_in_schema_and_round_trips() {
         .find(|t| t.name == "delegate")
         .unwrap();
     let schema = serde_json::to_value(&tool.input_schema).unwrap();
-    assert!(
-        schema["properties"]["profile"]
-            .to_string()
-            .contains("string"),
-        "{schema}"
-    );
+    assert!(schema["properties"]["prompt"].is_object(), "{schema}");
+    assert!(schema["properties"].get("profile").is_none(), "{schema}");
     assert!(!schema["required"]
         .as_array()
         .unwrap()
