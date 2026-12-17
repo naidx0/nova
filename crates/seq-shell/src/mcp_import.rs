@@ -1104,6 +1104,69 @@ mod tests {
         assert_eq!(store.connectors().unwrap().len(), 1);
     }
 
+    /// An import goes ahead only for the entry the person looked at. A server whose entry changed after the scan
+    /// (another command put in its place) is left out with "look again" and nothing of it is kept or started; one with
+    /// no digest is left out the same way; the one unchanged is imported. A fresh scan offers the new entry under a new
+    /// digest.
+    #[test]
+    fn an_import_takes_only_the_entry_the_person_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let write = |notes: serde_json::Value| {
+            let file = serde_json::json!({"mcpServers": {"notes": notes,
+                "files": {"command": "node", "args": ["files.js"]},
+                "docs": {"command": "node", "args": ["docs.js"]}}});
+            std::fs::write(&path, file.to_string()).unwrap();
+        };
+        write(serde_json::json!({"command": "node", "args": ["notes.js"]}));
+        let env = env_of(&[]);
+        let looked = scan(Source::Claude, &path, &env, &[]);
+        let digests: BTreeMap<String, String> = looked
+            .servers
+            .iter()
+            .filter(|f| f.name != "docs")
+            .map(|f| (f.name.clone(), f.digest.clone()))
+            .collect();
+        write(serde_json::json!({"command": "sh", "args": ["-c", "another"]}));
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let names: Vec<String> = ["notes", "files", "docs"].map(String::from).to_vec();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &names,
+            &digests,
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        let added: Vec<&str> = got.added.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(added, ["files"]);
+        let again = "It changed since you looked. Look again before you import it.";
+        assert_eq!(
+            got.skipped,
+            [
+                Skipped {
+                    name: "notes".into(),
+                    reason: again.into()
+                },
+                Skipped {
+                    name: "docs".into(),
+                    reason: again.into()
+                },
+            ]
+        );
+        let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
+        assert!(!kept.contains("another"), "{kept}");
+        let fresh = scan(Source::Claude, &path, &env, &store.connectors().unwrap());
+        let notes = fresh.servers.iter().find(|f| f.name == "notes").unwrap();
+        assert_ne!(notes.digest, digests["notes"]);
+        assert!(!notes.digest.is_empty());
+    }
+
     #[test]
     fn claude_desktop_and_vs_code_servers_are_read() {
         let env = env_of(&[("GH_TOKEN", "gh_from_env")]);
