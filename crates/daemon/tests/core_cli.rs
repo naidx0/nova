@@ -118,10 +118,9 @@ fn delegation_demo_runs_end_to_end() {
         ("Bash: git fetch", "allow"),
         ("Bash: git push --force", "deny"),
     ];
-    for (events, (label, decision)) in approvals.chunks_exact(3).zip(expected) {
-        let [ask, human, answer] = events else {
-            unreachable!()
-        };
+    for ([ask, human, answer], (label, decision)) in
+        approvals.as_chunks::<3>().0.iter().zip(expected)
+    {
         assert_eq!(ask["msg"]["kind"], "approval_asked");
         assert_eq!(human["from"], "human");
         assert_eq!(answer["msg"]["kind"], "approval_answered");
@@ -156,6 +155,42 @@ fn delegation_demo_reports_socket_bind_failure_before_starting_lead() {
             .contains("bind demo harness"),
         "{error}"
     );
+}
+
+fn failing_demo_lead(tag: &str, script: &str) -> std::process::Output {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tmpdir(tag);
+    let lead = dir.join("fake-lead");
+    std::fs::write(&lead, script).unwrap();
+    std::fs::set_permissions(lead, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = seqd()
+        .args(["demo", "delegation", "--bins"])
+        .arg(&dir)
+        .env("TMPDIR", &dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    output
+}
+
+#[test]
+fn delegation_demo_reports_failed_lead_exit() {
+    let output = failing_demo_lead("lead-exit", "#!/bin/sh\nexit 7\n");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("demo lead exited"), "{stderr}");
+    assert!(stderr.contains('7'), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn delegation_demo_reports_invalid_lead_stdout() {
+    let output = failing_demo_lead("lead-io", "#!/bin/sh\nprintf '\\377\\n'\n");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("read demo lead stdout"), "{stderr}");
+    assert!(output.stdout.is_empty());
 }
 
 fn lines(c: &mut Command) -> Vec<Value> {

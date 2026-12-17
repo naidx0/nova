@@ -1189,12 +1189,30 @@ pub async fn demo(args: &[String]) {
     let stdout = lead.stdout.take().unwrap_or_else(|| fail("no stdout"));
     use tokio::io::AsyncBufReadExt;
     let mut lines = tokio::io::BufReader::new(stdout).lines();
-    while let Ok(Some(l)) = lines.next_line().await {
-        line("lead", crate::json_from_str(&l).unwrap_or(Value::String(l)));
-    }
-    let _ = lead.wait().await;
+    let read_error = loop {
+        match lines.next_line().await {
+            Ok(Some(l)) => line("lead", crate::json_from_str(&l).unwrap_or(Value::String(l))),
+            Ok(None) => break None,
+            Err(e) => break Some(e),
+        }
+    };
+    drop(lines);
+    let result = if let Some(e) = read_error {
+        let _ = lead.kill().await;
+        Err(format!("read demo lead stdout: {e}"))
+    } else {
+        match lead.wait().await {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("demo lead exited with {status}")),
+            Err(e) => Err(format!("wait for demo lead: {e}")),
+        }
+    };
     server.abort();
     let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = result {
+        eprintln!("seqd demo: {e}");
+        std::process::exit(1);
+    }
 }
 
 /// The words of a command that are not `--flag value` pairs.
