@@ -2988,6 +2988,40 @@ kbd {
   outline: 1.5px solid var(--plan);
   outline-offset: 2px;
 }
+/* A face drawn from the profile: the photo fills its circle, else the name's initial sits on the portrait's ground. */
+img.avatar {
+  display: block;
+  flex: none;
+  object-fit: cover;
+}
+.avatar.initial {
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: var(--avatar-bg);
+  color: var(--avatar-hi);
+  font-size: var(--f12);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+.who .avatar.initial {
+  font-size: var(--f13);
+}
+/* Settings > General > Profile. */
+.profilePhoto .avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  outline: 1px solid var(--line2);
+}
+.profilePhoto .avatar.initial {
+  font-size: var(--f14);
+}
+.profileName {
+  width: 220px;
+  max-width: 100%;
+}
 /* The model picker: effort first, as a slider under the level's name and the model's; the model's name opens the
    full list. The permission mode sits beside effort's bolt (.pickMode) and opens the provider's modes in place of the
    slider; the chat box itself carries no mode. */

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { Profile } from "./profile";
 export type Data = Record<string, any>;
 export type Thread = {
   id: string;
@@ -151,6 +152,7 @@ export const initial = {
   hidden: [] as string[],
 };
 export type Prefs = typeof initial & {
+  profile?: Profile;
   lowPower?: boolean;
   keybinds?: Record<string, string>;
   // Settings > Usage > Continuity, kept by the engine: turns read them.

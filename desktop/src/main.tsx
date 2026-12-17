@@ -1283,6 +1283,12 @@ function App() {
     [popup, menu] = useState(""),
     [text, type] = useState(""),
     [query, search] = useState("");
+  // Settings opens on Appearance, or on the tab asked for (Edit profile asks for General).
+  const [settingsAt, settingsTab] = useState("Appearance");
+  function openSettings(tab = "Appearance") {
+    settingsTab(tab);
+    menu("Settings");
+  }
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
     ...JSON.parse(localStorage.getItem("appearance") || "{}"),
@@ -1816,7 +1822,7 @@ function App() {
     if (tools.includes(t)) {
       open({ tool: t });
       menu("");
-    } else if (t === "Settings") menu("Settings");
+    } else if (t === "Settings") openSettings();
     else go(t);
   }
   const commands = ["New thread", ...pages, ...tools, "Settings"];
@@ -2426,7 +2432,7 @@ function App() {
         >
           <Search />
         </button>
-        <button title="Settings" onClick={() => menu("Settings")}>
+        <button title="Settings" onClick={() => openSettings()}>
           <Settings2 />
         </button>
         <button
@@ -2437,21 +2443,24 @@ function App() {
           aria-expanded={popup === "Profile"}
           onClick={() => menu(popup === "Profile" ? "" : "Profile")}
         >
-          <Avatar />
+          <Avatar profile={prefs.profile} />
         </button>
         {popup === "Profile" && (
           <Menu label="Account" className="profileMenu" close={() => menu("")}>
             {(() => {
               const me = profileOf(link.status, machines.find((m) => m.this)?.name || "");
+              // A display name leads; the account or computer it stood for moves to the line under it.
+              const named = prefs.profile?.name;
               return (
                 <>
                   <div className="who">
-                    <Avatar />
+                    <Avatar profile={prefs.profile} />
                     <span className="itemText">
-                      <b className="truncate">{me.name}</b>
-                      <small className="truncate">{me.detail}</small>
+                      <b className="truncate">{named || me.name}</b>
+                      <small className="truncate">{named && me.signedIn ? me.name : me.detail}</small>
                     </span>
                   </div>
+                  <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
                   {!me.signedIn && !link.error && (
                     <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
                       onClick={() => {
@@ -2495,7 +2504,7 @@ function App() {
             <Item
               icon={Settings2}
               label="Settings"
-              onClick={() => menu("Settings")}
+              onClick={() => openSettings()}
             />
           </Menu>
         )}
@@ -3295,6 +3304,7 @@ function App() {
               defaults: models.data?.defaults,
               home,
               machines,
+              start: settingsAt,
               close: () => menu(""),
               refresh: () => settings((n) => n + 1),
             }}

@@ -87,8 +87,32 @@ fn valid_setting(key: &str, value: &Value) -> bool {
         "keybinds" => value
             .as_object()
             .is_some_and(|map| map.values().all(Value::is_string)),
+        "profile" => value.as_object().is_some_and(|map| {
+            map.iter()
+                .all(|(field, v)| match (field.as_str(), v.as_str()) {
+                    ("name", Some(name)) => seq_shell::peers::views::plain_line(name, 64),
+                    ("photo", Some(photo)) => valid_photo(photo),
+                    _ => false,
+                })
+        }),
         _ => false,
     }
+}
+
+/// Settings > General > Profile's photo (desktop/src/profile.ts): a PNG, JPEG or WebP held inline as base64, at most
+/// 32 KB. Never SVG, which can carry script, and never a URL, which would load from the network.
+fn valid_photo(photo: &str) -> bool {
+    let data = ["png", "jpeg", "webp"]
+        .iter()
+        .find_map(|kind| photo.strip_prefix(&format!("data:image/{kind};base64,")));
+    let Some(data) = data else { return false };
+    let body = data.trim_end_matches('=');
+    photo.len() <= 32 * 1024
+        && !body.is_empty()
+        && data.len() - body.len() <= 2
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
 }
 
 pub fn meters(limits: &[AccountLimits]) -> Vec<Value> {
@@ -392,6 +416,66 @@ mod tests {
         assert!(s.failover_default().unwrap() && !s.auto_resume().unwrap());
         let prefs = s.kv("desktop.preferences").unwrap().unwrap();
         assert!(!prefs.contains("auto_failover"), "{prefs}");
+    }
+
+    /// Settings > General > Profile: a display name of one plain line and an inline raster photo under 32 KB. An SVG,
+    /// a URL, an oversized picture or an unknown field is refused, and a refused save writes nothing.
+    #[test]
+    fn a_profile_is_a_plain_name_and_a_small_inline_photo() {
+        const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let ok = |v: Value| valid_setting("profile", &v);
+        assert!(ok(json!({})));
+        assert!(ok(json!({"name": "Ada Lovelace"})));
+        assert!(ok(json!({"name": "Ada", "photo": PNG})));
+        assert!(ok(
+            json!({"photo": "data:image/jpeg;base64,/9j/4AAQSkZJRg=="})
+        ));
+        assert!(ok(
+            json!({"photo": "data:image/webp;base64,UklGRhoAAABXRUJQ"})
+        ));
+        let head = "data:image/webp;base64,";
+        let fits = format!("{head}{}", "A".repeat(32 * 1024 - head.len()));
+        assert!(ok(json!({ "photo": fits })), "exactly at the cap");
+        for bad in [
+            json!("Ada"),
+            json!({"name": ""}),
+            json!({"name": "x".repeat(65)}),
+            json!({"name": "Ada\u{202e}"}),
+            json!({"name": "Ada\nLovelace"}),
+            json!({"name": 7}),
+            json!({"photo": "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+"}),
+            json!({"photo": "data:image/svg+xml,<svg onload=\"alert(1)\"/>"}),
+            json!({"photo": "https://example.test/me.png"}),
+            json!({"photo": "javascript:alert(1)"}),
+            json!({"photo": "data:image/png;base64,abc\"><img src=x>"}),
+            json!({"photo": "data:image/gif;base64,R0lGODlhAQABAAAAACw="}),
+            json!({"photo": ""}),
+            json!({ "photo": format!("{fits}AAAA") }),
+            json!({"name": "Ada", "email": "a@example.test"}),
+        ] {
+            assert!(!ok(bad.clone()), "{bad}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        let saved = settings(
+            &api,
+            Some(&json!({"profile": {"name": "Ada", "photo": PNG}})),
+        )
+        .unwrap();
+        assert_eq!(saved["profile"], json!({"name": "Ada", "photo": PNG}));
+        assert!(settings(
+            &api,
+            Some(&json!({"profile": {"photo": "https://example.test/x.png"}}))
+        )
+        .is_err());
+        assert_eq!(
+            settings(&api, None).unwrap()["profile"]["photo"],
+            PNG,
+            "a refused photo changes nothing"
+        );
+        let removed = settings(&api, Some(&json!({"profile": {"name": "Ada"}}))).unwrap();
+        assert_eq!(removed["profile"], json!({"name": "Ada"}), "Remove photo");
     }
 
     #[test]

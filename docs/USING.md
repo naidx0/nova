@@ -198,28 +198,21 @@ picker. Picking an older version asks before it goes back.
 
 ## Settings
 
-Open Settings from the gear at the bottom of the sidebar.
+Open Settings from the gear at the bottom of the rail, or from your picture under it. **Edit profile** in that menu
+opens **General** at your profile.
 
 | Page | What it holds |
 |---|---|
-| **Overview** | Your profile and the theme |
-| **General** | Startup, confirmations, updates and importing your setup |
-| **Appearance** | Theme, text size and accent |
-| **Chats** | The model for new chats, and archived chats |
-| **Notifications** | What to be told about, and quiet hours |
-| **Shortcuts** | Key bindings |
-| **Voice** | Voice input |
-| **Profile** | Your name, picture and GitHub |
-| **Source control** | git, `gh` and worktree branches |
-| **Import** | Past sessions and files from your agent CLIs |
-| **Pilots** | Your Pilots: read only or not, model and spend limit |
-| **Providers** | Accounts, the model menu and coding apps |
-| **Tools** | MCP tools and plugins |
-| **Routines** | Work that runs on a schedule |
-| **Security** | Data, keys and the sandbox |
-| **Usage** | Tokens and spend over time |
-| **Workspaces** | Settings per workspace |
-| **Devices** | Your linked computers and sandboxes |
+| **General** | Your profile (a display name and a photo, shown on this computer only), the workspace and favorite models |
+| **Appearance** | Theme, motion and how diffs read |
+| **Providers** | Accounts, the model menu, CLI updates and failover between providers |
+| **Computers & Mesh** | Your linked computers |
+| **Approvals** | The permission mode for new threads and when Nova asks |
+| **Pilots** | Your workspace's Pilots |
+| **Keybinds** | Keyboard shortcuts |
+
+A photo is a PNG, JPEG or WebP picture. Nova crops it to a square and keeps a small copy, so the file you picked is
+not stored. Without one, your profile shows the first letter of your display name.
 
 ## Where your data lives
 
