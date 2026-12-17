@@ -1440,7 +1440,7 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
     if event.is_none() || event == Some("app_start") {
         refresh_waiting(live);
     }
-    let plan: Vec<(Teammate, Wake)> = {
+    let plan: Vec<(Teammate, Wake, Option<i64>)> = {
         let s = live.store.lock().unwrap();
         let braked = tm::braked(s.seen_at(), now, s.brake_hours());
         s.teammates()
@@ -1453,20 +1453,13 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
                     .and_then(|v| v.into_iter().next());
                 let last_skip = newest.as_ref().is_some_and(|r| r.status == "skipped");
                 let running = s.routine_running(&t.id);
-                let w = wake(
-                    &t,
-                    event,
-                    s.last_routine_start(&t.id),
-                    now,
-                    braked,
-                    last_skip,
-                    running,
-                );
-                (t, w)
+                let last = s.last_routine_start(&t.id);
+                let w = wake(&t, event, last, now, braked, last_skip, running);
+                (t, w, last)
             })
             .collect()
     };
-    for (t, w) in plan {
+    for (t, w, last) in plan {
         match w {
             Wake::No => {}
             Wake::Skip => {
@@ -1499,7 +1492,11 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
                 );
             }
             Wake::Run(why) => {
-                let _ = run_with(live, &t, why, Ask::Planned);
+                let plan = Plan {
+                    rev: tm::routine_rev(&t),
+                    last,
+                };
+                let _ = run_with(live, &t, why, Ask::Planned(plan));
             }
         }
     }
@@ -1549,44 +1546,58 @@ const OFF_OR_GONE: &str = "That routine is off or gone, so nothing ran.";
 const CHANGED_SINCE_ASKED: &str = "That routine changed after it asked, so nothing ran.";
 
 /// How a start was asked for. [`claim`] reads the routine again under the store lock for each.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Ask<'a> {
     /// The person's Run now.
     Now,
-    /// A scheduler pass: the routine's slot came, or an event it wakes on.
-    Planned,
+    /// A scheduler pass (the routine's slot came, or an event it wakes on), with what the pass saw.
+    Planned(Plan),
     /// An approved relaunch, saved under this key.
     Resume(&'a str),
 }
 
+/// What a scheduler pass saw of a routine when it decided to start it: the version of what a run does
+/// ([`tm::routine_rev`]) and its last start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Plan {
+    rev: Option<String>,
+    last: Option<i64>,
+}
+
 /// The run `why` claims for teammate `id`, read again from the store under the caller's lock: its profile as it runs
-/// (read only when its routine only looks), the routine, and the run record. `None` for an approved relaunch already
-/// consumed. A routine that is off, gone, already running, or changed since an approved relaunch was saved claims nothing.
+/// (read only when its routine only looks), the routine, and the run record. `None` for a stale plan or a consumed
+/// relaunch. A routine that is off, gone, already running, or changed since an approved relaunch was saved claims nothing.
 fn claim(
     s: &sequence_core::Store,
     id: &str,
     why: &str,
-    ask: Ask,
+    ask: &Ask,
 ) -> Result<Option<(Teammate, tm::Routine, i64)>, String> {
     let t = s
         .teammate(id)
         .map_err(|e| e.to_string())?
         .ok_or(OFF_OR_GONE)?;
     let r = t.routine.clone().filter(|r| r.enabled).ok_or(OFF_OR_GONE)?;
+    let rev = tm::routine_rev(&t);
+    if let Ask::Planned(plan) = ask {
+        // An edit or another start won the race, even if that run has already finished.
+        if rev != plan.rev || s.last_routine_start(id) != plan.last {
+            return Ok(None);
+        }
+    }
     if tm::only_looks(&t, &r) && t.device.is_some() {
         return Err(READ_ONLY_HERE.into());
     }
     if s.routine_running(id) {
         return Err("That routine is already running.".into());
     }
-    let rev = tm::routine_rev(&t);
     let run = match ask {
         Ask::Resume(key) => {
             let Some(saved) = s
                 .resume_intents()
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .find(|i| i.key == key)
+                .find(|i| i.key == *key)
             else {
                 return Ok(None);
             };
@@ -1601,7 +1612,7 @@ fn claim(
                 None => return Ok(None),
             }
         }
-        Ask::Now | Ask::Planned => s
+        Ask::Now | Ask::Planned(_) => s
             .start_routine_run(id, why, rev.as_deref())
             .map_err(|e| e.to_string())?,
     };
@@ -1610,12 +1621,12 @@ fn claim(
 
 /// Start `t`'s routine on every path (its schedule, an event, Run now, an approved relaunch). The routine is read again,
 /// checked and its run recorded under one store lock ([`claim`]), so a switch turned off, an edit or another start
-/// between the plan and here wins. With `intent`, the record consumes the relaunch, so one approval starts at most one
+/// between the plan and here wins. With `Ask::Resume`, the record consumes the relaunch, so one approval starts at most one
 /// run; a relaunch that can no longer run is dropped.
 fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), String> {
     let (t, r, id) = {
         let s = live.store.lock().expect("core locks do not poison");
-        match claim(&s, &t.id, why, ask) {
+        match claim(&s, &t.id, why, &ask) {
             Ok(Some(claimed)) => claimed,
             Ok(None) => return Ok(()),
             Err(error) => {
@@ -3026,6 +3037,46 @@ mod tests {
         );
     }
 
+    /// A pass plans to start a routine; then a Run now starts and ends, or the routine is switched to wake only on an
+    /// event, before the pass claims it. The planned start starts nothing: the slot is not run twice, or run as it was.
+    #[test]
+    fn a_planned_start_starts_nothing_once_a_run_or_an_edit_came_between() {
+        let (_live, store, _dir, _asks) = live_on();
+        let t = hourly(tm::Access::Work);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let plan = |t: &Teammate| Plan {
+            rev: tm::routine_rev(t),
+            last: store.lock().unwrap().last_routine_start(&t.id),
+        };
+        let p = plan(&t);
+        {
+            let s = store.lock().unwrap();
+            let (_, _, run) = claim(&s, &t.id, "manual", &Ask::Now).unwrap().unwrap();
+            s.end_routine_run(run, "done", "").unwrap();
+            let planned = claim(&s, &t.id, "every", &Ask::Planned(p)).unwrap();
+            assert!(planned.is_none(), "a run came between");
+        }
+        let p = plan(&t);
+        let mut event = t.clone();
+        let r = event.routine.as_mut().unwrap();
+        r.every_minutes = None;
+        r.on = Some("app_start".into());
+        store.lock().unwrap().put_teammate(&event).unwrap();
+        let s = store.lock().unwrap();
+        let planned = claim(&s, &t.id, "every", &Ask::Planned(p)).unwrap();
+        assert!(planned.is_none(), "its trigger changed");
+        drop(s);
+        let p = plan(&event);
+        let s = store.lock().unwrap();
+        assert!(
+            claim(&s, &t.id, "app_start", &Ask::Planned(p))
+                .unwrap()
+                .is_some(),
+            "a plan that still holds starts it"
+        );
+        assert_eq!(s.routine_runs(Some(&t.id), 10).unwrap().len(), 2);
+    }
+
     /// A routine edited on another computer before its run started, and synced in after the run asked, has changed all
     /// the same: an answer to that question starts nothing. Unchanged, the answer starts it again.
     #[test]
@@ -3035,7 +3086,7 @@ mod tests {
         let ask = |t: &Teammate| {
             let s = store.lock().unwrap();
             s.put_teammate(t).unwrap();
-            let (_, _, run) = claim(&s, &t.id, "every", Ask::Now).unwrap().unwrap();
+            let (_, _, run) = claim(&s, &t.id, "every", &Ask::Now).unwrap().unwrap();
             let thread = s.create_thread("Routine", "claude", None).unwrap();
             s.set_routine_thread(run, thread).unwrap();
             let id = s

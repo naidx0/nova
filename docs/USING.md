@@ -109,7 +109,8 @@ unless you pick another one, and the editor names the zone in its summary. Each 
 
 Routines run while the app is open on this computer. When the computer was asleep or the app was closed at a routine's
 time, **If the computer was asleep** decides what happens. **Run once when it wakes** runs it once, marked late.
-**Skip it** records the time as missed.
+**Skip it** records the time as missed. If you use **Run now** while Nova is about to start a scheduled run, Nova
+drops the pending start. It also drops a start planned for instructions or a schedule you have since changed.
 
 **With nobody watching** sets what a run may do. **Only look**, the default for a new routine, runs it read only, like
 a Pilot set to **Read only**: it reads and reports and changes nothing. **Can make changes** runs it with the Pilot's
