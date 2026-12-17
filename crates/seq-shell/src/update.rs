@@ -1463,20 +1463,6 @@ fn apply_with(data_dir: &Path, exe: &Path, current: &str, keys: &[&str]) -> R<Ap
     Ok(Applied::Replaced(exe.to_path_buf()))
 }
 
-/// The relaunched app waits here (at most `limit`) until the app it replaces has let go of the store.
-pub fn wait_for_store(store: &Path, guard_id: Option<&str>, limit: Duration) -> bool {
-    let until = std::time::Instant::now() + limit;
-    loop {
-        match crate::instance::claim(store, guard_id) {
-            Ok(Some(_)) => return true,
-            Ok(None) if std::time::Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(200))
-            }
-            _ => return false,
-        }
-    }
-}
-
 /// The verbs (docs/redesign/SHELL-API.md, Settings, General, Updates).
 impl crate::Api {
     /// Every Nova release for this platform and the newest above `current`, the running app's version (the app's own:

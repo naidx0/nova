@@ -201,9 +201,14 @@ export type Mode = { id: string; label: string; detail: string; kind: string };
 export type Modes = { provider: string; selected: string; default: string; modes: Mode[] };
 
 // The mode a run takes. A thread keeps its own; a new thread takes the one kept for its provider while that provider
-// still offers it, else the provider's default.
-export function currentMode(access: Modes | null | undefined, kept: Record<string, string>, thread?: string) {
-  if (!access?.modes.length) return undefined;
+// still offers it, else the provider's default. Modes read for another provider than `provider` are not in force.
+export function currentMode(
+  access: Modes | null | undefined,
+  kept: Record<string, string>,
+  thread?: string,
+  provider?: string,
+) {
+  if (!access?.modes.length || (provider && access.provider !== provider)) return undefined;
   const pick = thread ? access.selected : kept[access.provider];
   const of = (id?: string) => access.modes.find((m) => m.id === id);
   return of(pick) || of(access.default) || access.modes[0];

@@ -1016,14 +1016,6 @@ fn open_gate_file_windows(path: &Path) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-/// Open `path` (an absolute, already canonical path) for reading on Windows and check the handle actually opened: not a
-/// reparse point itself, and its final path is `path`, so a link or junction swapped in after the path was checked
-/// is refused. The app's rooted previews read their files through this too.
-#[cfg(windows)]
-pub fn open_checked_windows(path: &Path) -> Result<std::fs::File, String> {
-    open_gate_file_windows(path)
-}
-
 #[cfg(windows)]
 fn final_path_windows(handle: std::os::windows::io::RawHandle) -> Result<PathBuf, String> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};

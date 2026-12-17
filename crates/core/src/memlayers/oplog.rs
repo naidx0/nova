@@ -710,7 +710,6 @@ fn newer_parent(
 
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
 /// The first time, every thread made here joins (one another computer sent is that computer's to log).
-#[allow(dead_code)]
 pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     let on: Option<String> = c
         .prepare_cached("SELECT value FROM app_kv WHERE key=?1")?

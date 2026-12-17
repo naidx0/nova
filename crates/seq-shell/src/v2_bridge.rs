@@ -893,6 +893,20 @@ fn resolve_agent_for_model(
         .unwrap_or_else(|| "auto".to_string())
 }
 
+/// The agent a composer pick is for: the provider it names, else the one its model resolves to
+/// ([`resolve_agent_for_model`]). A model id can name another agent's model (Grok's and Cursor's `auto`) or none.
+fn picked_agent(
+    reg: &sequence_core::providers::Registry,
+    provider: Option<&str>,
+    model: &str,
+    existing: Option<&str>,
+) -> String {
+    match provider.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => p.to_string(),
+        None => resolve_agent_for_model(reg, model, existing),
+    }
+}
+
 fn is_loopback_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     let rest = lower
@@ -1771,13 +1785,15 @@ impl Api {
         Ok(Some(tid.to_string()))
     }
 
-    /// The permission modes the composer offers for `thread_id` (none: a new thread) on `model`: the modes of the agent
-    /// that model runs on, or the thread's own agent when `model` names none, and the thread's pick when it is that
-    /// agent's. Read off the UI thread. `None`: the agent offers none (Pi, an ACP agent that has not started here yet).
+    /// The permission modes the composer offers for `thread_id` (none: a new thread) on `provider` and `model`: the
+    /// modes of `provider`, else of the agent that model runs on, or the thread's own agent when `model` names none, and
+    /// the thread's pick when it is that agent's. Read off the UI thread. `None`: the agent offers none (Pi, an ACP agent
+    /// that has not started here yet).
     pub fn v2_permission_modes(
         &self,
         thread_id: Option<String>,
         model: String,
+        provider: Option<String>,
     ) -> R<Option<V2PermissionModes>> {
         let tid = thread_id
             .as_deref()
@@ -1796,11 +1812,16 @@ impl Api {
                         .map_err(crate::e)?
                         .ok_or_else(|| format!("thread {tid} not found"))?;
                     (
-                        resolve_agent_for_model(&reg, &model, Some(thread.agent.as_str())),
+                        picked_agent(
+                            &reg,
+                            provider.as_deref(),
+                            &model,
+                            Some(thread.agent.as_str()),
+                        ),
                         s.thread_permission_mode(tid),
                     )
                 }
-                None => (resolve_agent_for_model(&reg, &model, None), None),
+                None => (picked_agent(&reg, provider.as_deref(), &model, None), None),
             };
             let modes = seq_providers::modes::provider_modes(&agent)
                 .or_else(|| crate::provider_status::acp_modes_before_first_run(live, &agent));
@@ -1818,10 +1839,16 @@ impl Api {
         })?
     }
 
-    /// Keeps `mode` as `thread_id`'s permission mode for the agent `model` runs on (the thread's own when `model` names
-    /// none), off the UI thread; the thread's next run starts in it. A mode that agent does not offer, or an unknown
-    /// thread, is an error.
-    pub fn v2_set_permission_mode(&self, thread_id: String, model: String, mode: String) -> R<()> {
+    /// Keeps `mode` as `thread_id`'s permission mode for `provider`, else the agent `model` runs on (the thread's own
+    /// when `model` names none), off the UI thread; the thread's next run starts in it. A mode that agent does not
+    /// offer, or an unknown thread, is an error.
+    pub fn v2_set_permission_mode(
+        &self,
+        thread_id: String,
+        model: String,
+        mode: String,
+        provider: Option<String>,
+    ) -> R<()> {
         let tid = parse_thread_id(&thread_id)?;
         let store = Arc::clone(&self.store);
         let live = self.live.get().cloned();
@@ -1832,7 +1859,12 @@ impl Api {
                 .thread(tid)
                 .map_err(crate::e)?
                 .ok_or_else(|| format!("thread {tid} not found"))?;
-            let agent = resolve_agent_for_model(&reg, &model, Some(thread.agent.as_str()));
+            let agent = picked_agent(
+                &reg,
+                provider.as_deref(),
+                &model,
+                Some(thread.agent.as_str()),
+            );
             offered_mode(&agent, &mode)?;
             s.set_thread_permission_mode(tid, &agent, &mode)
                 .map_err(crate::e)
@@ -2770,7 +2802,7 @@ mod tests {
             .create_thread("Fix the rail", "codex", None)
             .unwrap();
         let read = |model: &str| {
-            api.v2_permission_modes(Some(tid.to_string()), model.into())
+            api.v2_permission_modes(Some(tid.to_string()), model.into(), None)
                 .unwrap()
                 .expect("Codex and Claude offer modes")
         };
@@ -2784,7 +2816,7 @@ mod tests {
             (m.default.as_str(), m.selected.as_str()),
             ("full-access", "full-access")
         );
-        api.v2_set_permission_mode(tid.to_string(), "codex".into(), "read-only".into())
+        api.v2_set_permission_mode(tid.to_string(), "codex".into(), "read-only".into(), None)
             .unwrap();
         assert_eq!(read("codex").selected, "read-only", "the pick is kept");
         assert_eq!(
@@ -2798,7 +2830,7 @@ mod tests {
             "Codex's pick is not Claude's"
         );
         let refused = api
-            .v2_set_permission_mode(tid.to_string(), "codex".into(), "plan".into())
+            .v2_set_permission_mode(tid.to_string(), "codex".into(), "plan".into(), None)
             .unwrap_err();
         assert!(refused.contains("plan"), "{refused}");
         assert_eq!(
@@ -2807,7 +2839,7 @@ mod tests {
             "a refused pick changes nothing"
         );
         let fresh = api
-            .v2_permission_modes(None, "claude".into())
+            .v2_permission_modes(None, "claude".into(), None)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2815,11 +2847,74 @@ mod tests {
             "a new thread starts full auto"
         );
         assert!(api
-            .v2_permission_modes(Some("999".into()), "claude".into())
+            .v2_permission_modes(Some("999".into()), "claude".into(), None)
             .is_err());
         assert!(api
-            .v2_set_permission_mode("999".into(), "claude".into(), "plan".into())
+            .v2_set_permission_mode("999".into(), "claude".into(), "plan".into(), None)
             .is_err());
+    }
+
+    /// Grok's Auto model is `auto`, which another agent's model list names too (or none does): the composer's
+    /// provider picks the agent, so the modes it reads are that provider's, a prompt to that provider sent in one of
+    /// them starts, and a pick is kept for that provider. Without a provider, or with an empty one, the model still
+    /// picks.
+    #[test]
+    fn the_composers_provider_picks_the_agent_when_its_model_names_another() {
+        let api = test_api();
+        let fresh = api
+            .v2_permission_modes(None, "auto".into(), Some("codex".into()))
+            .unwrap()
+            .expect("Codex offers modes");
+        assert_eq!(
+            (fresh.provider.as_str(), fresh.selected.as_str()),
+            ("codex", "full-access")
+        );
+        // The send checks the provider offers the model; only Grok's live list offers `auto`, so it names a Codex one.
+        let offered = Api::models_for(None).provider("codex").unwrap().models[0]
+            .id
+            .clone();
+        let sent = api.v2_send_prompt(V2PromptRequest {
+            provider: Some("codex".into()),
+            thread_id: None,
+            project: Some("/work/nova".into()),
+            machine: None,
+            model: offered,
+            effort: "high".into(),
+            text: "Plan the rail".into(),
+            worktree: false,
+            permission_mode: Some(fresh.selected.clone()),
+        });
+        let tid: i64 = sent
+            .expect("the mode it offered starts the thread")
+            .parse()
+            .unwrap();
+        api.v2_set_permission_mode(
+            tid.to_string(),
+            "auto".into(),
+            "read-only".into(),
+            Some("codex".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            api.store.lock().unwrap().thread_permission_mode(tid),
+            Some(("codex".into(), "read-only".into()))
+        );
+        let picked = api
+            .v2_permission_modes(Some(tid.to_string()), "auto".into(), Some("codex".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (picked.provider.as_str(), picked.selected.as_str()),
+            ("codex", "read-only")
+        );
+        let by_model = |provider: Option<&str>| {
+            api.v2_permission_modes(None, "claude".into(), provider.map(Into::into))
+                .unwrap()
+                .unwrap()
+                .provider
+        };
+        assert_eq!(by_model(None), "claude", "no provider: the model picks");
+        assert_eq!(by_model(Some(" ")), "claude", "a blank provider is none");
     }
 
     /// A prompt carries the composer's pick: kept for the new thread it makes, and a mode its agent does not offer

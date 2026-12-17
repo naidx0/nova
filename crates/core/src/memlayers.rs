@@ -144,8 +144,6 @@ pub(crate) fn upgrade(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
 
 /// The longest entry, in characters.
 pub const MAX_TEXT: usize = 2000;
-/// The most a bot's memory puts into one turn or one search, pinned notes included.
-pub const BOT_NOTES_TOKENS: usize = 2000;
 /// The most unreviewed notes (written by a run, not yet accepted by a person) a bot is given; the oldest are left out.
 pub const UNREVIEWED_MAX: usize = 20;
 /// The most tokens of unreviewed notes one recall gives, on top of nothing the trusted ones needed.

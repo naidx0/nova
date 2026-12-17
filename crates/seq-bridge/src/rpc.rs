@@ -375,8 +375,13 @@ pub fn dispatch(
         "action" => {
             json!(api.v2_thread_action(s("thread")?, from_value(p["action"].clone()).map_err(e)?)?)
         }
-        "access" => json!(api.v2_permission_modes(thread, s("model")?)?),
-        "mode" => json!(api.v2_set_permission_mode(s("thread")?, s("model")?, s("mode")?)?),
+        "access" => json!(api.v2_permission_modes(thread, s("model")?, s("provider").ok())?),
+        "mode" => json!(api.v2_set_permission_mode(
+            s("thread")?,
+            s("model")?,
+            s("mode")?,
+            s("provider").ok()
+        )?),
         "answer" => {
             let tid = id()?;
             let key = s("id")?;
@@ -849,5 +854,46 @@ mod tests {
         );
         assert_eq!(pilots[0]["last"]["preview"], "Shipped the fix.");
         assert_eq!(pilots[1]["last"], json!(null));
+    }
+
+    /// `access` and `mode` take the composer's provider: a model id another agent also lists (`auto`) reads and keeps
+    /// that provider's modes, not a guess from the model.
+    #[test]
+    fn access_and_mode_follow_the_composers_provider() {
+        use crate::room_tests::{call, start};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        let access = |args| call(&app, "access", args).unwrap();
+        let modes = access(json!({"model": "auto", "provider": "codex"}));
+        assert_eq!(
+            (&modes["provider"], &modes["selected"]),
+            (&json!("codex"), &json!("full-access"))
+        );
+        let thread = app
+            .api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Fix the rail", "claude", None)
+            .unwrap()
+            .to_string();
+        call(
+            &app,
+            "mode",
+            json!({"thread": thread, "model": "auto", "provider": "codex", "mode": "read-only"}),
+        )
+        .unwrap();
+        let picked = access(json!({"thread": thread, "model": "auto", "provider": "codex"}));
+        assert_eq!(picked["selected"], "read-only");
+        assert_eq!(
+            access(json!({"model": "claude"}))["provider"],
+            "claude",
+            "an older caller names the model alone"
+        );
     }
 }

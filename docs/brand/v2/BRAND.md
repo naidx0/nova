@@ -8,7 +8,7 @@ Read it before you design, review or build any Nova screen. The values live in c
 | Every colour, radius, size, duration and curve | `desktop/src/theme.css`: `:root` (light) and `:root[data-theme="dark"]` (dark) |
 | The same tokens as data, checked against the CSS | [`tokens.json`](tokens.json) (`scripts/brand-v2.test.mjs` fails when they drift) |
 | The ten Pilot shapes | `desktop/src/bots.json` (`shapes`), drawn by `Bot` in `desktop/src/roster.tsx` |
-| The fonts | `desktop/src/fonts/Geist.ttf`, `desktop/src/fonts/GeistMono.ttf` |
+| The fonts | `desktop/src/fonts/Geist.woff2`, `desktop/src/fonts/GeistMono.woff2` |
 | The mark | `docs/design/v2/brand/orbital-aperture.svg`, with light and dark tiles beside it |
 | The living reference | `docs/design/v2/brand-book.html` and `docs/design/v2/round-18.html` |
 | The homepage the app's language comes from | `site/src/landing/desktop.css` (read it; the site keeps its own tokens) |

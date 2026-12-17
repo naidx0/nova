@@ -318,7 +318,10 @@ mod tests {
         pick().unwrap();
         let saved = api.v2_model_defaults().unwrap().default.unwrap();
         assert_eq!(saved.model, model.id);
-        let modes = api.v2_permission_modes(None, model.id).unwrap().unwrap();
+        let modes = api
+            .v2_permission_modes(None, model.id, None)
+            .unwrap()
+            .unwrap();
         assert_eq!(modes.provider, "codex");
     }
 
@@ -592,7 +595,7 @@ mod tests {
         std::env::set_var("FAKE_ACP_CALLS", &log);
         let api = acp_agent(dir.path());
         let read = || {
-            api.v2_permission_modes(None, "antigravity".into())
+            api.v2_permission_modes(None, "antigravity".into(), None)
                 .unwrap()
                 .expect("the agent's own modes before any run")
         };
@@ -631,12 +634,14 @@ mod tests {
         std::env::remove_var("FAKE_ACP_MODES");
         let api = acp_agent(dir.path());
         assert_eq!(
-            api.v2_permission_modes(None, "antigravity".into()).unwrap(),
+            api.v2_permission_modes(None, "antigravity".into(), None)
+                .unwrap(),
             None
         );
         assert_eq!(calls(&log), ["initialize", "session/new"]);
         assert_eq!(
-            api.v2_permission_modes(None, "antigravity".into()).unwrap(),
+            api.v2_permission_modes(None, "antigravity".into(), None)
+                .unwrap(),
             None
         );
         assert_eq!(calls(&log).len(), 2, "a modeless agent is asked once");
@@ -667,7 +672,7 @@ mod tests {
         // This process already asked once above; a kept list is what a new process reads, so forget the ask.
         super::forget_probes();
         let m = api
-            .v2_permission_modes(None, "antigravity".into())
+            .v2_permission_modes(None, "antigravity".into(), None)
             .unwrap()
             .expect("the kept list");
         assert_eq!(m.selected, "careful");

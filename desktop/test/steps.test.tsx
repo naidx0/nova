@@ -157,6 +157,24 @@ test("a permission mode is kept per provider and a new thread starts in it", () 
   assert.equal(currentMode(null, { claude: "plan" }), undefined, "a CLI without modes shows none");
 });
 
+// Grok's Auto model is `auto`, a name the engine once resolved to another agent: a prompt to Grok then went out in
+// Claude's `bypassPermissions` and was refused. The composer asks for its provider's modes and uses only those.
+test("the composer reads and keeps modes for its own provider, never another's", () => {
+  assert.equal(currentMode(claude, { claude: "plan" }, undefined, "grok"), undefined, "Claude's modes are not Grok's");
+  assert.equal(currentMode(claude, { claude: "plan" }, undefined, "claude")?.id, "plan");
+  assert.equal(currentMode(claude, { claude: "plan" })?.id, "plan", "no provider named: as before");
+  for (const file of ["main.tsx", "pages.tsx"]) {
+    const text = readFileSync(new URL("../src/" + file, import.meta.url), "utf8");
+    const uses = [
+      ...text.matchAll(/"access" : "",\s*\{[^}]*\}/g),
+      ...text.matchAll(/call\("mode", \{[^}]*\}/g),
+      ...text.matchAll(/currentMode\([^)]*\)/g),
+    ].map((m) => m[0]);
+    assert.equal(uses.length, 3, `${file}: the modes read, the pick kept and the mode in force`);
+    for (const use of uses) assert.match(use, /\bprovider\b/, `${file}: ${use}`);
+  }
+});
+
 test("the composer's corner shows the mode in force as one glyph, and opens the provider's own modes", () => {
   const none = () => {};
   const closed = renderToStaticMarkup(

@@ -1,8 +1,9 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { register } from "node:module";
+import { brotliDecompressSync } from "node:zlib";
 import type { Data } from "../src/api";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectMark, patterns, tones, toneName, Ring, Wave, Dots, Ping, Shimmer, reels } from "../src/icons";
@@ -890,6 +891,67 @@ test("the shimmer is one soft band of neutral ink gliding through the words over
   assert.match(css, /\n  :root\[data-motion="low"\] \.shimmer \{\n    animation-timing-function: steps\(48\);/);
   const band = css.slice(css.indexOf("/* The one line happening now shimmers"), css.indexOf(".paint0 {"));
   assert.doesNotMatch(band, /--sky|--plan|--avatar|#[0-9a-f]{3,6}\b|hsl|oklch/i, "no hue in the band");
+});
+
+// An endless animation on anything but transform and opacity repaints on the main thread every frame for as long as
+// it runs. Two paint by design and only while their part is in use: the shimmer's band while a line works, and the
+// effort track's grain while its picker is open.
+test("every endless animation in the sheet runs on the compositor, save the two that paint only while in use", () => {
+  const frames = new Map([...css.matchAll(/\n@keyframes ([\w-]+) \{([\s\S]*?)\n\}/g)].map((m) => [m[1], [...m[2].matchAll(/\n\s*([\w-]+):/g)].map((p) => p[1])]));
+  const endless = [...new Set([...css.matchAll(/animation:\s*([\w-]+)[^;]*\binfinite\b/g)].map((m) => m[1]))];
+  assert.ok(endless.includes("updateSweep") && endless.includes("sweep"), "the scan finds the sheet's endless animations");
+  const painted = endless.filter((name) => {
+    assert.ok(frames.has(name), name);
+    return frames.get(name)!.some((prop) => prop !== "transform" && prop !== "opacity");
+  });
+  assert.deepEqual(painted.sort(), ["ripple", "sweep"]);
+});
+
+// The two packaged faces ship as WOFF2, at well under half the TrueType bytes: the same tables and glyphs, checked by
+// a round trip when they were made. Each file's glyph count (maxp) and weight axis (fvar), from its Brotli stream.
+const woff2 = (buf: Buffer) => {
+  assert.equal(buf.toString("latin1", 0, 4), "wOF2");
+  let at = 48;
+  const base128 = () => {
+    for (let v = 0; ; ) {
+      const b = buf[at++];
+      v = v * 128 + (b & 127);
+      if (!(b & 128)) return v;
+    }
+  };
+  const tables = new Map<string, [number, number]>();
+  let offset = 0;
+  for (let i = buf.readUInt16BE(12); i > 0; i--) {
+    const flags = buf[at++];
+    const known: Record<number, string> = { 4: "maxp", 10: "glyf", 11: "loca", 47: "fvar" };
+    const tag = (flags & 63) === 63 ? buf.toString("latin1", at, (at += 4)) : (known[flags & 63] ?? String(flags & 63));
+    let length = base128();
+    // glyf and loca are transformed at version 0, every other table at any version but 0.
+    if ((tag === "glyf" || tag === "loca") === (flags >> 6 === 0)) length = base128();
+    tables.set(tag, [offset, length]);
+    offset += length;
+  }
+  const data = brotliDecompressSync(buf.subarray(at, at + buf.readUInt32BE(20)));
+  assert.equal(data.length, offset, "every table accounted for");
+  const table = (tag: string) => data.subarray(tables.get(tag)![0], tables.get(tag)![0] + tables.get(tag)![1]);
+  const fvar = table("fvar");
+  const axis = fvar.readUInt16BE(4);
+  return { glyphs: table("maxp").readUInt16BE(4), wght: [fvar.toString("latin1", axis, axis + 4), fvar.readInt32BE(axis + 4) / 65536, fvar.readInt32BE(axis + 12) / 65536] };
+};
+
+test("the packaged faces are WOFF2 with their weight axis and every glyph, for the sheet and a visual's frame", () => {
+  const fonts = new URL("../src/fonts/", import.meta.url);
+  assert.deepEqual(readdirSync(fonts).sort(), ["Geist.woff2", "GeistMono.woff2"], "no TrueType copy rides along");
+  for (const [file, family, glyphs, wght] of [
+    ["Geist.woff2", "Geist", 975, ["wght", 400, 600]],
+    ["GeistMono.woff2", '"Geist Mono"', 1159, ["wght", 100, 900]],
+  ] as const) {
+    assert.deepEqual(woff2(readFileSync(new URL(file, fonts))), { glyphs, wght }, file);
+    const face = `@font-face {\n  font-weight: 100 900;\n  font-style: normal;\n  font-family: ${family};\n  font-display: block;\n  src: url("./fonts/${file}") format("woff2");\n}`;
+    assert.ok(css.includes(face), face);
+  }
+  const frame = readFileSync(new URL("../src/genui_fonts.ts", import.meta.url), "utf8");
+  assert.match(frame, /import geist from "\.\/fonts\/Geist\.woff2\?inline";\nimport mono from "\.\/fonts\/GeistMono\.woff2\?inline";/);
 });
 
 test("a loop that steps itself keeps its steps in low power, and others step on the shared 50ms grid", async () => {
