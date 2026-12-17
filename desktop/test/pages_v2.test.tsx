@@ -783,7 +783,7 @@ test("a connect link is asked about only once the address in effect is known and
   const asked = render({ server: saved });
   assert.match(asked, /Use \w+ Connect at <b>connect\.example\.test<\/b>\?/);
   assert.match(asked, /It replaces https:\/\/old\.example\.test\./);
-  assert.doesNotMatch(asked, /Cancel|Sign in with GitHub|Email|Enter an address|Address \//);
+  assert.doesNotMatch(asked, /Cancel|Sign in with GitHub|Email|Another account server|Address \//);
   // The address is not read yet: nothing to answer, and nothing to sign in with underneath.
   const unread = render({});
   assert.doesNotMatch(unread, /Use it|Sign in with GitHub/);
