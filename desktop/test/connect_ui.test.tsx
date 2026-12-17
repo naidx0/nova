@@ -334,6 +334,68 @@ function entered(name: string, value: string) {
   };
 }
 
+test("only bare subdomains expand to a Worker, never a host from a link or address", () => {
+  const read = pages.connectAddress;
+  assert.deepEqual(read("myteam"), { host: `${WORKER}.myteam.workers.dev` });
+  assert.deepEqual(read(`https://office/add#${INVITE}`), { host: "office", fragment: INVITE });
+  assert.deepEqual(read("http://intranet/"), { host: "intranet" });
+  assert.deepEqual(read("office/"), { host: "office" });
+  assert.deepEqual(read("office:443"), { host: "office" });
+  assert.deepEqual(read(`sequence://connect/office#${INVITE}`), { host: "office", fragment: INVITE });
+  assert.deepEqual(read("https://myteam.workers.dev/"), { host: "myteam.workers.dev" });
+});
+
+test("incomplete Add a device links ask for a fresh copy without checking a server", () => {
+  const errors: string[] = [];
+  const first = pages.ConnectFirst({ busy: false, connect: () => assert.fail("unexpected check"),
+    fail: (why) => errors.push(why) });
+  const form = find(first, (p) => p.onSubmit);
+  for (const suffix of ["", "#", "#short", "#" + INVITE + "!"]) {
+    form.props.onSubmit(entered("connect", `https://${HOST}/add${suffix}`));
+    assert.match(errors.pop()!, /link is incomplete.*copy.*again/i);
+  }
+});
+
+for (const choice of ["manual save", "new Connect attempt"]) {
+  test(`a late health check cannot save or sign in after a ${choice}`, async (t) => {
+    const newer = "https://new.example.test";
+    const calls: string[] = [];
+    const was = bridge;
+    bridge = async (method, params) => { calls.push(method === "account_set_url" ? params.url : method); };
+    let resolve!: (url: string) => void;
+    const slow = new Promise<string>((done) => { resolve = done; });
+    g.nova.connectCheck = t.mock.fn((host: string) => host === HOST ? slow : Promise.resolve("https://" + host));
+    try {
+      // Capture both handlers from one render so they share SignIn's generation.
+      let panel: React.ReactNode;
+      function Capture() {
+        panel = pages.SignIn({ server: none });
+        return panel;
+      }
+      renderToStaticMarkup(<Capture />);
+      const start = find(panel, (p) => p.connect).props.connect;
+      start(offer);
+      assert.equal(g.nova.connectCheck.mock.callCount(), 1);
+      if (choice === "manual save") {
+        t.mock.method(g, "FormData", function () { return { get: () => newer }; });
+        const setup = pages.ServerSetup(find(panel, (p) => p.server).props);
+        find(setup, (p) => p.onSubmit).props.onSubmit(entered("server", newer));
+      } else {
+        start({ host: "new.example.test" });
+      }
+      await new Promise((done) => setImmediate(done));
+      const expected = choice === "manual save" ? [newer] : [newer, "connect.signin_start"];
+      assert.deepEqual(calls, expected);
+      resolve("https://" + HOST);
+      await new Promise((done) => setImmediate(done));
+      assert.deepEqual(calls, expected);
+    } finally {
+      delete g.nova.connectCheck;
+      bridge = was;
+    }
+  });
+}
+
 test("the address helper takes the Add a device link, an address or the bare subdomain, and refuses anything else", () => {
   const read = pages.connectAddress;
   const worker = { host: `${WORKER}.${SUB}.workers.dev` };

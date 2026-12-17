@@ -5653,11 +5653,16 @@ export function connectAddress(typed: string): ConnectLink {
   const labels = name.split(".");
   if (!/^https?:$/.test(url.protocol) || url.username || url.password || !labels.every((l) => LABEL.test(l))
     || (name === "localhost" && !url.port)) throw refused;
-  const host = labels.length === 1 && !url.port ? `nova-connect.${name}.workers.dev`
-    : labels.length === 3 && name.endsWith(".workers.dev") ? "nova-connect." + name
+  // Compare the original input because URL strips explicit default ports.
+  const bare = text.toLowerCase() === name;
+  const host = bare && labels.length === 1 ? `nova-connect.${name}.workers.dev`
+    : bare && labels.length === 3 && name.endsWith(".workers.dev") ? "nova-connect." + name
     : url.host;
+  const hasInvite = url.pathname === "/add" || (deep && text.includes("#"));
+  if (!hasInvite) return { host };
   const invite = url.hash.slice(1);
-  return (deep || url.pathname === "/add") && INVITE.test(invite) ? { host, fragment: invite } : { host };
+  if (!INVITE.test(invite)) throw Error("This link is incomplete. Copy it again from Add a device.");
+  return { host, fragment: invite };
 }
 
 // No server here and none found: Nova Connect may well run already, for another computer of the person's, so
@@ -5707,15 +5712,17 @@ export function ConnectFirst({ busy, connect, fail, error }: {
 
 // An account server's address. Set, Save changes it and Clear removes it ("" to the bridge), so a mistyped one never
 // has to be typed over. Unset, ConnectFirst leads and this closed field, unchecked, is for a server of one's own.
-export function ServerSetup({ server, open, toggle, saved, fail }: {
+export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
   server: ConnectServer; open: boolean;
-  toggle: (open: boolean) => void; saved: (url: string) => Promise<void>; fail: (why: string) => void;
+  toggle: (open: boolean) => void; beginSave?: () => () => boolean;
+  saved: (url: string, current: () => boolean) => Promise<void>; fail: (why: string) => void;
 }) {
   async function save(url: string) {
+    const current = beginSave?.() ?? (() => true);
     try {
       await rpc("account_set_url", { url });
-      await saved(url);
-    } catch (e) { fail(reason(e)); }
+      if (current()) await saved(url, current);
+    } catch (e) { if (current()) fail(reason(e)); }
   }
   return <div className="connectServer">
     <details open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
@@ -5789,6 +5796,10 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
   const [passed, pass] = useState<string>();
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
+  function chooseServer() {
+    const id = ++generation.current;
+    return () => id === generation.current;
+  }
   function cancel() {
     generation.current++;
     set(undefined);
@@ -5867,24 +5878,25 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
   // that sign-in.
   async function useOffered(offer: ConnectLink) {
     if (busy) return;
-    const id = ++generation.current;
+    const current = chooseServer();
     wait(true);
     fail("");
     // The offer replaced whatever sign-in was open: GitHub's starts next, never a leftover email form.
     enter(false);
     try {
-      await adoptConnect(offer.host);
+      await adoptConnect(offer.host, window.nova.connectCheck, current);
+      if (!current()) return;
       link?.hold(offer.fragment ? offer : undefined);
       link?.offer(undefined);
       hold(undefined);
       showSetup(false);
       reload();
       await link?.refreshStatus();
-      if (id !== generation.current) return;
+      if (!current()) return;
       wait(false);
       await submit({ provider: "github" }, undefined, true);
     } catch (e) {
-      if (id !== generation.current) return;
+      if (!current()) return;
       fail(reason(e));
       wait(false);
     }
@@ -5936,11 +5948,15 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup}
-      toggle={showSetup} fail={fail} saved={async (url) => {
+      toggle={showSetup} fail={fail} beginSave={() => {
+        wait(false);
+        return chooseServer();
+      }} saved={async (url, current) => {
         // A server saved by hand replaces the one a held invite was for.
         link?.hold(undefined);
         reload();
         await link?.refreshStatus();
+        if (!current()) return;
         fail("");
         // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
         if (!url) return;
