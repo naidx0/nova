@@ -1315,7 +1315,7 @@ impl Api {
         secrets: Option<Vec<SecretValue>>,
     ) -> R<TryResult> {
         let secrets = secrets.unwrap_or_default();
-        let existing = self.store.lock().unwrap().connectors().map_err(e)?;
+        let existing = lock(&self.store).connectors().map_err(e)?;
         let c = cx::validate(&draft, &secrets, &existing)?;
         let pairs: Vec<(String, String)> = secrets
             .iter()

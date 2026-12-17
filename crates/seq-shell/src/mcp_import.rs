@@ -5,7 +5,7 @@
 // and the *names* of secrets. A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex
 // `env_vars` and `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays
 // where it is and the server reads it from the environment when it runs. A value written in the file that looks like a
-// secret ([`looks_secret`]), or a VS Code `${input:...}`, is never copied (AGENTS.md rule 6): the person enters it, and
+// secret ([`looks_secret`]), or a VS Code `${input:...}`, is never copied (AGENTS.md "Vendor terms"): the person enters it, and
 // what they type goes straight to the credential store (`connectors::add`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -230,20 +230,18 @@ pub fn looks_secret(key: &str, value: &str) -> bool {
     if SECRET_HEADERS.contains(&upper.as_str()) {
         return true;
     }
-    let mut words = vec![String::new()];
-    let mut prev_lower = false;
+    let (mut words, mut word, mut prev_lower) = (vec![], String::new(), false);
     for c in key.chars() {
-        if !c.is_ascii_alphanumeric() {
-            words.push(String::new());
-            prev_lower = false;
-            continue;
-        }
-        if c.is_ascii_uppercase() && prev_lower {
-            words.push(String::new());
+        let starts = !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && prev_lower);
+        if starts {
+            words.push(std::mem::take(&mut word));
         }
         prev_lower = c.is_ascii_lowercase();
-        words.last_mut().unwrap().push(c.to_ascii_uppercase());
+        if c.is_ascii_alphanumeric() {
+            word.push(c.to_ascii_uppercase());
+        }
     }
+    words.push(word);
     if words.iter().any(|w| SECRET_WORDS.contains(&w.as_str())) {
         return true;
     }
@@ -826,7 +824,7 @@ mod tests {
                 ][..]
             )
         );
-        // The file holds the token itself: it is never copied, the person enters it (AGENTS.md rule 6).
+        // The file holds the token itself: it is never copied, the person enters it (AGENTS.md "Vendor terms").
         assert_eq!(
             plan(&s, "github"),
             [("GITHUB_PERSONAL_ACCESS_TOKEN", "enter", None)]
@@ -959,7 +957,7 @@ mod tests {
         assert!(!format!("{s:?}").contains(TOKEN));
         let store = Store::memory_db().unwrap();
         let vault = cx::MemSecrets::default();
-        // The token in the file is never copied (AGENTS.md rule 6): without the value the person types, the server
+        // The token in the file is never copied (AGENTS.md "Vendor terms"): without the value the person types, the server
         // is left out, and nothing reaches the credential store.
         let untyped = import(
             &store,

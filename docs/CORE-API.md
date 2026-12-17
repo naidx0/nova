@@ -3150,7 +3150,7 @@ carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$
 it), else left in the environment (`keep: "env"`). A value written in the file that looks like a secret
 (`mcp_import::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
 `Cookie` header, a known token's start, a URL with a password, a long run of letters and digits), and a VS Code
-`${input:...}`, is never copied out of another app's file (AGENTS.md rule 6): it reads `keep: "enter"`, the person types it
+`${input:...}`, is never copied out of another app's file (AGENTS.md "Vendor terms"): it reads `keep: "enter"`, the person types it
 on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
 one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_TEAM_ID`) is read again at import and kept
 in the credential store as every connector value is. `skip` says why a server is not imported: already a connector (by
