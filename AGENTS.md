@@ -49,6 +49,7 @@ sh scripts/setup-dev.sh                                               # once per
 cargo fmt --all -- --check                                            # ci: lint
 cargo clippy --workspace --all-targets --locked -- -D warnings        # ci: lint; and rust-macos, rust-windows
 node --test 'scripts/*.test.mjs'                                      # ci: scripts (Python with pyyaml and pillow)
+node --test 'deploy/nova-connect/test/*.test.mjs'                     # ci: scripts (the Nova Connect Worker)
 npm ci --prefix site && npm run build --prefix site                   # ci: site, then node --test site/tests site-nova/tests
 TLA2TOOLS=<tla2tools.jar> node scripts/formal-check.mjs               # ci: formal
 node scripts/deps-check.mjs                                           # deps.yml (not required)

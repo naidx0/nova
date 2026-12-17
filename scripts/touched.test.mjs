@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { relativeImports, plan, buildContext, changedPaths, repoPlan, GUARD_ROOTS, WIDE, CHECKS, literals, stripLineComments, pathRefs, crateInfo, npmCliPath, SITE_INPUTS } from "./touched.mjs";
+import { relativeImports, plan, buildContext, changedPaths, repoPlan, GUARD_ROOTS, WIDE, CHECKS, literals, stripLineComments, pathRefs, crateInfo, npmCliPath, SITE_INPUTS, gateCacheInputs } from "./touched.mjs";
 
 const ctx = (over = {}) => ({
   crates: { "crates/core": "sequence-core", "crates/daemon": "sequence-daemon" },
@@ -126,6 +126,25 @@ test("agent skill files and their lock select guards and the skill eval tests, n
   const p = plan([".claude/agents/builder.md"], ctx());
   assert.equal(p.rules[0].rule, "agent-docs");
   assert.ok(!p.everything);
+});
+
+test("a Nova Connect Worker change runs the Worker's own tests, not everything, and their cached result sees the Worker", () => {
+  // The Worker's tests (deploy/nova-connect/test) ran in no check: its paths matched no rule, so a change selected
+  // everything, and everything still left those tests out.
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const c = buildContext(root, { meta: { packages: [], workspace_members: [] } });
+  const worker = [...c.files].filter((f) => /^deploy\/nova-connect\/test\/[^/]+\.test\.mjs$/.test(f)).sort();
+  assert.ok(worker.length >= 5, `control: the Worker's tests are on the tree: ${worker}`);
+  for (const f of ["deploy/nova-connect/src/relay.js", "deploy/nova-connect/test/fakes.mjs", "deploy/nova-connect/wrangler.toml", "deploy/nova-connect/migrations/0001_init.sql", "deploy/nova-connect/README.md"]) {
+    const p = plan([f], c);
+    assert.equal(p.rules[0].rule, "nova-connect", f);
+    assert.ok(!p.everything, f);
+    for (const t of worker) assert.ok(p.run.scripts.has(t), `${f} runs ${t}`);
+    assert.ok(p.selected["script tests"], f);
+    assert.ok(gateCacheInputs({ ...p, inputs: c.inputs() }).includes("deploy/nova-connect"), `${f}: a cached green is keyed on the Worker too`);
+  }
+  // Negative control: the other Workers under deploy/ keep the rule they had.
+  assert.equal(plan(["deploy/member-relay/worker.js"], c).rules[0].rule, "unmapped");
 });
 
 test("an unmapped path selects everything", () => {

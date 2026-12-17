@@ -217,6 +217,7 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   assert.ok(builders.length >= 2, `the Linux jobs that build Rust (lint and the root tests), found ${builders}`);
   assert.deepEqual([...new Set(apt.map(([j]) => j))].sort(), builders.sort(), "every Linux job that builds Rust installs through scripts/ci-apt.sh");
   assert.match(runner("scripts"), /ubuntu/); assert.match(run("scripts"), /node --test 'scripts\/\*\.test\.mjs'/); assert.match(run("scripts"), /pyyaml/);
+  assert.match(run("scripts"), /node --test 'deploy\/nova-connect\/test\/\*\.test\.mjs'/, "the Nova Connect Worker's tests run on every pull request");
   // The root workspace's tests run on Linux, split over runners; macOS runs the Electron desktop, which ships there, and
   // the root workspace only for a change to its macOS-only code.
   assert.match(runner("rust"), /ubuntu/); assert.match(run("rust"), /cargo nextest run --workspace --locked/, "a process per test");
@@ -409,7 +410,7 @@ test("AGENTS.md and CONTRIBUTING.md name the `checks` job and the commands its j
   for (const f of ["AGENTS.md", "CONTRIBUTING.md"]) {
     const text = doc(f);
     assert.match(text, /`checks`/, `${f} says a pull request must pass checks`);
-    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked -p seq-bridge --no-run", "cargo nextest run --locked -p seq-bridge", "node scripts/desktop-check.mjs", "npm run build --prefix desktop"]) {
+    for (const cmd of ["cargo fmt --all -- --check", "cargo clippy --workspace --all-targets --locked -- -D warnings", "node --test 'scripts/*.test.mjs'", "node --test 'deploy/nova-connect/test/*.test.mjs'", "cargo nextest run --workspace --locked", "cargo nextest run --locked -p seq-bridge --no-run", "cargo nextest run --locked -p seq-bridge", "node scripts/desktop-check.mjs", "npm run build --prefix desktop"]) {
       assert.ok(ci.includes(cmd), `ci.yml runs ${cmd}`);
       assert.ok(text.includes(cmd), `${f} gives the local command ${cmd}`);
     }
