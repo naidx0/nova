@@ -71,7 +71,8 @@ pub struct Routine {
     /// What the Routines list calls it; absent reads as the start of the prompt ([`routine_title`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// What a run may do with nobody watching ([`Access`]); absent reads as [`Access::Read`] ([`only_looks`]). A routine
+    /// What a run may do with nobody watching ([`Access`]); absent reads as [`Access::Read`]. A Read only Pilot's routine
+    /// only looks whatever this says ([`only_looks`]). A routine
     /// stored before this field ran with its Pilot's own access; schema 58 makes it only look, with [`ACCESS_NOTICE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<Access>,
@@ -145,9 +146,12 @@ pub const ACCESS_NOTICE: &str =
 /// Why a question that asks the person to pick or type an answer offers no Allow: a yes carries no answer.
 pub const ANSWER_IN_THREAD: &str = "It asks for an answer: give it in its thread.";
 
-/// Whether a run of `r` only looks: everything but an explicit [`Access::Work`] (fail closed).
-pub fn only_looks(r: &Routine) -> bool {
+/// Whether a run of `t`'s routine `r` only looks: the narrower of the routine's access and its Pilot's. Everything but
+/// an explicit [`Access::Work`] only looks (fail closed), and so does every routine of a Read only Pilot. Each start,
+/// the routing to another computer, the save check and the Routines row read this one answer.
+pub fn only_looks(t: &Teammate, r: &Routine) -> bool {
     r.access != Some(Access::Work)
+        || t.pilot.permission == Some(crate::pilots::Permission::ReadOnly)
 }
 
 /// What a slot owes when it passed while this computer slept or the app was closed ([`owed_late`]).
@@ -4107,6 +4111,19 @@ mod tests {
             s.routine_running("tide"),
             "its question can still be answered"
         );
+    }
+
+    #[test]
+    fn a_read_only_pilots_routine_only_looks_whatever_it_was_saved_with() {
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        let work = Routine {
+            access: Some(Access::Work),
+            ..timed(at("08:00", &[]))
+        };
+        assert!(!only_looks(&t, &work));
+        assert!(only_looks(&t, &Routine::default()), "no access only looks");
+        t.pilot.permission = Some(crate::pilots::Permission::ReadOnly);
+        assert!(only_looks(&t, &work), "its Pilot is Read only");
     }
 
     #[test]

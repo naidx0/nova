@@ -1507,7 +1507,7 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
 
 fn run_mate(t: &Teammate) -> Teammate {
     let mut t = t.clone();
-    if t.routine.as_ref().is_some_and(tm::only_looks) {
+    if t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r)) {
         t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
     }
     t
@@ -1573,7 +1573,7 @@ fn claim(
         .map_err(|e| e.to_string())?
         .ok_or(OFF_OR_GONE)?;
     let r = t.routine.clone().filter(|r| r.enabled).ok_or(OFF_OR_GONE)?;
-    if tm::only_looks(&r) && t.device.is_some() {
+    if tm::only_looks(&t, &r) && t.device.is_some() {
         return Err(READ_ONLY_HERE.into());
     }
     if s.routine_running(id) {
@@ -1627,7 +1627,7 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
         }
     };
     let t = &t;
-    let read_only = tm::only_looks(&r);
+    let read_only = tm::only_looks(t, &r);
     // Read before the spawn, which takes the store itself.
     let hold_ms = u64::from(
         live.store
@@ -1710,7 +1710,9 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
     }
 }
 
-/// Send a run of `t`'s routine to the linked computer `key` the router picked, as `parent`'s side thread there.
+/// Send a run of `t`'s routine to the linked computer `key` the router picked, as `parent`'s side thread there. It goes
+/// as its own Pilot, as a chat's delegation placed there does (`ask_pilot_on`), so the Pilot's restrictions go with it,
+/// and one the wire cannot carry (Read only, custom approval words) refuses the send.
 fn on_computer(
     live: &Arc<Live>,
     parent: i64,
@@ -1718,13 +1720,14 @@ fn on_computer(
     key: &str,
     prompt: &str,
 ) -> Result<i64, String> {
-    let d = crate::peers::devices::device_pilot(
+    let device = crate::peers::devices::placement(
         &live.store.lock().unwrap_or_else(|e| e.into_inner()),
         key,
     )
     .ok_or("That computer is unlinked.")?;
+    let mode = crate::pilot_run_mode(t);
     let (tid, _) =
-        crate::peers::commands::ask_device(live, parent, &d, prompt, crate::pilot_run_mode(t))?;
+        crate::peers::commands::ask_pilot_on(live, parent, &device, t, prompt, mode, None, None)?;
     Ok(tid)
 }
 
@@ -3074,6 +3077,57 @@ mod tests {
         }
         let runs = store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap();
         assert!(runs.iter().any(|r| r.trigger == "resume"), "{runs:?}");
+    }
+
+    /// A Read only Pilot's routine only looks whatever access it was saved with, so it is never sent to the computer its
+    /// Pilot works on (the wire cannot carry a read-only seat), and nothing is recorded.
+    #[test]
+    fn a_read_only_pilots_routine_is_not_sent_to_another_computer() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+        t.device = Some(tm::Device {
+            key: "a".repeat(64),
+            name: "Desk".into(),
+        });
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let e = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        assert_eq!(e, READ_ONLY_HERE);
+        assert!(store
+            .lock()
+            .unwrap()
+            .routine_runs(Some(&t.id), 5)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A routine the router sends to another computer goes as its own Pilot, with that Pilot's restrictions: one with
+    /// custom approval words, which the wire cannot carry, is refused before anything is sent.
+    #[test]
+    fn a_routine_the_router_sends_elsewhere_keeps_its_pilots_restrictions() {
+        let (live, store, _dir, _asks) = live_on();
+        let key = "b".repeat(64);
+        let desk: Teammate = serde_json::from_value(serde_json::json!({
+            "id": "desk", "name": "Desk", "agent": "claude", "device": { "key": key, "name": "Desk" }
+        }))
+        .unwrap();
+        let mut t = hourly(tm::Access::Work);
+        t.pilot.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        t.pilot.ask_before = vec!["git push".into()];
+        let parent = {
+            let s = store.lock().unwrap();
+            s.put_teammate(&desk).unwrap();
+            s.put_teammate(&t).unwrap();
+            s.create_thread("Home", "claude", None).unwrap()
+        };
+        let before = store.lock().unwrap().threads().unwrap().len();
+        let e = on_computer(&live, parent, &run_mate(&t), &key, "Check CI").unwrap_err();
+        assert!(e.contains("restrictions require a local run"), "{e}");
+        assert_eq!(
+            store.lock().unwrap().threads().unwrap().len(),
+            before,
+            "nothing was sent"
+        );
     }
 
     #[test]

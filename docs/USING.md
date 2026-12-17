@@ -113,9 +113,13 @@ time, **If the computer was asleep** decides what happens. **Run once when it wa
 
 **With nobody watching** sets what a run may do. **Only look**, the default for a new routine, runs it read only, like
 a Pilot set to **Read only**: it reads and reports and changes nothing. **Can make changes** runs it with the Pilot's
-own access. A routine saved before this choice existed now only looks, and its row says so until you save it: choose
+own access. If the Pilot is **Read only**, the row says **Only looks** and the editor disables **Can make changes**.
+A routine saved before this choice existed now only looks, and its row says so until you save it: choose
 **Can make changes** to give it its Pilot's access again. A routine that only looks runs on this computer, so a Pilot
-that works on another computer takes only one that can make changes. A question a run asks waits for you. The routine shows **Needs you** with the question and
+that works on another computer takes only one that can make changes. Nova also blocks automatic routing to another
+computer when it cannot enforce the Pilot's restrictions there.
+
+A question a run asks waits for you. The routine shows **Needs you** with the question and
 **Decline**. A yes-or-no question also offers **Allow** and **Open**; one that asks you to pick or type an answer offers
 **Answer**, which opens its thread. With no answer in four hours the question is declined and the run carries on.
 After you reopen Nova, an answer can restart a routine only if it is on and the instructions, folder, schedule,

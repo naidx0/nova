@@ -554,7 +554,7 @@ export type Routine = {
   /** `tz`: the IANA zone the time is in; absent follows this computer's. */
   at?: { time: string; weekdays?: number[]; tz?: string };
   name?: string;
-  /** What a run may do with nobody watching: only look, or the Pilot's own access (absent). */
+  /** What a run may do with nobody watching: only look (default), or use the Pilot's own access. */
   access?: "read" | "work";
   /** A slot missed while the computer slept: one late run (absent), or skipped. */
   missed?: "run" | "skip";

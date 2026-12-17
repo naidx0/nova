@@ -592,7 +592,7 @@ impl Api {
                 .teammate(&id)
                 .map_err(e)?
                 .ok_or("That teammate is gone.")?;
-            if routine.as_ref().is_some_and(tm::only_looks) && t.device.is_some() {
+            if routine.as_ref().is_some_and(|r| tm::only_looks(&t, r)) && t.device.is_some() {
                 return Err(crate::routines::READ_ONLY_HERE.into());
             }
             t.routine = match routine {
@@ -656,6 +656,9 @@ impl Api {
         }
         let mut rows = Vec::new();
         for t in s.teammates_in_workspace(workspace.as_deref()).map_err(e)? {
+            let looks = t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r));
+            let pilot_reads_only =
+                t.pilot.permission == Some(sequence_core::pilots::Permission::ReadOnly);
             let Some(routine) = t.routine else { continue };
             let zone = routine
                 .at
@@ -667,6 +670,8 @@ impl Api {
                 next_at: tm::next_run(&routine, s.last_routine_start(&t.id), now_ms, machine),
                 runs: s.routine_runs(Some(&t.id), RUNS_SHOWN).map_err(e)?,
                 needs_you: asks.iter().find(|a| a.teammate == t.id).cloned(),
+                looks,
+                pilot_reads_only,
                 id: t.id,
                 pilot: t.name,
                 agent: t.agent,
@@ -703,6 +708,11 @@ pub struct RoutineRow {
     pub runs: Vec<RoutineRun>,
     /// The oldest question one of its runs waits on ("needs you").
     pub needs_you: Option<tm::HeldAskSummary>,
+    /// What a run may really do: true when it only looks, by its own access or because its Pilot is Read only
+    /// ([`tm::only_looks`]).
+    pub looks: bool,
+    /// Its Pilot is Read only, so the routine cannot make changes whatever it was saved with.
+    pub pilot_reads_only: bool,
 }
 
 pub fn state(s: &Store) -> Value {
@@ -1698,6 +1708,38 @@ mod overview_tests {
         assert_eq!(off[0].next_at, None);
     }
 
+    /// A row says what a run may really do: a routine saved to make changes only looks once its Pilot is Read only.
+    #[test]
+    fn a_read_only_pilots_routine_row_says_it_only_looks() {
+        let api = api();
+        let routine = |access| Routine {
+            prompt: "Check CI".into(),
+            enabled: true,
+            every_minutes: Some(30),
+            access: Some(access),
+            ..Default::default()
+        };
+        let row = |api: &Api| {
+            let rows = api
+                .routines_overview_at(None, 0, &jiff::tz::TimeZone::UTC)
+                .unwrap();
+            (rows[0].looks, rows[0].pilot_reads_only)
+        };
+        let mut t = pilot(
+            &api.store.lock().unwrap(),
+            "atlas",
+            "Atlas",
+            Some(routine(tm::Access::Read)),
+        );
+        assert_eq!(row(&api), (true, false));
+        t.routine = Some(routine(tm::Access::Work));
+        api.store.lock().unwrap().put_teammate(&t).unwrap();
+        assert_eq!(row(&api), (false, false));
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+        api.store.lock().unwrap().put_teammate(&t).unwrap();
+        assert_eq!(row(&api), (true, true));
+    }
+
     /// A Pilot on another computer cannot take a routine that only looks: the wire to it cannot carry a read-only seat,
     /// so the save fails closed rather than running it with the Pilot's full access there.
     #[test]
@@ -1733,5 +1775,19 @@ mod overview_tests {
         assert!(api
             .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
             .is_ok());
+        // A Read only Pilot's routine only looks whatever it was saved with, so its computer cannot take it either.
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = s.teammate("atlas").unwrap().unwrap();
+            t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+            s.put_teammate(&t).unwrap();
+        }
+        let reads = api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
+            .unwrap_err();
+        assert!(
+            reads.contains("this computer"),
+            "a Read only Pilot: {reads}"
+        );
     }
 }
