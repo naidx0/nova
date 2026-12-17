@@ -1218,11 +1218,12 @@ export function news(was: Home, now: Home, open?: string | false, who: Record<st
       out.push({ title, note: said(l), page, thread: String(l.thread_id), kind: "message" });
   return out;
 }
-// How each kind of news looks in the toaster: a person needed in violet, as everywhere.
+// How each kind of news looks in the toaster: a person needed wears the Needs you glyph in violet, as everywhere; a
+// message its bubble; the rest their kind's own glyph.
 const newsLook = {
   ask: ["info", AlertCircle, "needsYou"],
-  done: ["success", CheckCircle, undefined],
-  failed: ["error", AlertCircle, undefined],
+  done: ["success", undefined, undefined],
+  failed: ["error", undefined, undefined],
   message: ["info", MessageSquare, undefined],
 } as const;
 // Each move `news` finds as one toast, with Open going straight to it, and as an OS notification the main process
@@ -1235,7 +1236,7 @@ export function tell(was: Home, now: Home, open: string | false | undefined, who
     notify((toast) => toast[type](said.title, {
       description: said.body,
       duration: toastTime(said.title, said.body),
-      icon: <Icon />,
+      icon: Icon && <Icon />,
       className,
       action: { label: "Open", onClick: () => go(n.page, n.thread) },
     }));
