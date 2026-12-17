@@ -34,6 +34,8 @@ export const GUARD_ROOTS = ["crates/", "tests/", "docs/", "scripts/", "desktop/"
 /** The folders and files each kind of check reads, before the paths its code names (the result cache's inputs). */
 export const RUST_INPUTS = ["crates", "Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain", "rust-toolchain.toml", "clippy.toml", "rustfmt.toml", "tests"];
 export const SCRIPT_INPUTS = ["scripts", "tests/fixtures", "deploy/nova-connect"];
+/** The Nova Connect Worker's tests, which run with the script tests (ci.yml's scripts job runs both). */
+export const WORKER_TESTS = /^deploy\/nova-connect\/test\/[^/]+\.test\.mjs$/;
 export const SITE_INPUTS = ["site", "site-nova"];
 export const DESKTOP_INPUTS = ["desktop", "Nova-Electron.cmd", "scripts/desktop-check.mjs", ".claude/skills/verify-nova/verify-nova.mjs", "docs/design/v2", "docs/brand", "assets", "tests/fixtures"];
 
@@ -179,7 +181,9 @@ export function plan(changed, ctx) {
     else if (/^(site|site-nova)\//.test(f)) { rule = "site"; run.scriptTests = true; run.siteTests = true; add("script tests", `${f} (site pages, deploy config and tests live under site/)`); add("site tests", `${f} (site pages and deploy config live under site/)`); }
     else if (/^deploy\/nova-connect\//.test(f)) {
       rule = "nova-connect";
-      for (const t of [...ctx.files].filter((x) => /^deploy\/nova-connect\/test\/[^/]+\.test\.mjs$/.test(x))) scriptTest(t, `${f} is the Nova Connect Worker, which its own tests cover`);
+      const worker = [...ctx.files].filter((x) => WORKER_TESTS.test(x));
+      for (const t of worker) scriptTest(t, `${f} is the Nova Connect Worker, which its own tests cover`);
+      if (!worker.length) { run.scriptTests = true; add("script tests", `${f} (no Worker test found, so every script test)`); }
     }
     else if (/^\.(claude|agents)\/skills\//.test(f) || f === "skills-lock.json") { rule = "agent-skills"; scriptTest("scripts/skill-evals.test.mjs", `${f} is checked by the skill eval tests`); }
     else if (/^\.(claude|agents)\//.test(f)) rule = "agent-docs";

@@ -28,7 +28,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { npmCliPath, repoPlan, walkFiles } from "./touched.mjs";
+import { WORKER_TESTS, npmCliPath, repoPlan, walkFiles } from "./touched.mjs";
 import { openEntries, quarantinedEntries, failedNodeTests, retryPlan, splitQuarantined, namePattern, todayUtc, FLAKY_FILE } from "./flaky.mjs";
 import { gateInputKey, openCache, toolVersions } from "./verify-cache.mjs";
 import { BIG_CHECKS, addEntry, batchMain, reportsDir, QUEUE_FILE, stamp } from "./batch.mjs";
@@ -1578,8 +1578,11 @@ const clippy = (r) => cargo(r, "cargo clippy", ["clippy", "--workspace", "--all-
 const guards = async (r, jobs = "1", inputs = null) => {
   return r.cachedStep("guards", "guards (seq-guards)", "cargo", ["nextest", "run", "-j", jobs, "--no-fail-fast", "-p", "seq-guards"], { facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo", rerun: { kind: "cargo", pkg: "seq-guards" } }, inputs);
 };
-/** Script tests: every scripts/*.test.mjs, or the `files` given (repo-relative). */
-const allScriptTests = () => fs.readdirSync(path.join(ROOT, "scripts")).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join("scripts", f));
+/** Script tests: every scripts/*.test.mjs and the Nova Connect Worker's tests, or the `files` given (repo-relative). */
+export const allScriptTests = () => [
+  ...fs.readdirSync(path.join(ROOT, "scripts")).filter((f) => f.endsWith(".test.mjs")).map((f) => path.join("scripts", f)),
+  ...[...walkFiles(path.join(ROOT, "deploy", "nova-connect", "test"), ROOT)].filter((f) => WORKER_TESTS.test(f)).sort(),
+];
 /** The nightly's check: an open entry of scripts/flaky.json past its expiry fails the full run (fix the test or renew the entry with a reason). */
 const flakyExpiry = (r) => r.step("flaky entries not expired", process.execPath, ["scripts/flaky.mjs"], { facts: (l) => l.trim().split(/\r?\n/).slice(-3) });
 const scriptTests = (r, files = null, inputs = null) => r.cachedStep("script tests", `script tests${files ? ` (${files.length} files)` : ""}`, process.execPath, ["--test", ...(files ?? allScriptTests())], { facts: nodeFacts, retry: "node", rerun: { kind: "node", cwd: "." } }, inputs);

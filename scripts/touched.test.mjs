@@ -147,6 +147,14 @@ test("a Nova Connect Worker change runs the Worker's own tests, not everything, 
   assert.equal(plan(["deploy/member-relay/worker.js"], c).rules[0].rule, "unmapped");
 });
 
+test("a Worker change with no Worker test to run fails closed to every script test", () => {
+  const p = plan(["deploy/nova-connect/src/relay.js"], ctx());
+  assert.equal(p.rules[0].rule, "nova-connect");
+  assert.equal(p.run.scriptTests, true, "no Worker test found: every script test runs, never none");
+  assert.ok(p.selected["script tests"]);
+  assert.ok(!p.everything);
+});
+
 test("an unmapped path selects everything", () => {
   const p = plan(["LICENSE"], ctx());
   assert.equal(p.everything, true);
