@@ -1615,14 +1615,14 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
     let project = wt_project(&dir);
     let plain = dir.join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let app = live_app(
+    let mut app = live_app(
         &dir,
         vec![
             ("codex", fake_bin("fake-codex")),
             ("claude", fake_bin("fake-claude")),
         ],
     );
-    let live = &app.live;
+    let live = &app.live.clone();
     let api = Arc::new(crate::Api {
         store: live.store.clone(),
         trace_db_path: None,
@@ -1724,5 +1724,30 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
         .unwrap_err()
         .to_string();
     assert!(e.contains("side thread"), "{e}");
+    // A friend's run that asks for one waits for the owner's yes, as its commit or merge would (`owner_allows`); the
+    // owner's no starts nothing. (The owner's own run above goes on at once: full auto.)
+    live.runs.lock().unwrap().insert("rv-friend".into(), lead);
+    live.hub.set_run_peer("rv-friend", Mode::Ask);
+    let friend = Caller {
+        run_id: "rv-friend".into(),
+        depth: 0,
+    };
+    let wanted = wt_args("review", child, None);
+    let ask = h.worktree(&friend, &wanted);
+    let answer = async {
+        let q = app._asks.recv().await.expect("the owner is asked");
+        live.hub
+            .respond(&q.id, sequence_core::approval::Decision::Deny);
+        q.input
+    };
+    let (refused, card) = tokio::join!(ask, answer);
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(card["action"], "review", "{card}");
+    assert_eq!(card["thread_id"], child, "{card}");
+    let after = h
+        .worktree(&caller, &wt_args("review_read", child, None))
+        .await
+        .unwrap();
+    assert_eq!(after["run_thread"], run, "no new review: {after}");
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -3853,6 +3853,8 @@ Fix these findings from a code review of this thread's changes. Fix each one, or
 Each change emits `review://changed` `{thread}`. A lead asks for one of its side thread's changes with the `seq` harness
 tool `worktree {action: "review", thread_id}`, on the reviewer `code_review.start` would suggest, and reads it with
 `{action: "review_read", thread_id}`, which answers the review as above. A read only run may read one, not start one.
+Starting one is judged as `commit` and `merge` are (`approval::harness_asks_owner`): a friend's run waits for the owner's
+yes on a card naming the thread, and the owner's own run goes on at once (full auto).
 The desktop draws it as the thread's Review tool (`desktop/src/review_panel.tsx`, its own chunk), opened from Review on
 the Changes tool.
 
