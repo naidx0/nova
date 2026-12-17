@@ -333,7 +333,7 @@ export function RoutineItem({
             <span className="routineMeta">
               <span>{row.pilot}</span>
               <span>{whenWords(r)}</span>
-              {r.access === "read" && <span>Only looks</span>}
+              {r.access !== "work" && <span>Only looks</span>}
             </span>
           </span>
         </button>
