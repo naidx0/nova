@@ -3160,7 +3160,7 @@ in the credential store as every connector value is. `skip` says why a server is
 name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
 same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
 `validate` refuses. A parse error never quotes the file. Each server's `digest` binds an import to what the person looked
-at: an HMAC-SHA-256, under a key the app makes when it starts, of the entry as read (name, command line, address, secret
+at: an HMAC-SHA-256, under a key the app makes when it starts, of the entry as read (source, scope, transport eligibility, name, command line, address, secret
 plan and values). `connectors_import` reads the file again and imports a server only when its entry's digest is the one in
 `digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
 before you import it.`, and nothing of it is kept or started.

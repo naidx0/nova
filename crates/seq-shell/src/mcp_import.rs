@@ -575,7 +575,7 @@ pub fn mark_across(scans: &mut [Scan]) {
 /// A server's entry as read, bound to this run of the app: a keyed hash (HMAC-SHA-256 under a key made at start) of
 /// its name, command line, address, secret plan and values. The page holds it and sends it back with an import, which
 /// then goes ahead only for the entry the person looked at. The key keeps a value from being guessed from it.
-fn digest(e: &Entry) -> String {
+fn digest(source: Source, e: &Entry) -> String {
     use hmac::{Hmac, Mac};
     static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
     let key = KEY.get_or_init(|| {
@@ -588,7 +588,15 @@ fn digest(e: &Entry) -> String {
     };
     let f = &e.found;
     let read = (
-        &f.name, f.kind, &f.command, &f.args, &f.url, &f.secrets, &f.scope,
+        source.id(),
+        &f.scope,
+        &f.name,
+        f.kind,
+        &f.command,
+        &f.args,
+        &f.url,
+        &f.secrets,
+        &f.skip,
     );
     m.update(crate::json_to_string(&read).unwrap_or_default().as_bytes());
     for v in &e.values {
@@ -644,7 +652,7 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             match parse(source, &text, env) {
                 Ok(mut entries) => {
                     for e in &mut entries {
-                        e.found.digest = digest(e);
+                        e.found.digest = digest(source, e);
                     }
                     mark(&mut entries, existing);
                     // A credential on a command line or in an address never leaves the scan (`mark` says why).
@@ -684,22 +692,24 @@ pub fn import(
         skipped: vec![],
     };
     for name in names {
-        let Some(i) = entries.iter().position(|e| &e.found.name == name) else {
+        // Names address the form fields. Only the digest identifies the reviewed source and scope.
+        let seen = digests.get(name).filter(|d| !d.is_empty());
+        let Some(i) = entries
+            .iter()
+            .position(|e| &e.found.name == name && seen.is_some_and(|d| *d == digest(source, e)))
+        else {
+            let reason = if entries.iter().any(|e| &e.found.name == name) {
+                "It changed since you looked. Look again before you import it."
+            } else {
+                "It is not in the file any more."
+            };
             out.skipped.push(Skipped {
                 name: name.clone(),
-                reason: "It is not in the file any more.".into(),
+                reason: reason.into(),
             });
             continue;
         };
         let mut e = entries.remove(i);
-        let seen = digests.get(name).filter(|d| !d.is_empty());
-        if seen != Some(&digest(&e)) {
-            out.skipped.push(Skipped {
-                name: name.clone(),
-                reason: "It changed since you looked. Look again before you import it.".into(),
-            });
-            continue;
-        }
         let existing = store.connectors().map_err(|x| x.to_string())?;
         mark(std::slice::from_mut(&mut e), &existing);
         if let Some(reason) = e.found.skip.take() {
@@ -1496,6 +1506,44 @@ mod tests {
             scans[1].servers[0].skip.as_deref(),
             Some("Same server as filesystem in Claude Desktop.")
         );
+    }
+
+    #[test]
+    fn a_skipped_twin_cannot_shadow_the_reviewed_scope() {
+        for skipped_first in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(".claude.json");
+            let skipped = serde_json::json!({"type":"sse","url":"https://old.example.test"});
+            let valid = serde_json::json!({"command":"notes"});
+            let (user, project) = if skipped_first {
+                (skipped, valid)
+            } else {
+                (valid, skipped)
+            };
+            let file = serde_json::json!({"mcpServers":{"notes":user},"projects":{"project":{"mcpServers":{"notes":project}}}});
+            std::fs::write(&path, file.to_string()).unwrap();
+            let env = env_of(&[]);
+            let scan = scan(Source::Claude, &path, &env, &[]);
+            let offered = scan.servers.iter().find(|f| f.skip.is_none()).unwrap();
+            assert_eq!(
+                offered.scope,
+                if skipped_first { "project" } else { "user" }
+            );
+            let got = import(
+                &Store::memory_db().unwrap(),
+                &cx::MemSecrets::default(),
+                Source::Claude,
+                &path,
+                &env,
+                &["notes".into()],
+                &BTreeMap::from([("notes".into(), offered.digest.clone())]),
+                &Typed::new(),
+                &[],
+            )
+            .unwrap();
+            assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+            assert_eq!(got.added[0].command, "notes");
+        }
     }
 
     #[test]
