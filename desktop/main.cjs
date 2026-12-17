@@ -314,7 +314,10 @@ async function preview(spec) {
       lock(sandbox);
     }
     await Promise.all([sandbox.clearStorageData(), sandbox.clearCache()]);
-    sandbox.webRequest.onBeforeRequest((d, next) => next({ cancel: !admits(d.url, target, !!doc) }));
+    sandbox.webRequest.onBeforeRequest((d, next) => {
+      const safe = admits(d.url, target, !!doc);
+      next({ cancel: !safe });
+    });
     if (teachView) teachPreload = sandbox.registerPreloadScript({
       type: "frame",
       filePath: join(__dirname, "dist", "teach_preload.cjs"),
