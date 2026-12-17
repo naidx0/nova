@@ -3833,4 +3833,50 @@ mod tests {
         assert_eq!(get("prs").project, None);
         assert!(crate::routine_templates::expand("nope", None, 0).is_err());
     }
+
+    #[test]
+    fn a_routine_saved_without_access_only_looks() {
+        let missing = check_routine_at(None, &timed(at("08:00", &[])), 5).unwrap();
+        assert_eq!(missing.access, Some(Access::Read));
+        let null: Routine = crate::json_from_str(
+            r#"{"prompt":"x","enabled":true,"every_minutes":30,"access":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            check_routine_at(None, &null, 5).unwrap().access,
+            Some(Access::Read)
+        );
+        let work = Routine {
+            access: Some(Access::Work),
+            ..timed(at("08:00", &[]))
+        };
+        assert_eq!(
+            check_routine_at(None, &work, 5).unwrap().access,
+            Some(Access::Work)
+        );
+    }
+
+    #[test]
+    fn a_routine_stored_before_access_existed_keeps_its_pilots_access() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        for (id, access) in [("legacy", None), ("looks", Some(Access::Read))] {
+            let mut t: Teammate = serde_json::from_value(
+                serde_json::json!({ "id": id, "name": id, "agent": "claude" }),
+            )
+            .unwrap();
+            t.routine = Some(Routine {
+                access,
+                ..timed(at("08:00", &[]))
+            });
+            s.put_teammate(&t).unwrap();
+        }
+        s.conn.execute_batch("PRAGMA user_version=57;").unwrap();
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        let access = |id: &str| s.teammate(id).unwrap().unwrap().routine.unwrap().access;
+        assert_eq!(access("legacy"), Some(Access::Work));
+        assert_eq!(access("looks"), Some(Access::Read));
+    }
 }
