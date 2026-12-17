@@ -43,7 +43,8 @@ function DeferredImage({ label, children }: { label: string; children: React.Rea
   const [load, setLoad] = useState(false);
   return load ? children : (
     <button type="button" className="blockLink" onClick={() => setLoad(true)}>
-      <Artifact /><span className="truncate">Load image {label}</span>
+      <Artifact />
+      <span><b>Load image</b><small className="truncate">{label}</small></span>
     </button>
   );
 }
@@ -220,7 +221,7 @@ export function BlockView({ page, project, thread }: { page: BlockDoc; project?:
       {page.blocks.map((b, i) => {
         const block = <Draw key={i} block={b} project={project} thread={thread} />;
         if (b.kind !== "image" || ++images <= AUTO_IMAGES) return block;
-        return <DeferredImage key={i} label={text(b.data.caption) || String(images)}>{block}</DeferredImage>;
+        return <DeferredImage key={i} label={text(b.data.caption) || "Image " + images}>{block}</DeferredImage>;
       })}
     </div>
   );

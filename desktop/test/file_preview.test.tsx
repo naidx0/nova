@@ -520,7 +520,7 @@ test("a malformed block item or URL cannot take down its siblings", async () => 
 
 test("JSON pages bound the number of blocks and automatically loaded pictures", async () => {
   const { blockPage, BlockView } = await import("../src/blocks");
-  const blocks = Array.from({ length: 51 }, (_, i) => ({ kind: "image", data: { path: i + ".png" } }));
+  const blocks = Array.from({ length: 51 }, (_, i) => ({ kind: "image", data: { path: "figure-" + i + ".png" } }));
   const page = blockPage(JSON.stringify({ blocks }))!;
   assert.equal(page.blocks.length, 50);
   const html = renderToStaticMarkup(<BlockView page={page} thread="7" />);

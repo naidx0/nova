@@ -75,7 +75,7 @@ test("a broken inline viewer leaves its sibling card and reply mounted", async (
 });
 
 test("more image blocks read from the host only when requested", async () => {
-  const blocks = Array.from({ length: 55 }, (_, i) => ({ kind: "image", data: { path: i + ".png" } }));
+  const blocks = Array.from({ length: 55 }, (_, i) => ({ kind: "image", data: { path: "figure-" + i + ".png" } }));
   const reads = [];
   window.nova.call.mockImplementation(async (method, params) => {
     if (method === "artifact") return JSON.stringify({ blocks });
@@ -88,7 +88,7 @@ test("more image blocks read from the host only when requested", async () => {
   expect(buttons).toHaveLength(42);
   await act(async () => buttons[0].click());
   expect(reads).toHaveLength(9);
-  expect(reads.at(-1)).toEqual({ thread: "7", path: "8.png" });
+  expect(reads.at(-1)).toEqual({ thread: "7", path: "figure-8.png" });
 });
 
 test("only the last turn draws again while the composer and stream change", async () => {
