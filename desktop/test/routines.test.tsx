@@ -113,6 +113,22 @@ test("the editor starts a new routine safe and saves one clock or one event, nev
   assert.equal(r.draftOf(routine({ every_minutes: 30, access: "work" }), "atlas", "").access, "work");
 });
 
+test("a saved routine with no folder keeps its Pilot's own folder; only a new one starts in the current project", () => {
+  const hourly = routine({ every_minutes: 60 });
+  assert.equal(r.draftOf(hourly, "atlas", "C:/src/app", true).project, "", "a saved routine keeps no folder");
+  assert.equal(r.draftOf({ ...hourly, project: "C:/src/lib" }, "atlas", "C:/src/app", true).project, "C:/src/lib");
+  assert.equal(r.draftOf(undefined, "atlas", "C:/src/app").project, "C:/src/app", "a new routine starts in the current project");
+  assert.equal(r.draftOf(hourly, "atlas", "C:/src/app").project, "C:/src/app", "a template is a new routine");
+  assert.equal(r.routineOf(r.draftOf(hourly, "atlas", "C:/src/app", true)).project, undefined);
+  const scout = { id: "scout", name: "Scout", role: "", agent: "claude", routine: hourly };
+  const html = renderToStaticMarkup(
+    <r.RoutineEditor edit="Edit routine" project="C:/src/app" home={{ projects: [{ name: "app", path: "C:/src/app" }], pilots: [scout] } as any}
+      pilot={scout as any} refresh={() => {}} form={() => {}} />,
+  );
+  assert.match(html, /<option value="" selected="">Its Pilot&#x27;s own folder<\/option>/);
+  assert.match(html, /<option value="C:\/src\/app">app<\/option>/);
+});
+
 test("a routine row says who, when, next, how it went and what waits on you, with Run now and the switch", () => {
   const row = {
     id: "atlas", pilot: "Atlas", agent: "claude", title: "Morning triage", tz: "UTC",
