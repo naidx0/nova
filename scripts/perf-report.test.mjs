@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { NOISY, areaOf, compare, countLines, distReport, groupOf, launchAssets, renderMarkdown, summarize, treeMemory } from "./perf-report.mjs";
+import { NOISY, areaOf, compare, countLines, distReport, groupOf, launchAssets, noisy, parsePs, renderMarkdown, stage, summarize, treeMemory } from "./perf-report.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "perf-report-test-")));
@@ -25,7 +25,21 @@ test("summarize gives the median, min, max and spread, and a run with no value i
 
 test("the noise flag: a planted wide spread passes NOISY, a tight one does not", () => {
   assert.ok(summarize([100, 210, 120]).spread > NOISY, "one run twice the others is noisy");
+  assert.ok(noisy(summarize([100, 210, 120])));
   assert.ok(summarize([100, 104, 98, 101, 103]).spread <= NOISY, "runs within a few percent are not");
+  assert.equal(noisy(summarize([100, 104, 98, 101, 103])), false);
+  assert.equal(noisy(summarize([7])), false, "one run has no spread to judge");
+});
+
+test("a median of 0 with runs that differ has no relative spread and is noisy, not steady", () => {
+  // A growth metric can sit around 0: -12, 0, 30 MiB is not a 0% spread.
+  const s = summarize([-12, 0, 30]);
+  assert.equal(s.median, 0);
+  assert.equal(s.spread, null);
+  assert.equal(noisy(s), true);
+  // Negative control: runs that are all 0 are steady.
+  assert.deepEqual(summarize([0, 0, 0]), { median: 0, min: 0, max: 0, spread: 0, n: 3 });
+  assert.equal(noisy(summarize([0, 0, 0])), false);
 });
 
 const VITE_HTML = `<!doctype html><html><head><meta charset="UTF-8"><title>Nova</title>
@@ -156,6 +170,41 @@ const report = (metrics, extra = {}) => ({
 });
 const metric = (value, unit, more = {}) => ({ value, min: value, max: value, spread: 0, n: 1, unit, noisy: false, runs: [value], ...more });
 
+test("parsePs reads ps's columns, keeps a name with spaces whole and skips what is not a row", () => {
+  const stat = [
+    "    1     0  1024 /sbin/launchd",
+    "  812     1 81920 /Applications/Nova.app/Contents/Frameworks/Nova Helper (Renderer).app/Contents/MacOS/Nova Helper (Renderer)",
+    " 4213   812  2048 seqd",
+    "garbage line",
+    "",
+  ].join("\n");
+  const args = ["    1 /sbin/launchd", "  812 /Applications/Nova.app/.../Nova Helper (Renderer) --type=renderer --lang=en", " 4213 seqd usage summary", "  99"].join("\n");
+  assert.deepEqual(parsePs(stat, args), [
+    { ProcessId: 1, ParentProcessId: 0, Name: "/sbin/launchd", CommandLine: "/sbin/launchd", WorkingSetSize: 1024 * 1024, PrivatePageCount: 1024 * 1024 },
+    { ProcessId: 812, ParentProcessId: 1, Name: "/Applications/Nova.app/Contents/Frameworks/Nova Helper (Renderer).app/Contents/MacOS/Nova Helper (Renderer)", CommandLine: "/Applications/Nova.app/.../Nova Helper (Renderer) --type=renderer --lang=en", WorkingSetSize: 81920 * 1024, PrivatePageCount: 81920 * 1024 },
+    { ProcessId: 4213, ParentProcessId: 812, Name: "seqd", CommandLine: "seqd usage summary", WorkingSetSize: 2048 * 1024, PrivatePageCount: 2048 * 1024 },
+  ]);
+  // What it reads feeds the tree sum: the renderer and seqd under 812, launchd outside it.
+  const m = treeMemory(parsePs(stat, args), 812);
+  assert.deepEqual(Object.keys(m.groups).sort(), ["renderer", "seqd"]);
+  assert.deepEqual(parsePs("", ""), []);
+});
+
+test("staging that fails leaves its temp folder for cleanup, never behind", () => {
+  const root = tmp();
+  const report = { cleanup: [] };
+  try {
+    fs.mkdirSync(path.join(root, "desktop"));
+    // A package step that starts writing and then fails, as a copy that runs out of disk does.
+    fs.writeFileSync(path.join(root, "desktop", "package.mjs"), "import fs from 'node:fs'; fs.mkdirSync(process.argv[2], { recursive: true }); fs.writeFileSync(process.argv[2] + '/half', 'x'); process.exit(3);\n");
+    assert.throws(() => stage({ root, bridge: process.execPath, seqd: process.execPath }, report), /package\.mjs exited 3/);
+    assert.equal(report.cleanup.length, 1, "the folder is registered before the copy");
+    assert.ok(fs.existsSync(path.join(report.cleanup[0], "Nova", "half")), "and it is the folder the copy wrote into");
+  } finally {
+    for (const d of [root, ...report.cleanup]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test("compare gives the change in percent, and a metric on one side only is n/a, not a change", () => {
   const base = report({ "size.a": metric(1000, "bytes"), "app.t": metric(200, "ms", { noisy: true }), "gone.x": metric(5, "ms") });
   const now = report({ "size.a": metric(900, "bytes"), "app.t": metric(250, "ms"), "new.y": metric(7, "ms") });
@@ -184,7 +233,9 @@ test("the table flags a noisy metric and leaves a steady one unflagged", () => {
 test("--root measures that checkout, not the harness's, and refuses a folder that is not one", () => {
   const repo = tmp();
   try {
-    const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: repo, encoding: "utf8", windowsHide: true });
+    // Sealed from the global git config: no signing, no hooks, whatever the machine running the test has set.
+    const sealed = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", `core.hooksPath=${path.join(repo, ".no-hooks")}`];
+    const git = (...a) => spawnSync("git", [...sealed, ...a], { cwd: repo, encoding: "utf8", windowsHide: true });
     fs.mkdirSync(path.join(repo, "crates", "planted", "src"), { recursive: true });
     fs.writeFileSync(path.join(repo, "crates", "planted", "src", "lib.rs"), "fn a() {}\n\nfn b() {}\nfn c() {}\n");
     assert.equal(git("init", "-q").status, 0);

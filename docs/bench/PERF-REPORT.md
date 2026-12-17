@@ -36,15 +36,16 @@ measures what is already built and warns when a build is older than the commit.
 | `lines` | `lines.<area>`, `lines.total` | non-blank lines of tracked code files per crate, `desktop/src`, the desktop host files, `desktop/test` and `scripts` |
 | `seqd` | `seqd.demo_delegation_wall`, `seqd.demo_delegation_inproc` | `seqd demo delegation` on the fake CLIs: the process's wall time and its last step's own clock |
 | `bridge` | `bridge.boot`, `bridge.turn_first_text`, `bridge.turn_end`, `bridge.rpc_home`, `bridge.rpc_thread`, `bridge.rpc_detail`, `bridge.usage_summary` | `crates/seq-bridge/bench/rpc-bench.mjs` against the release bridge, with 2,000 usage rows; each value is that run's p50 |
-| `app` | `app.window_shown`, `app.interactive`, `app.idle_tree_ws`, `app.idle_tree_private`, `app.idle_chromium_ws`, `app.idle_bridge_ws`, `app.stream_peak_tree_ws`, `app.after_turn_tree_ws`, `app.after_turn_growth`, `app.open_long_thread`, `app.open_short_thread` | the staged app on a fresh throwaway profile per launch, driven over DevTools: spawn to the window appearing with its page loaded (it starts hidden, so the page's visibility timeline stands in for a first contentful paint) and to a visible composer; the memory of the whole process tree (browser, renderers, GPU, utility, bridge, `seqd`, never the fake CLIs) idle, at the peak of a streaming turn and after it; a click on a sidebar row to that thread's text in the page, for a 12-turn thread and a one-turn thread |
+| `app` | `app.window_shown`, `app.first_contentful_paint`, `app.interactive`, `app.idle_tree_ws`, `app.idle_tree_private`, `app.idle_chromium_ws`, `app.idle_bridge_ws`, `app.stream_peak_tree_ws`, `app.after_turn_tree_ws`, `app.after_turn_growth`, `app.open_long_thread`, `app.open_short_thread` | the staged app on a fresh throwaway profile per launch, driven over DevTools. `window_shown` is spawn to the page's load event, which is when `desktop/main.cjs` shows the window (it is made hidden and paints while hidden, so the page is "visible" from its first moment and its visibility timeline cannot say when it appeared). `first_contentful_paint` is spawn to the page's first contentful paint, the first frame with content presented once the window shows. `interactive` is spawn to the first frame with a visible composer, by the page's own clock; a run whose composer was already up when DevTools attached has no value. Memory is the whole process tree (browser, renderers, GPU, utility, bridge, `seqd`, never the fake CLIs) idle and after a streaming turn; the turn's peak samples the app's processes as the turn starts, every 100 ms, through one PowerShell kept open on Windows (`ps` elsewhere), and is empty when the stream ended before a sample; a click on a sidebar row to that thread's text in the page, for a 12-turn thread and a one-turn thread |
 
 Every run uses the isolated world of `.claude/skills/verify-nova/` (a throwaway profile, home and data folder, and the
 fake agent CLIs from `tests/fixtures/fake-bins/`), never a real CLI, account or network.
 
 ## Reading the numbers
 
-Each timed metric reports its median, min, max and spread, `(max - min) / median`, over the runs. A spread over 25% is
-flagged `noisy`: do not claim a change on that metric from one report. The report also records the machine during each
+Each timed metric reports its median, low, high and spread, `(high - low) / median`, over the runs. A spread over 25% is
+flagged `noisy`, and so is a metric whose runs differ around a median of 0 (its spread is `n/a`): do not claim a change
+on that metric from one report. The report also records the machine during each
 section (free RAM, CPU busy, how many `rustc`, `cargo` and `link` processes were running), because another build on the
 same computer moves every timing. Sizes and line counts are exact and run once.
 

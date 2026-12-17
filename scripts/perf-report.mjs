@@ -36,14 +36,19 @@ const MiB = 2 ** 20;
 /** A timed metric is noisy when (max - min) / median passes this: one run differed from another by over a quarter. */
 export const NOISY = 0.25;
 
-/** Median (the lower middle for an even count), min, max and relative spread of the finite numbers in `xs`. */
+/** Median (the lower middle for an even count), min, max and relative spread of the finite numbers in `xs`. Runs that
+ * differ around a median of 0 have no relative spread: null, which counts as noisy. */
 export function summarize(xs) {
   const v = xs.filter(Number.isFinite).sort((a, b) => a - b);
   if (!v.length) return null;
   const median = v[Math.floor((v.length - 1) / 2)];
-  const spread = v.length > 1 && median ? (v.at(-1) - v[0]) / Math.abs(median) : 0;
-  return { median, min: v[0], max: v.at(-1), spread: Math.round(spread * 1000) / 1000, n: v.length };
+  const range = v.at(-1) - v[0];
+  const spread = !range ? 0 : median ? Math.round((range / Math.abs(median)) * 1000) / 1000 : null;
+  return { median, min: v[0], max: v.at(-1), spread, n: v.length };
 }
+
+/** Whether a summary is too spread to trust alone. */
+export const noisy = (s) => s.n > 1 && (s.spread === null || s.spread > NOISY);
 
 /** The assets index.html loads at launch: module scripts, module preloads and stylesheets, as paths relative to it. */
 export function launchAssets(html) {
@@ -133,19 +138,22 @@ export function groupOf(row) {
   if (!type) return "browser";
   return type === "gpu-process" ? "gpu" : type;
 }
-/** The working set and private bytes (MiB) of `root` and everything under it, by group. A process outside the tree is
- * never counted, whatever its name. */
-export function treeMemory(rows, root) {
+/** The rows of `root` and everything under it that are Nova's own (they have a group). A process outside the tree is
+ * never one, whatever its name. */
+export function treeRows(rows, root) {
   const tree = new Set([root]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const r of rows)
       if (tree.has(r.ParentProcessId) && !tree.has(r.ProcessId)) (tree.add(r.ProcessId), (grew = true));
   }
+  return rows.filter((r) => tree.has(r.ProcessId) && groupOf(r));
+}
+/** The working set and private bytes (MiB) of the app's tree under `root` (treeRows), by group. */
+export function treeMemory(rows, root) {
   const sum = { ws: 0, priv: 0, n: 0, groups: {} };
-  for (const r of rows) {
-    const g = tree.has(r.ProcessId) && groupOf(r);
-    if (!g) continue;
+  for (const r of treeRows(rows, root)) {
+    const g = groupOf(r);
     const ws = r.WorkingSetSize / MiB;
     const priv = r.PrivatePageCount / MiB;
     sum.ws += ws;
@@ -165,10 +173,44 @@ function processes() {
     const r = spawnSync("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,WorkingSetSize,PrivatePageCount | ConvertTo-Json -Compress"], { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true });
     return JSON.parse(r.stdout);
   }
-  // The executable (comm) and the command line (args) separately: either may hold spaces, so each is its row's last column.
-  const ps = (cols) => spawnSync("ps", ["-axo", cols], { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true }).stdout.trim().split("\n");
-  const args = new Map(ps("pid=,args=").map((l) => /^\s*(\d+)\s(.*)$/.exec(l)).filter(Boolean).map(([, pid, a]) => [+pid, a]));
-  return ps("pid=,ppid=,rss=,comm=").flatMap((l) => {
+  // BSD-style `ps axo`, which macOS and Linux's procps both read the same way.
+  const ps = (cols) => spawnSync("ps", ["axo", cols], { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true }).stdout ?? "";
+  return parsePs(ps("pid=,ppid=,rss=,comm="), ps("pid=,args="));
+}
+/** The summed working set and private bytes (MiB) of a fixed set of processes, cheap enough to sample a streaming turn
+ * every 100 ms without loading it: one PowerShell kept open on Windows (each new one costs 0.5 to 1.5 s of CPU, about
+ * 10 ms a sample once it runs), one `ps` call elsewhere. */
+function pidSampler(pids) {
+  const list = pids.join(",");
+  if (!WIN)
+    return {
+      async sample() {
+        const kib = (run("ps", ["-o", "rss=", "-p", list]).stdout ?? "").split(/\s+/).filter(Boolean).reduce((n, x) => n + Number(x), 0);
+        return { ws: kib / 1024, priv: kib / 1024 };
+      },
+      close() {},
+    };
+  const ps = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "-"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const waiting = [];
+  createInterface({ input: ps.stdout }).on("line", (l) => l.startsWith("S ") && waiting.shift()?.(l));
+  return {
+    sample: () =>
+      new Promise((ok) => {
+        waiting.push((l) => {
+          const [, ws, priv] = l.split(" ").map(Number);
+          ok({ ws: ws / MiB, priv: priv / MiB });
+        });
+        ps.stdin.write(`$p = @(Get-Process -Id ${list} -ErrorAction SilentlyContinue); 'S {0} {1}' -f [int64]($p | Measure-Object WorkingSet64 -Sum).Sum, [int64]($p | Measure-Object PrivateMemorySize64 -Sum).Sum\n`);
+      }),
+    close: () => (ps.stdin.end(), ps.kill()),
+  };
+}
+
+/** Rows from `ps axo pid=,ppid=,rss=,comm=` and `ps axo pid=,args=` (rss in KiB). The executable and the command line
+ * come from separate calls because either may hold spaces, so each is its row's last column. */
+export function parsePs(stat, argv) {
+  const args = new Map(argv.trim().split("\n").map((l) => /^\s*(\d+)\s(.*)$/.exec(l)).filter(Boolean).map(([, pid, a]) => [+pid, a]));
+  return stat.trim().split("\n").flatMap((l) => {
     const hit = /^\s*(\d+)\s+(\d+)\s+(\d+)\s(.*)$/.exec(l);
     if (!hit) return [];
     const [, pid, ppid, rss, comm] = hit;
@@ -206,7 +248,7 @@ export function renderMarkdown(report, base) {
   } else {
     lines.push(`| Metric | Median | Low | High | Spread | N | Unit | |`, `|---|---:|---:|---:|---:|---:|---|---|`);
     for (const [k, v] of Object.entries(report.metrics))
-      lines.push(v.n > 1 ? `| ${k} | ${fmt(v.value)} | ${fmt(v.min)} | ${fmt(v.max)} | ${Math.round(v.spread * 100)}% | ${v.n} | ${v.unit} | ${v.noisy ? "noisy" : ""} |` : `| ${k} | ${fmt(v.value)} | - | - | - | 1 | ${v.unit} | |`);
+      lines.push(v.n > 1 ? `| ${k} | ${fmt(v.value)} | ${fmt(v.min)} | ${fmt(v.max)} | ${v.spread === null ? "n/a" : `${Math.round(v.spread * 100)}%`} | ${v.n} | ${v.unit} | ${v.noisy ? "noisy" : ""} |` : `| ${k} | ${fmt(v.value)} | - | - | - | 1 | ${v.unit} | |`);
   }
   lines.push(``, `## The machine during the run`, ``, `Taken before each section and each run: other builds are rustc, cargo and link processes, from other work on the same computer.`, ``, `| Before | Free RAM | CPU busy | Other builds |`, `|---|---:|---:|---:|`);
   for (const x of m.samples) lines.push(`| ${x.section} | ${x.free_ram_gb} GB | ${x.cpu_busy_pct}% | ${x.builds} |`);
@@ -248,7 +290,7 @@ async function cpuBusy(ms = 1000) {
   return Math.round((100 * (1 - (b.idle - a.idle) / (b.all - a.all))) * 10) / 10;
 }
 function buildsRunning() {
-  const names = WIN ? run("tasklist", ["/fo", "csv", "/nh"]).stdout ?? "" : run("ps", ["-axo", "comm="]).stdout ?? "";
+  const names = WIN ? run("tasklist", ["/fo", "csv", "/nh"]).stdout ?? "" : run("ps", ["axo", "comm="]).stdout ?? "";
   return (names.match(/\b(rustc|cargo|link)(\.exe)?\b/gi) ?? []).length;
 }
 async function machineSample(section) {
@@ -259,13 +301,15 @@ const EXE = WIN ? ".exe" : "";
 const driverRequire = createRequire(path.join(HARNESS, "desktop", "package.json"));
 
 /** The staged app (desktop/package.mjs) from the release pair, in a temp folder; null with the reason when it cannot. */
-function stage(o, report) {
+export function stage(o, report) {
   const desktop = path.join(o.root, "desktop");
-  const dir = path.join(tempDir("nova-perf-stage-"), "Nova");
+  const base = tempDir("nova-perf-stage-");
+  // Registered before the copy: a copy that fails half way still leaves nothing behind.
+  report.cleanup.push(base);
+  const dir = path.join(base, "Nova");
   must(run(process.execPath, [path.join(desktop, "package.mjs"), dir, o.bridge, o.seqd], { cwd: desktop }), "desktop/package.mjs");
   const exe = process.platform === "darwin" ? path.join(dir, "Nova.app", "Contents", "MacOS", "sequence") : path.join(dir, `sequence${EXE}`);
   const app = process.platform === "darwin" ? path.join(dir, "Nova.app", "Contents", "Resources", "app") : path.join(dir, "resources", "app");
-  report.cleanup.push(path.dirname(dir));
   return { dir, exe, app };
 }
 
@@ -354,7 +398,9 @@ const SECTIONS = {
     for (const [k, xs] of Object.entries(got)) m(k, xs, "ms");
   },
   async app(o, m, report) {
-    report.how.app = `the app staged from the release pair, ${o.runs} launches, each on a fresh throwaway profile (verify-nova makeWorld: fake CLIs, isolated home and data) with DevTools on loopback. window_shown is ms from spawn to the window appearing with its page loaded (the page's visibility-state timeline; the window starts hidden, so Chromium records no first contentful paint), interactive to the composer being visible. Memory is the whole process tree (browser, renderers, GPU, utility, seq-bridge, seqd; never the fake CLIs), working set${WIN ? "" : " (resident size)"} and private bytes summed, median of 3 samples a second apart: idle after ${o.settle} s, the peak while a turn streams (fake Claude, a 300-word Markdown answer in two-word pieces 25 ms apart) and ${o.settle} s after it ends. Opening a thread is ms from a click on its sidebar row to its text being in the page, at frame granularity, median of 4 alternations between a long thread (12 turns of long Markdown) and a short one`;
+    report.how.app = `the app staged from the release pair, ${o.runs} launches, each on a fresh throwaway profile (verify-nova makeWorld: fake CLIs, isolated home and data) with DevTools on loopback. window_shown is ms from spawn to the page's load event, when desktop/main.cjs shows the window (made hidden, it paints while hidden, so its visibility timeline says "visible" from its first moment); first_contentful_paint is ms from spawn to the page's first contentful paint, the first frame with content presented after the window shows; interactive is ms from spawn to the first frame with a visible composer, by the page's clock (none when the composer was up before DevTools attached). Memory is the whole process tree (browser, renderers, GPU, utility, seq-bridge, seqd; never the fake CLIs), working set${WIN ? "" : " (resident size)"} and private bytes summed, median of 3 samples a second apart, idle after ${o.settle} s and ${o.settle} s after a turn (fake Claude, a 300-word Markdown answer in two-word pieces 25 ms apart) ends; the turn's peak samples the app's processes as it starts every 100 ms while it streams (${WIN ? "one PowerShell kept open, about 10 ms a sample" : "ps"}), none when the stream ended first. Opening a thread is ms from a click on its sidebar row to its text being in the page, at frame granularity, median of 4 alternations between a long thread (12 turns of long Markdown) and a short one`;
+    // The fake agent CLIs are Python: without it the verify-nova world exits the process (no cleanup, no report).
+    if (!(WIN ? ["python", "py"] : ["python3", "python"]).some((c) => run(c, ["-c", "import sys"]).status === 0)) return "no python on PATH: the fake agent CLIs are Python scripts";
     if (!o.staged) return "the staged app was not made (see warnings)";
     let chromium;
     try {
@@ -363,16 +409,16 @@ const SECTIONS = {
       return `playwright-core is not installed in desktop/ (npm ci --prefix desktop): ${e.message}`;
     }
     const { makeWorld } = await import(pathToFileURL(path.join(HARNESS, ".claude", "skills", "verify-nova", "verify-nova.mjs")).href);
-    const keys = ["app.window_shown", "app.interactive", "app.idle_tree_ws", "app.idle_tree_private", "app.idle_chromium_ws", "app.idle_bridge_ws", "app.stream_peak_tree_ws", "app.after_turn_tree_ws", "app.after_turn_growth", "app.open_long_thread", "app.open_short_thread"];
+    const keys = ["app.window_shown", "app.first_contentful_paint", "app.interactive", "app.idle_tree_ws", "app.idle_tree_private", "app.idle_chromium_ws", "app.idle_bridge_ws", "app.stream_peak_tree_ws", "app.after_turn_tree_ws", "app.after_turn_growth", "app.open_long_thread", "app.open_short_thread"];
     const got = Object.fromEntries(keys.map((k) => [k, []]));
     for (let i = 0; i < o.runs; i++) {
       process.stderr.write(`perf-report: app run ${i + 1}/${o.runs}\n`);
       report.machine.samples.push(await machineSample(`app run ${i + 1}`));
       // One launch that fails is a warning and a missing value, not the end of the others.
-      const r = await appRun(o, chromium, makeWorld).catch((e) => (report.warnings.push(`app run ${i + 1}: ${String(e.message).slice(0, 300)}`), {}));
+      const r = await appRun(o, chromium, makeWorld, (w) => report.warnings.push(`app run ${i + 1}: ${w}`)).catch((e) => (report.warnings.push(`app run ${i + 1}: ${String(e.message).slice(0, 300)}`), {}));
       for (const k of keys) got[k].push(r[k] ?? null);
     }
-    for (const k of keys) m(k, got[k], /thread|shown|interactive/.test(k) ? "ms" : "MiB");
+    for (const k of keys) m(k, got[k], /thread|shown|paint|interactive/.test(k) ? "ms" : "MiB");
   },
 };
 
@@ -393,7 +439,7 @@ async function sampleTree(pid, n = 3) {
   return { ws: med((s) => s.ws), priv: med((s) => s.priv), chromium: med((s) => s.ws - (s.groups.bridge?.ws ?? 0) - (s.groups.seqd?.ws ?? 0)), bridge: med((s) => s.groups.bridge?.ws ?? 0) };
 }
 
-async function appRun(o, chromium, makeWorld) {
+async function appRun(o, chromium, makeWorld, warn) {
   const world = tempDir("nova-perf-app-");
   const reply = path.join(world, "reply.md");
   fs.writeFileSync(reply, REPLY);
@@ -414,13 +460,40 @@ async function appRun(o, chromium, makeWorld) {
     browser = await chromium.connectOverCDP(url);
     const context = browser.contexts()[0];
     const page = context.pages()[0] || (await context.waitForEvent("page"));
-    await page.waitForSelector("textarea", { state: "visible", timeout: 30000 });
-    const interactive = Date.now() - started;
-    // The window is made hidden and shown once its page has loaded (desktop/main.cjs), and Chromium records no first
-    // contentful paint for a page that started hidden: the page's own visibility timeline says when it was shown.
-    const shown = await page.evaluate(() => {
-      const v = performance.getEntriesByType("visibility-state").find((e) => e.name === "visible");
-      return v ? performance.timeOrigin + v.startTime : null;
+    // The composer's first frame by the page's own clock: a time taken here, after DevTools attached, could never be
+    // earlier than the attach. A composer already up when DevTools attached gives this run no value.
+    const composer = await Promise.race([
+      page.evaluate(
+        () =>
+          new Promise((ok) => {
+            const up = () => [...document.querySelectorAll("textarea")].some((t) => {
+              const r = t.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && getComputedStyle(t).visibility !== "hidden";
+            });
+            if (up()) return ok(null);
+            const tick = (t) => (up() ? ok(performance.timeOrigin + t) : requestAnimationFrame(tick));
+            requestAnimationFrame(tick);
+          }),
+      ),
+      sleep(30000).then(() => Promise.reject(new Error("no composer in 30 s"))),
+    ]);
+    if (composer === null) warn("the composer was up before DevTools attached, so this run has no interactive time");
+    // desktop/main.cjs shows the window right after loadURL resolves, which is the page's load event. The window is made
+    // with show: false but paints while hidden, so the page is "visible" from its first moment and its visibility
+    // timeline cannot say when the window appeared. Its first contentful paint is the first frame with content presented
+    // once the window shows; it lands after the composer, so it is waited for (10 s at most).
+    const { loaded, fcp } = await page.evaluate(async () => {
+      const nav = performance.getEntriesByType("navigation")[0];
+      const paint = await new Promise((ok) => {
+        const hit = () => performance.getEntriesByName("first-contentful-paint")[0];
+        if (hit()) return ok(hit());
+        new PerformanceObserver(() => hit() && ok(hit())).observe({ type: "paint", buffered: true });
+        setTimeout(() => ok(hit() ?? null), 10000);
+      });
+      return {
+        loaded: nav?.loadEventEnd ? performance.timeOrigin + nav.loadEventEnd : null,
+        fcp: paint ? performance.timeOrigin + paint.startTime : null,
+      };
     });
     await sleep(o.settle * 1000);
     const idle = await sampleTree(child.pid);
@@ -435,10 +508,21 @@ async function appRun(o, chromium, makeWorld) {
     await page.getByTitle("Refresh", { exact: true }).first().click();
     await page.locator(".setup").getByText("Studio").waitFor();
     await page.locator("textarea").fill("Update page titles to include the workspace name.");
-    await page.getByTitle("Send", { exact: true }).click();
-    await page.locator(".streaming").waitFor({ timeout: 30000 });
-    let peak = 0;
-    while (await page.locator(".streaming").count()) peak = Math.max(peak, treeMemory(processes(), child.pid).ws);
+    // The app's own processes as the turn starts, sampled every 100 ms while the answer streams; null when the stream
+    // ended before one sample.
+    const sampler = pidSampler(treeRows(processes(), child.pid).map((r) => r.ProcessId));
+    let peak = null;
+    try {
+      await sampler.sample(); // the sampler's own start, paid before the turn
+      await page.getByTitle("Send", { exact: true }).click();
+      await page.locator(".streaming").waitFor({ timeout: 30000 });
+      while (await page.locator(".streaming").count()) {
+        peak = Math.max(peak ?? 0, (await sampler.sample()).ws);
+        await sleep(100);
+      }
+    } finally {
+      sampler.close();
+    }
     await page.locator(".working").waitFor({ state: "detached", timeout: 60000 });
     await sleep(o.settle * 1000);
     const after = await sampleTree(child.pid);
@@ -502,8 +586,9 @@ async function appRun(o, chromium, makeWorld) {
       shorts.push(await open("Short thread", "STREAM-END 1"));
     }
     return {
-      "app.window_shown": shown == null ? null : Math.round(shown - started),
-      "app.interactive": interactive,
+      "app.window_shown": loaded == null ? null : Math.round(loaded - started),
+      "app.first_contentful_paint": fcp == null ? null : Math.round(fcp - started),
+      "app.interactive": composer == null ? null : Math.round(composer - started),
       "app.idle_tree_ws": idle.ws,
       "app.idle_tree_private": idle.priv,
       "app.idle_chromium_ws": idle.chromium,
@@ -610,7 +695,7 @@ export async function main(argv) {
       const m = (k, xs, unit) => {
         const s = summarize(xs);
         if (!s) return report.warnings.push(`${k}: no value in ${xs.length} runs`);
-        report.metrics[k] = { value: s.median, min: s.min, max: s.max, spread: s.spread, n: s.n, unit, noisy: s.n > 1 && s.spread > NOISY, runs: xs };
+        report.metrics[k] = { value: s.median, min: s.min, max: s.max, spread: s.spread, n: s.n, unit, noisy: noisy(s), runs: xs };
       };
       try {
         const why = await SECTIONS[name](o, m, report);
