@@ -77,18 +77,19 @@ export function ModelPicker({
   function modelRow(p: Provider, m: Model) {
     const key = p.id + "/" + m.id,
       star = stars.includes(key);
+    const current = samePick(provider, model, p, m);
     return (
       <div className="flex modelRow" key={key}>
         <button
           className="grow"
-          data-current={samePick(provider, model, p, m) || undefined}
+          data-current={current || undefined}
           onClick={() => {
-            selectModel(p, m);
+            if (!current) selectModel(p, m);
             list(false);
           }}
         >
           <span className="truncate">{modelLabels(p.models).get(m.id) || m.name}</span>
-          {samePick(provider, model, p, m) && <Check />}
+          {current && <Check />}
         </button>
         {save && <button
           aria-pressed={star}

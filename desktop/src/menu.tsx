@@ -14,7 +14,11 @@ function handOn(root: HTMLElement, picked: HTMLElement) {
   requestAnimationFrame(() => {
     const next = root.querySelector<HTMLElement>("[role='radiogroup'] [aria-checked='true']");
     const group = next?.closest<HTMLElement>("[role='radiogroup']");
-    if (!next || !group) return;
+    if (!next || !group) {
+      // A model without effort replaces its focused row with the model button.
+      if (!root.contains(document.activeElement)) items(root)[0]?.focus({ preventScroll: true });
+      return;
+    }
     next.focus({ preventScroll: true });
     group.classList.remove("cue");
     void group.offsetWidth;

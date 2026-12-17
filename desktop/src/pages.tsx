@@ -96,6 +96,7 @@ import {
   useScore,
   pilotFolderName,
   pilotProviders,
+  usePilotChoice,
 } from "./roster";
 
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
@@ -2444,27 +2445,19 @@ function PilotSettings({ pilot, provider, providers, refresh }: {
   providers: Provider[];
   refresh: () => void;
 }) {
-  const [saving, setSaving] = useState(false);
+  const pick = usePilotChoice(pilot, provider, refresh);
   const [error, fail] = useState("");
   return (
     <div className="min-w-0 flex flex-col items-end">
       <ModelEffort
-        provider={provider}
+        provider={pick.provider}
         providers={providers}
-        model={pilot.model}
-        effort={pilot.effort}
-        disabled={saving}
-        change={async (choice, p) => {
-          setSaving(true);
+        model={pick.model}
+        effort={pick.effort}
+        disabled={pick.saving}
+        change={(choice, p) => {
           fail("");
-          try {
-            await rpc("pilot", { id: pilot.id, draft: { ...pilot, ...choice, agent: p.id } });
-            refresh();
-          } catch (err) {
-            fail(reason(err));
-          } finally {
-            setSaving(false);
-          }
+          void pick.change(choice, p).catch(err => fail(reason(err)));
         }}
       />
       {error && <small role="alert">{error}</small>}
