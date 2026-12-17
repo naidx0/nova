@@ -654,7 +654,7 @@ fn elicited(params: &Value) -> Option<Vec<Asked>> {
                     .map(String::from)
                     .or_else(|| value.as_str().map(String::from))
                     .unwrap_or_default();
-                (label, value)
+                (label.trim().to_owned(), value)
             })
             .collect()
     };

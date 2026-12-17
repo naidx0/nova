@@ -3314,7 +3314,7 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   `maxLength`, `format` email, uri, date or date-time, `minItems` and `maxItems`) is
   `{"action": "accept", "content": {...}}`. A no, the card's timeout, a run nobody is at or an answer outside a limit is
   `{"action": "decline"}`. So, with no card, is a form the card cannot draw: a link to open (`mode: "url"`), a field type
-  it does not know, a list with nothing to pick from, two choices with the same words, a field marked secret (`format:
+  it does not know, a list with nothing to pick from, two choices identical after trimming, a field marked secret (`format:
   "password"`, `writeOnly`, `isSecret` or `secret`), a `pattern`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`
   or another `format`, or a card `vendor_fields` refuses (over 8 fields, a pick of one choice, words too long). An app
   error or no app is a decline too. Both sides keep moving while the person is asked: when the agent cancels

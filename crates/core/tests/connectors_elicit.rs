@@ -445,3 +445,24 @@ async fn a_cancelled_call_cancels_its_servers_question() {
         "{answer}"
     );
 }
+
+#[tokio::test]
+async fn choice_labels_use_the_cards_trimmed_words() {
+    let asked = AtomicUsize::new(0);
+    let plan = |other: &str| {
+        one(
+            "plan",
+            json!({"type":"string","oneOf":[
+        {"const":"a","title":" Team "},{"const":"b","title":other}]}),
+        )
+    };
+    assert_eq!(
+        answered(&plan("Team"), json!({"q0":"Team"}), &asked).await,
+        json!({"action":"decline"})
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        answered(&plan("Solo"), json!({"q0":"Team"}), &asked).await["content"]["plan"],
+        "a"
+    );
+}
