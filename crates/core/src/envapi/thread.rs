@@ -69,9 +69,12 @@ fn brands(head: &[u8]) -> Vec<&[u8]> {
         return vec![];
     }
     let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-    let compatible = head.get(16..size.min(head.len())).unwrap_or(&[]);
+    let (compatible, _) = head
+        .get(16..size.min(head.len()))
+        .unwrap_or(&[])
+        .as_chunks::<4>();
     std::iter::once(&head[8..12])
-        .chain(compatible.chunks_exact(4))
+        .chain(compatible.iter().map(|b| b.as_slice()))
         .collect()
 }
 
