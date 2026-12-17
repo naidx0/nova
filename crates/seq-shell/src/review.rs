@@ -128,6 +128,8 @@ impl Live {
     /// What `thread` changed: its worktree's branch against the merge base, else its git folder against `HEAD`.
     /// Blocking (git).
     fn change_of(&self, thread: i64) -> Result<Change, String> {
+        // Another computer's thread changed its folder there: nothing of this disk is read for it, even at the same path.
+        let local = crate::peers::thread_files::local_folder(&self.store.guard(), thread)?;
         let recorded = self
             .store
             .guard()
@@ -142,11 +144,7 @@ impl Live {
                 (d, wt.path.to_string_lossy().into_owned(), true)
             }
             None => {
-                let folder = (self.store.guard().thread(thread))
-                    .map_err(|e| e.to_string())?
-                    .and_then(|t| t.project)
-                    .filter(|p| !p.trim().is_empty())
-                    .ok_or(NO_GIT)?;
+                let folder = local.filter(|p| !p.trim().is_empty()).ok_or(NO_GIT)?;
                 if !worktree::is_repo(Path::new(&folder)) {
                     return Err(NO_GIT.into());
                 }

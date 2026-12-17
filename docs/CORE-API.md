@@ -3801,7 +3801,8 @@ thread (what a review run delegates: `review::under_review`). Only an agent Nova
 there: Claude and Codex. An ACP agent keeps its own settings and MCP servers, and Pi asks nothing, so a session of either
 never opens in or under a review's side thread. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
 uncommitted and new files; a thread without a worktree, its folder's changes against `HEAD`, new files named to read),
-cut at 48 KB with every changed file named to read, and the files the diff touches.
+cut at 48 KB with every changed file named to read, and the files the diff touches. A copy of another computer's thread
+is refused before any diff (`thread_files::local_folder`): its folder is there, even when this disk has the same path.
 
 The reviewer is told to answer with one fenced json block of this shape (`sequence_core::review::Reply`):
 

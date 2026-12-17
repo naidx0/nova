@@ -716,3 +716,41 @@ async fn fix_selected_goes_to_the_agent_the_thread_runs_on_now() {
         "the fix ran on the thread's own agent and model"
     );
 }
+
+/// A copy of another computer's thread is never reviewed here, even when its folder's path is one on this computer:
+/// what changed there is not in this disk's folder, and this folder's own changes are not that thread's to send.
+#[tokio::test]
+async fn another_computers_thread_is_not_reviewed_from_this_disk() {
+    let a = boot("remote", None, None);
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    let folder = a.folder.to_string_lossy().into_owned();
+    let ops = {
+        let mut other = Store::memory_db().unwrap();
+        other.set_auto_thread_backfill(true);
+        let t = other
+            .create_thread_as("Their work", "claude", None, "chat", Some(&folder))
+            .unwrap();
+        other.add_message(t, "user", "text", "fix it").unwrap();
+        let device = other.mem_device().unwrap();
+        other.mem_ops_since(&device, 0).unwrap()
+    };
+    let copy = {
+        let s = a.store.lock().unwrap();
+        assert!(s.mem_apply(&ops).unwrap() > 0);
+        let copy = (s.threads().unwrap().into_iter())
+            .find(|t| t.title == "Their work")
+            .expect("the copy");
+        assert!(
+            s.thread_owner(copy.id).unwrap().is_some(),
+            "another computer's"
+        );
+        // Its folder's path is one this computer has too.
+        s.set_thread_project(copy.id, Some(&folder)).unwrap();
+        copy.id
+    };
+    let why = a.api.code_review_start(copy, unnamed()).await.unwrap_err();
+    assert_eq!(why, crate::peers::thread_files::NOT_LOCAL);
+    let v = a.api.code_review(copy).unwrap();
+    assert_eq!(v.review.state, State::Idle);
+    assert!(v.review.run_thread.is_none(), "no side thread was made");
+}
