@@ -3795,7 +3795,8 @@ A second pair of eyes on a coding thread's changes before they are merged. A rev
 person picks (by default another agent than the one that wrote the code, else another of its models) in a side thread
 of its own, "Code review", that only reads: `app_kv` `review.run.<side thread>` marks it, and every run there is held
 read only (`ApprovalHub::set_run_pilot`: the CLI starts without its shell and edit tools, and the hub refuses each ask
-that is not a read), whoever sends it a message and across a restart. An agent that cannot run read only (Pi) is
+that is not a read), whoever sends it a message and across a restart. It fails closed (`review::read_only`): a mark
+that does not parse, or a store that cannot read it, holds the run read only too. An agent that cannot run read only (Pi) is
 refused. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
 uncommitted and new files; a thread without a worktree, its folder's changes against `HEAD`, new files named to read),
 cut at 48 KB with every changed file named to read, and the files the diff touches.

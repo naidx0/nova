@@ -351,10 +351,23 @@ fn a_review_is_kept_with_its_thread_and_a_run_thread_is_marked() {
     save(&s, t, &r).unwrap();
     assert_eq!(load(&s, t).unwrap(), r);
     let run = s.create_thread("Code review", "codex", Some(t)).unwrap();
-    assert_eq!(reviews(&s, run), None);
+    assert!(!read_only(&s, run));
     mark_run(&s, run, t).unwrap();
-    assert_eq!(reviews(&s, run), Some(t));
-    assert_eq!(reviews(&s, t), None);
+    assert!(read_only(&s, run));
+    assert!(!read_only(&s, t), "the reviewed thread itself still writes");
+}
+
+/// Unknown means read only: a mark that does not parse, or a store that cannot say, never lets a review's run write.
+#[test]
+fn a_run_whose_mark_cannot_be_read_only_reads() {
+    let s = Store::memory_db().unwrap();
+    let run = s.create_thread("Code review", "codex", None).unwrap();
+    s.set_kv(&run_key(run), "not a thread").unwrap();
+    assert!(read_only(&s, run), "a mark that does not parse");
+    let other = s.create_thread("work", "claude", None).unwrap();
+    assert!(!read_only(&s, other));
+    s.conn.execute_batch("DROP TABLE app_kv;").unwrap();
+    assert!(read_only(&s, other), "a store that cannot read the mark");
 }
 
 /// docs/CORE-API.md "Code review": the reply it shows parses, and the review it shows is the stored shape.

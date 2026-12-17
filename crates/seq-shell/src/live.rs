@@ -1049,7 +1049,7 @@ impl Live {
             self.hub.set_run_plan(run_id);
         }
         // A code review's side thread reads only, whoever sends it a message and across a restart (`review::mark_run`).
-        if sequence_core::review::reviews(&self.store.guard(), thread_id).is_some() {
+        if sequence_core::review::read_only(&self.store.guard(), thread_id) {
             self.hub.set_run_pilot(run_id, true, &[]);
         }
         // A read only Pilot, and a plan turn, read as a run outside a coding thread does: its CLI refuses its writes

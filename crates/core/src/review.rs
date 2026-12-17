@@ -452,9 +452,10 @@ pub fn mark_run(s: &Store, run_thread: i64, thread: i64) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The thread a review run in side thread `run_thread` reviews; `None` for any other thread.
-pub fn reviews(s: &Store, run_thread: i64) -> Option<i64> {
-    s.kv(&run_key(run_thread)).ok().flatten()?.parse().ok()
+/// Whether turns in `run_thread` only read: a review's side thread ([`mark_run`]). Fails closed: only a mark the
+/// store says is absent lets a run write, never one that does not parse or a read that fails.
+pub fn read_only(s: &Store, run_thread: i64) -> bool {
+    !matches!(s.kv(&run_key(run_thread)), Ok(None))
 }
 
 #[cfg(test)]

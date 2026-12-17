@@ -305,7 +305,7 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
     let run = started.review.run_thread.unwrap();
     let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
     assert_eq!((side.title.as_str(), side.parent_id), (TITLE, Some(t)));
-    assert_eq!(review::reviews(&a.store.lock().unwrap(), run), Some(t));
+    assert!(review::read_only(&a.store.lock().unwrap(), run));
 
     let v = a.reviewed(t).await;
     assert_eq!(v.review.state, State::Done, "{:?}", v.review.error);
