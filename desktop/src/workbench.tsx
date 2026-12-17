@@ -585,8 +585,10 @@ function fileTree(paths: string[]) {
   }
   return root;
 }
-export function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
+export function Files({ scope, prefs, rev, name, line, request, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
+  // The panel that named `name`: each click opens a new one, so the same file named again is shown again.
+  request?: object;
   changes: Change[]; select: (path?: string) => void;
   // The tab is out of sight: a PDF's view, drawn over the window, steps aside.
   hidden: boolean;
@@ -603,13 +605,13 @@ export function Files({ scope, prefs, rev, name, line, changes, select, hidden }
     keep(name);
     fold((f) => Object.fromEntries(Object.entries(f).filter(([dir]) => !name.startsWith(dir))));
     if (query && !name.toLowerCase().includes(query)) search("");
-  }, [name]);
+  }, [name, request]);
   const query = filter.trim().toLowerCase();
   const tree = useMemo(() => fileTree((data || []).filter((p) => p.toLowerCase().includes(query))), [data, query]);
   const changed = new Map(changes.map((c) => [c.name, c]));
   const selected = name || (query ? undefined : opened && data?.includes(opened) ? opened : data?.[0]);
   // A new selection, or the list shown again, brings its row into view.
-  const reveal = useCallback((el: HTMLButtonElement | null) => el?.scrollIntoView({ block: "nearest" }), [selected, name]);
+  const reveal = useCallback((el: HTMLButtonElement | null) => el?.scrollIntoView({ block: "nearest" }), [selected, name, request]);
   const items: React.ReactNode[] = [];
   // The list stops at `limit` rows, past the selected row when it lies further down.
   let at = -1;
@@ -922,7 +924,7 @@ export function Workbench({
           </>
         );
       case "Files":
-        return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} select={(n) => open({ tool: "Files", name: n })} hidden={hidden || !front} />;
+        return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} request={p} select={(n) => open({ tool: "Files", name: n })} hidden={hidden || !front} />;
       case "Terminal":
         return (
           <Suspense fallback={<small>Opening terminal...</small>}>

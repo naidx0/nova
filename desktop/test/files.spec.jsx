@@ -26,8 +26,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const show = (name, thread = "1") => act(async () => {
-  root.render(<Files scope={{ thread }} prefs={{ theme: "light" }} rev={0} changes={[]} name={name} select={() => {}} hidden={false} />);
+const show = (name, thread = "1", request = undefined) => act(async () => {
+  root.render(<Files scope={{ thread }} prefs={{ theme: "light" }} rev={0} changes={[]} name={name} request={request} select={() => {}} hidden={false} />);
   await new Promise((done) => setTimeout(done, 0));
 });
 const row = (path) => host.querySelector(`button[title="${path}"]`);
@@ -75,4 +75,22 @@ test("a file a link opens shows even when the filter hides it or the list runs p
   expect(row("big/f350.md").getAttribute("aria-current")).toBe("true");
   expect(scrolled).toContain("big/f350.md");
   expect(host.textContent).toContain("Show more");
+});
+
+// Each click on a link opens a new panel, even for the file already open, and Files shows that file again: a folder the
+// person folded since opens, and its row comes into view. Drawn again for the same panel (a tab switch) it keeps
+// the person's fold.
+test("clicking the link of the file already open shows it again", async () => {
+  const first = {};
+  await show("results/sweep.md", "1", first);
+  await act(async () => folder("results").click());
+  expect(row("results/sweep.md")).toBeNull();
+  await show("results/sweep.md", "1", first);
+  expect(row("results/sweep.md")).toBeNull();
+
+  scrolled.length = 0;
+  await show("results/sweep.md", "1", {});
+  expect(folder("results").getAttribute("aria-expanded")).toBe("true");
+  expect(row("results/sweep.md").getAttribute("aria-current")).toBe("true");
+  expect(scrolled).toContain("results/sweep.md");
 });
