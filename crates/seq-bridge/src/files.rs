@@ -978,6 +978,24 @@ mod tests {
         }
     }
 
+    fn redirect_folder(link: &Path, outside: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside, link).unwrap();
+        #[cfg(windows)]
+        {
+            let mut cmd = Command::new("cmd");
+            sequence_core::process::hide_console(&mut cmd);
+            cmd.args(["/C", "mklink", "/J"]).arg(link).arg(outside);
+            let result =
+                sequence_core::process::run_bounded(cmd, Duration::from_secs(5), 4096).unwrap();
+            assert!(
+                result.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+    }
+
     #[test]
     fn git_metadata_does_not_follow_a_redirected_refs_folder() {
         let t = tempfile::tempdir().unwrap();
@@ -987,23 +1005,39 @@ mod tests {
         std::fs::create_dir_all(outside.join("heads")).unwrap();
         std::fs::write(outside.join("heads/main"), "outside").unwrap();
         std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        let refs = root.join(".git").join("refs");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, &refs).unwrap();
-        #[cfg(windows)]
-        {
-            let mut cmd = Command::new("cmd");
-            sequence_core::process::hide_console(&mut cmd);
-            cmd.args(["/C", "mklink", "/J"]).arg(&refs).arg(&outside);
-            let result =
-                sequence_core::process::run_bounded(cmd, Duration::from_secs(5), 4096).unwrap();
-            assert!(
-                result.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
+        redirect_folder(&root.join(".git").join("refs"), &outside);
         no_git_cache(&root);
+    }
+
+    #[test]
+    fn git_metadata_leaves_a_redirected_gitdir_parent_to_git() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("work");
+        let outside = t.path().join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        in_git(&outside, &["init", "-q", "--bare", "private"]);
+        in_git(
+            &outside.join("private"),
+            &["symbolic-ref", "HEAD", "refs/heads/topic"],
+        );
+        let dot = root.join(".git");
+        std::fs::write(&dot, "gitdir: ../outside/private\n").unwrap();
+        let before = gits();
+        assert_eq!(branch(&root), json!("topic"));
+        assert_eq!(gits(), before, "a direct pointer needs no Git process");
+        assert!(git_state(&root).is_ok());
+
+        let link = root.join("redirect");
+        redirect_folder(&link, &outside);
+        for pointer in [PathBuf::from("redirect/private"), link.join("private")] {
+            std::fs::write(&dot, format!("gitdir: {}\n", pointer.display())).unwrap();
+            let before = gits();
+            assert_eq!(branch(&root), json!("topic"));
+            assert_eq!(gits() - before, 1, "ask Git for {}", pointer.display());
+            assert_eq!(sequence_core::worktree::branch_at(&root), None);
+            no_git_cache(&root);
+        }
     }
 
     /// A folder's changes are read once while nothing changes. A commit, a reset or another branch checked out is in the
