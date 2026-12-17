@@ -62,8 +62,8 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
   const { data, error } = useQuery<CodeReview>("code_review", { thread }, rev);
   const models = useQuery<{ providers: Provider[] }>("models");
   const providers = useMemo(
-    () => visibleProviders(models.data?.providers || [], prefs.hidden).filter((p) => p.id !== "pi"),
-    [models.data, prefs.hidden],
+    () => visibleProviders(models.data?.providers || [], prefs.hidden).filter((p) => data?.reviewers.includes(p.id)),
+    [models.data, prefs.hidden, data?.reviewers],
   );
   const [picked, pick] = useState<Reviewer & { effort?: string }>();
   const [picking, showPicker] = useState<Point>();

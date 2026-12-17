@@ -640,6 +640,7 @@ async fn an_agent_nova_cannot_hold_to_reads_never_runs_in_a_review() {
     );
     let t = a.thread();
     std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    assert_eq!(a.api.code_review(t).unwrap().reviewers, ["claude"]);
     let pick = Reviewer {
         provider: "gemini".into(),
         model: None,

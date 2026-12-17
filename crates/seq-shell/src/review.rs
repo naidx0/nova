@@ -34,6 +34,7 @@ pub const WORKING: &str = "The thread's agent is still working. Send the fixes o
 pub struct View {
     #[serde(flatten)]
     pub review: Review,
+    pub reviewers: Vec<String>,
     pub suggested: Option<Reviewer>,
 }
 
@@ -142,17 +143,18 @@ fn pick_reviewer(
 }
 
 impl Live {
+    fn reviewers(&self) -> Vec<String> {
+        self.cli_kinds()
+            .into_iter()
+            .filter(|k| can_review(k))
+            .collect()
+    }
+
     /// The reviewer a new review of `thread` starts on ([`pick_reviewer`]) among the agents here that can review.
-    fn suggest_reviewer(&self, thread: i64) -> Option<Reviewer> {
+    fn suggest_reviewer(&self, thread: i64, reviewers: &[String]) -> Option<Reviewer> {
         let side = self.store.guard().thread_side(thread).ok().flatten();
         let (writer, model) = side.map(|s| (s.agent, s.model)).unwrap_or_default();
-        let found: Vec<String> = self
-            .detected()
-            .into_iter()
-            .map(|d| d.kind)
-            .filter(|k| can_review(k))
-            .collect();
-        pick_reviewer(&writer, &model, &found, &Api::models_for(Some(self)))
+        pick_reviewer(&writer, &model, reviewers, &Api::models_for(Some(self)))
     }
 
     /// Thread `thread`'s review. One kept as running that this app is not running stopped with the app before it.
@@ -161,9 +163,11 @@ impl Live {
         if r.state == State::Running && !self.reviews.guard().contains(&thread) {
             r.fail(STOPPED.into(), r.at_ms);
         }
+        let reviewers = self.reviewers();
         Ok(View {
             review: r,
-            suggested: self.suggest_reviewer(thread),
+            suggested: self.suggest_reviewer(thread, &reviewers),
+            reviewers,
         })
     }
 
@@ -243,7 +247,9 @@ impl Live {
                 model: some(pick.model),
                 effort: some(pick.effort),
             },
-            None => self.suggest_reviewer(thread).ok_or(NO_REVIEWER)?,
+            None => self
+                .suggest_reviewer(thread, &self.reviewers())
+                .ok_or(NO_REVIEWER)?,
         };
         if !self.detected().iter().any(|d| d.kind == reviewer.provider) {
             return Err(format!(

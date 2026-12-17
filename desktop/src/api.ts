@@ -180,6 +180,7 @@ export type CodeReview = {
   at_ms: number;
   // Where the thread's folder sits in its repository ("packages/app"); absent at its top.
   within?: string;
+  reviewers: string[];
   // The reviewer a new review starts on unless one is picked; null when no agent here can review.
   suggested: Reviewer | null;
 };

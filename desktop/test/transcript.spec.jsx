@@ -4,10 +4,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Transcript } from "../src/thread";
 import { Station } from "../src/pages";
+import { ReviewPanel } from "../src/review_panel";
 import { PilotModel } from "../src/roster";
 import { blocks, createBlockParser } from "../src/markdown";
 
-vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
+vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: true }); });
 vi.mock("../src/file_preview", async (original) => {
   const view = await original();
   return { ...view, InlineFile(props) {
@@ -49,6 +50,18 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+test("the review picker offers only visible agents the engine can hold to reads", async () => {
+  const providers = ["claude", "codex", "gemini", "pi"].map(id => ({
+    id, name: id, models: [{ id: "default", name: id + " model", efforts: ["low", "high"] }],
+  }));
+  const review = { state: "idle", findings: [], reviewers: ["claude", "codex"], suggested: { provider: "claude" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{ hidden: ["codex"] }} />));
+  await act(async () => host.querySelector(".reviewBar .model").click());
+  await act(async () => document.querySelector(".picker .pickModel").click());
+  expect([...document.querySelectorAll(".picker .pickProvider h4")].map(h => h.textContent)).toEqual(["claude"]);
 });
 
 async function pilotPicker(surface, initial = {}, { save, refreshed, efforts = ["low", "high"], codex = "default" } = {}) {

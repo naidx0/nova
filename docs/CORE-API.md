@@ -3839,8 +3839,9 @@ A thread's review is kept in `app_kv` `thread.review.<id>` (`sequence_core::revi
 `fixed`, a `fixing` one it does not resolve is `open` again, and its new findings join, numbered on from `next`. A
 review still `running` when the app started again reads as `failed`: "The review stopped before it finished."
 
-Desktop RPCs (`crates/seq-bridge/src/rpc.rs`). Each answers the thread's review as above, plus `suggested`, the
-reviewer a new review starts on unless one is picked (`{provider, model, effort?}`, null when no agent here can review):
+Desktop RPCs (`crates/seq-bridge/src/rpc.rs`). Each returns the stored review plus `reviewers`, an array of detected
+provider IDs that Nova can hold to reads. The picker offers only visible agents from that list. The default reviewer,
+`suggested`, is chosen from the same list (`{provider, model, effort?}`, null when no agent here can review).
 
 | Method | Params | Does |
 |---|---|---|
