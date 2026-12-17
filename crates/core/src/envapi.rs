@@ -595,6 +595,15 @@ fn open_unlinked(real: &Path) -> std::io::Result<std::fs::File> {
     o.open(real)
 }
 
+/// Open a file at its expected absolute path, detecting a parent swapped for a link or junction.
+pub(crate) fn open_exact(real: &Path) -> std::io::Result<std::fs::File> {
+    let file = open_unlinked(real)?;
+    if opened_path(&file).as_deref() != Some(real) {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
 /// The path the open file `f` really is, read from its handle, never its name again (`F_GETPATH` on macOS,
 /// `/proc/self/fd` on Linux, `GetFinalPathNameByHandleW` on Windows); none where it cannot be told, which refuses.
 #[cfg(target_os = "macos")]

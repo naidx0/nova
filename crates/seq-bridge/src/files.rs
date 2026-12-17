@@ -1,4 +1,5 @@
 use seq_shell::{e, Api, R};
+use sequence_core::worktree::{git_dir, git_head, git_text};
 use serde_json::{json, Value};
 use std::{
     io::Read,
@@ -296,7 +297,16 @@ impl<T> Listings<T> {
         // Kept by the folder's real path; git and the watcher get the path as given (Windows' `\\?\` form is no cwd).
         let key = root.canonicalize().map_err(e)?;
         // Read before the answer, so git moving while it is read shows at the next ask.
-        let git = if self.1.git { git_state(root) } else { vec![] };
+        let git = if self.1.git {
+            let Ok(state) = git_state(root) else {
+                // Invalid metadata cannot tell us whether even a previous good answer is still fresh.
+                self.0.lock().map_err(e)?.retain(|(p, _)| *p != key);
+                return list(root).map(Arc::new);
+            };
+            state
+        } else {
+            vec![]
+        };
         let kept = {
             let mut slots = self.0.lock().map_err(e)?;
             let at = slots.iter().position(|(p, _)| *p == key);
@@ -355,32 +365,39 @@ impl<T> Listing<T> {
 /// What git reads besides the files under a folder, as of now: HEAD and the branch it names, by their text; a reftable's
 /// list, the packed refs, the index and the exclude file, by size and time. A commit, checkout, reset or `git add`
 /// changes it at once, in a linked worktree too (whose git folder is elsewhere), whatever a watcher has said yet. Empty
-/// in no checkout.
-fn git_state(root: &Path) -> Vec<Option<String>> {
-    let Some(own) = sequence_core::worktree::git_dir(root) else {
-        return vec![];
+/// in no checkout. On an error, ask git without keeping the answer.
+fn git_state(root: &Path) -> std::io::Result<Vec<Option<String>>> {
+    use std::io::ErrorKind::InvalidData;
+    let Some(own) = git_dir(root)? else {
+        return Ok(vec![]);
     };
-    let common = match std::fs::read_to_string(own.join("commondir")) {
-        Ok(dir) => own.join(dir.trim()),
-        Err(_) => own.clone(),
+    let common = match git_text(&own, "commondir")? {
+        None => own.as_path(),
+        // A linked worktree lives at <common>/worktrees/<id>. Leave other layouts to git.
+        Some(dir) if dir.trim() == "../.." => own
+            .parent()
+            .filter(|p| p.ends_with("worktrees"))
+            .and_then(Path::parent)
+            .ok_or(InvalidData)?,
+        Some(_) => return Err(InvalidData.into()),
     };
-    let text = |p: PathBuf| std::fs::read_to_string(p).ok();
     let stat = |p: PathBuf| {
-        let m = std::fs::metadata(p).ok()?;
+        let m = p.symlink_metadata().ok()?;
         Some(format!("{} {:?}", m.len(), m.modified().ok()))
     };
-    let head = text(own.join("HEAD"));
-    let branch = (head.as_deref())
-        .and_then(|h| h.trim().strip_prefix("ref: "))
-        .and_then(|r| text(common.join(r)));
-    vec![
-        head,
+    let head = git_head(&own)?;
+    let branch = match head.trim().strip_prefix("ref: ") {
+        Some(name) => git_text(common, name)?,
+        None => None,
+    };
+    Ok(vec![
+        Some(head),
         branch,
-        text(common.join("reftable").join("tables.list")),
+        git_text(common, "reftable/tables.list")?,
         stat(common.join("packed-refs")),
         stat(own.join("index")),
         stat(common.join("info").join("exclude")),
-    ]
+    ])
 }
 
 /// Watches `root` (whose real path is `real`) and below; `stale` is set by any event that can change its list of files,
@@ -591,21 +608,19 @@ pub fn branch(root: &Path) -> Value {
     if !root.is_dir() {
         return Value::Null;
     }
-    match sequence_core::worktree::git_dir(root) {
-        None if !root.join("HEAD").is_file() => return Value::Null,
-        Some(dir) => {
-            if let Ok(head) = std::fs::read_to_string(dir.join("HEAD")) {
+    match git_dir(root) {
+        Ok(None) if !root.join("HEAD").is_file() => return Value::Null,
+        Ok(Some(dir)) => {
+            if let Ok(head) = git_head(&dir) {
                 let head = head.trim();
                 match head.strip_prefix("ref: refs/heads/") {
-                    Some(name) if !name.is_empty() && name != ".invalid" => return json!(name),
-                    None if head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                        return Value::Null
-                    }
+                    Some(name) if name != ".invalid" => return json!(name),
+                    None if !head.starts_with("ref: ") => return Value::Null,
                     _ => {}
                 }
             }
         }
-        None => {}
+        _ => {}
     }
     json!(git(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .ok()
@@ -944,6 +959,9 @@ mod tests {
         assert_eq!(gits() - before, 1, "oversized HEAD");
         no_git_cache(root);
         std::fs::write(&head, "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dot.join("commondir"), "../..\n").unwrap();
+        no_git_cache(root);
+        std::fs::remove_file(dot.join("commondir")).unwrap();
         for name in [
             "commondir",
             "refs/heads/main",
@@ -1052,6 +1070,11 @@ mod tests {
         assert_eq!(
             *kept.get(&wt, read).unwrap(),
             json!([{"name":"b.txt","add":1,"del":0}])
+        );
+        let key = wt.canonicalize().unwrap();
+        assert!(
+            kept.0.lock().unwrap().iter().any(|(p, _)| *p == key),
+            "the linked worktree stays cacheable"
         );
         in_git(&wt, &["commit", "-qm", "b"]);
         assert_eq!(
