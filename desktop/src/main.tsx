@@ -782,10 +782,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const home = snapshots.data || empty;
   const [historySheet, showHistory] = useState<"first" | "settings">();
   useEffect(() => {
-    if (!snapshots.data || home.projects.length || home.workbench.threads.length) return;
+    if (!snapshots.data || home.projects.length || home.workbench.threads.length || text || popup || thread || page !== "New thread") return;
     let active = true;
+    const version = draftVersion.current;
     void rpc("first_run").then(({ done }) => {
-      if (active && !done && !draftVersion.current) showHistory(h => h || "first");
+      if (active && !done && draftVersion.current === version) showHistory(h => h || "first");
     }, () => {});
     return () => { active = false; };
   }, [!!snapshots.data]);
@@ -1824,7 +1825,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         b => (b.title || b.textContent) === launch.click,
       )?.click();
     } else if (box.value !== text) box.value = text;
-  }, [starter, shared, placeholder, suggesting, pickAt, text]);
+  }, [starter, shared, !!detail.data?.imported, placeholder, suggesting, pickAt, text]);
   const fail =
     error ||
     snapshots.error ||
@@ -2207,15 +2208,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <SideThreads agents={children} pending={home.pending} open={open} />
             </Suspense>
           )}
-          {coding && !guest && scope.project && (
+          {coding && !detail.data?.imported && !guest && scope.project && (
             <Suspense fallback={null}>
               <ActionsButton scope={{ thread, project: scope.project }} open={open} mac={mac} />
             </Suspense>
           )}
-          {(channel || (coding && current && shared !== "member")) && (
+          {(channel || (coding && current && !detail.data?.imported && shared !== "member")) && (
             <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
-          {coding && current && targets.length > 0 && (
+          {coding && current && !detail.data?.imported && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
               <Monitor />Continue on…

@@ -39,7 +39,10 @@ before(async () => {
     const sends = global.sends = [];
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
-      if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
+      if (op === "first_run") return { done: !!global.skipped };
+      if (op === "first_run_set_done") { global.skipped = args.done; return null; }
+      if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", at: 1000 }], more: false };
+      if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
@@ -428,4 +431,21 @@ test("switching threads while creating a thread leaves the destination open", as
   assert.equal(await box.inputValue(), "second thread");
   await page.getByTitle("Compose", { exact: true }).click();
   assert.equal(await box.inputValue(), "next draft");
+});
+
+test("an empty first frame offers local work once and Skip leaves the composer empty", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    (globalThis as any).fresh = true;
+    (globalThis as any).startEngine();
+  });
+  const sheet = page.getByRole("dialog", { name: "Bring in your work from Claude Code and Codex" });
+  await sheet.waitFor();
+  assert.ok(await sheet.getByRole("checkbox").isChecked());
+  await sheet.getByRole("button", { name: "Skip" }).click();
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await app.evaluate(() => (globalThis as any).skipped), true);
+  assert.equal(await box.inputValue(), "");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });

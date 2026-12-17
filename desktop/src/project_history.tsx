@@ -84,9 +84,10 @@ export default function HistorySheet({ first, close, finish }: {
     fail("");
     try {
       const { added, failed, thread } = await rpc("history.import", { items: selected });
+      const open = dialog.current?.open;
       await dismiss();
       const note = added ? `Imported ${added} ${added === 1 ? "thread" : "threads"}` : "No new threads";
-      finish(dialog.current?.open ? thread : null, failed ? note + ". Couldn’t read " + failed + "." : note);
+      finish(open ? thread : null, failed ? note + ". Couldn’t read " + failed + "." : note);
     } catch (e) {
       hide(false);
       fail(reason(e));
@@ -101,7 +102,7 @@ export default function HistorySheet({ first, close, finish }: {
     <div className="updateJump">
       <b id="historyTitle">Bring in your work from Claude Code and Codex</b>
     </div>
-    <p>Choose projects to add. Nova saves a read-only copy of each conversation on this computer.</p>
+    <p>Choose projects to add as read-only conversations on this computer.</p>
     {folders.length > 0 && <ProjectList folders={folders} excluded={excluded} toggle={path => {
       if (progress) return;
       const next = new Set(excluded);

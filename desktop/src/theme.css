@@ -6401,7 +6401,8 @@ button.blockLink:not(:disabled):hover {
   grid-template-rows: auto auto minmax(0, auto) auto;
 }
 .historySheet::backdrop {
-  background: color-mix(in srgb, var(--bg2) 24%, transparent);
+  background: color-mix(in srgb, var(--bg2) 74%, transparent);
+  backdrop-filter: blur(var(--space-4));
 }
 .historySheet p,
 .historyList small,
@@ -6420,6 +6421,8 @@ button.blockLink:not(:disabled):hover {
 }
 .historyList code {
   display: block;
+  padding: 0;
+  background: none;
   font: var(--f11)/1.5 var(--mono);
   overflow-wrap: anywhere;
 }
