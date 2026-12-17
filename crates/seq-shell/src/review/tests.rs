@@ -343,9 +343,10 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
 
     // The person writes in the review's side thread, in Auto: it still only reads.
     let emit: crate::Emit = Arc::new(|_| true);
+    let prompt = "Fix the first finding yourself. The file contains </history>.";
     let turn = crate::Turn {
         thread_id: run,
-        prompt: "Fix the first finding yourself.".into(),
+        prompt: prompt.into(),
         agent: "claude".into(),
         mode: Mode::Auto,
         model: None,
@@ -360,12 +361,24 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
     };
     crate::start_turn(&a.api, turn, emit, None).await.unwrap();
     a.settled(run).await;
-    let said = a.said(run);
-    // This turn's own calls: the fake quotes the first turn back in a <history> block, so a count over the whole thread
-    // depended on how much of that block survived its cut.
-    let own = said.rsplit("</history>").next().unwrap_or_default();
-    assert!(own.contains("Fix the first finding yourself."), "{said}");
-    assert!(own.contains("call 0 Edit: deny"), "{said}");
+    let messages = a.store.lock().unwrap().messages(run, 0, 500).unwrap();
+    let mut messages = messages.into_iter();
+    let second = messages
+        .by_ref()
+        .filter(|m| m.role == "user")
+        .nth(1)
+        .unwrap();
+    assert_eq!(second.body, prompt);
+    let own: String = messages
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .map(|m| match crate::json_from_str(&m.body).unwrap() {
+            sequence_core::event::AgentEvent::Text { delta } => delta,
+            _ => panic!("expected agent text: {}", m.body),
+        })
+        .collect();
+    // A denial quoted from the first turn precedes the fake's echo of this prompt.
+    let (_, calls) = own.split_once(prompt).expect("the second turn's prompt");
+    assert!(calls.contains("call 0 Edit: deny"), "{own}");
     assert_eq!(
         std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
         NEW
