@@ -56,7 +56,8 @@ if (argv.includes("--http")) {
         return;
       }
       if (req.headers["mcp-session-id"] !== "s-1") { res.writeHead(400); res.end(); return; }
-      const given = req.headers[want.toLowerCase()] ?? "";
+      const header = req.headers[want.toLowerCase()] ?? "";
+      const given = argv.includes("--bare") ? header.replace(/^Bearer /, "") : header;
       const result = m.method === "tools/list" ? { tools: listed(given) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
       const answer = echoError && m.method === "tools/list"
         ? { jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${given}` } }

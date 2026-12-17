@@ -3,7 +3,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AddServer, ImportServers } from "../src/connector_sheets";
+import { AddServer, ImportServers, SetHeaders } from "../src/connector_sheets";
 
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
 
@@ -70,4 +70,70 @@ test("a server listed twice goes once, and the copy left out asks for nothing", 
   expect(sent).toEqual([{ source: "claude", names: ["notes"], digests: { notes: "d1" }, values: {}, agents: ["agents"] }]);
   expect(imported).toHaveBeenCalledWith(["notes"]);
   expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
+});
+
+test("a plain HTTP 401 offers a header field and only HTTPS offers sign-in", async () => {
+  window.nova.call.mockResolvedValue({ sign_in: true, tools: [] });
+  await act(async () => root.render(<AddServer name="Docs" taken={[]} close={() => {}} added={() => {}} />));
+  await act(async () => button("URL").click());
+  const probe = async (url) => {
+    await act(async () => typeInto(host.querySelector("input[name=url]"), url));
+    await act(async () => button("Test connection").click());
+  };
+  await probe("https://docs.example.test/mcp");
+  expect(host.textContent).toContain("choose Sign in");
+  await probe("http://127.0.0.1:3000/mcp");
+  expect(host.textContent).toContain("This server needs a header.");
+  expect(host.textContent).not.toContain("Sign in");
+  const field = host.querySelector('[aria-label="Header name"]');
+  expect(field).toBeTruthy();
+  await act(async () => typeInto(field, "Authorization"));
+  await act(async () => button("Test connection").click());
+  expect(host.querySelectorAll('[aria-label="Header name"]')).toHaveLength(1);
+});
+
+test("a changed destination needs a fresh selection and fresh credentials", async () => {
+  const sent = [];
+  const scan = (digest) => [{ source: "claude", label: "Claude Code", found: true, servers: [
+    { name: "docs", kind: "http", url: "https://" + digest + ".example.test", digest,
+      secrets: ["TOKEN", "KEY"].map((key) => ({ key, place: "header", keep: "enter" })) },
+  ] }];
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method === "connectors_import_scan") return scan(sent.length ? "new" : "old");
+    sent.push(params);
+    return { added: [], skipped: [{ name: "docs", reason: "It changed since you looked. Look again before you import it." }] };
+  });
+  await act(async () => root.render(<ImportServers close={() => {}} imported={() => {}} />));
+  const fields = () => [...host.querySelectorAll("input[type=password]")];
+  const fill = async (value) => {
+    for (const input of fields()) await act(async () => typeInto(input, value));
+  };
+  await fill("first");
+  await act(async () => button("Import 1").click());
+  expect(host.textContent).toContain("https://new.example.test");
+  expect(host.textContent).toContain("This server changed since you looked. Review it again.");
+  expect(fields().map((f) => f.value)).toEqual(["", ""]);
+  const pick = host.querySelector(".connFound input[type=checkbox]");
+  expect(pick.checked).toBe(false);
+  await act(async () => pick.click());
+  await act(async () => button("Import 1").click());
+  expect(sent).toHaveLength(1);
+  await fill("second");
+  await act(async () => button("Import 1").click());
+  expect(sent[1].digests).toEqual({ docs: "new" });
+  expect(sent[1].values).toEqual({ docs: { TOKEN: "second", KEY: "second" } });
+});
+
+test("a header save carries the address and instance shown when the sheet opened", async () => {
+  const c = { id: "c-docs", name: "Docs", url: "http://localhost/mcp", instance: "original" };
+  const render = (row) => root.render(<SetHeaders c={row} saved={() => {}} close={() => {}} />);
+  window.nova.call.mockResolvedValue({});
+  await act(async () => render(c));
+  await act(async () => typeInto(host.querySelector('[aria-label="Header name"]'), "X-Key"));
+  await act(async () => typeInto(host.querySelector('[aria-label="Header value"]'), "entered"));
+  await act(async () => render({ ...c, url: "http://localhost/other", instance: "replacement" }));
+  await act(async () => button("Save headers").click());
+  expect(window.nova.call).toHaveBeenCalledWith("connector_headers", {
+    id: c.id, url: c.url, instance: c.instance, secrets: [{ key: "X-Key", place: "header", value: "entered" }],
+  });
 });

@@ -533,6 +533,7 @@ export type Artifact = {
 /** What a connector's server last answered (`connectors_list` `states`). */
 export type ServerState = { answer: "ok" | "needs_sign_in" | "broken" | "not_asked"; error?: string };
 export type Connector = {
+  instance?: string;
   id: string;
   name: string;
   providers: Record<string, boolean>;
@@ -1132,7 +1133,7 @@ export interface DesktopRpc {
     { tools: string[]; error?: string | null; sign_in: boolean },
   ];
   connector_headers: [
-    { id: string; secrets: Array<{ key: string; place: "header"; value: string }> },
+    { id: string; url: string; instance: string | null; secrets: Array<{ key: string; place: "header"; value: string }> },
     Connector,
   ];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];

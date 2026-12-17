@@ -10,7 +10,7 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { realpathSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ import executablePath from "electron";
 import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
 
-const world = mkdtempSync(join(tmpdir(), "connectors-")),
+const world = realpathSync(mkdtempSync(join(tmpdir(), "connectors-"))),
   evidence = resolve("../target/proof/desktop/connectors");
 mkdirSync(join(evidence, "shots"), { recursive: true });
 const env = makeWorld({ world, evidence }, { env: [] }, fileURLToPath(import.meta.url));
@@ -32,9 +32,10 @@ const appdata = env.APPDATA || join(home, "Library", "Application Support");
 // Other apps' config files: a token written in Claude Code's (never copied), Claude Desktop's servers, and VS Code's
 // copy of a server Claude Desktop already lists.
 const files = [fake, "--tools", "3"];
-writeFileSync(join(home, ".claude.json"), JSON.stringify({
-  mcpServers: { tracker: { command: "node", args: [fake, "--tools", "5"], env: { TRACKER_TOKEN: "tok-planted-0000" } } },
+const writeTracker = (count) => writeFileSync(join(home, ".claude.json"), JSON.stringify({
+  mcpServers: { tracker: { command: "node", args: [fake, "--tools", count], env: { TRACKER_TOKEN: "tok-planted-0000" } } },
 }));
+writeTracker("4");
 mkdirSync(join(appdata, "Claude"), { recursive: true });
 writeFileSync(join(appdata, "Claude", "claude_desktop_config.json"), JSON.stringify({
   mcpServers: { notes: { command: "node", args: files }, events: { type: "sse", url: "https://example.com/sse" } },
@@ -108,14 +109,14 @@ try {
   await sheet.locator(".connResult.red").waitFor();
   assert.match(await sheet.locator(".connResult.red").innerText(), /did not start/);
   await both("add-test-error");
-  // An address that wants a header: without it the sheet says sign in; with it, its tools.
+  // Browser sign-in requires HTTPS. A loopback 401 must open the header fields instead.
   await sheet.getByRole("button", { name: "URL", exact: true }).click();
   await field("url").fill(url);
   await sheet.getByRole("button", { name: "Test connection" }).click();
-  await sheet.getByText("This server asks you to sign in.", { exact: false }).waitFor();
-  await both("add-test-sign-in");
+  await sheet.getByText("This server needs a header.", { exact: false }).waitFor();
+  await sheet.getByLabel("Header name").waitFor();
+  await both("add-test-header");
   await field("name").fill("Docs");
-  await sheet.getByRole("button", { name: "Add header" }).click();
   await sheet.getByLabel("Header name").fill("X-Api-Key");
   await sheet.getByLabel("Header value").fill("k-0000");
   await sheet.getByRole("button", { name: "Test connection" }).click();
@@ -174,6 +175,16 @@ try {
   await imports.getByText("Enter TRACKER_TOKEN for tracker, or leave tracker out.").waitFor();
   await imports.getByLabel("TRACKER_TOKEN for tracker").fill("typed-0000");
   await both("import-entered");
+  writeTracker("5");
+  await imports.getByRole("button", { name: /^Import \d/ }).click();
+  await imports.getByText(/This server changed since you looked. Review it again./).waitFor();
+  const tracker = imports.getByRole("checkbox", { name: "tracker" });
+  await imports.getByRole("button", { name: "Import", exact: true }).waitFor();
+  assert.equal(await tracker.isChecked(), false);
+  assert.equal(await imports.getByLabel("TRACKER_TOKEN for tracker").inputValue(), "");
+  await both("import-changed");
+  await tracker.check();
+  await imports.getByLabel("TRACKER_TOKEN for tracker").fill("typed-again");
   await imports.getByRole("button", { name: /^Import \d/ }).click();
   await imports.waitFor({ state: "detached" });
   await row("tracker").getByText("Connected, 5 tools").waitFor({ timeout: 30000 });

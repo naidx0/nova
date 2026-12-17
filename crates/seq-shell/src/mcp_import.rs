@@ -575,7 +575,7 @@ pub fn mark_across(scans: &mut [Scan]) {
 /// A server's entry as read, bound to this run of the app: a keyed hash (HMAC-SHA-256 under a key made at start) of
 /// its name, command line, address, secret plan and values. The page holds it and sends it back with an import, which
 /// then goes ahead only for the entry the person looked at. The key keeps a value from being guessed from it.
-fn digest(e: &Entry) -> String {
+fn digest(source: Source, e: &Entry) -> String {
     use hmac::{Hmac, Mac};
     static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
     let key = KEY.get_or_init(|| {
@@ -588,7 +588,15 @@ fn digest(e: &Entry) -> String {
     };
     let f = &e.found;
     let read = (
-        &f.name, f.kind, &f.command, &f.args, &f.url, &f.secrets, &f.scope,
+        source.id(),
+        &f.scope,
+        &f.name,
+        f.kind,
+        &f.command,
+        &f.args,
+        &f.url,
+        &f.secrets,
+        &f.skip,
     );
     m.update(crate::json_to_string(&read).unwrap_or_default().as_bytes());
     for v in &e.values {
@@ -603,6 +611,40 @@ fn digest(e: &Entry) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// Bind the original destination and the replacement plan before dropping inline credentials.
+/// Only the preview gets placeholders. Validation and launch use the stripped command or URL.
+fn prepare(source: Source, e: &mut Entry) -> (Vec<String>, String) {
+    let inline = cx::credentials(&e.found.args, &e.found.url);
+    for field in inline.fields {
+        let mut key = field.key.clone();
+        // Do not overwrite an existing variable or collapse repeated flags into a single field.
+        let mut n = 1;
+        while e
+            .found
+            .secrets
+            .iter()
+            .any(|p| p.key.eq_ignore_ascii_case(&key))
+        {
+            n += 1;
+            key = format!("{}_{n}", field.key);
+        }
+        e.found.secrets.push(SecretPlan {
+            key,
+            place: field.place,
+            keep: "enter",
+            var: None,
+        });
+    }
+    e.found.digest = digest(source, e);
+    e.found.args = inline.args;
+    e.found.url = inline.url;
+    if looks_secret("", &e.found.command) {
+        e.found.command = cx::HIDDEN.into();
+        e.found.skip = Some("The command contains a credential. Add the server by hand.".into());
+    }
+    (inline.preview_args, inline.preview_url)
 }
 
 fn draft(f: &Found) -> Draft {
@@ -643,14 +685,11 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             out.found = true;
             match parse(source, &text, env) {
                 Ok(mut entries) => {
-                    for e in &mut entries {
-                        e.found.digest = digest(e);
-                    }
+                    let previews: Vec<_> = entries.iter_mut().map(|e| prepare(source, e)).collect();
                     mark(&mut entries, existing);
-                    // A credential on a command line or in an address never leaves the scan (`mark` says why).
-                    for e in &mut entries {
-                        let f = &mut e.found;
-                        (_, f.args, f.url) = cx::credentials(&f.args, &f.url);
+                    for (e, (args, url)) in entries.iter_mut().zip(previews) {
+                        e.found.args = args;
+                        e.found.url = url;
                     }
                     out.servers = entries.into_iter().map(|e| e.found).collect();
                 }
@@ -679,27 +718,32 @@ pub fn import(
 ) -> Result<Imported, String> {
     let text = read(path)?.ok_or_else(|| format!("{} is not there any more.", path.display()))?;
     let mut entries = parse(source, &text, env)?;
+    for e in &mut entries {
+        prepare(source, e);
+    }
     let mut out = Imported {
         added: vec![],
         skipped: vec![],
     };
     for name in names {
-        let Some(i) = entries.iter().position(|e| &e.found.name == name) else {
+        // Names address the form fields. Only the digest identifies the reviewed source and scope.
+        let seen = digests.get(name).filter(|d| !d.is_empty());
+        let Some(i) = entries
+            .iter()
+            .position(|e| &e.found.name == name && seen == Some(&e.found.digest))
+        else {
+            let reason = if entries.iter().any(|e| &e.found.name == name) {
+                "It changed since you looked. Look again before you import it."
+            } else {
+                "It is not in the file any more."
+            };
             out.skipped.push(Skipped {
                 name: name.clone(),
-                reason: "It is not in the file any more.".into(),
+                reason: reason.into(),
             });
             continue;
         };
         let mut e = entries.remove(i);
-        let seen = digests.get(name).filter(|d| !d.is_empty());
-        if seen != Some(&digest(&e)) {
-            out.skipped.push(Skipped {
-                name: name.clone(),
-                reason: "It changed since you looked. Look again before you import it.".into(),
-            });
-            continue;
-        }
         let existing = store.connectors().map_err(|x| x.to_string())?;
         mark(std::slice::from_mut(&mut e), &existing);
         if let Some(reason) = e.found.skip.take() {
@@ -864,7 +908,9 @@ mod tests {
             plan(&s, "postgres"),
             [
                 ("DATABASE_URI", "enter", None),
-                ("PGPASSFILE", "env", Some("PGPASSFILE"))
+                ("PGPASSFILE", "env", Some("PGPASSFILE")),
+                // A credential word also counts in a compound flag, including --access-mode.
+                ("ACCESS_MODE", "enter", None)
             ]
         );
         let c = scan(Source::Cursor, &fixture("cursor-mcp.json"), &env, &[]);
@@ -1099,12 +1145,9 @@ mod tests {
         );
     }
 
-    /// A credential written on a server's command line or in its address (a flag's value, a connection string's
-    /// password, a key in the query, a token on its own) is never shown, stored or started: the scan hides it and says
-    /// why, an import leaves the server out, and adding it by hand is refused. A flag naming a file, a variable
-    /// reference, a mode and a port pass (the negative control).
+    /// Import now offers secure replacement fields for inline values. Add still rejects the raw command.
     #[test]
-    fn a_credential_in_a_command_line_or_an_address_is_hidden_and_refused() {
+    fn a_credential_in_a_command_line_or_an_address_is_hidden_and_requires_entry() {
         const PW: &str = "pw-PLANTED-7731";
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
@@ -1115,8 +1158,9 @@ mod tests {
             "db": {"command": "uvx", "args": ["postgres-mcp", format!("postgresql://app:{PW}@localhost:5432/app")]},
             "query": {"type": "http", "url": format!("https://mcp.example.test/mcp?api_key={PW}")},
             "userinfo": {"type": "http", "url": format!("https://app:{PW}@mcp.example.test/mcp")},
-            "fine": {"command": "srv", "args": ["--key-file", "/home/me/key.pem", "--token", "${TRACKER_TOKEN}",
-                "--auth", "oauth", "--port", "3000"]}
+            "named": {"command": "srv", "args": ["--key-file", "/home/me/key.pem", "--token", "${TRACKER_TOKEN}",
+                "--auth", "oauth", "--port", "3000"]},
+            "fine": {"command": "srv", "args": ["--port", "3000"]}
         }});
         std::fs::write(&path, file.to_string()).unwrap();
         let env = env_of(&[]);
@@ -1124,29 +1168,21 @@ mod tests {
         let text = crate::json_to_string(&s).unwrap();
         assert!(!text.contains(TOKEN) && !text.contains(PW), "{text}");
         let found = |n: &str| s.servers.iter().find(|f| f.name == n).unwrap();
-        for n in ["flag", "joined", "bare", "db"] {
-            let why = found(n).skip.as_deref().unwrap_or_default();
-            assert!(
-                why.starts_with("Its command line holds a credential"),
-                "{n}: {why}"
-            );
-        }
-        for n in ["query", "userinfo"] {
-            let why = found(n).skip.as_deref().unwrap_or_default();
-            assert!(
-                why.starts_with("Its address holds a credential"),
-                "{n}: {why}"
-            );
+        for n in ["flag", "joined", "bare", "db", "query", "userinfo", "named"] {
+            let f = found(n);
+            assert_eq!(f.skip, None, "{n}");
+            assert_eq!(f.secrets.len(), if n == "named" { 3 } else { 1 });
+            assert!(f
+                .secrets
+                .iter()
+                .all(|p| p.keep == "enter" && p.var.is_none()));
         }
         assert_eq!(
             found("flag").args,
             ["-y", "tracker-mcp", "--api-key", "[hidden]"]
         );
         assert_eq!(found("joined").args, ["--token=[hidden]"]);
-        assert_eq!(
-            found("db").args[1],
-            "postgresql://app:[hidden]@localhost:5432/app"
-        );
+        assert_eq!(found("db").args[1], "[hidden]");
         assert_eq!(
             found("query").url,
             "https://mcp.example.test/mcp?api_key=[hidden]"
@@ -1154,9 +1190,11 @@ mod tests {
         assert_eq!(found("fine").skip, None);
         let store = Store::memory_db().unwrap();
         let vault = cx::MemSecrets::default();
-        let names: Vec<String> = ["flag", "joined", "bare", "db", "query", "userinfo", "fine"]
-            .map(String::from)
-            .to_vec();
+        let names: Vec<String> = [
+            "flag", "joined", "bare", "db", "query", "userinfo", "named", "fine",
+        ]
+        .map(String::from)
+        .to_vec();
         let got = import(
             &store,
             &vault,
@@ -1171,6 +1209,8 @@ mod tests {
         .unwrap();
         let added: Vec<&str> = got.added.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(added, ["fine"]);
+        assert_eq!(got.skipped.len(), 7);
+        assert!(got.skipped.iter().all(|s| s.reason.starts_with("Enter ")));
         let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
         assert!(!kept.contains(TOKEN) && !kept.contains(PW), "{kept}");
         // Added by hand, the same command line is refused before anything is kept.
@@ -1429,6 +1469,7 @@ mod tests {
             ("ANY", "postgresql://u:p@host/db"),
             ("ANY", "eyJhbGciOiJIUzI1NiJ9.e30.x"),
             ("ANY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4"),
+            ("ROOT", "C:/Users/dev/Documents/project2024files"),
         ] {
             assert!(looks_secret(key, value), "{key}={value} is a secret");
         }
@@ -1436,7 +1477,8 @@ mod tests {
             ("SLACK_TEAM_ID", "T0000FAKE"),
             ("LOG_LEVEL", "debug"),
             ("PATH_PREFIX", "/srv/data"),
-            ("ROOT", "C:/Users/dev/Documents/project2024files"),
+            // A path-looking string alone no longer earns an exemption. The core table tests a real file.
+            ("ROOT", "C:/work/docs"),
             ("BASE_URL", "https://example.com/api"),
             ("KEYBOARD_LAYOUT", "us"),
         ] {
@@ -1496,6 +1538,108 @@ mod tests {
             scans[1].servers[0].skip.as_deref(),
             Some("Same server as filesystem in Claude Desktop.")
         );
+    }
+
+    #[test]
+    fn inline_values_are_reentered_only_as_variables_and_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let file = serde_json::json!({"mcpServers":{
+            "local":{"command":"notes","args":["serve","-t","planted","API_KEY=planted","--PrIvAtE=planted","abcdefghijklmnopqrst=="],"env":{"MODE":"abcdefghijklmnopqrst"}},
+            "remote":{"url":"https://planted@docs.example.test/mcp?mode=read&access=planted","headers":{"X-PWD":"planted"}}
+        }});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let env = env_of(&[]);
+        let scanned = scan(Source::Claude, &path, &env, &[]);
+        let preview = crate::json_to_string(&scanned).unwrap();
+        assert!(!preview.contains("planted") && !preview.contains("abcdefghijklmnopqrst"));
+        let mut typed = Typed::new();
+        for server in &scanned.servers {
+            assert!(server.skip.is_none());
+            assert_eq!(
+                server.secrets.len(),
+                if server.name == "local" { 5 } else { 3 }
+            );
+            for p in &server.secrets {
+                assert_eq!(p.keep, "enter");
+                typed
+                    .entry(server.name.clone())
+                    .or_default()
+                    .insert(p.key.clone(), "entered".into());
+            }
+        }
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let run = |values: &Typed| {
+            import(
+                &store,
+                &vault,
+                Source::Claude,
+                &path,
+                &env,
+                &["local".into(), "remote".into()],
+                &looked(Source::Claude, &path, &env),
+                values,
+                &[],
+            )
+            .unwrap()
+        };
+        assert_eq!(run(&Typed::new()).skipped.len(), 2);
+        assert!(store.connectors().unwrap().is_empty());
+        let got = run(&typed);
+        assert_eq!(got.added.len(), 2);
+        assert_eq!(got.added[0].args, ["serve"]);
+        assert_eq!(got.added[1].url, "https://docs.example.test/mcp?mode=read");
+        for c in got.added {
+            for k in &c.secrets {
+                assert_eq!(
+                    cx::Secrets::get(&vault, &c.id, &k.key).unwrap().as_deref(),
+                    Some("entered")
+                );
+            }
+        }
+        let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
+        assert!(!["planted", "entered", "abcdefghijklmnopqrst", "[hidden]"]
+            .iter()
+            .any(|v| kept.contains(v)));
+    }
+
+    #[test]
+    fn a_skipped_twin_cannot_shadow_the_reviewed_scope() {
+        for skipped_first in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(".claude.json");
+            let skipped = serde_json::json!({"type":"sse","url":"https://old.example.test"});
+            let valid = serde_json::json!({"command":"notes"});
+            let (user, project) = if skipped_first {
+                (skipped, valid)
+            } else {
+                (valid, skipped)
+            };
+            let file = serde_json::json!({"mcpServers":{"notes":user},"projects":{"project":{"mcpServers":{"notes":project}}}});
+            std::fs::write(&path, file.to_string()).unwrap();
+            let env = env_of(&[]);
+            let scan = scan(Source::Claude, &path, &env, &[]);
+            let offered = scan.servers.iter().find(|f| f.skip.is_none()).unwrap();
+            assert_eq!(
+                offered.scope,
+                if skipped_first { "project" } else { "user" }
+            );
+            let got = import(
+                &Store::memory_db().unwrap(),
+                &cx::MemSecrets::default(),
+                Source::Claude,
+                &path,
+                &env,
+                &["notes".into()],
+                &BTreeMap::from([("notes".into(), offered.digest.clone())]),
+                &Typed::new(),
+                &[],
+            )
+            .unwrap();
+            assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+            assert_eq!(got.added[0].command, "notes");
+        }
     }
 
     #[test]
