@@ -120,6 +120,8 @@ struct Ask {
 /// What one read of a watched request changes.
 #[derive(Debug, Default, PartialEq)]
 struct Plan {
+    /// The verdict is not the one the watch last saw.
+    changed: bool,
     note: Option<String>,
     ask: Option<Ask>,
     landed: bool,
@@ -156,6 +158,7 @@ fn plan(w: &mut Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> Pl
         w.tries = 0;
     }
     let mut out = Plan {
+        changed,
         note: changed.then(|| note(st, v)).flatten(),
         landed: matches!(v, "merged" | "closed"),
         ask: None,
@@ -434,7 +437,7 @@ impl Live {
             let text = prompt(ask, st, log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())));
             sent = Some(self.send_fix_turn(tid, text, WHO));
         }
-        if plan.note.is_none() && sent.is_none() {
+        if !plan.changed && sent.is_none() {
             return;
         }
         let _ = self.events.send(
