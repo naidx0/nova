@@ -273,6 +273,8 @@ test("a replacement draft keeps even a shared prefix when dispatch succeeds", as
 
 async function pendingSend(t: TestContext, from: "1" | "new") {
   const { app, page, box, commit } = await open(t, "light");
+  // A small CI display can clamp the native window until the 440px sidebar leaves no room for the title.
+  await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
   await app.evaluate(() => (globalThis as any).startEngine(["1", "2"].map(id => ({
     id, title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
