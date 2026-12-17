@@ -162,6 +162,19 @@ try {
   await page.locator(".bench .filePreview[data-kind=pdf] .pdfStage .viewport").waitFor();
   await page.waitForTimeout(2500);
   assert.ok(await pdfShot(), "the PDF opens in the preview view");
+  // Open and idle, the PDF's view stays the one it is: a reread that finds the file unchanged never rebuilds it (each
+  // rebuild was a new view, about five a second, when every reread wrote a new copy).
+  {
+    const cdp = await app.newBrowserCDPSession();
+    const made = [];
+    cdp.on("Target.targetCreated", (e) => e.targetInfo.type === "page" && made.push(e.targetInfo.targetId));
+    await cdp.send("Target.setDiscoverTargets", { discover: true });
+    await page.waitForTimeout(300);
+    const before = made.length;
+    await page.waitForTimeout(3000);
+    await cdp.detach();
+    assert.equal(made.length - before, 0, "no new view while the PDF sits open");
+  }
   await snap("changes-pdf");
   await chip("photo.png").click();
   assert.ok(await bench.locator(".pictureStage img").evaluate((i) => i.decode().then(() => i.naturalWidth > 0)));
