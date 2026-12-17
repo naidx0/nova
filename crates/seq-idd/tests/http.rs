@@ -536,6 +536,57 @@ fn a_silent_connection_does_not_stall_the_server() {
     assert_eq!(code, 401);
 }
 
+/// The app offers only the sign-ins `/health` names: email always (seq-idd mails codes), GitHub and Google once their
+/// client ids set them up.
+#[test]
+fn health_names_the_sign_ins_set_up() {
+    struct Nobody;
+    impl Claims for Nobody {
+        fn email_of(&self, _: &str) -> Result<String, String> {
+            Err("no".into())
+        }
+    }
+    impl seq_idd::github::GitHubHttp for Nobody {
+        fn request(
+            &self,
+            _: &str,
+            _: Option<serde_json::Value>,
+            _: Option<&str>,
+        ) -> Result<serde_json::Value, String> {
+            Err("no".into())
+        }
+    }
+    let health = |port| {
+        let (code, v) = req(port, "GET", "/health", None, "");
+        assert_eq!(
+            (code, &v["ok"], &v["service"]),
+            (200, &true.into(), &"seq-idd".into()),
+            "{v}"
+        );
+        v["auth"].clone()
+    };
+    // A verifier with a client id: the app's Google button asks `/v1/signin/google/client` for it.
+    struct Google;
+    impl Claims for Google {
+        fn client_id(&self) -> Option<&str> {
+            Some("test")
+        }
+        fn email_of(&self, _: &str) -> Result<String, String> {
+            Err("no".into())
+        }
+    }
+    assert_eq!(health(boot().0), serde_json::json!(["email"]));
+    let github = || seq_idd::github::GitHubClaims::new("test", Box::new(Nobody));
+    let (port, _) = boot_providers(Some(Box::new(Google)), Some(github()));
+    assert_eq!(
+        health(port),
+        serde_json::json!(["github", "google", "email"])
+    );
+    // A verifier with no client id cannot start a Google sign-in, so Google is not offered.
+    let (port, _) = boot_providers(Some(Box::new(Nobody)), Some(github()));
+    assert_eq!(health(port), serde_json::json!(["github", "email"]));
+}
+
 #[test]
 fn github_disabled_fails_closed() {
     let (port, _) = boot();

@@ -280,6 +280,19 @@ impl Shared {
                 "POST",
                 "/v1/signin/github/device" | "/v1/signin/github/poll" | "/v1/signin/google",
             ) => self.provider(who, &r.path, &r.body),
+            // The sign-ins set up here, which the app offers: email always (codes go through the mailer).
+            ("GET", "/health") => {
+                let auth = [
+                    self.github.as_ref().map(|_| "github"),
+                    // Google only with a client id: the app's button starts from `/v1/signin/google/client`.
+                    (self.claims.as_ref()).and_then(|c| locked(c).client_id().map(|_| "google")),
+                    Some("email"),
+                ];
+                json(
+                    200,
+                    serde_json::json!({"ok":true,"service":"seq-idd","auth":auth.iter().flatten().collect::<Vec<_>>()}),
+                )
+            }
             ("GET", "/v1/signin/google/client") => self
                 .claims
                 .as_ref()

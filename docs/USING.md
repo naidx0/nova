@@ -175,6 +175,12 @@ Machines. For a headless server, open **Headless server**, set `SEQUENCE_ID_URL`
 running while you use the server. **Remote jobs** appear under Machines once one runs on another computer.
 **Revoke** ends an active computer's access after confirmation.
 
+To link two of your computers directly, with no account, open **Settings > Computers & Mesh** on both. On one, select
+**Link computer** and copy the pairing code. On the other, paste it into **Code from your other computer**, select
+**Check**, then **Link**. The first computer then lists the second with a pairing number: select **Allow** only if the
+second computer shows the same number. Then select **Confirm** on the second computer. A code works once, for 10
+minutes.
+
 Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online
 computer. The original stays here. Files, git changes and provider sessions stay on the source computer.
 In a remote thread, open an HTTP localhost link with a port from 1024 to 65535 to preview it beside the chat.

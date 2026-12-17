@@ -155,6 +155,7 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
             Signin::Pending(v) => Ok(v),
             Signin::Complete(s) => Ok(json!({"pending":false,"status":status(&ready(api,*s)?)})),
         },
+        "connect.auth" => Ok(json!({ "auth": api.account_auth()? })),
         "connect.status" => Ok(status(&ready(api, refresh(api)?)?)),
         "connect.machines" => machines(api, &ready(api, refresh(api)?)?),
         _ => {

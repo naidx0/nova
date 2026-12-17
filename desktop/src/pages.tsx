@@ -1,4 +1,4 @@
-import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, type ConnectServer } from "./connect";
+import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
@@ -41,12 +41,14 @@ import { isPhoto, type Profile } from "./profile";
 import {
   call,
   connect,
+  type ConnectAuth,
   type ConnectChallenge,
   type ConnectLink,
   type ConnectMachine,
   type ConnectStart,
   type ConnectStatus,
   type GitHubCode,
+  type SignInMethod,
   reason,
   uninstall_plugin,
   type Plugin,
@@ -58,6 +60,8 @@ import {
   type ChatInvite,
   rpc,
   type Data,
+  type DesktopRpc,
+  type PairCode,
   type Prefs,
   type SetPref,
   type Model,
@@ -4287,7 +4291,7 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           )}
         </span>
       </Row>
-      <Row title="Display name" note="Shown in the rail and the profile menu">
+      <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
         <input
           className="profileName"
           aria-label="Display name"
@@ -5337,7 +5341,6 @@ export function Settings({
   });
   const [selected, choose] = useState("");
   const current = modes.data?.modes.find((m) => m.id === selected) || currentMode(modes.data, prefs.modes, thread, provider);
-  const [pair, show] = useState<Data>();
   const [saving, busy] = useState(false);
   const motion = !!prefs.lowPower;
   const diff = [
@@ -5557,21 +5560,7 @@ export function Settings({
           )}
           {tab === "Computers & Mesh" && (
             <>
-              <div className="line">
-                <h3>Computers</h3>
-                <button
-                  className="pill"
-                  onClick={() => call("devices_pair").then(show)}
-                >
-                  <Plus />
-                  Link computer
-                </button>
-              </div>
-              {pair && (
-                <p>
-                  Pairing code <code>{pair.code}</code>
-                </p>
-              )}
+              <Pairing />
               <ConnectPanel machines={machines} />
             </>
           )}
@@ -5625,6 +5614,180 @@ function CopyValue({ value, name }: { value: string; name: string }) {
     await navigator.clipboard.writeText(value);
     mark(true);
   }}><code>{value}</code>{copied ? <Check /> : <Copy />}</button>;
+}
+
+type DeviceAsk = { request: string; name: string; pair_number: string | null };
+type DeviceOffer = {
+  maker: { name: string };
+  target?: { into?: string; name?: string } | null;
+  pair_number?: string | null;
+};
+
+const refusedBecause = (why: unknown) =>
+  why === "declined" ? "The other computer said no." : "This code no longer works. Make a new one on the other computer.";
+
+// Linking two of the person's own computers: one makes a code (`devices_pair`); the other previews it (`devices_link`,
+// Check) and asks with it (`devices_link` with `submit`, Link); the first says yes (`devices_answer`); and the second
+// says yes once both screens show one number (`devices_confirm`). The engine refuses a room or friend code at Check.
+export const pairing = {
+  make: () => rpc("devices_pair"),
+  async check(code: string): Promise<DeviceOffer> {
+    const r = await rpc("devices_link", { code: code.trim(), submit: false });
+    if (!r.offer) throw Error(refusedBecause(r.why));
+    return r.offer;
+  },
+  async link(code: string): Promise<void> {
+    const r = await rpc("devices_link", { code: code.trim(), submit: true });
+    if (r.reply !== "pending" && r.reply !== "accepted") throw Error(refusedBecause(r.why));
+  },
+  /** Why the link this computer waits on ended, from the event that said so (the other computer's Decline). */
+  refusal(topic: string, payload: any, offer?: DeviceOffer): string | undefined {
+    const target = payload?.target;
+    const ours = target?.into === "device" && target.name === offer?.target?.name;
+    return topic === "peers://redeemed" && payload.reply === "refused" && ours ? refusedBecause(payload.why) : undefined;
+  },
+  answer: (request: string, yes: boolean) => rpc("devices_answer", { request, yes }),
+  confirm: (key: string, yes: boolean) => rpc("devices_confirm", { key, yes }),
+};
+
+type PairingOn = {
+  make: () => void;
+  type: (code: string) => void;
+  check: () => void;
+  join: () => void;
+  back: () => void;
+  answer: (request: string, yes: boolean) => void;
+  confirm: (key: string, yes: boolean) => void;
+};
+
+export function PairingView({ pair, waiting, confirm, code, offer, joining, busy, error, on }: {
+  pair?: PairCode;
+  waiting: DeviceAsk[];
+  confirm: DeviceAsk[];
+  code: string;
+  offer?: DeviceOffer;
+  joining: boolean;
+  busy: boolean;
+  error: string;
+  on: PairingOn;
+}) {
+  const ask = (a: DeviceAsk, title: string, note: string, words: [string, string], say: (yes: boolean) => void) => (
+    <Row key={a.request} title={title} note={note}>
+      <span className="pairAnswer">
+        <button type="button" className="sq" disabled={busy} onClick={() => say(false)}>{words[0]}</button>
+        <button type="button" className="sq solid" disabled={busy} onClick={() => say(true)}>{words[1]}</button>
+      </span>
+    </Row>
+  );
+  const other = offer?.target?.name || "the other computer";
+  return (
+    <>
+      <div className="line">
+        <h3>Computers</h3>
+        <button className="pill" disabled={busy} onClick={on.make}>
+          <Plus />
+          Link computer
+        </button>
+      </div>
+      {pair && (
+        <section className="group mt-3">
+          <Row title="Pairing code" note={"Paste it on your other computer, under Computers here. It works once, until " +
+            new Date(pair.expires_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}>
+            <CopyValue value={pair.code} name="pairing code" />
+          </Row>
+        </section>
+      )}
+      {waiting.length + confirm.length > 0 && (
+        <section className="group mt-3">
+          {waiting.map((a) => ask(a, a.name + " wants to link", "Allow only if it shows " + a.pair_number,
+            ["Decline", "Allow"], (yes) => on.answer(a.request, yes)))}
+          {confirm.map((a) => ask(a, a.name + " said yes", "Confirm only if both screens show " + a.pair_number,
+            ["Not mine", "Confirm"], (yes) => on.confirm(a.request, yes)))}
+        </section>
+      )}
+      {/* Once the other computer said yes, its Confirm row above takes the place of the wait. */}
+      {!(joining && confirm.length) && <form className="pairForm" onSubmit={(e) => {
+        e.preventDefault();
+        if (offer) on.join();
+        else on.check();
+      }}>
+        {offer ? (
+          <section className="group">
+            <Row title={"Link to " + other} note={joining
+              ? "Waiting for " + other + " to say yes. Both screens show " + offer.pair_number + "."
+              : "Both computers show " + offer.pair_number + " while they link."}>
+              {null}
+            </Row>
+          </section>
+        ) : (
+          <label htmlFor="pair-code">Code from your other computer</label>
+        )}
+        <div className="pairRow">
+          {!offer && <input id="pair-code" name="code" required maxLength={256} value={code} disabled={busy || joining}
+            placeholder="sequence://join/…" onChange={(e) => on.type(e.target.value)} />}
+          {offer && <button type="button" className="sq" disabled={busy} onClick={on.back}>Back</button>}
+          <button className="sq solid" disabled={busy || joining || !code.trim()}>
+            {joining ? "Waiting" : busy ? "Checking…" : offer ? "Link" : "Check"}
+          </button>
+        </div>
+      </form>}
+      {error && <p role="status" className="red">{error}</p>}
+    </>
+  );
+}
+
+// Settings, Computers: link this computer and another of the person's, from either side.
+export function Pairing() {
+  const [revision, refresh] = useState(0);
+  const lists = useQuery<DesktopRpc["devices_list"][1]>("devices_list", {}, revision);
+  const [pair, show] = useState<PairCode>();
+  const [code, type] = useState("");
+  const [offer, setOffer] = useState<DeviceOffer>();
+  const [joining, join] = useState(false);
+  const [busy, work] = useState(false);
+  const [error, fail] = useState("");
+  async function run(fn: () => Promise<unknown>) {
+    work(true);
+    fail("");
+    try {
+      await fn();
+      refresh((n) => n + 1);
+    } catch (err) {
+      fail(reason(err));
+    } finally {
+      work(false);
+    }
+  }
+  const back = () => {
+    setOffer(undefined);
+    join(false);
+  };
+  // A wait the other computer ends (its Decline, the code running out) ends here with its reason.
+  useEffect(() => window.nova.listen(({ topic, payload }) => {
+    const why = joining ? pairing.refusal(topic, payload, offer) : undefined;
+    if (why) {
+      back();
+      fail(why);
+    }
+  }), [offer, joining]);
+  return <PairingView pair={pair} waiting={(lists.data?.waiting || []) as DeviceAsk[]}
+    confirm={(lists.data?.confirm || []) as DeviceAsk[]} code={code} offer={offer} joining={joining} busy={busy}
+    error={error} on={{
+      make: () => void run(async () => show(await pairing.make())),
+      type,
+      check: () => void run(async () => setOffer(await pairing.check(code))),
+      join: () => void run(async () => {
+        await pairing.link(code);
+        join(true);
+      }),
+      back,
+      answer: (request, yes) => void run(() => pairing.answer(request, yes)),
+      confirm: (key, yes) => void run(async () => {
+        await pairing.confirm(key, yes);
+        back();
+        type("");
+      }),
+    }} />;
 }
 
 // Closed until asked for, like Another account server: most people never run one.
@@ -5808,10 +5971,35 @@ export function NotUsed({ host, why, dismiss }: { host: string; why: string; dis
   </div>;
 }
 
+// The sign-in buttons, the first offered one leading.
+const SIGN_IN: Record<SignInMethod, [string, string]> = {
+  github: ["Sign in with GitHub", "GitHub"],
+  google: ["Sign in with Google", "Google"],
+  email: ["Sign in with email", "Email"],
+};
+
+// A fresh Worker offers no sign-in until its GitHub client id is set: the one step, where the buttons would be.
+export function SetupStep({ check }: { check: () => Promise<unknown> }) {
+  const [checking, wait] = useState(false);
+  return <div className="connectStep" role="status">
+    <p className="connectAsk">One step left: turn on GitHub sign-in</p>
+    <p>On GitHub, open Settings, Developer settings, OAuth Apps, and make an app with <b>Enable Device Flow</b> on.
+      In Cloudflare, open this Worker&rsquo;s Settings, then Variables and Secrets, and add <code>GITHUB_CLIENT_ID</code> with
+      that app&rsquo;s Client ID. The device flow needs no client secret.</p>
+    <div className="connectActions">
+      <button className="pill" disabled={checking} onClick={async () => {
+        wait(true);
+        try { await check(); } finally { wait(false); }
+      }}><RefreshCw />{checking ? "Checking…" : "Check again"}</button>
+    </div>
+  </div>;
+}
+
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
-export function SignIn({ failed = false, server, reload = () => {} }: {
-  failed?: boolean; server?: ConnectServer; reload?: () => void;
+// `auth`: the sign-ins that server set up (`connect.auth`), undefined until read, null when it does not say.
+export function SignIn({ failed = false, server, auth, reload = () => {} }: {
+  failed?: boolean; server?: ConnectServer; auth?: SignInMethod[] | null; reload?: () => void;
 }) {
   const link = useContext(ConnectContext);
   const [setup, showSetup] = useState(failed);
@@ -5889,6 +6077,11 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
     fail("");
     try {
       if (start) {
+        // Started for the person (the profile menu, a connect link, a held one): only a sign-in the server set up,
+        // never one it would refuse. Otherwise the panel reads the server again and says the step left.
+        const named = await connect.auth().then((r) => r?.auth ?? null, () => null);
+        if (id !== generation.current) return;
+        if (!offeredSignIns(named).includes(start.provider)) return reload();
         const next = await connect.signin_start(start);
         if (id === generation.current) set(next);
       } else {
@@ -5964,14 +6157,15 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
       : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : auth === undefined ? <p>Checking sign-in…</p>
+      : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
-          <button className="primary" disabled={busy} onClick={() => submit({ provider: "github" })}>
-            <GitHub />Sign in with GitHub
-          </button>
-          <button className="pill" disabled={busy} onClick={() => submit({ provider: "google" })}>Google</button>
-          <button className="pill" disabled={busy} onClick={() => enter(true)}>Email</button>
+          {offeredSignIns(auth).map((method, i) => <button key={method} className={i ? "pill" : "primary"} disabled={busy}
+            onClick={() => method === "email" ? enter(true) : submit({ provider: method })}>
+            {method === "github" && <GitHub />}{SIGN_IN[method][i ? 1 : 0]}
+          </button>)}
         </div>
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
@@ -6021,6 +6215,8 @@ function ConnectPanel({ machines, active }: {
   const link = useContext(ConnectContext)!;
   const [saved, savedServer] = useState(0);
   const server = useQuery<ConnectServer>("account_url", {}, saved);
+  // Which sign-ins the saved server set up, read while there is one to sign in to.
+  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "", {}, saved);
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [adding, add] = useState(false);
@@ -6044,7 +6240,8 @@ function ConnectPanel({ machines, active }: {
         ? "Access revoked" : "Waiting for admission"}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
     </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
-      reload={() => savedServer((n) => n + 1)} /> : <p>Checking computers…</p>}
+      auth={signIns.error ? null : signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
+      : <p>Checking computers…</p>}
     {offer && use === "join" && <JoinOffer host={offer.host} dismiss={() => link.offer(undefined)} join={() => {
       link.hold(offer);
       link.offer(undefined);

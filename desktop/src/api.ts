@@ -691,6 +691,9 @@ export type ConnectChallenge =
   | { provider: "email" }
   | { provider: "google"; client_id: string };
 export type ConnectPoll = { code?: string; credential?: string };
+/** The sign-ins the account server set up (`connect.auth`, its /health); null when it does not say. */
+export type SignInMethod = ConnectStart["provider"];
+export type ConnectAuth = { auth: SignInMethod[] | null };
 export type ConnectResult =
   | { pending: true; interval: number }
   | { pending: false; status: ConnectStatus };
@@ -759,6 +762,7 @@ export interface DesktopRpc {
   ];
   witness_verify: [{ probe: Probe; out: unknown; before: Fields; after: Fields; elapsed_ms: number }, boolean];
   "connect.status": [NoArgs, ConnectStatus];
+  "connect.auth": [NoArgs, ConnectAuth];
   "connect.signin_start": [ConnectStart, ConnectChallenge];
   "connect.signin_poll": [ConnectPoll, ConnectResult];
   "connect.machines": [NoArgs, ConnectMachine[]];
@@ -909,7 +913,7 @@ export interface DesktopRpc {
   answer: [Answer, boolean];
   usage: [NoArgs, UsageSnapshot];
   machines: [NoArgs, { machines: Machine[]; online: number }];
-  devices_link: [{ code: string }, Data];
+  devices_link: [{ code: string; submit?: boolean }, Data];
   accounts_add: [
     { provider: string; label: string } & (
       | { kind: "cli" }
@@ -1512,6 +1516,7 @@ export function rpc<K extends keyof DesktopRpc>(
 
 export const connect = {
   status: () => rpc("connect.status"),
+  auth: () => rpc("connect.auth"),
   signin_start: (params: ConnectStart) => rpc("connect.signin_start", params),
   signin_poll: (params: ConnectPoll = {}) => rpc("connect.signin_poll", params),
   machines: () => rpc("connect.machines"),

@@ -1161,7 +1161,7 @@ button.connectCopy {
 .connectServer input {
   flex: 1;
 }
-.connectOffer {
+.connectOffer, .connectStep {
   display: grid;
   gap: 12px;
 }
@@ -1174,7 +1174,7 @@ button.connectCopy {
   margin-top: 12px;
 }
 /* The two ways in read as the card's two questions. */
-.connectPanel .connectFirst .connectAsk {
+.connectPanel .connectFirst .connectAsk, .connectStep .connectAsk {
   font-size: var(--f13);
   font-weight: 550;
 }
@@ -1304,4 +1304,26 @@ button.connectCopy {
 .memoryHealth .anchorRow {
   gap: 12px;
   font-size: var(--f12);
+}
+/* Settings, Computers: linking another of the person's computers. */
+.pairAnswer {
+  display: flex;
+  flex: none;
+  gap: var(--space-8);
+}
+.pairForm {
+  display: grid;
+  gap: var(--space-8);
+  margin-top: var(--space-12);
+}
+/* The field stands as tall as its button, as Connect's does. */
+.pairRow {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+.pairRow input {
+  flex: 1;
+  min-width: 0;
 }
