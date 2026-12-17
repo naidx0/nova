@@ -208,6 +208,8 @@ fn rig(root: &Path) -> Rig {
 
 /// The fake server as a command on this computer, recording to `record`.
 fn local(name: &str, record: &Path) -> Draft {
+    // The classifier can distinguish a long random path from a token only once the file exists.
+    std::fs::File::create_new(record).unwrap();
     Draft {
         name: name.into(),
         kind: Kind::Stdio,
@@ -474,7 +476,8 @@ async fn the_probe_counts_a_live_servers_tools_and_says_a_dead_one_failed() {
         name: "Probe dead".into(),
         kind: Kind::Stdio,
         command: "node".into(),
-        args: vec!["-e".into(), "process.exit(3)".into()],
+        // Spell out the option so its value is unambiguous to the short-flag check.
+        args: vec!["--eval".into(), "process.exit(3)".into()],
         ..Draft::default()
     };
     let d = api.connector_add(dead, None).await.unwrap();
