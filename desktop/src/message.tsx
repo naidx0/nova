@@ -67,7 +67,6 @@ export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 *
 export const toaster = {
   position: "bottom-right",
   visibleToasts: 3,
-  gap: 10,
   // Its height above the composer is theme.css's: it rises as the composer grows.
   offset: { right: 20 },
   closeButton: true,
@@ -91,7 +90,7 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
     else up();
   }, [ready]);
   if (!sonner) return null;
-  return <sonner.Toaster theme={theme} {...toaster} />;
+  return <sonner.Toaster theme={theme} gap={14} {...toaster} />;
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});
