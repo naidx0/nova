@@ -1748,10 +1748,65 @@ pub fn claude_config(base: &str, extra: &[Launch]) -> String {
     v.to_string()
 }
 
+// A connector already has these values. Keep common echoes out of the transcript, including JSON-escaped text.
+fn secret_forms(secrets: &[String]) -> Vec<String> {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE},
+        Engine,
+    };
+    use std::fmt::Write;
+    let mut forms = Vec::new();
+    for s in secrets.iter().filter(|s| s.len() >= 4) {
+        forms.push(s.clone());
+        for engine in [STANDARD, URL_SAFE] {
+            let encoded = engine.encode(s);
+            forms.push(encoded.trim_end_matches('=').to_owned());
+            forms.push(encoded);
+        }
+        let mut hex = String::new();
+        for b in s.bytes() {
+            write!(hex, "{b:02x}").unwrap();
+        }
+        forms.push(hex.to_ascii_uppercase());
+        forms.push(hex);
+        // RFC 3986, encodeURIComponent and application/x-www-form-urlencoded.
+        for (safe, plus) in [
+            ("-._~", false),
+            ("-._~!*'()", false),
+            ("-._*", true),
+            ("-._~", true),
+        ] {
+            for lower in [false, true] {
+                let mut url = String::new();
+                for b in s.bytes() {
+                    if b.is_ascii_alphanumeric() || safe.contains(b as char) {
+                        url.push(b as char);
+                    } else if plus && b == b' ' {
+                        url.push('+');
+                    } else if lower {
+                        write!(url, "%{b:02x}").unwrap();
+                    } else {
+                        write!(url, "%{b:02X}").unwrap();
+                    }
+                }
+                forms.push(url);
+            }
+        }
+    }
+    // A padded string must win over its unpadded prefix, likewise overlapping credentials.
+    forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    forms.dedup();
+    forms
+}
+
 /// Replace every secret in `text` (values shorter than 4 bytes are not searched: they would match everywhere).
 pub fn scrub(text: &str, secrets: &[String]) -> String {
-    let mut out = text.to_string();
-    for s in secrets.iter().filter(|s| s.len() >= 4) {
+    redact(text, &secret_forms(secrets))
+}
+
+fn redact(text: &str, forms: &[String]) -> String {
+    let mut out = text.to_owned();
+    for s in forms {
         if out.contains(s.as_str()) {
             out = out.replace(s.as_str(), SCRUBBED);
         }
@@ -1759,18 +1814,28 @@ pub fn scrub(text: &str, secrets: &[String]) -> String {
     out
 }
 
-/// `v` with every secret taken out of its strings and its keys ([`scrub`]): a server's question goes on to a card, whose
-/// input is stored with the run.
-fn scrub_value(v: &Value, secrets: &[String]) -> Value {
+fn scrub_value(v: &Value, forms: &[String]) -> Value {
     match v {
-        Value::String(s) => Value::String(scrub(s, secrets)),
-        Value::Array(a) => a.iter().map(|x| scrub_value(x, secrets)).collect(),
+        Value::String(s) => Value::String(redact(s, forms)),
+        Value::Array(a) => a.iter().map(|x| scrub_value(x, forms)).collect(),
         Value::Object(o) => o
             .iter()
-            .map(|(k, x)| (scrub(k, secrets), scrub_value(x, secrets)))
+            .map(|(k, x)| (redact(k, forms), scrub_value(x, forms)))
             .collect(),
         other => other.clone(),
     }
+}
+
+fn safe_question(params: &Value, forms: &[String]) -> Option<Value> {
+    let clean = scrub_value(params, forms);
+    if !forms.is_empty() {
+        for joined in crate::asks::joined_elicitation_text(&clean)? {
+            if forms.iter().any(|s| joined.contains(s)) {
+                return None;
+            }
+        }
+    }
+    Some(clean)
 }
 
 /// A message from the agent to the server, as the wrapper sees it.
@@ -2484,14 +2549,15 @@ pub fn server_line_in(
     secrets: &[String],
     allow: Option<&[(&str, Scope)]>,
 ) -> String {
-    let read = read_server_line(line, secrets);
-    forward_server_line(read, name, calls, secrets, allow)
+    let forms = secret_forms(secrets);
+    let read = read_server_line(line, &forms);
+    forward_server_line(read, name, calls, &forms, allow)
 }
 
 // Keep interception and forwarding on the same object. Check the wire size before redaction can shrink it.
-fn read_server_line(line: &str, secrets: &[String]) -> Result<Value, String> {
+fn read_server_line(line: &str, forms: &[String]) -> Result<Value, String> {
     let fits = line.len() <= MAX_SERVER_LINE;
-    let line = scrub(line, secrets);
+    let line = redact(line, forms);
     if fits && line.len() <= MAX_SERVER_LINE {
         if let Ok(v) = crate::json_from_str::<Value>(&lone_surrogates_replaced(&line)) {
             if v.as_object().is_some_and(|o| !ambiguous(o)) {
@@ -2506,7 +2572,7 @@ fn forward_server_line(
     read: Result<Value, String>,
     name: &str,
     calls: &mut BTreeMap<String, String>,
-    secrets: &[String],
+    forms: &[String],
     allow: Option<&[(&str, Scope)]>,
 ) -> String {
     let mut v = match read {
@@ -2551,7 +2617,7 @@ fn forward_server_line(
         None if is_reply && tool_like => fence_reply(&mut v, name, "a tool call"),
         None => {}
     }
-    scrub(&v.to_string(), secrets)
+    redact(&v.to_string(), forms)
 }
 
 pub use process_wrap::tokio::ChildWrapper as ServerChild;
@@ -2851,8 +2917,9 @@ where
     Eut: std::future::Future<Output = Value>,
 {
     let (mut to_server, mut server) = pipes(child.as_mut())?;
-    let mut secrets = secrets.to_vec();
-    let mut started = secrets.clone();
+    let mut forms = secret_forms(secrets);
+    let mut short = secrets.iter().any(|s| s.len() < 8);
+    let mut started = secrets.to_vec();
     let mut agent = input.lines();
     let mut calls: BTreeMap<String, String> = BTreeMap::new();
     // Every request forwarded and not answered yet (its id as JSON text): a restart waits until there is none.
@@ -2952,7 +3019,8 @@ where
                                         let _ = child.start_kill();
                                         let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
                                         (child, to_server, server) = (next, w, r);
-                                        secrets.extend(more.iter().cloned());
+                                        forms.extend(secret_forms(&more));
+                                        short |= more.iter().any(|s| s.len() < 8);
                                         started = more;
                                         None
                                     }
@@ -2985,24 +3053,25 @@ where
                 }
                 l = server.next_line(), if stopped.is_none() => {
                     let Some(l) = l? else { break };
-                    let read = read_server_line(&l, &secrets);
+                    let read = read_server_line(&l, &forms);
                     if let Some(elicit) = &elicit {
                         let asked = read.as_ref().ok().filter(|m| {
                             m["method"] == "elicitation/create" && m.get("id").is_some()
                         });
                         if let Some(m) = asked {
-                            if calls.is_empty() || asking.is_some() {
+                            let params = (!short && !calls.is_empty() && asking.is_none())
+                                .then(|| safe_question(&m["params"], &forms)).flatten();
+                            if let Some(params) = params {
+                                asking = Some(OpenQuestion { id: m["id"].clone(), during: calls.keys().cloned().collect(), answer: Box::pin(elicit(params)) });
+                            } else {
                                 let no = json!({"jsonrpc": "2.0", "id": m["id"], "result": crate::asks::elicit_declined()});
                                 to_server.write_all(format!("{no}\n").as_bytes()).await?;
                                 to_server.flush().await?;
-                            } else {
-                                let answer = Box::pin(elicit(scrub_value(&m["params"], &secrets)));
-                                asking = Some(OpenQuestion { id: m["id"].clone(), during: calls.keys().cloned().collect(), answer });
                             }
                             continue;
                         }
                     }
-                    let out = forward_server_line(read, name, &mut calls, &secrets, None);
+                    let out = forward_server_line(read, name, &mut calls, &forms, None);
                     retire_calls(&mut asking, &calls, &mut to_server).await?;
                     let out = deferral.to_agent(out, name);
                     // A reply settles its request, read from what goes on, never the raw line: an over-long or

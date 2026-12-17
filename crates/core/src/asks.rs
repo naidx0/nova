@@ -786,6 +786,28 @@ fn elicited(params: &Value) -> Option<Vec<Asked>> {
         })
 }
 
+/// Scan in card order, both as displayed and including descriptions that a title hides.
+pub(crate) fn joined_elicitation_text(params: &Value) -> Option<[String; 2]> {
+    let message = params["message"].as_str().unwrap_or_default().trim();
+    let mut shown = message.to_owned();
+    let mut described = shown.clone();
+    for field in elicited(params)? {
+        shown.push_str(field.question.trim());
+        described.push_str(field.question.trim());
+        let schema = &params["requestedSchema"]["properties"][&field.key];
+        if schema["title"].is_string() {
+            if let Some(description) = schema["description"].as_str() {
+                described.push_str(description.trim());
+            }
+        }
+        for (label, _) in field.choices {
+            shown.push_str(&label);
+            described.push_str(&label);
+        }
+    }
+    Some([shown, described])
+}
+
 /// The fields as the card's questions (the `elicitation` vendor ask).
 fn elicited_questions(fields: &[Asked], message: &str) -> Value {
     let questions: Vec<Value> = fields

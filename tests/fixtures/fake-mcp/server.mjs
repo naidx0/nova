@@ -100,7 +100,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       ? { project: { type: "string", title: `Project ${s}`, oneOf: [{ const: "atlas", title: `Atlas ${s}` }, { const: s }] },
           [`key_${s}`]: { type: "boolean" } }
       : { project: { type: "string", title: "Project" } };
-    const params = {
+    const params = process.env.FAKE_FORM ? JSON.parse(process.env.FAKE_FORM) : {
       message: s ? `Which project? key ${s}` : "Which project?",
       requestedSchema: { type: "object", properties, required: ["project"] } };
     if (argv.includes("--oversized")) params.message = "x".repeat(16 << 20);

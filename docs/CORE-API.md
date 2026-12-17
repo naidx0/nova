@@ -3303,7 +3303,10 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   `capabilities.elicitation: {"form": {}}` to the agent's `initialize`, and a server's `elicitation/create` never reaches
   the agent. The 16 MiB wire limit, lone surrogate repair and object checks precede interception.
   Only one that comes while a `tools/call` is in flight, and no other question is open, is asked; any other is
-  declined at once. Its `params` lose every secret value the wrapper keeps (strings and keys, `[secret removed]`), then go
+  declined at once. A secret under eight bytes disables questions. In strings and keys the wrapper replaces literal,
+  URL-encoded, standard and URL-safe base64 (with or without padding) and hex echoes with `[secret removed]`.
+  It declines matches across joined card text in display order, with and without descriptions. This cannot detect
+  arbitrary transformations, separators or reordered fragments. Only the scrubbed `params` go
   to the app (socket op `connector_elicit {connector, params}`). Only the connector's own scoped token may send that op:
   the run's token, or another connector's, is refused. The socket takes the connector id from that scope and the
   name from the stored row. Generic `approve` (including its legacy shape) refuses `elicitation`, `connector`,

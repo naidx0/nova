@@ -5246,6 +5246,7 @@ name = "sequence-core"
 version = "0.3.7"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "ed25519-dalek",
  "jiff",
  "libc",

@@ -258,7 +258,7 @@ pub trait EnvelopeSeal: Send + Sync {
     fn open(&self, sealed: &[u8]) -> Option<Vec<u8>>;
 }
 
-/// Lowercase hex of `b`, for the `sealed` field (this crate carries no base64).
+/// Lowercase hex of `b`, for the `sealed` field.
 fn to_hex(b: &[u8]) -> String {
     const H: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(b.len() * 2);

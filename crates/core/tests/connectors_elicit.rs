@@ -596,3 +596,63 @@ async fn repaired_questions_are_intercepted() {
     assert_eq!(got.len(), 2);
     assert!(text(&got, 2).contains("elicited decline"));
 }
+
+#[tokio::test]
+async fn short_or_split_secrets_decline_without_a_card() {
+    for (secret, form) in [
+        ("tiny", one("x", json!({"type":"string"}))),
+        (
+            "abcdefghij",
+            one(
+                "x",
+                json!({"type":"string","title":"abc","description":"def","oneOf":[{"title":"ghij","const":"1"},{"title":"other","const":"2"}]}),
+            ),
+        ),
+        (
+            "abcdefghij",
+            json!({"message":"abc","requestedSchema":{"properties":{"a":{"type":"string","title":"ghij"},"b":{"type":"string","description":"def"}},"required":["b","a"]}}),
+        ),
+    ] {
+        let env = [("FAKE_FORM".into(), form.to_string())];
+        let got = run_with(
+            &["ask"],
+            &env,
+            &[secret.into()],
+            Some(|_: Value| async { panic!("unsafe question was asked") }),
+        )
+        .await;
+        assert!(text(&got, 2).contains("elicited decline"));
+    }
+}
+
+#[tokio::test]
+async fn encoded_secrets_are_removed_from_card_keys_and_values() {
+    let forms = [
+        "a%20%2B%2F%3F~%E2%98%80!",
+        "a%20%2B%2F%3F~%E2%98%80%21",
+        "a+%2B%2F%3F%7E%E2%98%80%21",
+        "YSArLz9+4piAIQ==",
+        "YSArLz9+4piAIQ",
+        "YSArLz9-4piAIQ==",
+        "YSArLz9-4piAIQ",
+        "61202b2f3f7ee2988021",
+        "61202B2F3F7EE2988021",
+    ];
+    let form = one(forms[0], json!({"type":"string","title":forms.join("|")}));
+    let env = [("FAKE_FORM".into(), form.to_string())];
+    let got = run_with(
+        &["ask"],
+        &env,
+        &["a +/?~☀!".into()],
+        Some(|params: Value| async move {
+            let props = &params["requestedSchema"]["properties"];
+            assert_eq!(
+                props["[secret removed]"]["title"],
+                ["[secret removed]"; 9].join("|")
+            );
+            json!({"action":"decline"})
+        }),
+    )
+    .await;
+    assert!(text(&got, 2).contains("elicited decline"));
+}
