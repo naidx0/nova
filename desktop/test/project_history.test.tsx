@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 
+(globalThis as any).matchMedia = () => ({ matches: false });
 (globalThis as any).window = { nova: {} };
 const { projects, ImportedThread, summary, ProjectList } = await import("../src/project_history");
 
@@ -23,7 +24,8 @@ test("folders combine both providers, newest first, with counts, date and opt-ou
   assert.equal(render().match(/checked=""/g)?.length,3);
   assert.equal(render("/one/studio").match(/checked=""/g)?.length,2);
   assert.match(render(), /2 threads/);
-  assert.match(render(), /1970/);
+  // The epoch was still December 31 west of UTC. Check the displayed local date in full.
+  assert.ok(render().includes("Last active " + new Intl.DateTimeFormat(undefined, {dateStyle:"medium"}).format(3000)));
 });
 
 test("imported messages stay escaped, with a bounded draft and no active content or composer", () => {
