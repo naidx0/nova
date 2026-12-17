@@ -559,16 +559,20 @@ pub fn check_routine_at(
                     .map(str::trim)
                     .filter(|z| !z.is_empty())
                     .map(String::from);
-            if tz
-                .as_deref()
-                .is_some_and(|z| jiff::tz::TimeZone::get(z).is_err())
+            let same = prev
+                .and_then(|p| p.at.as_ref())
+                .filter(|p| p.time == a.time.trim() && p.weekdays == weekdays && p.tz == tz);
+            // Only a schedule that changes is checked: a zone this computer stopped knowing never blocks switching
+            // the routine off or renaming it (it then runs on this computer's zone, `zone_of`).
+            if same.is_none()
+                && tz
+                    .as_deref()
+                    .is_some_and(|z| jiff::tz::TimeZone::get(z).is_err())
             {
                 return Err("Pick a time zone this computer knows.".into());
             }
-            let kept = prev
-                .filter(|p| p.enabled)
-                .and_then(|p| p.at.as_ref())
-                .filter(|p| p.time == a.time.trim() && p.weekdays == weekdays && p.tz == tz)
+            let kept = same
+                .filter(|_| prev.is_some_and(|p| p.enabled))
                 .and_then(|p| p.since);
             Some(At {
                 time: a.time.trim().to_string(),
