@@ -23,6 +23,8 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(640);
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(16000);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function () {
+    // The spacer spans all measured and estimated rows, not just one turn.
+    if (this.matches(".longList > div")) return parseFloat(this.style.height);
     return this.classList.contains("transcript") ? 640 : 160;
   });
   host = document.body.appendChild(document.createElement("div"));
