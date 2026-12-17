@@ -305,10 +305,212 @@ test("steps, settlement, accounts, devices and usage reach just their subscriber
   await check("home", "detail/1", "usage", "changes/1", "branch/1");
   store.dispatch("usage://limits", {});
   await check("usage");
+  // The usage bars belong to the selected provider account too.
   store.dispatch("accounts://changed", {});
-  await check("models", "access/1");
+  await check("models", "access/1", "usage");
   store.dispatch("devices://changed", {});
   await check("machines", "remote_jobs");
   store.dispatch("thread://renamed", { thread_id: 2 });
   await check("home");
+});
+
+test("slow approval reads publish during continuous background writes, with one trailing read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { store, answers } = delayed();
+  const home = store.query("home");
+  home.subscribe(listen);
+  answers[0].resolve({ pending: [] });
+  await tick();
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "approval" } });
+  assert.equal(answers.length, 2);
+  for (let i = 0; i < 220; ++i) {
+    store.dispatch("thread://event", { thread_id: 2, event: { type: "text", delta: "x" } });
+    store.dispatch("thread://messages", { thread_id: 2 });
+    t.mock.timers.tick(10);
+  }
+  assert.equal(answers.length, 2);
+  answers[1].resolve({ pending: [1] });
+  await tick();
+  assert.deepEqual(home.getSnapshot()?.data, { pending: [1] });
+  assert.equal(answers.length, 3);
+  answers[2].resolve({ pending: [1], updated: true });
+  await tick();
+  t.mock.timers.tick(2000);
+  assert.equal(answers.length, 3);
+  assert.equal(home.getSnapshot()?.data.updated, true);
+});
+
+test("background writes cannot postpone an approval queued behind an older home read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { store, answers } = delayed();
+  const home = store.query("home");
+  home.subscribe(listen);
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "approval" } });
+  store.dispatch("thread://messages", { thread_id: 2 });
+  answers[0].resolve({ pending: [] });
+  await tick();
+  assert.equal(answers.length, 2);
+  store.dispatch("thread://messages", { thread_id: 2 });
+  answers[1].resolve({ pending: [1] });
+  await tick();
+  assert.deepEqual(home.getSnapshot()?.data, { pending: [1] });
+  t.mock.timers.tick(100);
+  assert.equal(answers.length, 3);
+});
+
+test("deleting a parent fences cached, visible and in-flight descendants before SQLite reuses IDs", async () => {
+  const { store, answers, detail } = delayed();
+  const cached = detail("2"), visible = detail("3"), pending = detail("4");
+  const leave = cached.subscribe(listen);
+  visible.subscribe(listen);
+  const detach = pending.subscribe(listen);
+  answers[0].resolve(snapshot("2", "cached child"));
+  answers[1].resolve(snapshot("3", "visible child"));
+  await tick();
+  cached.refresh();
+  leave();
+  detach();
+  visible.refresh();
+  store.dispatch("thread://deleted", { thread_id: 1 });
+  assert.equal(cached.getSnapshot(), undefined);
+  assert.equal(visible.getSnapshot(), undefined);
+  cached.subscribe(listen);
+  pending.subscribe(listen);
+  assert.equal(answers.length, 5);
+  for (const old of answers.slice(2)) old.resolve(snapshot(old.thread, "deleted"));
+  await tick();
+  assert.equal(answers.length, 8);
+  for (const next of answers.slice(5)) {
+    assert.equal(detail(next.thread).getSnapshot(), undefined);
+    next.resolve(snapshot(next.thread, "new thread"));
+  }
+  await tick();
+  for (const id of ["2", "3", "4"]) assert.deepEqual(detail(id).getSnapshot()?.data, snapshot(id, "new thread"));
+});
+
+test("sign-out suspends detail reads until sign-in, across remount and reconnect", async () => {
+  const { store, answers, detail } = delayed();
+  const a = detail("1");
+  const off = a.subscribe(listen);
+  answers[0].resolve(snapshot("1", "private"));
+  await tick();
+  store.dispatch("account://changed", { signed_in: false });
+  assert.equal(a.getSnapshot(), undefined);
+  assert.equal(answers.length, 1);
+  off();
+  a.subscribe(listen);
+  detail("2").subscribe(listen);
+  store.dispatch("offline");
+  store.dispatch("online");
+  store.dispatch("account://changed", {});
+  store.refresh();
+  assert.equal(answers.length, 1);
+  store.dispatch("connect://status", { signed_in: true, person: { id: "next" } });
+  assert.equal(answers.length, 3);
+  for (const answer of answers.slice(1)) answer.resolve(snapshot(answer.thread, "current"));
+  await tick();
+  assert.deepEqual(a.getSnapshot()?.data, snapshot("1", "current"));
+});
+
+test("delayed detail responses cannot cross sign-out or a change of person", async () => {
+  const { store, answers, detail } = delayed();
+  const a = detail("1");
+  a.subscribe(listen);
+  store.dispatch("connect://status", { signed_in: false });
+  answers[0].resolve(snapshot("1", "old"));
+  await tick();
+  assert.equal(a.getSnapshot(), undefined);
+  assert.equal(answers.length, 1);
+  const signIn = (id: string) => store.dispatch("account://changed", { signed_in: true, person: { id } });
+  signIn("one");
+  store.dispatch("account://changed", { signed_in: false });
+  signIn("two");
+  answers[1].resolve(snapshot("1", "one"));
+  await tick();
+  assert.equal(a.getSnapshot(), undefined);
+  answers[2].resolve(snapshot("1", "two"));
+  await tick();
+  assert.deepEqual(a.getSnapshot()?.data, snapshot("1", "two"));
+  signIn("two");
+  assert.equal(answers.length, 3);
+  signIn("three");
+  assert.equal(a.getSnapshot(), undefined);
+  assert.equal(answers.length, 4);
+});
+
+test("a rename refreshes artifact titles, and a child result refreshes only its parent's files", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads: string[] = [];
+  const store = new QueryStore(async (method, { thread }) => {
+    reads.push(method + (thread ? "/" + thread : ""));
+    return { detail: { thread_id: thread, subagents: thread === "1" ? [{ id: "2" }] : [] } };
+  });
+  store.query("artifacts").subscribe(listen);
+  for (const thread of ["1", "3"]) for (const method of ["detail", "changes", "read", "session.files.read"])
+    store.query(method, { thread }).subscribe(listen);
+  await tick();
+  reads.length = 0;
+  store.dispatch("thread://renamed", { thread_id: 2 });
+  t.mock.timers.tick(100);
+  await tick();
+  assert.deepEqual(reads.splice(0), ["artifacts"]);
+  for (const [topic, payload] of [
+    ["thread://settlement", { thread_id: 2 }],
+    ["thread://report", { thread_id: 4, parent: 1 }],
+    ["thread://settlement", { thread_id: 5, parent: 1 }],
+  ] as const) {
+    store.dispatch(topic, payload);
+    t.mock.timers.tick(100);
+    await tick();
+    assert.deepEqual(reads.splice(0).sort(), ["changes/1", "detail/1", "read/1", "session.files.read/1"]);
+  }
+});
+
+test("speaker metadata follows eviction and stays bounded even for unopened threads", async () => {
+  const store = new QueryStore(async (_, { thread }) => snapshot(thread, "reply"), 500, 2);
+  const speak = (thread_id: number) => {
+    store.dispatch("thread://event", { thread_id, author: "Speaker " + thread_id, event: { type: "text", delta: "reply" } });
+    store.finish(String(thread_id));
+  };
+  for (const thread of ["1", "2", "3"]) {
+    const leave = store.query("detail", { thread }).subscribe(listen);
+    await tick();
+    if (thread === "1") speak(1);
+    leave();
+  }
+  assert.equal(store.speakers["1"], undefined);
+  for (let i = 4; i <= 20; ++i) speak(i);
+  assert.equal(store.speakers["20"], "Speaker 20");
+  assert.ok(Object.keys(store.speakers).length <= 2);
+  store.dispatch("threads://synced");
+  assert.deepEqual(store.speakers, {});
+});
+
+test("idle snapshots of a preceding or incomplete turn cannot clear unpersisted live text", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { store, answers, detail } = delayed();
+  const live = store.live("1");
+  live.subscribe(listen);
+  detail("1").subscribe(listen);
+  const row = (id: number, role: string, body: string) => ({ id, role, kind: "text", body });
+  const previous = [row(1, "user", "first"), row(2, "agent", "same text")];
+  const idle = (messages: Data[]) => ({ detail: { thread_id: "1", turn_started_at_ms: null }, messages });
+  answers[0].resolve(idle(previous));
+  await tick();
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "text", delta: "same text" } });
+  store.finish("1");
+  answers[1].resolve(idle(previous));
+  await tick();
+  assert.equal(live.getSnapshot()?.text, "same text");
+  const partial = [...previous, row(3, "user", "same text"), row(4, "agent", "same ")];
+  store.dispatch("thread://messages", { thread_id: 1 });
+  t.mock.timers.tick(100);
+  answers[2].resolve(idle(partial));
+  await tick();
+  assert.equal(live.getSnapshot()?.text, "same text");
+  store.dispatch("thread://messages", { thread_id: 1 });
+  t.mock.timers.tick(100);
+  answers[3].resolve(idle([...partial, row(5, "agent", JSON.stringify({ type: "text", delta: "text" }))]));
+  await tick();
+  assert.equal(live.getSnapshot(), undefined);
 });
