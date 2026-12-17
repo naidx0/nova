@@ -12,6 +12,8 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
+export type HistoryItem = { key: string; file: string; path: string; at: number };
+export type Imported = { provider: string; model: string };
 export type Thread = {
   id: string;
   title: string;
@@ -815,6 +817,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
       detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
       messages: Data[];
@@ -887,6 +890,11 @@ export interface DesktopRpc {
   "actions.output": [{ run: number }, { run: ActionRun; at: number; end: number; data: string }];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
+  "history.list": [{ seen?: string[] }, { items: HistoryItem[]; more: boolean }];
+  "history.import": [
+    { items: HistoryItem[] },
+    { added: number; skipped: number; failed: number; thread: string | null },
+  ];
   home: [NoArgs, Home];
   models: [
     NoArgs,
@@ -1579,6 +1587,7 @@ export interface EventPayload {
   "chats://invites": { chat_id: string };
   "accounts://connect": Progress;
   "connectors://sign_in": Progress;
+  "history://progress": { done: number; total: number };
   "usage://limits": { probed: number };
   "update://progress": { version: string; done: number; total: number };
   "update://available": UpdateOffer | null;

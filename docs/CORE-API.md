@@ -5872,6 +5872,15 @@ use a string `thread` while shell operations take numeric `thread_id`.
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
   so one invalid key writes nothing, and answers with the settings as stored.
+- `history.list({seen?: string[]})` discovers up to 200 more readable sessions per provider, newest transcript
+  writes first. It returns `{items: {key, file, path, at}[], more: boolean}`. The key is provider and vendor session
+  id, file is the transcript stem, path the existing project folder, and at the last write in epoch milliseconds.
+  Pass the keys already shown as seen. Discovery never returns message content.
+- `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
+  session and folder, and writes each thread once. It emits `history://progress {done, total}` and returns
+  `{added, skipped, failed, thread: string | null}` with the newest new thread. An imported thread's `detail`
+  includes `imported: {provider, model}`. Its messages are inert text. External sessions lack Nova's account and
+  configuration fingerprint, so continuing prepares a short, editable draft in a new thread without sending it.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.

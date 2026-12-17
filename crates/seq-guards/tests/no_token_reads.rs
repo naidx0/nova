@@ -320,3 +320,57 @@ fn the_sign_ins_read_back_only_the_refresh_token_they_kept() {
         assert_eq!(foreign_store_reads(ok), Vec::<String>::new(), "{ok}");
     }
 }
+
+#[test]
+fn project_history_opens_only_checked_transcripts() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../seq-bridge/src");
+    let forbidden = |src: &str| {
+        let flat: String = without_comments(src).split_whitespace().collect();
+        [
+            "auth.json",
+            ".credentials",
+            "config.toml",
+            "settings.json",
+            ".claude.json",
+            "keychain",
+            "seq_vault",
+            "fs::",
+            "File::",
+            "OpenOptions",
+            "include_bytes!",
+            "include_str!",
+        ]
+        .iter()
+        .any(|bad| flat.contains(bad))
+    };
+    assert!(forbidden(r#"std::fs::read(home.join("auth.json"))"#));
+    assert!(forbidden("File :: open(path)"));
+    assert!(!forbidden(
+        "history_import::read_project_session(source,root,path,false,observe)"
+    ));
+    let mut files = vec![root.join("project_history.rs")];
+    let mut dirs = vec![root.join("project_history")];
+    while let Some(dir) = dirs.pop() {
+        if !dir.exists() {
+            continue;
+        }
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    let mut checked = false;
+    for file in files {
+        let src = std::fs::read_to_string(&file).unwrap();
+        checked |= src.contains("history_import::read_project_session(");
+        assert!(
+            !forbidden(&src),
+            "direct file or credential access in {file:?}"
+        );
+    }
+    assert!(checked);
+}

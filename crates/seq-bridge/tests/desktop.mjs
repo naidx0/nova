@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -743,6 +743,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     .map((name) => read("../src/" + name + ".rs"))
     .concat(actions)
     .join("\n");
+  for (const name of ["history.list", "history.import"]) assert.ok(handlers(rust).has(name), name);
   assert.deepEqual(contracts(rpc), handlers(rust));
 });
 
@@ -891,4 +892,54 @@ test("headless Connect registers a fresh proof and stops when the pending sessio
   assert.match(output, /Waiting for approval/);
   assert.doesNotMatch(output, /Serving sealed/);
   assert.ok(![grant, sessionId, nonce].some((value) => output.includes(value)));
+});
+
+test("project history pages by vendor, seals selected messages and ignores stale or forged paths", async (t) => {
+  const { call, env, project, events } = await session(t);
+  const claude = join(env.HOME, ".claude", "projects", "sample");
+  const codex = join(env.HOME, ".codex", "sessions", "2026", "12", "09");
+  const other = join(env.HOME, "Library Demo");
+  for (const dir of [claude, codex, other]) mkdirSync(dir, { recursive: true });
+  const fixture = (name, path) => readFileSync(resolve("tests/fixtures/sessions/bring-" + name + ".jsonl"), "utf8")
+    .replace('"FOLDER"', JSON.stringify(path));
+  const text = fixture("claude", project);
+  for (let i = 0; i < 201; i++) {
+    const id = String(i).padStart(8, "0") + "-5566-7788-9900-aabbccddeeff";
+    writeFileSync(join(claude, id + ".jsonl"), text.replace("a1223344", id.slice(0,8)));
+  }
+  writeFileSync(join(codex, "rollout-test.jsonl"), fixture("codex", other));
+  writeFileSync(join(codex, "rollout-copy.jsonl"), fixture("codex", other));
+  writeFileSync(join(codex, "rollout-old.jsonl"), fixture("codex", join(other, "gone")).replace("b1223344", "c1223344"));
+  writeFileSync(join(codex, "unrelated.jsonl"), fixture("codex", project).replace("b1223344", "d1223344"));
+  const first = await call("history.list");
+  assert.equal(first.more, true);
+  assert.equal(first.items.length, 201);
+  const picked = first.items.find(r => r.path === other);
+  assert.equal(picked.key, "codex:b1223344-5566-7788-9900-aabbccddeeff");
+  const rest = await call("history.list", { seen: first.items.map(r => r.key) });
+  assert.equal(rest.items.length, 1);
+  assert.equal(rest.more, false);
+  assert.equal(rest.items[0].path, project);
+  assert.equal((await call("history.import", { items: [{...picked, path: project}] })).added, 0);
+  const result = await call("history.import", { items: [picked] });
+  assert.equal(result.added, 1);
+  assert.ok(events.some(e => e.topic === "history://progress" && e.payload.done === 1));
+  const home = await call("home");
+  assert.ok(home.projects.some(p => p.path === other));
+  assert.equal(home.workbench.threads.length, 1);
+  const row = home.workbench.threads[0];
+  assert.equal(row.folder, other);
+  assert.equal(row.title, "Check the preview markup");
+  const detail = await call("detail", { thread: row.id });
+  assert.deepEqual(detail.imported, {provider:"codex",model:"gpt-5.4"});
+  assert.equal(detail.messages.length, 2);
+  assert.match(detail.messages[1].body, /<img/);
+  await assert.rejects(call("send", {thread_id:row.id,text:"no", model:"", effort:""}), /read-only/);
+  assert.equal((await call("history.import", { items: [picked] })).added, 0);
+  assert.equal((await call("history.import", { items: rest.items })).added, 1);
+  const again = await call("home");
+  assert.equal(again.workbench.threads.length, 2);
+  assert.equal(again.projects.filter(p => p.path === project).length, 1);
+  const second = again.workbench.threads.find(r => r.title === "Search empty states");
+  assert.deepEqual((await call("detail", { thread:second.id })).imported, {provider:"claude",model:"claude-sonnet-4-5"});
 });

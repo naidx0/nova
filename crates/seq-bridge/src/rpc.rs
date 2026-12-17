@@ -215,6 +215,10 @@ pub fn dispatch(
         "connect.invite_allow" | "connect.invite_join" => {
             crate::connect::invite(api, &connect, method, &p)?
         }
+        "history.list" => crate::project_history::list(api, p)?,
+        "history.import" => {
+            crate::project_history::import(api, from_value(p["items"].clone()).map_err(e)?)?
+        }
         "home" => {
             let pending = api
                 .approvals_pending()
@@ -304,6 +308,15 @@ pub fn dispatch(
                         .collect())
                 })?,
             };
+            let imported = api.reads(move |db| -> R<_> {
+                Ok(db.imported_key(tid).map_err(e)?.map(|key| {
+                    let model = db
+                        .last_turn_identity(tid)
+                        .map(|(_, m)| m)
+                        .unwrap_or_default();
+                    json!({"provider": key.split(':').next(), "model": model})
+                }))
+            })?;
             let rows = api.thread_messages(tid, None, None)?;
             let mut messages = json!(&rows);
             if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
@@ -319,7 +332,7 @@ pub fn dispatch(
                     }
                 }
             }
-            json!({"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
+            json!({"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
         }
         "artifact" => {
             let id = p["id"].as_i64().ok_or("Missing artifact")?;
@@ -352,6 +365,16 @@ pub fn dispatch(
         "send" => {
             let req: seq_shell::v2_bridge::V2PromptRequest = from_value(p).map_err(e)?;
             if let Some(tid) = thread_of(&req) {
+                if api
+                    .store
+                    .lock()
+                    .map_err(e)?
+                    .imported_key(tid)
+                    .map_err(e)?
+                    .is_some()
+                {
+                    return Err(sequence_core::store::READ_ONLY.into());
+                }
                 if seq_shell::peers::session::send_if_shared(api, tid, &req)? {
                     return Ok(json!(tid.to_string()));
                 }

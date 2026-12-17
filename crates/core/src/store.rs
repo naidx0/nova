@@ -1165,7 +1165,7 @@ macro_rules! read_only {
         "This thread is an imported session: it is read-only."
     };
 }
-pub(crate) const READ_ONLY: &str = read_only!();
+pub const READ_ONLY: &str = read_only!();
 
 /// The guards' refusal, from a function that must refuse before the store is touched.
 fn read_only() -> rusqlite::Error {
