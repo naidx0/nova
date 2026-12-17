@@ -189,6 +189,19 @@ test("a verified update saves the open thread, starts the swap, then quits", asy
   ]);
 });
 
+test("a swap that cannot start leaves the app open", async () => {
+  const failing = deps({
+    launch: async () => {
+      throw Error("spawn powershell.exe ENOENT");
+    },
+  });
+  await assert.rejects(updater.install(failing.args), /could not start/);
+  assert.equal(failing.did.includes("quit"), false, "the app stays open: nothing would bring it back");
+  // The real start: a program that cannot run rejects (never an error event nobody hears), one that runs resolves.
+  await assert.rejects(updater.start({ command: join(world(), "missing.exe"), args: [] }));
+  await updater.start({ command: process.execPath, args: ["-e", "0"] });
+});
+
 test("the swap's paths stay data, never script", () => {
   const win = updater.swap("win32", { pid: 7, staged: "C:\\d\\it's", root: "C:\\Example" });
   const script = win.args.at(-1);
@@ -310,6 +323,24 @@ test("Windows: the swap goes in when the app was started from its own folder, as
   assert.equal(read(join(root, "version.txt")), "new", "the new install went in");
   assert.match(run.stdout, /opened/);
   assert.equal(existsSync(join(root, "stale.txt")), false);
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("Windows: the swap the app starts runs after the app has quit, and opens the new install", { skip: !onWindows && "PowerShell swap" }, async () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // The app as it updates: it runs in its install folder, starts the swap the way main.cjs does, then quits.
+  const app = spawnSync(process.execPath, ["-e", [
+    `const updater = require(${JSON.stringify(createRequire(import.meta.url).resolve("../updater.cjs"))});`,
+    `const plan = updater.swap("win32", { pid: process.pid, staged: ${JSON.stringify(staged)}, root: ${JSON.stringify(root)}, wait: 10, hidden: true });`,
+    "updater.start(plan).then(() => process.exit(0), (err) => { console.error(err.message); process.exit(2); });",
+  ].join("\n")], { cwd: root, encoding: "utf8", windowsHide: true });
+  assert.equal(app.status, 0, app.stderr);
+  const until = Date.now() + 20000;
+  while (Date.now() < until && !(read(join(root, "version.txt")) === "new" && !existsSync(root + ".old")))
+    await new Promise((r) => setTimeout(r, 200));
+  assert.equal(read(join(root, "version.txt")), "new", "the swap ran once the app was gone");
   assert.equal(existsSync(root + ".old"), false);
 });
 

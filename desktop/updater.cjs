@@ -2,6 +2,7 @@
 // update.rs: only a release whose nova.json a release key signed counts, and its archive is refused unless its size and
 // SHA-256 match that manifest). Here: the notes of every release since this one, rolled up; the swap of the verified
 // folder into the install once this app has quit; and the thread to reopen after it.
+const { spawn } = require("node:child_process");
 const { realpathSync } = require("node:fs");
 
 /** A release version as three numbers, or null for anything else (a prerelease, a nightly, a typo). */
@@ -201,9 +202,52 @@ async function install({ found, resume, platform, packaged, pid, execPath, reque
   const plan = swap(platform, { pid, staged, root: installRoot(platform, execPath) });
   const state = resumeState(resume);
   if (state) saveResume(state);
-  launch(plan);
+  try {
+    await launch(plan);
+  } catch {
+    throw Error("The update could not start; nothing was installed");
+  }
   quit();
   return { version: found.latest };
+}
+
+/** One argument as a Windows program reads it from its command line (the C runtime's rules, as Node writes them). */
+const winArg = (a) => (a && !/[\s"]/.test(a) ? a : '"' + a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"');
+
+/**
+ * Starts the swap on its own, to outlive this app. Resolves once it runs and rejects when it cannot start, so the app
+ * never quits for a swap that is not there.
+ */
+function start({ command, args }) {
+  return new Promise((started, failed) => {
+    if (process.platform !== "win32") {
+      const child = spawn(command, args, { detached: true, stdio: "ignore" });
+      child.once("error", failed).once("spawn", () => {
+        child.unref();
+        started();
+      });
+      return;
+    }
+    // A detached Windows PowerShell has no console and exits without running a line, and an attached child ends with
+    // the app (Node keeps it in a job that closes with the app). So an attached PowerShell, with a console of its own
+    // and no window, starts the swap as a process of its own, outside that job, and returns.
+    const lit = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+    const boot = [
+      "$ErrorActionPreference = 'Stop'",
+      "$i = New-Object Diagnostics.ProcessStartInfo",
+      "$i.FileName = " + lit(command),
+      "$i.Arguments = " + lit(args.map(winArg).join(" ")),
+      "$i.UseShellExecute = $false",
+      "$i.CreateNoWindow = $true",
+      "[void][Diagnostics.Process]::Start($i)",
+    ].join("\n");
+    const encoded = Buffer.from(boot, "utf16le").toString("base64");
+    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.once("error", failed).once("exit", (code) => (code === 0 ? started() : failed(Error("The update could not start"))));
+  });
 }
 
 /** The engine's own cadence (update.rs POLL_EVERY). */
@@ -250,6 +294,7 @@ module.exports = {
   swap,
   resumeState,
   install,
+  start,
   poll,
   offerOf,
   answer,

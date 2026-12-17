@@ -427,8 +427,7 @@ async function installUpdate(resume) {
       request,
       exists: existsSync,
       saveResume: (state) => writeFileSync(resumeFile(), JSON.stringify(state)),
-      launch: ({ command, args }) =>
-        spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true }).unref(),
+      launch: updater.start,
       quit: () => setTimeout(() => app.quit(), 300),
     });
   } catch (err) {
