@@ -1445,10 +1445,13 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   digits. Omit it for ordinary delegation. Blank, `local`, `here`, `this computer` and this computer's own unique
   name or key select this computer. The app checks the live list at dispatch. Unknown, ambiguous, unpaired, offline
   and disabled destinations are refused before creating a thread. The standalone harness refuses remote destinations.
-- The linked computer must offer the requested agent. It runs in the folder selected there. A remote request cannot
+- The lead's workspace must allow the provider and the linked computer must offer it. The agent runs in the folder
+  selected there. Delegation counts across computers. A lead at depth 0 starts a child at depth 1, and a child at
+  depth 1 starts one at depth 2, where further delegation is refused. A remote request cannot
   also specify a teammate, local folder or read-only child. A friend's run, a run from another computer and a run
-  restricted to reads cannot discover or select linked computers. A remote child cannot be resumed locally with
-  `thread message`. Delegate the next step to the linked computer.
+  restricted to reads cannot discover or select linked computers. The child, task, destination and model marker are stored together.
+  Even after the receipt expires, `thread message`, `session_prompt` and desktop `send` cannot queue or resume the
+  remote child locally. Delegate the next step to the linked computer.
 - For remote work, `await` includes `machine` and the rows in `v2_thread_detail.subagents[]` and `thread_sessions`
   include `machine_name`. These fields keep the computer's name after restart and are omitted for local work.
   The session row uses the same name for `runs_on`, or `this computer` locally.
@@ -5755,7 +5758,12 @@ A Pilot's finished reply writes that log too. `Store::log_pilot_reply(thread_id)
 
 **`SignedPilotEnvelope`, `PilotEnvelope` and presence** (`seq_peer::pilot`, re-exported from `seq_peer`). A remote Pilot or Machine run rides as an optional typed `pilot_envelope` field on `Frame::Chat` (device-circle `MessageKind::Prompt` frames only; refused with `Refusal::BadPilotEnvelope` on the host and dropped with `MemberEvent::Dropped` on members for any other kind or failed check) and is propagated onto `PeerPrompt.pilot_envelope` by `prompt::route_mentions` only after `verify_for` succeeds for the local machine's key. `Frame::Chat::run` (`Option<RunSettings>`) remains unconditionally refused (`Refusal::HostSettings`).
 
-`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `PilotRoute` is `snake_case` (`pilot`, `machine`): `pilot` requires a canonical lowercase 36-char RFC 9562 UUIDv7 `pilot_id`; `machine` requires `pilot_id` to be absent. `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+
+The signed `route` for an ordinary request is `"pilot"`, `"machine"` or `"continue"`. For delegated work it is
+`{"delegate_pilot":{"depth":1}}` or `{"delegate_machine":{"depth":1}}`. Both ends require child depth 1 or 2.
+Older receivers reject these routes. A Pilot route requires a lowercase RFC 9562 UUIDv7 `pilot_id`. Other routes
+omit it. A continuation requires `origin_thread_uid` and omits `work_folder`.
 
 ```jsonc
 // SignedPilotEnvelope on Frame::Chat::pilot_envelope and PeerPrompt::pilot_envelope (omitted when None).

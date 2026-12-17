@@ -1556,6 +1556,7 @@ impl Api {
                     .thread(tid)
                     .map_err(crate::e)?
                     .ok_or_else(|| format!("thread {tid} not found"))?;
+                sequence_core::sessions::check_local_resume(&s, &thread).map_err(|e| e.message)?;
                 // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
                 let working =
                     ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);

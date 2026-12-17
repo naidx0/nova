@@ -1447,6 +1447,10 @@ test("Overview marks remote subagents and leaves local ones unmarked", () => {
     pending={[]} plans={[]} open={none} close={none} />);
   assert.equal(html.match(/class="machineBadge"/g)?.length, 1);
   assert.match(html, />Studio</);
+  for (const selector of [".machineBadge", ".machineBadge svg", ".overview .ovRow:has(.machineBadge)", ".waitingOn:has(.machineBadge)"]) {
+    assert.match(block(selector), /var\(--/);
+    assert.doesNotMatch(block(selector), /\dpx\b/);
+  }
 });
 
 test("Overview names each subagent's model first, then what it works on", () => {

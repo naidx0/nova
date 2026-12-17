@@ -1164,6 +1164,7 @@ impl Harness for AppHarness {
                 &task.prompt,
                 mode,
                 pick,
+                Some(caller.depth + 1),
             )
             .map(|(_, task_id)| task_id)
             .map_err(HarnessError::Failed);
@@ -1182,6 +1183,7 @@ impl Harness for AppHarness {
                 &task.prompt,
                 mode,
                 None,
+                Some(caller.depth + 1),
             )
             .map(|(_, task_id)| task_id)
             .map_err(HarnessError::Failed);
@@ -1541,17 +1543,8 @@ impl Harness for AppHarness {
             let s = live.store.guard();
             let t =
                 sequence_core::team::owned(&s, parent, thread_id).map_err(HarnessError::NoTeam)?;
-            // A remote child has no local session to resume.
-            if s.remote_task(&format!("remote-{thread_id}"))
-                .map_err(|e| HarnessError::Failed(e.to_string()))?
-                .is_some()
-            {
-                let name = sequence_core::sessions::runs_on(&s, thread_id)
-                    .unwrap_or_else(|| "another computer".into());
-                return Err(HarnessError::Failed(format!(
-                    "Thread {thread_id} ran on {name}. Delegate the next step to that computer."
-                )));
-            }
+            sequence_core::sessions::check_local_resume(&s, &t)
+                .map_err(|e| HarnessError::Failed(e.message))?;
             // A read only run continues only the side threads its own run started: the lead's tree is
             // shared by every turn the lead takes, and a later read only turn must not unarchive and
             // re-queue a thread an earlier run made. A thread no run claims is not its own (fail closed).

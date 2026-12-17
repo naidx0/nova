@@ -548,7 +548,15 @@ pub async fn go(live: Arc<Live>, thread: i64) -> Result<(), String> {
                 model: None,
                 effort: None,
             };
-            crate::peers::commands::ask_machine(&live, thread, &d, &prompt, Mode::Auto, pick)?;
+            crate::peers::commands::ask_machine(
+                &live,
+                thread,
+                &d,
+                &prompt,
+                Mode::Auto,
+                pick,
+                None,
+            )?;
             return Ok(());
         }
         None => {}

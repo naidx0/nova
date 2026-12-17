@@ -303,7 +303,7 @@ pub use browser::{BrowserArgs, BrowserOut};
 pub use local::{ApprovalAsk, Approver, HarnessLog, LocalHarness, Spawn, Spawner, NOT_A_BOT_CHAT};
 pub use socket::{serve_socket, SocketHarness};
 
-pub const DEFAULT_MAX_DEPTH: u32 = 2;
+pub const DEFAULT_MAX_DEPTH: u32 = sequence_core::threadtools::MAX_DEPTH as u32;
 
 /// A memory write's refusal for a scope it does not know: the scopes it takes, and that a project is its own field (a
 /// Devin Pilot wrote scope "project" and had to probe for the right one).

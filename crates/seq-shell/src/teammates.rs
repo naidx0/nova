@@ -747,8 +747,9 @@ impl Api {
         };
         if let Some(d) = on_device {
             // Runs there in the mode this person is in here, made no looser by the other computer's own rule for it.
-            let (tid, task_id) =
-                crate::peers::commands::ask_pilot_on(&lv, thread_id, &d, &t, &prompt, mode, None)?;
+            let (tid, task_id) = crate::peers::commands::ask_pilot_on(
+                &lv, thread_id, &d, &t, &prompt, mode, None, None,
+            )?;
             return Ok(json!({ "thread_id": tid, "task_id": task_id }));
         }
         let run = run.expect("a teammate placed here builds a run");

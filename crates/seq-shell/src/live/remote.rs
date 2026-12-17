@@ -250,32 +250,26 @@ impl Live {
         });
         let (tid, task_id) = {
             let s = self.store.guard();
+            let provider = pick.map_or(agent, |p| p.provider.as_str());
+            if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, parent, provider) {
+                return Err(why);
+            }
             let project = s
                 .thread(parent)
-                .ok()
-                .flatten()
+                .map_err(|e| e.to_string())?
                 .and_then(|t| t.project)
                 .filter(|p| !p.trim().is_empty());
-            let made = s
-                .create_remote_task(
-                    &title,
-                    agent,
-                    parent,
-                    project.as_deref(),
-                    prompt,
-                    &mate.map(crate::teammates::marker).unwrap_or_default(),
-                )
-                .map_err(|e| e.to_string())?;
-            if let Some(mark) = run.as_ref().and_then(model_marker) {
-                s.add_message(made.0, "agent", "model", &mark)
-                    .map_err(|e| e.to_string())?;
-            }
-            // Its row, its `await` result and the app name the computer it was sent to, a Pilot's or not.
-            if let Some(name) = device.map(str::trim).filter(|n| !n.is_empty()) {
-                sequence_core::sessions::set_runs_on(&s, made.0, name)
-                    .map_err(|e| e.to_string())?;
-            }
-            made
+            s.create_remote_task_on(
+                &title,
+                agent,
+                parent,
+                project.as_deref(),
+                prompt,
+                &mate.map(crate::teammates::marker).unwrap_or_default(),
+                device,
+                run.as_ref().and_then(model_marker).as_deref(),
+            )
+            .map_err(|e| e.to_string())?
         };
         let profile = mate.map(crate::teammates::view);
         let model = run

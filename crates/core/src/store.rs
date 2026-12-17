@@ -3020,6 +3020,24 @@ impl Store {
         prompt: &str,
         teammate: &str,
     ) -> Result<(i64, String)> {
+        self.create_remote_task_on(
+            title, agent, parent_id, project, prompt, teammate, None, None,
+        )
+    }
+
+    /// Commit the destination and model with the task so a failed write never leaves a pending child.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_remote_task_on(
+        &self,
+        title: &str,
+        agent: &str,
+        parent_id: i64,
+        project: Option<&str>,
+        prompt: &str,
+        teammate: &str,
+        machine: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<(i64, String)> {
         let tx = self.conn.unchecked_transaction()?;
         let at = now();
         let thread_id =
@@ -3039,6 +3057,10 @@ impl Store {
             "INSERT INTO remote_tasks(task_id,thread_id,parent_id,agent,title,state,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,'pending',?6,?6)",
             params![task_id, thread_id, parent_id, agent, title, at],
         )?;
+        crate::sessions::set_runs_on(self, thread_id, machine.unwrap_or_default().trim())?;
+        if let Some(mark) = model {
+            self.add_message(thread_id, "agent", "model", mark)?;
+        }
         tx.commit()?;
         Ok((thread_id, task_id))
     }
@@ -3330,6 +3352,7 @@ impl Store {
                 crate::turnqueue::next_mode_key(*g),
                 crate::turnqueue::effort_key(*g),
                 crate::turnqueue::own_prompt_key(*g),
+                crate::sessions::runs_on_key(*g),
                 crate::team::child_cap_key(*g),
                 crate::team::profile_cap_key(*g),
                 crate::agent_commands::thread_commands_key(*g),

@@ -1295,6 +1295,7 @@ async fn hotswap_checked_account_survives_missing_or_replaced_card_binding() {
                 claude.clone(),
                 thread,
                 &run,
+                0,
                 vec![],
                 None,
                 None,

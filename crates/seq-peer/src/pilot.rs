@@ -107,6 +107,26 @@ pub enum PilotRoute {
     Machine,
     /// Resume an existing coding thread on its owner. Older receivers reject this unknown route.
     Continue,
+    /// A distinct route makes older receivers reject a delegate instead of starting it at depth zero.
+    DelegateMachine {
+        depth: u32,
+    },
+    DelegatePilot {
+        depth: u32,
+    },
+}
+
+impl PilotRoute {
+    pub fn is_pilot(self) -> bool {
+        matches!(self, Self::Pilot | Self::DelegatePilot { .. })
+    }
+
+    pub fn depth(self) -> u32 {
+        match self {
+            Self::DelegateMachine { depth } | Self::DelegatePilot { depth } => depth,
+            _ => 0,
+        }
+    }
 }
 
 /// One memory note carried inside a [`PilotEnvelope`] (scope/key/body only; no credentials).
@@ -128,7 +148,7 @@ pub struct PilotEnvelope {
     pub target_key: KeyId,
     pub route: PilotRoute,
     /// Canonical lowercase 36-char RFC 9562 UUIDv7 (`sequence_core::ids::is_valid_uuid_v7`).
-    /// Required for [`PilotRoute::Pilot`]; `None` for [`PilotRoute::Machine`].
+    /// Required on Pilot routes and absent on all others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pilot_id: Option<String>,
     /// Display name (1..=80 chars, no control or Unicode tag chars).
@@ -186,8 +206,15 @@ impl PilotEnvelope {
         if !clean_single_line(&self.message_id) {
             return Err(PilotEnvelopeError::InvalidField("message_id"));
         }
+        if let PilotRoute::DelegateMachine { depth } | PilotRoute::DelegatePilot { depth } =
+            self.route
+        {
+            if !(1..=sequence_core::threadtools::MAX_DEPTH as u32).contains(&depth) {
+                return Err(PilotEnvelopeError::InvalidField("depth"));
+            }
+        }
         match self.route {
-            PilotRoute::Pilot => {
+            PilotRoute::Pilot | PilotRoute::DelegatePilot { .. } => {
                 if !self
                     .pilot_id
                     .as_deref()
@@ -196,7 +223,7 @@ impl PilotEnvelope {
                     return Err(PilotEnvelopeError::InvalidPilotId);
                 }
             }
-            PilotRoute::Machine | PilotRoute::Continue => {
+            PilotRoute::Machine | PilotRoute::DelegateMachine { .. } | PilotRoute::Continue => {
                 if self.route == PilotRoute::Continue
                     && (self.origin_thread_uid.is_none() || self.work_folder.is_some())
                 {
@@ -510,6 +537,28 @@ mod tests {
             origin_thread_uid: Some("ab12-t1".into()),
             origin_title: Some("Fix the site".into()),
             work_folder: Some("/tmp/nova".into()),
+        }
+    }
+
+    #[test]
+    fn linked_delegate_depth_is_checked_on_the_signed_wire() {
+        let (from, to) = (id(1), id(2));
+        let mut body = serde_json::to_value(sample_pilot(to.key())).unwrap();
+        for (route, pilot) in [
+            ("delegate_pilot", Some(PILOT_UUID)),
+            ("delegate_machine", None),
+        ] {
+            body["pilot_id"] = serde_json::json!(pilot);
+            for depth in [0, 1, 2, 3] {
+                body["route"] = serde_json::json!({(route): {"depth": depth}});
+                let signed = SignedPilotEnvelope::sign_body(&from, body.to_string()).unwrap();
+                let got = signed.verify_for(&from.key(), &to.key(), "chat-1", "m-1");
+                assert_eq!(
+                    got.is_ok(),
+                    (1..=2).contains(&depth),
+                    "{route} depth {depth}"
+                );
+            }
         }
     }
 

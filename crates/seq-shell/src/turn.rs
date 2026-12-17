@@ -1077,16 +1077,16 @@ async fn start_checked_turn(
     // run. `run_agent` resolves the route first; this is the same door for every other path (the Leave this
     // plan and build turns, and any door to come). Threads a pin cannot reach (member, automation, side and
     // child threads) are not listed, so this never touches them.
-    let listed = app
-        .store
-        .lock()
-        .unwrap()
-        .thread(thread_id)
-        .ok()
-        .flatten()
-        .is_some_and(|t| {
+    let listed = {
+        let s = app.store.lock().unwrap();
+        let thread = s.thread(thread_id).map_err(e)?;
+        if let Some(t) = &thread {
+            sequence_core::sessions::check_local_resume(&s, t).map_err(|e| e.message)?;
+        }
+        thread.is_some_and(|t| {
             t.parent_id.is_none() && !t.archived && matches!(t.kind.as_str(), "chat" | "project")
-        });
+        })
+    };
     if listed {
         match app.run_route(thread_id) {
             route
@@ -1125,6 +1125,7 @@ async fn start_checked_turn(
                     &dm::with_picks(&prompt, picked.as_ref()),
                     mode,
                     pick,
+                    None,
                 )?;
                 return Ok(());
             }
@@ -1320,6 +1321,9 @@ async fn start_checked_turn(
         );
     }
     let run_id = supplied_run_id.unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let depth = remote
+        .and_then(|r| r.envelope.as_ref())
+        .map_or(0, |e| e.route.depth());
     let bind_stop = |id: &str| {
         if let Some(req) = remote {
             if let Some(peers) = app.live.get().and_then(|lv| lv.peers.get()) {
@@ -1763,6 +1767,7 @@ async fn start_checked_turn(
                     prog,
                     thread_id,
                     &run_id,
+                    depth,
                     extra,
                     folder,
                     mate.as_ref().map(|t| t.id.as_str()),

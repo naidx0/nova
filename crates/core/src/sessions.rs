@@ -200,16 +200,48 @@ fn fold(line: &str) -> String {
     one.chars().take(LATEST_MAX).collect()
 }
 
-fn runs_on_key(thread: i64) -> String {
+pub(crate) fn runs_on_key(thread: i64) -> String {
     format!("runs_on_machine:{thread}")
 }
 
 /// The linked computer side thread `thread` runs on, by name: the one it was sent to ([`set_runs_on`]), else the
 /// computer of the teammate it is for; `None` for a thread of this computer.
 pub fn runs_on(s: &Store, thread: i64) -> Option<String> {
-    let sent = s.kv(&runs_on_key(thread)).ok().flatten();
-    sent.or_else(|| s.thread_teammate(thread)?.device.map(|d| d.name))
+    destination(s, thread)
+        .ok()
+        .flatten()
         .filter(|n| !n.trim().is_empty())
+}
+
+fn destination(s: &Store, thread: i64) -> crate::store::Result<Option<String>> {
+    let sent = s.kv(&runs_on_key(thread))?;
+    if sent.as_ref().is_some_and(|name| !name.is_empty()) {
+        return Ok(sent);
+    }
+    // Even an unnamed destination marks remote work after its receipt expires.
+    Ok(s.thread_teammate(thread)
+        .and_then(|t| t.device)
+        .map(|d| d.name)
+        .or(sent))
+}
+
+/// Older children may only have a receipt. A failed lookup must never permit a local start.
+pub fn check_local_resume(s: &Store, row: &Thread) -> Result<(), ApiError> {
+    if row.parent_id.is_none() || row.kind != "chat" {
+        return Ok(());
+    }
+    let thread = row.id;
+    let name = destination(s, thread)?;
+    if name.is_none() && s.remote_task(&format!("remote-{thread}"))?.is_none() {
+        return Ok(());
+    }
+    let name = name
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or("another computer");
+    Err(ApiError::conflict(format!(
+        "Thread {thread} ran on {name}. Delegate the next step to that computer."
+    )))
 }
 
 /// Record the linked computer a side thread was sent to run on, when it is opened there.
@@ -234,6 +266,7 @@ pub fn prompt(s: &Store, session_id: i64, text: &str, who: &str) -> Result<Promp
             "{who} can read this project, not prompt it."
         )));
     }
+    check_local_resume(s, &t)?;
     if ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working) {
         s.queue_add_as(session_id, text, Some(who))?;
         return Ok(PromptResult { queued: true });
@@ -437,6 +470,25 @@ mod tests {
         let r = rows(&s, None, lead).unwrap().remove(0);
         assert_eq!(r.status, "stopped");
         assert_eq!(r.runs_on, "Studio Mac");
+    }
+
+    #[test]
+    fn linked_delegate_cannot_queue_local_work_or_mark_a_reused_id() {
+        let s = Store::memory_db().unwrap();
+        let (lead, child) = lead_and_session(&s);
+        set_runs_on(&s, child, "Studio").unwrap();
+        for status in ["running", "done"] {
+            s.set_status(child, status).unwrap();
+            assert!(prompt(&s, child, "again", "me")
+                .unwrap_err()
+                .message
+                .contains("Studio"));
+        }
+        s.discard_thread(child).unwrap();
+        let local = s.create_thread("Local", "claude", Some(lead)).unwrap();
+        assert_eq!(local, child);
+        assert_eq!(runs_on(&s, local), None);
+        assert!(!prompt(&s, local, "again", "me").unwrap().queued);
     }
 
     /// A lead's `delegate {machine}` sends a side thread to a linked computer with no teammate: its row names the

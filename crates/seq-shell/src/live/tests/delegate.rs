@@ -446,3 +446,94 @@ async fn a_delegate_naming_no_agent_runs_on_the_pilots_own_agent_and_model() {
     opened.session.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn linked_delegate_cannot_resume_here_after_receipt_eviction() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sequence.db");
+    let store = Arc::new(Mutex::new(Store::open(&path).unwrap()));
+    let app = live_app_on(dir.path(), store.clone(), vec![]);
+    let parent = store
+        .lock()
+        .unwrap()
+        .create_thread("Lead", "claude", None)
+        .unwrap();
+    let (tid, task) = app
+        .live
+        .open_remote_target(parent, "claude", None, Some("Studio"), "review", None)
+        .unwrap();
+    assert!(app.live.fail_remote(&task, "disconnected"));
+    drop(app);
+    // The history limit prunes terminal rows without deleting their threads.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.execute(
+            "DELETE FROM remote_tasks WHERE task_id=?1 AND state='failed'",
+            [&task]
+        )
+        .unwrap(),
+        1
+    );
+    let app = live_app_on(dir.path(), store, vec![]);
+    let caller = Caller {
+        run_id: "lead".into(),
+        depth: 0,
+    };
+    app.live.runs.lock().unwrap().insert("lead".into(), parent);
+    app.live.hub.set_run_mode("lead", Mode::Auto);
+    let h = AppHarness(app.live.clone());
+    let why = h
+        .thread_message(&caller, tid, "next step")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("ran on Studio"), "{why}");
+    assert_eq!(
+        app.live
+            .store
+            .lock()
+            .unwrap()
+            .thread(tid)
+            .unwrap()
+            .unwrap()
+            .status,
+        "failed"
+    );
+}
+
+#[test]
+fn linked_delegate_rolls_back_when_the_destination_write_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sequence.db");
+    let store = Arc::new(Mutex::new(Store::open(&path).unwrap()));
+    let app = live_app_on(dir.path(), store.clone(), vec![]);
+    let parent = store
+        .lock()
+        .unwrap()
+        .create_thread("Lead", "claude", None)
+        .unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_destination BEFORE INSERT ON app_kv
+        WHEN NEW.key LIKE 'runs_on_machine:%' BEGIN SELECT RAISE(ABORT,'destination failed'); END;",
+    )
+    .unwrap();
+    let open = || {
+        app.live
+            .open_remote_target(parent, "claude", None, Some("Studio"), "review", None)
+    };
+    assert!(open().unwrap_err().contains("destination failed"));
+    assert_eq!(store.lock().unwrap().threads().unwrap().len(), 1);
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM remote_tasks", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    db.execute_batch("DROP TRIGGER reject_destination").unwrap();
+    let (child, _) = open().unwrap();
+    assert_eq!(
+        sequence_core::sessions::runs_on(&store.lock().unwrap(), child).as_deref(),
+        Some("Studio")
+    );
+}
