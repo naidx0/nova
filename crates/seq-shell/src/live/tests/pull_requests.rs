@@ -709,3 +709,73 @@ async fn secrets_in_what_github_says_never_reach_the_agent() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Any read the follow-up needs failing ends that read's turn with nothing sent and no follow-up used: the review
+/// comments, the failing check's log, or who can push. Once all three read, the follow-up goes as the head's first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partial_github_failure_sends_nothing_and_uses_no_follow_up() {
+    let (dir, app, tid, gh) = pr_thread("pr-partial");
+    let live = app.live.clone();
+    live.store
+        .lock()
+        .unwrap()
+        .set_status(tid, "running")
+        .unwrap();
+    let red = || view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]);
+    let last = |live: &Live| {
+        let st = live.pr_watch_state(tid);
+        (
+            st["tries"].clone(),
+            st["log"].as_array().unwrap().last().unwrap()["text"].clone(),
+        )
+    };
+    gh.set(world(red(), Value::Null));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    assert!(queued(&live, tid).is_empty());
+    assert_eq!(
+        last(&live),
+        (
+            json!(0),
+            json!("Could not read the review comments from GitHub. Nothing sent.")
+        )
+    );
+    let mut w = world(red(), graphql(&[]));
+    w["logs"]["100"] = Value::Null;
+    gh.set(w);
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert!(queued(&live, tid).is_empty());
+    assert_eq!(
+        last(&live),
+        (
+            json!(0),
+            json!("Could not read the failing check's log from GitHub. Nothing sent.")
+        )
+    );
+    let mut w = world(red(), graphql(&[(11, 12, "rui", "Off by one here.")]));
+    w["perms"] = Value::Null;
+    gh.set(w);
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert!(queued(&live, tid).is_empty());
+    assert_eq!(
+        last(&live),
+        (
+            json!(0),
+            json!("Could not check who can push to the repository. Nothing sent.")
+        )
+    );
+    gh.set(world(
+        red(),
+        graphql(&[(11, 12, "rui", "Off by one here.")]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    let q = queued(&live, tid);
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert!(
+        q[0].text.contains("error: total expected 2, got 3")
+            && q[0].text.contains("Off by one here."),
+        "{}",
+        q[0].text
+    );
+    assert_eq!(live.pr_watch_state(tid)["tries"], 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
