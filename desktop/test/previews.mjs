@@ -11,7 +11,7 @@ import { once } from "node:events";
 // product-copy: begin
 import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import executablePath from "electron";
 
 const fixtures = fileURLToPath(new URL("../../tests/fixtures/previews/", import.meta.url));
-const world = mkdtempSync(join(tmpdir(), "previews-"));
+const world = realpathSync(mkdtempSync(join(tmpdir(), "previews-")));
 const evidence = resolve("../target/proof/desktop-previews");
 rmSync(evidence, { recursive: true, force: true });
 mkdirSync(join(evidence, "shots"), { recursive: true });
@@ -231,9 +231,23 @@ try {
   await pick("cities.csv");
   await files.getByRole("button", { name: "Source", exact: true }).click();
   await files.locator(".cm-content").waitFor();
+  await files.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const draft = "city,country\nLyon,France";
+  await page.keyboard.insertText(draft);
+  await files.getByText("Edited", { exact: true }).waitFor();
   await snap("files-cities-csv-source");
   await files.getByRole("button", { name: "Preview", exact: true }).click();
   await files.locator(".tableRow").first().waitFor();
+  await files.getByRole("button", { name: "Source", exact: true }).click();
+  await files.locator(".cm-content").waitFor();
+  assert.equal(await files.locator(".cm-content").innerText(), draft, "Preview keeps the unsaved buffer");
+  assert.ok(await files.getByRole("button", { name: "Save", exact: true }).isEnabled());
+  assert.equal(readFileSync(join(project, "cities.csv"), "utf8"), csv, "toggling never saves");
+  await files.getByRole("button", { name: "Preview", exact: true }).click();
+  await files.locator(".tableRow").first().waitFor();
+  assert.equal(await files.locator(".td").first().innerText(), "Lyon", "Preview reads the draft");
+  await snap("files-cities-draft");
   // A picture whose bytes are text is never drawn; a table past the cap is not read and says its size.
   await pick("fake.png");
   await files.getByText("That file is not the picture its name says.").waitFor();

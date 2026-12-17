@@ -406,12 +406,20 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   hidden: boolean;
   text?: string;
   head?: React.ReactNode;
-  source?: (bar: React.ReactNode) => React.ReactNode;
+  source?: (bar: React.ReactNode, draft: React.Ref<() => string | undefined>) => React.ReactNode;
   start?: "preview" | "source";
 }) {
   const kind = fileKind(path)!;
   const elsewhere = !!useContext(Host) || !!scope.session;
   const [mode, choose] = useState(start);
+  const [visited, visit] = useState(start === "source");
+  const draft = useRef<() => string | undefined>(null);
+  const [buffer, showBuffer] = useState<Uint8Array<ArrayBuffer>>();
+  function previewDraft() {
+    const value = draft.current?.();
+    showBuffer(value === undefined ? undefined : new TextEncoder().encode(value));
+    choose("preview");
+  }
   const [loaded, load] = useState<Loaded>();
   const given = useMemo(() => (text === undefined ? undefined : new TextEncoder().encode(text)), [text]);
   const shown = useRef<Loaded>(undefined);
@@ -427,12 +435,18 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   const now: Loaded | undefined = given ? { state: "ready", bytes: given } : loaded;
   const toggle = !binaryKind(kind) && (
     <span className="seg fileMode" role="group" aria-label="View">
-      <button type="button" aria-pressed={mode === "preview"} onClick={() => choose("preview")}>Preview</button>
-      <button type="button" aria-pressed={mode === "source"} onClick={() => choose("source")}>Source</button>
+      <button type="button" aria-pressed={mode === "preview"} onClick={previewDraft}>Preview</button>
+      <button type="button" aria-pressed={mode === "source"} onClick={() => { visit(true); choose("source"); }}>Source</button>
     </span>
   );
   const lead = <>{head}{toggle}</>;
-  if (mode === "source" && source) return <>{source(lead)}</>;
+  // Keep CodeMirror and its undo history mounted once Source has opened for this file.
+  const editor = source && visited && (
+    <div className={mode === "source" ? "contents" : "hidden"}>
+      {source(mode === "source" ? lead : null, draft)}
+    </div>
+  );
+  if (mode === "source" && source) return <>{editor}</>;
   const bar = (head || toggle || now?.local) && (
     <div className="fileBar">
       {lead}
@@ -440,16 +454,21 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     </div>
   );
   let body: React.ReactNode;
-  if (!now) body = <small className="fileNote">Opening {nameOf(path)}...</small>;
+  if (buffer && buffer.length > PREVIEW_MAX) body = <p className="fileNote">Draft too large to preview</p>;
+  else if (buffer) body = <View kind={kind} path={path} bytes={buffer} hidden={hidden} />;
+  else if (!now) body = <small className="fileNote">Opening {nameOf(path)}...</small>;
   else if (now.state === "large")
     body = <Card scope={scope} path={path} local={now.local} title="Too large to preview" detail={formatBytes(now.local.size) + ": Nova previews files up to " + formatBytes(PREVIEW_MAX) + "."} />;
   else if (now.state === "failed") body = <p className="fileNote">{now.error}</p>;
   else if (mode === "source") body = <pre className="fileSource scroll">{decode(now.bytes)}</pre>;
   else body = <View kind={kind} path={path} bytes={now.bytes} hidden={hidden} />;
   return (
-    <div className="filePreview" data-kind={kind}>
-      {bar}
-      {body}
-    </div>
+    <>
+      {editor}
+      <div className="filePreview" data-kind={kind}>
+        {bar}
+        {body}
+      </div>
+    </>
   );
 }

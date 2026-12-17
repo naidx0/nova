@@ -1,4 +1,4 @@
-import { useContext, useRef, useEffect, useState } from "react";
+import { useContext, useImperativeHandle, useRef, useEffect, useState } from "react";
 import { call, reason, useQuery, via, type Data, type Prefs } from "./api";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
@@ -25,6 +25,7 @@ export default function Editor({
   diff,
   rev,
   editable: asked = false,
+  draft,
   children,
   fallback,
 }: {
@@ -35,6 +36,8 @@ export default function Editor({
   diff: boolean;
   rev: number;
   editable?: boolean;
+  // Read on the switch to Preview, without copying the document on every keystroke.
+  draft?: React.Ref<() => string | undefined>;
   // The file's bar: what the caller shows beside its save state.
   children?: React.ReactNode;
   // What shows in place of a file the editor cannot open as text (binary, or too large), given why.
@@ -44,6 +47,7 @@ export default function Editor({
   const view = useRef<EditorView | null>(null);
   const [state, set] = useState<{ kind: "clean" | "edited" | "saving" | "saved" | "failed"; note?: string }>({ kind: "clean" });
   const edited = useRef(false);
+  useImperativeHandle(draft, () => () => edited.current ? view.current?.state.doc.toString() : undefined, []);
   const { data, error } = useQuery(via("read", scope), { ...scope, name }, rev);
   // A thread another computer runs, or a guest's view of a shared one, reads its file from there and cannot save it
   // here: it opens read-only.

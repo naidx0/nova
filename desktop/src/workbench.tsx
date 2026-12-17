@@ -637,8 +637,8 @@ function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
     </>
   );
   // A file as text; one the editor cannot open (binary, or too large) says what it is and offers the system's app.
-  const edit = (selected: string, bar: React.ReactNode) => (
-    <Editor key={selected} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev }} diff={false} editable={!scope.session}
+  const edit = (selected: string, bar: React.ReactNode, draft?: React.Ref<() => string | undefined>) => (
+    <Editor key={selected} draft={draft} name={selected} line={selected === name ? line : undefined} {...{ scope, prefs, rev }} diff={false} editable={!scope.session}
       fallback={(error) => <Suspense fallback={<p>{error}</p>}><FileCard scope={scope} path={selected} error={error} /></Suspense>}>
       {bar}
     </Editor>
@@ -665,7 +665,7 @@ function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
             {fileKind(selected) ? (
               <Suspense fallback={<small>Opening file...</small>}>
                 <FilePreview key={selected} path={selected} scope={scope} rev={rev} hidden={hidden} head={head(selected)}
-                  source={(bar) => edit(selected, bar)} start={selected === name && line != null ? "source" : "preview"} />
+                  source={(bar, draft) => edit(selected, bar, draft)} start={selected === name && line != null ? "source" : "preview"} />
               </Suspense>
             ) : edit(selected, head(selected))}
           </div>
