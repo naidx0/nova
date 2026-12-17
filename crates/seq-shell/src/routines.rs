@@ -1974,9 +1974,11 @@ mod tests {
             dir.path().join("home"),
             Box::new(Vec::new),
         );
+        // Changed contract: a start reads the routine again and refuses one that is off, and one with no access only
+        // looks (an auto Pilot may not send it elsewhere), so the routine here is on and makes changes.
         let t: Teammate = serde_json::from_value(serde_json::json!({
             "id": "ada", "name": "Ada", "agent": "claude", "sandbox": "auto",
-            "routine": { "every_minutes": 60, "prompt": "check the inbox" }
+            "routine": { "every_minutes": 60, "prompt": "check the inbox", "enabled": true, "access": "work" }
         }))
         .unwrap();
         store.lock().unwrap().put_teammate(&t).unwrap();
