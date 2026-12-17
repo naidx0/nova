@@ -1483,7 +1483,7 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
 
 fn run_mate(t: &Teammate) -> Teammate {
     let mut t = t.clone();
-    if t.routine.as_ref().and_then(|r| r.access) == Some(tm::Access::Read) {
+    if t.routine.as_ref().is_some_and(tm::only_looks) {
         t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
     }
     t

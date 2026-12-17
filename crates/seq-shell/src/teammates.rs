@@ -592,11 +592,7 @@ impl Api {
                 .teammate(&id)
                 .map_err(e)?
                 .ok_or("That teammate is gone.")?;
-            if routine
-                .as_ref()
-                .is_some_and(|r| r.access == Some(tm::Access::Read))
-                && t.device.is_some()
-            {
+            if routine.as_ref().is_some_and(tm::only_looks) && t.device.is_some() {
                 return Err(crate::routines::READ_ONLY_HERE.into());
             }
             t.routine = match routine {
