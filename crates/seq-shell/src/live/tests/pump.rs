@@ -920,3 +920,202 @@ async fn failed_resume_record_write_overrides_an_earlier_done_event() {
     drop(raw);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A run of `run-a` in a new thread of a memory store, pumped on this runtime: what it was shown, in order, and its
+/// handle. The shown events carry the thread's agent text as stored at the moment each non-text event was shown.
+#[allow(clippy::type_complexity)]
+fn streamed_run() -> (
+    Arc<Mutex<Store>>,
+    i64,
+    mpsc::Sender<AgentEvent>,
+    Arc<Mutex<Vec<(AgentEvent, Option<String>)>>>,
+    tokio::task::JoinHandle<Result<(), String>>,
+) {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = {
+        let s = store.lock().unwrap();
+        let t = s.create_thread("stream", "claude", None).unwrap();
+        s.add_run_message("run-a", t, "user", "text", "write it")
+            .unwrap();
+        t
+    };
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let (tx, rx) = mpsc::channel(64);
+    let (seen, kept) = (shown.clone(), store.clone());
+    let pump = tokio::spawn(pump_events_hiding_for_run(
+        "run-a".into(),
+        seq_usage::RunClass::ChatTurn,
+        store.clone(),
+        None,
+        thread,
+        "claude".into(),
+        "account".into(),
+        |_| "account".into(),
+        rx,
+        move |ev| {
+            let stored = (!matches!(ev, AgentEvent::Text { .. }))
+                .then(|| stored_text(&kept.lock().unwrap(), thread));
+            seen.lock().unwrap().push((ev, stored));
+            true
+        },
+        crate::peers::sanitize::Hide::default(),
+        None,
+        None,
+    ));
+    (store, thread, tx, shown, pump)
+}
+
+/// The words of `thread`'s agent text rows, oldest first.
+fn stored_text(s: &Store, thread: i64) -> String {
+    text_rows(s, thread).concat()
+}
+
+/// Each of `thread`'s agent text rows, as its words.
+fn text_rows(s: &Store, thread: i64) -> Vec<String> {
+    s.messages(thread, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .filter_map(|m| match serde_json::from_str(&m.body) {
+            Ok(AgentEvent::Text { delta }) => Some(delta),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A reply streamed a piece at a time is shown a piece at a time, as each arrives, but stored a window at a time: 50
+/// pieces 10 ms apart are a handful of rows while they stream, not 50 writes (each a commit, a run log line and, at the
+/// reply's end, a row the fold deletes). The reply reads the same, and once it ends it is one row as before.
+#[tokio::test(start_paused = true)]
+async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let pieces: Vec<String> = (0..50).map(|i| format!("w{i} ")).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        tx.send(AgentEvent::Text {
+            delta: piece.clone(),
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert_eq!(shown.lock().unwrap().len(), i + 1, "shown as it arrives");
+    }
+    let rows = text_rows(&store.lock().unwrap(), thread).len();
+    assert!(
+        (4..=6).contains(&rows),
+        "50 pieces over 500 ms are stored in {rows} rows, not one per piece"
+    );
+    tx.send(AgentEvent::Done {
+        summary: String::new(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let whole = pieces.concat();
+    let s = store.lock().unwrap();
+    assert_eq!(
+        text_rows(&s, thread),
+        vec![whole.clone()],
+        "one row at the end"
+    );
+    let shown = shown.lock().unwrap();
+    let words: String = shown
+        .iter()
+        .filter_map(|(ev, _)| match ev {
+            AgentEvent::Text { delta } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(words, whole, "every piece shown, in order");
+    assert_eq!(shown.len(), 51);
+}
+
+/// Everything streamed before another event is stored before that event is: a step, a question, a failure, a stop.
+/// The run's words never trail what follows them, and a stopped run keeps every word it said.
+#[tokio::test(start_paused = true)]
+async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
+        "label": "Read", "target": "src/a.rs", "status": "done", "id": "toolu_1"}))
+    .unwrap();
+    let approval: AgentEvent = serde_json::from_value(json!({"type": "approval", "id": "ask-1",
+        "tool": "Bash", "label": "Run tests", "input": {"command": "cargo test"}}))
+    .unwrap();
+    let error = AgentEvent::Error {
+        message: "the agent hit a wall".into(),
+    };
+    let stopped = AgentEvent::Exit {
+        code: None,
+        duration_ms: 5,
+        stderr_tail: String::new(),
+        termination: Some(sequence_core::ExitTermination::Stopped),
+    };
+    // Sent back to back: no window ends between them, so only the events between pieces can store them.
+    for ev in [
+        text("Reading "),
+        text("it. "),
+        step,
+        text("Running "),
+        approval,
+        text("Failed. "),
+        error,
+        text("Stopping."),
+        stopped,
+        text(" Late words."),
+    ] {
+        tx.send(ev).await.unwrap();
+    }
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let shown = shown.lock().unwrap();
+    let mut said = String::new();
+    for (ev, stored) in shown.iter() {
+        match ev {
+            AgentEvent::Text { delta } => said.push_str(delta),
+            other => assert_eq!(
+                stored.as_deref(),
+                Some(said.as_str()),
+                "every word before {other:?} is stored when it is shown"
+            ),
+        }
+    }
+    assert_eq!(
+        stored_text(&store.lock().unwrap(), thread),
+        "Reading it. Running Failed. Stopping. Late words.",
+        "the words after the end are stored when the run's events end"
+    );
+}
+
+/// A pump that dies mid-reply (the app killed, its task dropped) loses at most the words of the window it held: what
+/// it stored is the reply's start, in order, and no more than one window of pieces is missing.
+#[tokio::test(start_paused = true)]
+async fn a_pump_that_dies_mid_reply_loses_at_most_one_window() {
+    let (store, thread, tx, _shown, pump) = streamed_run();
+    let pieces: Vec<String> = (0..25).map(|i| format!("w{i} ")).collect();
+    for piece in &pieces {
+        tx.send(AgentEvent::Text {
+            delta: piece.clone(),
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    pump.abort();
+    assert!(pump.await.unwrap_err().is_cancelled());
+    let stored = stored_text(&store.lock().unwrap(), thread);
+    let sent = pieces.concat();
+    assert!(sent.starts_with(&stored), "{stored:?}");
+    let kept = pieces
+        .iter()
+        .scan(String::new(), |at, p| {
+            at.push_str(p);
+            Some(at.len())
+        })
+        .position(|n| n == stored.len())
+        .map_or(0, |i| i + 1);
+    assert!(
+        kept >= 15,
+        "only {kept} of 25 pieces stored: more than one window lost"
+    );
+}
