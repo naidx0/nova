@@ -63,6 +63,17 @@ pub struct ConnectorsView {
     pub strict: bool,
     pub warn_at: u32,
     pub harness_tools: u32,
+    /// What each connector's server last answered, by connector id ([`Api::connectors_list`] fills it).
+    pub states: std::collections::BTreeMap<String, ServerState>,
+}
+
+/// What one connector's server last answered, as Connectors shows it on its row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ServerState {
+    pub answer: Answer,
+    /// Why it failed, when `answer` is `broken`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 fn e<E: std::fmt::Display>(x: E) -> String {
@@ -87,16 +98,32 @@ pub fn view(s: &sequence_core::Store, providers: &[&str]) -> R<ConnectorsView> {
             .is_some_and(|v| v == "1"),
         warn_at: cx::TOOL_WARN,
         harness_tools: seq_mcp::TOOL_COUNT,
+        states: Default::default(),
     })
 }
 
 impl Api {
+    /// Every connector with what its server last answered (`states`, [`last_answer`]). The credential store is read
+    /// outside the store lock.
     pub fn connectors_list(&self, providers: Option<Vec<String>>) -> R<ConnectorsView> {
         let p: Vec<&str> = match &providers {
             Some(p) if !p.is_empty() => p.iter().map(String::as_str).collect(),
             _ => PROVIDERS.to_vec(),
         };
-        view(&self.store.lock().unwrap(), &p)
+        let (mut v, held) = {
+            let s = self.store.lock().unwrap();
+            let v = view(&s, &p)?;
+            let held = limits(&s, &v.connectors);
+            (v, held)
+        };
+        for c in &v.connectors {
+            let answer = last_answer(cx::as_listed(c).as_ref(), &held, &Vault)?;
+            let error = (answer == Answer::Broken)
+                .then(|| broken_reason(c).or_else(|| spent_why(&held, &c.id)))
+                .flatten();
+            v.states.insert(c.id.clone(), ServerState { answer, error });
+        }
+        Ok(v)
     }
 
     /// Add a connector. It is enabled for no agent until the person switches it on; its tools are counted right after.
@@ -1206,6 +1233,15 @@ pub struct TestResult {
     pub connector: Connector,
 }
 
+/// What Test connection on the add sheet found for a server not saved yet.
+#[derive(Debug, Serialize)]
+pub struct TryResult {
+    pub tools: Vec<String>,
+    pub error: Option<String>,
+    /// The server answered 401: it signs in once it is added.
+    pub sign_in: bool,
+}
+
 fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
@@ -1267,6 +1303,50 @@ impl Api {
             changed(&app);
         });
         Ok(got)
+    }
+
+    /// The add sheet's Test connection: the draft's checks ([`cx::validate`], an error when they refuse), then its server
+    /// started (a command, with the typed values in its environment) or asked (an address, with the typed headers) for
+    /// its tools, as a count asks a saved one. Nothing is saved, and no value reaches the credential store; a typed value
+    /// is scrubbed from the error.
+    pub async fn connector_try(
+        &self,
+        draft: Draft,
+        secrets: Option<Vec<SecretValue>>,
+    ) -> R<TryResult> {
+        let secrets = secrets.unwrap_or_default();
+        let existing = self.store.lock().unwrap().connectors().map_err(e)?;
+        let c = cx::validate(&draft, &secrets, &existing)?;
+        let pairs: Vec<(String, String)> = secrets
+            .iter()
+            .map(|s| (s.key.clone(), s.value.clone()))
+            .collect();
+        let got = if c.kind == cx::Kind::Http {
+            match Bridge::new(&c.url, &pairs, cx::PROBE_TIMEOUT) {
+                Ok(b) => b
+                    .tools()
+                    .await
+                    .map(|t| t.into_iter().map(|(n, _)| n).collect()),
+                Err(err) => Err(err),
+            }
+        } else {
+            cx::list_tools(&c.command, &c.args, &pairs, cx::PROBE_TIMEOUT)
+                .await
+                .map(|p| p.tools.into_iter().map(|(n, _)| n).collect())
+        };
+        let values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
+        Ok(match got {
+            Ok(tools) => TryResult {
+                tools,
+                error: None,
+                sign_in: false,
+            },
+            Err(why) => TryResult {
+                tools: vec![],
+                sign_in: why.starts_with(SIGN_IN_WANTED),
+                error: Some(cx::scrub(&why, &values)),
+            },
+        })
     }
 
     /// Count the connector's tools now (the Test button): its tool names, or why it failed.

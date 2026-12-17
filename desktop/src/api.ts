@@ -1122,6 +1122,13 @@ export interface DesktopRpc {
   computer_state: [NoArgs, unknown];
   connector_sign_in_cancel: [{ id: string }, boolean];
   connector_test: [{ id: string }, Data];
+  connector_try: [
+    {
+      draft: { name: string; kind: "stdio" | "http"; command: string; args: string[]; url: string };
+      secrets: Array<{ key: string; place: "env" | "header"; value: string }>;
+    },
+    { tools: string[]; error?: string | null; sign_in: boolean },
+  ];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
