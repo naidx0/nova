@@ -120,12 +120,10 @@ pub fn skill(api: &Api, p: &Value, save: bool) -> R<Value> {
     Ok(Value::Null)
 }
 
-#[cfg(test)]
-thread_local!(static GITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+#[cfg(not(test))]
+use run_git as git;
 
-fn git(root: &Path, args: &[&str]) -> R<String> {
-    #[cfg(test)]
-    GITS.with(|n| n.set(n.get() + 1));
+fn run_git(root: &Path, args: &[&str]) -> R<String> {
     let mut c = Command::new("git");
     sequence_core::process::hide_console(&mut c);
     c.current_dir(root).args(args);
@@ -708,8 +706,19 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
 }
 
 #[cfg(test)]
+use tests::git;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local!(static GITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+    pub(super) fn git(root: &Path, args: &[&str]) -> R<String> {
+        GITS.with(|n| n.set(n.get() + 1));
+        run_git(root, args)
+    }
+
     /// A folder is listed once while nothing under it changes (git's own folder included); a file created or removed
     /// under it is in the next list, and only the folders listed last are kept.
     #[test]

@@ -25,13 +25,11 @@ fn normalize(bytes: &[u8], root: &Path) -> String {
     volatile(&text)
 }
 
-/// `text` with each process id, UUID and time of day (a date and zone with it) as `<volatile>`: the spans the pattern
-/// [`VOLATILE`] matches, found without a regex engine in the app (a test holds the two equal).
+/// Mask process ids, UUIDs and times of day without linking a regex engine into the app.
 fn volatile(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut copied = 0;
-    let mut chars = text.char_indices();
-    while let Some((i, _)) = chars.next() {
+    for (i, _) in text.char_indices() {
         if i < copied || word_before(text, i) {
             continue;
         }
@@ -47,10 +45,6 @@ fn volatile(text: &str) -> String {
     out.push_str(&text[copied..]);
     out
 }
-
-/// The pattern [`volatile`] matches, Unicode digits and word boundaries included.
-#[cfg(test)]
-const VOLATILE: &str = r"(?i)\b(?:pid[ :=#]+\d+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)\b";
 
 /// A character of a word, as `\w` has it: alphabetic, a mark, a decimal digit, a connector or a joiner.
 fn word(c: char) -> bool {
@@ -448,6 +442,7 @@ fn parallax_replays_cleanly() {
 #[cfg(test)]
 #[test]
 fn volatile_spans_are_the_patterns() {
+    const VOLATILE: &str = r"(?i)\b(?:pid[ :=#]+\d+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)\b";
     let pattern = regex::Regex::new(VOLATILE).unwrap();
     let pieces = [
         "pid",
