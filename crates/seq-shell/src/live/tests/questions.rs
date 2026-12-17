@@ -550,6 +550,52 @@ async fn mcp_card_wake_over_the_harness_socket() {
         assert!(answer.content[0].as_text().unwrap().text.contains(pick));
     }
 
+    // Cancelling just this request must release its socket and prevent a late approval
+    // from changing settings, while the same run can still ask another question.
+    use rmcp::{
+        model::{ClientRequest, Request},
+        service::PeerRequestOptions,
+    };
+    for (tool, args) in [
+        (
+            "settings_change",
+            json!({"settings":{"daily_spend_limit":5}}),
+        ),
+        ("approval_ask", json!({"question":"Ship?"})),
+    ] {
+        let params =
+            CallToolRequestParams::new(tool).with_arguments(args.as_object().unwrap().clone());
+        let request = client
+            .send_cancellable_request(
+                ClientRequest::CallToolRequest(Request::new(params)),
+                PeerRequestOptions::no_options(),
+            )
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while live.card_waiters.guard().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let id = api.asks().last().unwrap().id.clone();
+        request.cancel(None).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while live.card_waiters.guard().contains_key(&id) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("cancelled MCP request kept its card waiter");
+        api.ask_answer(&id, &json!({"pick":"Approve"}), Who::Owner)
+            .unwrap();
+    }
+    assert_eq!(
+        api.store.guard().app_settings(None).unwrap().values["daily_spend_limit"],
+        Value::Null
+    );
+
     let to_cancel = ask();
     tokio::time::timeout(Duration::from_secs(2), async {
         while live.card_waiters.guard().is_empty() {
@@ -603,4 +649,53 @@ async fn mcp_card_wake_over_the_harness_socket() {
         api.store.guard().app_settings(None).unwrap().values["permission"],
         "full_autonomy"
     );
+}
+
+#[tokio::test]
+async fn mcp_card_waiters_share_a_pick_even_if_registration_loses_the_race() {
+    use futures_util::FutureExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let TestApp { live, .. } = live_app(dir.path(), vec![]);
+    let thread = live
+        .store
+        .guard()
+        .create_thread("Ship", "claude", None)
+        .unwrap();
+    let scope = sequence_core::threadtools::Scope {
+        thread_id: thread,
+        pilot: "claude".into(),
+        read_only: false,
+        on_its_own: false,
+    };
+    let ask = live
+        .store
+        .guard()
+        .tool_approval_ask(&scope, "Ship?", &[])
+        .unwrap()["ask_id"]
+        .as_i64()
+        .unwrap();
+    let caller = Caller {
+        run_id: "card-run".into(),
+        depth: 0,
+    };
+    assert!(live.activate_run(&caller.run_id, thread));
+    let host = AppHarness(live.clone());
+    let wait = || host.wait_card(&caller, thread, ask);
+    let (mut first, mut second, in_flight) = (wait(), wait(), wait());
+    assert!(first.as_mut().now_or_never().is_none());
+    assert!(second.as_mut().now_or_never().is_none());
+    let id = format!("card:{thread}:{ask}");
+    assert_eq!(live.card_waiters.guard()[&id].len(), 2);
+
+    live.store
+        .guard()
+        .card_answer(thread, ask, "Deny", "me")
+        .unwrap();
+    live.card_answered(&id);
+    // The third IPC request reaches the host after notification, with no second signal.
+    for waiter in [first, second, in_flight] {
+        assert!(waiter.now_or_never().expect("missed pick").unwrap());
+    }
+    assert!(live.card_waiters.guard().is_empty());
 }

@@ -279,11 +279,12 @@ impl ThreadServer {
         let fallback = Duration::from_secs(2).min(wait / 2);
         loop {
             tokio::time::sleep_until(until.min(tokio::time::Instant::now() + fallback)).await;
-            if tokio::time::Instant::now() >= until {
-                return Err(timed_out());
-            }
+            // The last interval can contain a committed answer too.
             if let Some(value) = pick(&self.store.lock().unwrap())? {
                 return Ok(value);
+            }
+            if tokio::time::Instant::now() >= until {
+                return Err(timed_out());
             }
         }
     }
@@ -396,6 +397,7 @@ impl ThreadServer {
     async fn approval_ask(
         &self,
         Parameters(a): Parameters<AskArgs>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let scope = self.scope.clone();
         let asked = self
@@ -409,14 +411,14 @@ impl ThreadServer {
             return answer(Ok(json!({"answer": asked["answer"], "on_its_own": true})));
         }
         let ask = asked["ask_id"].as_i64().unwrap_or_default();
-        answer(
-            self.wait_for(ask, a.timeout, |s| {
-                s.card_answer_of(scope.thread_id, ask)
-                    .map_err(|e| e.to_string())
-            })
-            .await
-            .map(|pick| json!({"answer": pick})),
-        )
+        let pick = tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => Err("Request cancelled.".into()),
+            result = self.wait_for(ask, a.timeout, |s| {
+                s.card_answer_of(scope.thread_id, ask).map_err(|e| e.to_string())
+            }) => result,
+        };
+        answer(pick.map(|pick| json!({"answer": pick})))
     }
 
     #[tool(
@@ -433,6 +435,7 @@ impl ThreadServer {
     async fn settings_change(
         &self,
         Parameters(a): Parameters<SettingsArgs>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let scope = self.scope.clone();
         let patch = Value::Object(a.settings);
@@ -444,10 +447,17 @@ impl ThreadServer {
             Ok(asked) => {
                 let ask = asked["ask_id"].as_i64().unwrap_or_default();
                 let before = self.newest();
-                let r = self
-                    .wait_for(ask, a.timeout, |s| s.tool_settings_approved(&scope, ask))
-                    .await
-                    .map_err(|e| format!("{e} Call settings_change again with the same settings to keep waiting on it."));
+                let r = tokio::select! {
+                    biased;
+                    _ = context.ct.cancelled() => return answer(Err("Request cancelled.".into())),
+                    result = self.wait_for(ask, a.timeout, |s| {
+                        // Cancellation may have arrived while acquiring the store lock.
+                        if context.ct.is_cancelled() {
+                            return Err("Request cancelled.".into());
+                        }
+                        s.tool_settings_approved(&scope, ask)
+                    }) => result,
+                }.map_err(|e| format!("{e} Call settings_change again with the same settings to keep waiting on it."));
                 self.tell(before).await;
                 r
             }
@@ -812,6 +822,37 @@ mod tests {
         ) -> Result<(), crate::HarnessError> {
             Ok(())
         }
+    }
+
+    #[tokio::test]
+    async fn mcp_card_fallback_reads_a_pick_in_the_last_interval() {
+        let store = Store::memory_db().unwrap();
+        let scope = Scope {
+            thread_id: store.create_thread("Test", "claude", None).unwrap(),
+            pilot: "claude".into(),
+            read_only: false,
+            on_its_own: false,
+        };
+        let thread = scope.thread_id;
+        let ask = store.tool_approval_ask(&scope, "Ship?", &[]).unwrap()["ask_id"]
+            .as_i64()
+            .unwrap();
+        let server = ThreadServer::new(Arc::new(Mutex::new(store)), scope);
+        let wait = server.wait_for(ask, Some(1), |s| {
+            s.card_answer_of(thread, ask).map_err(|e| e.to_string())
+        });
+        tokio::pin!(wait);
+        // wait: commit after the 500 ms fallback check, before the one-second deadline.
+        assert!(tokio::time::timeout(Duration::from_millis(750), &mut wait)
+            .await
+            .is_err());
+        server
+            .store
+            .lock()
+            .unwrap()
+            .card_answer(thread, ask, "Deny", "me")
+            .unwrap();
+        assert_eq!(wait.await.unwrap(), "Deny");
     }
 
     #[tokio::test]
