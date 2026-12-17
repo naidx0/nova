@@ -887,10 +887,11 @@ async fn a_reviews_threads_are_never_sent_to_a_linked_computer() {
     }
     for t in [side, under] {
         // Pinned before (a store another version wrote): its turn still never leaves.
-        let s = a.store.lock().unwrap();
-        s.set_kv(&crate::peers::devices::run_on_key(t), &key)
+        a.store
+            .lock()
+            .unwrap()
+            .set_kv(&crate::peers::devices::run_on_key(t), &key)
             .unwrap();
-        drop(s);
         let why = a
             .api
             .run_agent(
