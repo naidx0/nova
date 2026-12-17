@@ -3970,4 +3970,50 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_routines_version_moves_when_what_a_run_does_changes() {
+        let first = check_routine_at(None, &timed(at("08:00", &[])), 100).unwrap();
+        assert_eq!(first.rev, Some(100));
+        let same = check_routine_at(Some(&first), &first, 200).unwrap();
+        assert_eq!(same.rev, Some(100), "an unchanged save keeps it");
+        let off = Routine {
+            enabled: false,
+            ..first.clone()
+        };
+        assert_eq!(
+            check_routine_at(Some(&first), &off, 200).unwrap().rev,
+            Some(100)
+        );
+        for changed in [
+            Routine {
+                prompt: "Evening brief".into(),
+                ..first.clone()
+            },
+            Routine {
+                access: Some(Access::Work),
+                ..first.clone()
+            },
+            Routine {
+                project: Some("C:/src/other".into()),
+                ..first.clone()
+            },
+        ] {
+            assert_eq!(
+                check_routine_at(Some(&first), &changed, 300).unwrap().rev,
+                Some(300)
+            );
+        }
+        assert!(may_resume(&first, 100));
+        assert!(
+            !may_resume(&first, 99),
+            "changed after the run that asked started"
+        );
+        assert!(!may_resume(&off, 100), "switched off");
+        let legacy = Routine {
+            rev: None,
+            ..first.clone()
+        };
+        assert!(may_resume(&legacy, 0));
+    }
 }

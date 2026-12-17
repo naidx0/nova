@@ -2826,4 +2826,73 @@ mod tests {
         let thread = live.store.lock().unwrap().thread(b).unwrap().unwrap();
         assert_eq!(thread.project.as_deref(), Some(b_dir.as_str()));
     }
+
+    #[test]
+    fn an_answer_to_an_old_question_starts_nothing_once_the_routine_changed_or_went_off() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let mut t = hourly(tm::Access::Work);
+        t.routine = Some(tm::check_routine_at(None, t.routine.as_ref().unwrap(), 0).unwrap());
+        let ask = |t: &Teammate| {
+            let s = store.lock().unwrap();
+            s.put_teammate(t).unwrap();
+            let run = s.begin_routine_run(&t.id, "every", "running", "").unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            let id = s
+                .put_held(
+                    &format!("a{run}"),
+                    "r",
+                    Some(thread),
+                    &t.id,
+                    "Bash",
+                    "npm test",
+                    &serde_json::Value::Null,
+                    i64::MAX,
+                )
+                .unwrap();
+            s.orphan_held().unwrap();
+            id
+        };
+        let first = ask(&t);
+        let mut edited = t.clone();
+        edited.routine = Some(
+            tm::check_routine_at(
+                t.routine.as_ref(),
+                &Routine {
+                    prompt: "Check CI and fix it".into(),
+                    ..t.routine.clone().unwrap()
+                },
+                now_ms() + 60_000,
+            )
+            .unwrap(),
+        );
+        store.lock().unwrap().put_teammate(&edited).unwrap();
+        let e = answer(&live, first, true).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let mut off = edited.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        let second = ask(&off);
+        let e = answer(&live, second, true).unwrap_err();
+        assert!(e.contains("is off"), "{e}");
+        store.lock().unwrap().put_teammate(&edited).unwrap();
+        let key = format!("{}{:020}", tm::RESUME_INTENT_PREFIX, 999);
+        store
+            .lock()
+            .unwrap()
+            .set_kv(
+                &key,
+                &serde_json::json!({ "teammate": t.id, "rev": 1 }).to_string(),
+            )
+            .unwrap();
+        let e = run_with(&live, &edited, "resume", Some(&key)).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let s = store.lock().unwrap();
+        assert!(s.resume_intents().unwrap().is_empty(), "dropped, not kept");
+        assert!(s
+            .routine_runs(Some(&t.id), 10)
+            .unwrap()
+            .iter()
+            .all(|r| r.trigger != "resume"));
+    }
 }
