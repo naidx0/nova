@@ -113,7 +113,13 @@ const ELECTRON_FACTS: &[&str] = &[
     "if (socket.readyState !== WebSocket.OPEN) throw Error(\"Engine unavailable\");",
     // The preview: its own session, no shell preload, nothing but web, blob and data URLs, and for a PDF only its own
     // file and Chromium's viewer (preview.cjs `admits`). Only a PDF's view has plugins: the viewer is one.
+    "if (doc !== undefined && (doc !== documentUrl || html != null)) throw Error(\"No such document\");",
+    "const safe = admits(d.url, target, !!doc);",
     "next({ cancel: !safe });",
+    r#"contents.on("will-frame-navigate", restrict);"#,
+    r#"contents.on("will-redirect", restrict);"#,
+    "if (event.isMainFrame ? event.url !== target : !admits(event.url, target, true)) event.preventDefault();",
+    r#"if (!doc && /^https?:\/\//.test(nextUrl)) contents.loadURL(nextUrl).catch(() => {});"#,
     "webPreferences: { ...isolated, session: sandbox, plugins: !!doc },",
     "if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);",
 ];
@@ -261,6 +267,9 @@ fn each_planted_drift_is_caught() {
     let electron = read(ELECTRON);
     for (from, to) in [
         ("randomBytes(32)", "randomBytes(4)"),
+        ("!doc && /^https?", "/^https?"),
+        ("!admits(event.url, target, true)", "false"),
+        ("|| html != null", ""),
         ("next({ cancel: !safe })", "next({ cancel: false })"),
         ("child?.stdin.end();", ""),
         ("event.preventDefault();", ""),

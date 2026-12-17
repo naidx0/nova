@@ -166,13 +166,13 @@ function permits(permission, details, app) {
   return permission === "clipboard-sanitized-write" || permission === "fullscreen";
 }
 
-// What the preview session lets a page load: the page itself, the web, and blob: or data: URLs of its own. A PDF also
-// gets Chromium's built-in viewer and that viewer's resources, and nothing else of the browser's own: no other file,
-// extension or browser page.
+// The plugin-enabled view admits only this document and Chromium's PDF viewer resources.
+// Ordinary web and artifact previews have no plugins.
 const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
 function admits(url, target, pdf) {
-  if (url === target || /^https?:/.test(url) || /^(blob|data):/.test(url)) return true;
-  return !!pdf && (url.startsWith(PDF_VIEWER) || url.startsWith("chrome://resources/"));
+  if (url === target) return true;
+  if (pdf) return url.startsWith(PDF_VIEWER) || url.startsWith("chrome://resources/");
+  return /^https?:/.test(url) || /^(blob|data):/.test(url);
 }
 
 // A PDF for the preview view, which Chromium's viewer reads only from a file: a new folder only this user can read

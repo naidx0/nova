@@ -291,7 +291,7 @@ async function preview(spec) {
   const { url, html, rect, viewport: width = "desktop" } = spec;
   // A PDF is shown by Chromium's own viewer from the private file previewDocument wrote, and only that one.
   const doc = spec.doc == null ? undefined : String(spec.doc);
-  if (doc !== undefined && doc !== documentUrl) throw Error("No such document");
+  if (doc !== undefined && (doc !== documentUrl || html != null)) throw Error("No such document");
   const teachView = html == null && !doc ? spec.teachView : undefined;
   // An artifact wears Nova's theme unless its own colours need a light page (preview.cjs `artifact`).
   const page = html != null ? artifact(String(html), !!spec.dark, nativeTheme.shouldUseDarkColors) : undefined;
@@ -335,13 +335,20 @@ async function preview(spec) {
       logged = target;
       note();
     }
-    watch(pane.webContents);
-    pane.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
-      if (/^https?:\/\//.test(nextUrl) && pane)
-        pane.webContents.loadURL(nextUrl).catch(() => {});
+    const contents = pane.webContents;
+    watch(contents);
+    if (doc) {
+      // Inline navigations need not reach webRequest. Only the viewer's subframes need its resources.
+      const restrict = (event) => {
+        if (event.isMainFrame ? event.url !== target : !admits(event.url, target, true)) event.preventDefault();
+      };
+      contents.on("will-frame-navigate", restrict);
+      contents.on("will-redirect", restrict);
+    }
+    contents.setWindowOpenHandler(({ url: nextUrl }) => {
+      if (!doc && /^https?:\/\//.test(nextUrl)) contents.loadURL(nextUrl).catch(() => {});
       return { action: "deny" };
     });
-    const contents = pane.webContents;
     const reportUrl = (_, nextUrl) => {
       source = nextUrl;
       tell(true);
