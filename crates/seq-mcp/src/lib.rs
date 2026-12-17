@@ -1661,24 +1661,19 @@ pub struct AwaitArgs {
 /// and `thread_archive` were).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ThreadArgs {
-    // list, read, message or archive (the tool description says what each takes).
+    // The action (the tool description says what each takes). The rest are optional without `#[serde(default)]`,
+    // which would only add `"default":null` to every field of the listing.
     pub action: String,
-    #[serde(default)]
     pub thread_id: Option<i64>,
     // message: what the thread does next; it keeps its conversation and model.
-    #[serde(default)]
     pub prompt: Option<String>,
-    /// read limit (default 20)
-    #[serde(default)]
+    // read: how many messages (default 20).
     pub limit: Option<u32>,
     // read: the offset a capped page names (no schema text, so the tool list stays small).
-    #[serde(default)]
     pub offset: Option<u32>,
     // archive: false restores (default true).
-    #[serde(default)]
     pub archived: Option<bool>,
     // rename: the thread's new title.
-    #[serde(default)]
     pub title: Option<String>,
 }
 
@@ -2328,7 +2323,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Sub-agent threads. list; read {thread_id, limit?}; message {thread_id, prompt} -> {task_id} for await; archive {thread_id, archived?}; stop {thread_id}; rename {title, thread_id?}; settle {thread_id?}: no thread_id is this thread."
+        description = "Sub-agent threads. list; read {thread_id, limit?=20}; message {thread_id, prompt} -> {task_id} for await; archive {thread_id, archived?}; stop {thread_id}; rename {title, thread_id?}; settle {thread_id?}: no thread_id is this thread."
     )]
     async fn thread(
         &self,
@@ -3847,12 +3842,12 @@ mod tool_count {
     /// short sentence: 296 bytes); the other descriptions were already at their floor: 12,996 measured, the cap just
     /// above. Changed contract (project actions): `project_actions` joins the listing with every capability on (an
     /// inline enum, one short sentence: 456 bytes). Like the preview's it defers behind `find_tools`, so no turn's list
-    /// carries it: 13,452 measured, the cap just above. Changed contract (thread edits): `thread` renames and settles
-    /// (`rename {title, thread_id?}`, `settle {thread_id?}`, one `title` field; a thread of another chat is taught by
-    /// the refusal, not here): 13,567 measured, the cap just above.
+    /// carries it: 13,452 measured, the cap just above. `thread` then gained `rename {title, thread_id?}` and
+    /// `settle {thread_id?}` and paid for them: its optional fields lost the `"default":null` an `Option` never needed
+    /// and `limit`'s default moved into the description: 13,440 measured, the cap lowered just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 13_575;
+        const CAP: usize = 13_445;
         let full = super::Caps {
             ask_tools: false,
             browser: true,
