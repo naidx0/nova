@@ -1,6 +1,7 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import { Avatar } from "./icons";
 import {
@@ -10,6 +11,7 @@ import {
   liveVerb,
   loadMarkdown,
   Message,
+  parsedBody,
   PilotLive,
   pilotVerb,
   runningCommand,
@@ -22,16 +24,13 @@ import {
 } from "./message";
 import { ms } from "./motion";
 import { Bot } from "./roster";
-const Switches = lazy(() => import("./switches"));
+import SwitchLines, { SWITCHES } from "./switches";
+const Switches = memo(SwitchLines);
 const Changed = lazy(() => import("./workbench").then((m) => ({ default: m.Changed })));
 // A failed handoff that was sent again reads once, as the new send: its divider, the message copy after it and that
 // turn's rows are not drawn (docs/CORE-API.md, "Send again"; Store::resent_messages finds the same copy).
 export function dropResent(rows: Data[]) {
-  const run = (r: Data) => {
-    try {
-      return JSON.parse(r.body)?.run;
-    } catch {}
-  };
+  const run = (r: Data) => parsedBody(r)?.run;
   const gone = new Set<number>();
   rows.forEach((again, a) => {
     if (again.kind !== "context_handoff_again") return;
@@ -143,23 +142,7 @@ export function Approval({
     </form>
   );
 }
-export function Transcript({
-  messages,
-  live,
-  working,
-  sent,
-  changes,
-  turns = [],
-  conversation,
-  artifacts,
-  open,
-  root,
-  agents = [],
-  stopAgents,
-  stopAgent,
-  stopTurn,
-  thread,
-}: {
+type TranscriptProps = {
   root?: string;
   // The thread shown: its pasted pictures and changed pages are read from where it runs.
   thread?: string;
@@ -179,7 +162,146 @@ export function Transcript({
   conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
   artifacts: TurnArtifact[];
   open: (p: Panel) => void;
-}) {
+};
+function byline(conversation: TranscriptProps["conversation"], id?: string) {
+  if (!conversation) return {};
+  const member = conversation.members.find((m) => m.id === id);
+  const pilot = conversation.pilot || conversation.pilots.find(
+    (p) => p.id === member?.pilot?.id || p.id === id,
+  );
+  const author = pilot?.name || member?.name || id;
+  return {
+    author,
+    face: member?.kind === "person" ? <Avatar /> : author && <Bot id={pilot?.id || id || author} />,
+  };
+}
+
+type TurnProps = Pick<TranscriptProps, "conversation" | "open" | "root" | "thread" | "agents" | "stopAgent" | "stopAgents" | "stopTurn"> & {
+  turn: Data[];
+  shown: Data[];
+  opened: number;
+  chips: ReturnType<typeof artifactsByTurn>;
+  edits: Map<number, Change[]>;
+  active?: boolean;
+  live?: boolean;
+  parts?: ReturnType<typeof workLog>;
+};
+
+const TurnSection = memo(function TurnSection({
+  turn, shown, opened, chips, edits, conversation, open, root, thread, parts, active, live,
+  agents = [], stopAgents, stopAgent, stopTurn,
+}: TurnProps) {
+  const channel = !!conversation;
+  const { rows, log, reply, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const switches = turn.some((m) => SWITCHES.includes(m.kind));
+  const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
+  const first = turn[0],
+    last = turn.at(-1)!;
+  const waiting = active && !conversation ? waitingOn(turn, agents) : [];
+  const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
+  const authors = conversation ? rows.filter((m, i) =>
+    m.kind === "text" && m.role !== "user" &&
+    (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
+      (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
+  ) : [];
+  const bylines = reply.map((_, i) => byline(conversation, authors[i]?.author || conversation?.speaker));
+  return (
+    <section>
+      {first.role === "user" && (
+        <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
+      )}
+      <Steps
+        rows={log}
+        hideThinking={!!conversation}
+        root={root}
+        active={active && !reply.length}
+        waiting={waiting.length || command ? (
+          <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
+            stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
+        ) : undefined}
+        seconds={Math.max(
+          0,
+          Math.round((last.created_at - first.created_at) / 1000),
+        )}
+      />
+      {edits.has(first.id) && (
+        <Suspense fallback={null}>
+          <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
+        </Suspense>
+      )}
+      {switches && <Switches turn={turn} all={shown} />}
+      {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
+          sender stack under its first byline. */}
+      {reply.flatMap((text, i) => [
+        ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
+        <Message
+          key={i}
+          {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
+          user={false}
+          inline={!conversation}
+          text={text}
+          streaming={active && !!live && i === reply.length - 1}
+          rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
+        />,
+      ])}
+      {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
+      {chips.get(first.id)?.map((a, _, turnChips) => (
+        <ArtifactChip
+          key={a.id}
+          artifact={a}
+          label={chipLabel(a, turnChips)}
+          // Read where the thread runs, this computer or the one that runs it. The opener comes with the
+          // Markdown renderer, loaded after the first paint.
+          onOpen={() =>
+            void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
+          }
+        />
+      ))}
+      {switches && <Switches turn={turn} all={shown} late />}
+    </section>
+  );
+});
+
+// Only history is windowed. The live section stays in normal flow with its own stable key.
+const History = memo(function History({ items }: { items: React.ReactElement[] }) {
+  const host = useRef<HTMLDivElement>(null);
+  const rows = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => host.current?.closest<HTMLElement>(".transcript") ?? null,
+    getItemKey: (i) => items[i].key!,
+    estimateSize: () => 240,
+    initialOffset: () => items.length * 240,
+    overscan: 2,
+  });
+  return (
+    <div ref={host} className="longList" style={{ "--total": rows.getTotalSize() + "px" } as React.CSSProperties}>
+      {rows.getVirtualItems().map((row) => (
+        <div key={row.key} ref={rows.measureElement} data-index={row.index} className="longRow"
+          style={{ "--at": row.start + "px" } as React.CSSProperties}>
+          {items[row.index]}
+        </div>
+      ))}
+    </div>
+  );
+});
+
+export const Transcript = memo(function Transcript({
+  messages,
+  live,
+  working,
+  sent,
+  changes,
+  turns,
+  conversation: room,
+  artifacts,
+  open,
+  root,
+  agents = [],
+  stopAgents,
+  stopAgent,
+  stopTurn,
+  thread,
+}: TranscriptProps) {
   const el = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const still = useRef(0);
@@ -201,36 +323,30 @@ export function Transcript({
   }, []);
   // A bubble rises in when it arrives while the conversation is open; what was there when it opened stays still.
   const [opened] = useState(Date.now);
-  const arrived = (row?: Data) => !!conversation && !!row && row.created_at >= opened - SENT_SLACK_MS;
+  const conversation = useMemo(() => room, [room?.pilot, room?.members, room?.pilots, room?.speaker]);
   const leaving = useLeaving(working && !!conversation?.pilot);
-  function byline(id?: string) {
-    if (!conversation) return {};
-    const member = conversation.members.find((m) => m.id === id);
-    const pilot = conversation.pilot || conversation.pilots.find(
-      (p) => p.id === member?.pilot?.id || p.id === id,
-    );
-    const author = pilot?.name || member?.name || id;
-    return {
-      author,
-      face: member?.kind === "person" ? <Avatar /> : author && <Bot id={pilot?.id || id || author} />,
-    };
-  }
-  const chips = artifactsByTurn(artifacts);
-  const edits = new Map(turns.map((t) => [t.id, t.files]));
+  const chips = useMemo(() => artifactsByTurn(artifacts), [artifacts.length ? artifacts : null]);
+  const edits = useMemo(() => new Map(turns?.map((t) => [t.id, t.files])), [turns?.length ? turns : null]);
   const shown = useMemo(() => dropResent(messages), [messages]);
-  const groups: Data[][] = [];
-  for (const msg of shown) {
-    if (!groups.length || msg.role === "user") groups.push([]);
-    groups.at(-1)!.push(msg);
-  }
-  const parts = groups.map((turn, index) => workLog(turn, index === groups.length - 1 ? live : "", {
-    active: working && index === groups.length - 1,
-    channel: !!conversation,
-  }));
-  // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
-  const writing = !!parts.at(-1)?.reply.length;
-  // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
+  const groups = useMemo(() => {
+    const list: Data[][] = [];
+    for (const msg of shown) {
+      if (!list.length || msg.role === "user") list.push([]);
+      list.at(-1)!.push(msg);
+    }
+    return list;
+  }, [shown]);
+  const shared = useMemo(() => ({ shown, opened, chips, edits, conversation, open, root, thread }),
+    [shown, opened, chips, edits, conversation, open, root, thread]);
+  const history = useMemo(() => groups.slice(0, -1).map((turn) =>
+    <TurnSection key={turn[0].id} turn={turn} {...shared} />
+  ), [groups, shared]);
   const last = groups.at(-1);
+  const channel = !!conversation;
+  const parts = useMemo(() => last && workLog(last, live, { active: working, channel }), [last, live, working, channel]);
+  // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
+  const writing = !!parts?.reply.length;
+  // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
   const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
   const now = ours ? last ?? [] : [];
   const verb = pilotVerb(now, !!live);
@@ -250,81 +366,13 @@ export function Transcript({
       }}
     >
       <div className="measure">
-        {parts.map(({ rows, log, reply, visuals }, index) => {
-          const turn = groups[index];
-          const first = turn[0],
-            last = turn.at(-1)!;
-          const active = working && index === groups.length - 1;
-          const waiting = active && !conversation ? waitingOn(turn, agents) : [];
-          const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
-          const authors = conversation ? rows.filter((m, i) =>
-            m.kind === "text" && m.role !== "user" &&
-            (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
-              (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
-          ) : [];
-          const bylines = reply.map((_, i) => byline(authors[i]?.author || conversation?.speaker));
-          return (
-            <section key={first.id}>
-              {first.role === "user" && (
-                <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
-              )}
-              <Steps
-                rows={log}
-                hideThinking={!!conversation}
-                root={root}
-                active={active && !reply.length}
-                waiting={waiting.length || command ? (
-                  <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
-                    stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
-                ) : undefined}
-                seconds={Math.max(
-                  0,
-                  Math.round((last.created_at - first.created_at) / 1000),
-                )}
-              />
-              {edits.has(first.id) && (
-                <Suspense fallback={null}>
-                  <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
-                </Suspense>
-              )}
-              <Suspense fallback={null}>
-                <Switches turn={turn} all={shown} />
-              </Suspense>
-              {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
-                  sender stack under its first byline. */}
-              {reply.flatMap((text, i) => [
-                ...visuals.filter((v) => v.at === i).map((v) => <Visual key={v.key} data={v.data} />),
-                <Message
-                  key={i}
-                  {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
-                  user={false}
-                  inline={!conversation}
-                  text={text}
-                  streaming={active && !!live && i === reply.length - 1}
-                  rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
-                />,
-              ])}
-              {visuals.filter((v) => v.at >= reply.length).map((v) => <Visual key={v.key} data={v.data} />)}
-              {chips.get(first.id)?.map((a, _, turnChips) => (
-                <ArtifactChip
-                  key={a.id}
-                  artifact={a}
-                  label={chipLabel(a, turnChips)}
-                  // Read where the thread runs, this computer or the one that runs it. The opener comes with the
-                  // Markdown renderer, loaded after the first paint.
-                  onOpen={() =>
-                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-                  }
-                />
-              ))}
-              <Suspense fallback={null}>
-                <Switches turn={turn} all={shown} late />
-              </Suspense>
-            </section>
-          );
-        })}
+        {groups.length > 30 ? <History items={history} /> : history}
+        {last && (
+          <TurnSection key={last[0].id} turn={last} {...shared} parts={parts} active={working} live={!!live}
+            agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
+        )}
         {!groups.length && live && (
-          <Message {...byline(conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
+          <Message {...byline(conversation, conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
             rise={!!conversation} />
         )}
         {(working || leaving) && conversation?.pilot ? (
@@ -347,7 +395,7 @@ export function Transcript({
       </div>
     </div>
   );
-}
+});
 // A stored message's time and the moment it was sent are read from two clocks of one computer.
 const SENT_SLACK_MS = 2000;
 // The live block of a Pilot's DM stays a moment after its turn ends, folding away (theme.css .pilotLive[data-leaving]),

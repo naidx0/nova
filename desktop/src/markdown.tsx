@@ -82,7 +82,7 @@ const closes = (line: string, fence: string) => {
   const mark = fenceMark(line);
   return !!mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim();
 };
-export function blocks(text: string): string[] {
+function splitBlocks(text: string) {
   const lines = text.split("\n"),
     out: string[] = [],
     prose: string[] = [];
@@ -103,7 +103,33 @@ export function blocks(text: string): string[] {
     else prose.push(line);
   }
   out.push(lines.slice(start).join("\n"));
-  return whole.test(prose.join("\n")) ? [text] : out;
+  return whole.test(prose.join("\n")) ? null : out;
+}
+export function blocks(text: string): string[] {
+  return splitBlocks(text) ?? [text];
+}
+
+// Only the last block can still change on append. Keep the cache local to one reply. A reference
+// label may span blank lines, so never commit a prefix containing the start of one.
+export function createBlockParser() {
+  let previous = "", offset = 0;
+  const done: string[] = [];
+  return (text: string) => {
+    if (!text.startsWith(previous)) {
+      done.length = 0;
+      offset = 0;
+    }
+    previous = text;
+    const tail = splitBlocks(text.slice(offset));
+    if (!tail) return [text];
+    const result = done.concat(tail);
+    for (let i = 0; i < tail.length - 1; i++) {
+      if (/^ {0,3}\[/m.test(tail[i])) break;
+      done.push(tail[i]);
+      offset += tail[i].length + 1;
+    }
+    return result;
+  };
 }
 // A block's visual fences, split out of its prose. A fence is a visual once its closing line is complete: followed by
 // more of the reply, or the reply has finished. Until then it is pending; a finished reply that never closed it
@@ -163,24 +189,29 @@ const Fence = memo(function Fence({ source }: { source: string }) {
   const data = useMemo(() => ({ v: 1 as const, title: titleOf(source), html: source }), [source]);
   return <Visual data={data} />;
 });
-export default function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
-  const list = blocks(text);
-  if (!inline) return list.map((b, i) => <Block key={i} text={b} />);
-  // Keys stay block and piece, so a visual that starts in the last block leaves every block before it alone.
-  return list.flatMap((b, i) =>
-    pieces(b, i === list.length - 1, streaming).map((p, j) =>
+const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: string; streaming: boolean }) {
+  return (
+    pieces(text, true, streaming).map((p, j) =>
       "text" in p ? (
-        <Block key={i + ":" + j} text={p.text} />
+        <Block key={j} text={p.text} />
       ) : p.state === "closed" ? (
-        <Fence key={i + ":" + j} source={p.ui} />
+        <Fence key={j} source={p.ui} />
       ) : p.state === "pending" ? (
-        <Pending key={i + ":" + j} />
+        <Pending key={j} />
       ) : (
-        <div key={i + ":" + j}>
+        <div key={j}>
           <p className="genuiReason" role="status">{reasons.unclosed}</p>
           <Block text={p.fence} />
         </div>
       ),
-    ),
+    )
   );
-}
+});
+export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
+  const parse = useMemo(createBlockParser, []);
+  const list = streaming ? parse(text) : blocks(text);
+  return list.map((b, i) => inline
+    ? <InlineBlock key={i} text={b} streaming={streaming && i === list.length - 1} />
+    : <Block key={i} text={b} />
+  );
+});
