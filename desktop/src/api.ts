@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { areaOf, QueryStore, type EventArea, type Identity } from "./queries";
+export type { EventArea } from "./queries";
 import type { Profile } from "./profile";
 export type Data = Record<string, any>;
 export type Thread = {
@@ -199,47 +201,28 @@ declare global {
   }
 }
 export const { call } = window.nova;
+export const queries = new QueryStore(call);
+export function useLive(thread?: string) {
+  const live = useMemo(() => queries.live(thread || ""), [thread]);
+  return useSyncExternalStore(live.subscribe, live.getSnapshot, live.getSnapshot);
+}
+
 export function useQuery<T = Data>(
   method: string,
   params: Data = {},
   revision = 0,
+  identity?: Identity,
 ) {
-  const [value, set] = useState<{ key: string; revision: number; data?: T; error?: string }>();
-  const key = JSON.stringify([method, params]);
+  const query = useMemo(() => queries.query(method, params, identity),
+    [method, JSON.stringify(params), identity?.workspace, identity?.session]);
+  const snapshot = useSyncExternalStore(query.subscribe, query.getSnapshot, query.getSnapshot);
+  const last = useRef({ query, revision });
   useEffect(() => {
-    if (!method) return;
-    let active = true;
-    let serial = 0;
-    function read() {
-      const turn = ++serial;
-      call<T>(method, params).then(
-        (data) => {
-          if (active && turn === serial) set({ key, revision, data });
-        },
-        (err) => {
-          if (active && turn === serial) set({ key, revision, error: reason(err) });
-        },
-      );
-    }
-    read();
-    const area = refreshArea[method];
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = area
-      ? onArea(area, () => {
-          if (!timer)
-            timer = setTimeout(() => {
-              timer = undefined;
-              read();
-            }, 100);
-        })
-      : undefined;
-    return () => {
-      off?.();
-      clearTimeout(timer);
-      active = false;
-    };
-  }, [key, revision]);
-  return value?.key === key ? value : { key, revision: -1 };
+    if (last.current.query === query && last.current.revision !== revision) query.refresh();
+    last.current = { query, revision };
+  }, [query, revision]);
+  return { key: query.key, revision: snapshot ? revision : -1, data: snapshot?.data as T | undefined,
+    error: snapshot?.error, position: snapshot?.position };
 }
 export const reason = (err: unknown) => String(err).split("Error: ").at(-1)!;
 const names: Record<string, string> = {
@@ -1567,62 +1550,6 @@ export function subscribe<T extends string>(
   });
 }
 
-function areaOf(topic: string) {
-  if (topic.startsWith("usage://")) return "usage";
-  if (
-    topic.startsWith("account://") ||
-    topic.startsWith("accounts://") ||
-    topic.startsWith("providers://") ||
-    topic.startsWith("oauth://")
-  )
-    return "providers";
-  if (
-    topic.startsWith("cli://") ||
-    topic.startsWith("clis://") ||
-    topic.startsWith("update://")
-  )
-    return "updates";
-  if (topic.startsWith("settings://")) return "settings";
-  if (topic.startsWith("memory://") || topic.startsWith("teammates://memory"))
-    return "memory";
-  if (topic.startsWith("connectors://")) return "tools";
-  if (topic.startsWith("routines://") || topic.startsWith("automation://"))
-    return "routines";
-  if (
-    topic.startsWith("pilots://") ||
-    topic.startsWith("teammates://") ||
-    topic.startsWith("bots://")
-  )
-    return "pilots";
-  if (
-    topic.startsWith("devices://") ||
-    topic.startsWith("peers://") ||
-    topic.startsWith("computer://")
-  )
-    return "devices";
-  if (topic.startsWith("peer://") || topic.startsWith("chats://"))
-    return "chats";
-  if (
-    topic.startsWith("control://") ||
-    topic.startsWith("factory://") ||
-    topic.startsWith("sandboxes://")
-  )
-    return "control";
-  if (topic.startsWith("blobs://") || topic.startsWith("room://"))
-    return "artifacts";
-  if (topic.startsWith("waiting://") || topic.startsWith("notifications://"))
-    return "inbox";
-  if (
-    topic.startsWith("thread://") ||
-    topic.startsWith("threads://") ||
-    topic.startsWith("queue://") ||
-    topic.startsWith("goal://") ||
-    topic.startsWith("leave://")
-  )
-    return "threads";
-  return undefined;
-}
-export type EventArea = NonNullable<ReturnType<typeof areaOf>>;
 export function onArea(
   area: EventArea,
   fn: (topic: string, payload: unknown) => void,
@@ -1631,23 +1558,3 @@ export function onArea(
     if (areaOf(topic) === area) fn(topic, payload);
   });
 }
-const refreshArea: Record<string, EventArea | undefined> = {
-  settings: "settings",
-  memory: "memory",
-  audit: "inbox",
-  chat_members: "chats",
-  chat_invites: "chats",
-  skills: "control",
-  plugins: "tools",
-  tools: "tools",
-  artifacts: "artifacts",
-  routines: "routines",
-  models: "providers",
-  control_list: "control",
-  devices_list: "devices",
-  remote_jobs: "devices",
-  provider_status: "providers",
-  routine_approvals: "routines",
-  teammate_memory_list: "memory",
-  asks: "inbox",
-};

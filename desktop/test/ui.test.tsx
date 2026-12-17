@@ -324,6 +324,24 @@ test("a repeated command is one line with how many of its runs failed", () => {
   assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--bad18\)/);
 });
 
+test("large replies window history even in a dozen turns and keep the latest turn and its scroll anchor", () => {
+  const draw = (size: number) => {
+    const messages = Array.from({ length: 12 }, (_, i) => [
+      { id: 2 * i, role: "user", kind: "text", body: "Prompt " + i, created_at: i },
+      { id: 2 * i + 1, role: "agent", kind: "text", body: "word ".repeat(size), created_at: i },
+    ]).flat();
+    return renderToStaticMarkup(
+      <thread.Transcript messages={messages} live="" working={false} changes={[]} artifacts={[]} open={() => {}} />,
+    );
+  };
+  const short = draw(1), long = draw(500);
+  assert.match(short, /Prompt 0</);
+  assert.doesNotMatch(short, /longList/);
+  assert.ok(long.includes("longList") && !long.includes("Prompt 0<"));
+  assert.match(long, /data-turn="22"/);
+  assert.match(long, /Prompt 11</);
+});
+
 test("a turn of thousands of steps draws only the lines in view, in a list of its full height", () => {
   const rows = Array.from({ length: 400 }, (_, i) => (i % 2 ? "Ran  step " + i : "Edited  f" + i + ".ts  +1 -0"));
   const html = renderToStaticMarkup(<Steps rows={rows} seconds={600} />);

@@ -3,6 +3,7 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
+import type { Position } from "./queries";
 import { Avatar } from "./icons";
 import {
   ArtifactChip,
@@ -153,6 +154,7 @@ type TranscriptProps = {
   // Stops the running turn: a command it still runs goes with it.
   stopTurn?: () => void;
   messages: Data[];
+  position?: Position;
   live: string;
   working: boolean;
   // When a message to this DM or channel was sent, while its run is still in flight.
@@ -266,6 +268,7 @@ const estimatedTurnHeight = 240;
 
 export const Transcript = memo(function Transcript({
   messages,
+  position,
   live,
   working,
   sent,
@@ -282,7 +285,8 @@ export const Transcript = memo(function Transcript({
   thread,
 }: TranscriptProps) {
   const el = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  const restore = useRef(position?.id);
+  const follow = useRef(restore.current == null);
   const still = useRef(0);
   const keep = useCallback(() => {
     const pane = el.current;
@@ -318,7 +322,10 @@ export const Transcript = memo(function Transcript({
   const shared = useMemo(() => ({ shown, opened, chips, edits, conversation, open, root, thread }),
     [shown, opened, chips, edits, conversation, open, root, thread]);
   // Only history is windowed. The newest section stays in normal flow under the spacer.
-  const windowed = groups.length > 30;
+  // A handful of long Markdown replies can cost more to remount than dozens of short turns.
+  // Count history only, so the newest reply never switches layouts as it streams.
+  const windowed = useMemo(() => groups.length > 30 || groups.slice(0, -1)
+    .reduce((size, turn) => size + turn.reduce((n, m) => n + m.body.length, 0), 0) > 16_384, [groups]);
   const count = Math.max(0, groups.length - 1);
   const rows = useVirtualizer({
     enabled: windowed,
@@ -326,21 +333,50 @@ export const Transcript = memo(function Transcript({
     getScrollElement: () => el.current,
     getItemKey: useCallback((i: number) => groups[i][0].id, [groups]),
     estimateSize: () => estimatedTurnHeight,
-    initialOffset: () => follow.current ? count * estimatedTurnHeight : el.current?.scrollTop ?? 0,
+    initialOffset: () => {
+      const at = groups.findIndex((g) => g[0].id === restore.current);
+      return at >= 0 ? at * estimatedTurnHeight : follow.current ? count * estimatedTurnHeight : el.current?.scrollTop ?? 0;
+    },
     overscan: 2,
   });
   const height = rows.getTotalSize();
   // A scroll event can precede ResizeObserver when measured rows replace their estimates.
   useLayoutEffect(keep, [height, keep]);
   const visible = rows.getVirtualItems();
+  // Save the first visible turn on departure. Its absolute scroll position can change when the
+  // virtualizer replaces estimates with measurements, so restore relative to its message id.
+  useLayoutEffect(() => {
+    const pane = el.current;
+    if (!pane || !position) return;
+    return () => {
+      position.id = undefined;
+      if (follow.current) return;
+      const top = pane.getBoundingClientRect().top;
+      for (const section of pane.querySelectorAll<HTMLElement>(".measure > section[data-turn]")) {
+        const rect = section.getBoundingClientRect();
+        if (rect.bottom <= top) continue;
+        position.id = Number(section.dataset.turn);
+        position.offset = top - rect.top;
+        break;
+      }
+    };
+  }, [position]);
+  useLayoutEffect(() => {
+    const pane = el.current;
+    if (!pane || restore.current == null) return;
+    const row = pane.querySelector<HTMLElement>(`[data-turn="${restore.current}"]`);
+    if (!row) return;
+    pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top + (position?.offset ?? 0);
+    restore.current = undefined;
+  });
   const history = useMemo(() => {
     const draw = (turn: Data[]) => <TurnSection turn={turn} {...shared} />;
     return windowed ? visible.map((row) => (
-      <section key={row.key} ref={rows.measureElement} data-index={row.index} className="longRow"
+      <section key={row.key} ref={rows.measureElement} data-turn={row.key} data-index={row.index} className="longRow"
         style={{ "--at": row.start + "px" } as React.CSSProperties}>
         {draw(groups[row.index])}
       </section>
-    )) : groups.slice(0, -1).map((turn) => <section key={turn[0].id}>{draw(turn)}</section>);
+    )) : groups.slice(0, -1).map((turn) => <section key={turn[0].id} data-turn={turn[0].id}>{draw(turn)}</section>);
   }, [groups, shared, windowed, visible, rows]);
   const last = groups.at(-1);
   const channel = !!conversation;
@@ -369,7 +405,7 @@ export const Transcript = memo(function Transcript({
       <div className={windowed ? "measure longList" : "measure"}>
         {windowed && <div style={{ height }} />}
         {last && history.concat(
-          <section key={last[0].id}>
+          <section key={last[0].id} data-turn={last[0].id}>
             <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live}
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
