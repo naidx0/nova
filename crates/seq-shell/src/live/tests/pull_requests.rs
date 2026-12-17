@@ -407,7 +407,8 @@ async fn a_watch_sends_each_comment_once_and_stops_at_the_cap_for_a_head() {
         .unwrap();
     gh.set(world(red(HEAD_B), graphql(&[(15, 40, "rui", "e")])));
     live.thread_pr_status(tid, gh.path.clone()).await;
-    assert_eq!(queued().len(), 4);
+    // Turning off now retracts the four waiting fixes as well as preventing new ones.
+    assert!(queued().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
