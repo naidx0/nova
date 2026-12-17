@@ -120,8 +120,10 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
   const html = renderToStaticMarkup(
     <r.RoutineItem row={row as any} now={Date.now()} open toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
   );
+  // The words a person reads, whatever elements carry them ("Next" is its own muted label).
+  const text = html.replace(/<[^>]+>/g, "");
   for (const words of ["Morning triage", "Atlas", "Every weekday at 09:00", "Only looks", "Next In 12 min", "Run now", "Edit"])
-    assert.ok(html.includes(words), words);
+    assert.ok(text.includes(words), words);
   assert.match(html, /class="routineState NeedsYou"[^>]*>.*Needs you/);
   assert.match(html, /Waits for you:<\/b> Which runtime should the brief assume\?/);
   for (const action of ["Allow", "Decline", "Open"]) assert.match(html, new RegExp(">" + action + "<"));
