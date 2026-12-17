@@ -109,6 +109,14 @@ impl CodeSpec {
     }
 
     pub fn invitation(target: Target) -> CodeSpec {
+        // A computer's name goes on cards: the most of it a card carries.
+        let target = match target {
+            Target::Device { name, kind } => Target::Device {
+                name: card_name(&name),
+                kind,
+            },
+            other => other,
+        };
         CodeSpec {
             kind: CodeKind::Invitation,
             target: Some(target),
@@ -1564,6 +1572,13 @@ mod tests {
         let card = joiner_card(&id(2), &code, "bo", &long, None, None, T);
         let r = b.redeem(&open.id, id(2).key(), &RedeemStep::join(&code, card), T);
         assert!(matches!(r, RedeemReply::Pending { .. }), "{r:?}");
+        // A computer's name as an invitation names it: the same cut.
+        let named = Target::Device {
+            name: long.clone(),
+            kind: DeviceKind::Computer,
+        };
+        let (_, open) = b.create(CodeSpec::invitation(named), 0, T).unwrap();
+        assert!(matches!(open.target, Some(Target::Device { ref name, .. }) if *name == fits));
         b.set_name("alex", &format!("a{long}"));
         let (code, open) = b.create(CodeSpec::friend(), 0, T).unwrap();
         let peek = b.redeem(&open.id, id(3).key(), &RedeemStep::peek(&code), T);

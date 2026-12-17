@@ -12274,6 +12274,21 @@ mod tests {
         );
     }
 
+    /// A computer named past the 80 bytes a card carries (27 CJK characters) still makes a device code, named with the
+    /// most of that name that fits.
+    #[test]
+    fn a_device_code_names_a_computer_of_wide_characters() {
+        let net = MemNetwork::new();
+        let mut home = machine(&net, "Rae");
+        home.acknowledge(T0).unwrap();
+        let wide = char::from_u32(0x4e2d).unwrap();
+        let into = json!({ "into": "device", "name": wide.to_string().repeat(27) });
+        let made = home
+            .create_invite("invitation", Some(into), false, None, T0)
+            .unwrap();
+        assert_eq!(made["into"]["name"], wide.to_string().repeat(26));
+    }
+
     /// 538, rewritten (a yes once failed with "Choose a work folder first" and the other computer showed
     /// nothing): a yes with no work folder here links both computers; the folder is a later step (an
     /// ask fails with the reason until it is chosen). A file named as the folder is still refused.
