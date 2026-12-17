@@ -756,6 +756,13 @@ test("on macOS the rail draws its divider only below the traffic lights, even if
   assert.match(divider, /border-right: 1px solid var\(--line\);/);
 });
 
+test("on macOS the workspace icon clears the strip without shifting the other rail buttons", () => {
+  const icon = rule(':root[data-platform="macos"] .rail button.identity');
+  assert.match(icon, /margin-top: var\(--space-6\);/);
+  assert.match(icon, /margin-bottom: var\(--space-4\);/);
+  assert.equal(px(rule(":root"), "--space-6") + px(rule(":root"), "--space-4"), px(rule(".rail button.identity"), "margin-bottom"));
+});
+
 test("on macOS the sidebar edge clears the lights while expanding from zero", () => {
   // aria-valuenow already reports the expanded size while the edge is still at the rail.
   const mac = ':root[data-platform="macos"]';

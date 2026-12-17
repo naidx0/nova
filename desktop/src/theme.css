@@ -1079,6 +1079,10 @@ header button,
   padding-right: 1px;
   border-right: 0;
 }
+:root[data-platform="macos"] .rail button.identity {
+  margin-top: var(--space-6);
+  margin-bottom: var(--space-4);
+}
 :root[data-platform="macos"] .rail::after {
   content: "";
   position: absolute;
