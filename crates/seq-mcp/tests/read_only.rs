@@ -290,6 +290,8 @@ async fn a_read_only_runs_writes_are_refused_and_its_reads_reach_the_host() {
         ),
         ("worktree", json!({"action": "merge", "thread_id": 1})),
         ("worktree", json!({"action": "discard", "thread_id": 1})),
+        // Starting a review starts a run: not a read.
+        ("worktree", json!({"action": "review", "thread_id": 1})),
         ("thread", json!({"action": "archive", "thread_id": 1})),
         ("thread", json!({"action": "stop", "thread_id": 1})),
         ("thread_archive", json!({"thread_id": 1})),
@@ -327,6 +329,11 @@ async fn a_read_only_runs_writes_are_refused_and_its_reads_reach_the_host() {
             "worktree",
             json!({"action": "diff", "thread_id": 1}),
             "worktree:diff",
+        ),
+        (
+            "worktree",
+            json!({"action": "review_read", "thread_id": 1}),
+            "worktree:review_read",
         ),
         ("thread", json!({"action": "list"}), "threads"),
         (
@@ -564,7 +571,7 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
         "worktree: {}",
         desc(worktree)
     );
-    assert_eq!(actions(worktree), ["diff"]);
+    assert_eq!(actions(worktree), ["diff", "review_read"]);
     // message is a commit's alone.
     assert_eq!(props(worktree), ["action", "thread_id"]);
     let thread = find("thread");

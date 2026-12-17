@@ -170,6 +170,37 @@ async fn the_worktree_tool_is_listed_only_for_a_lead_in_a_git_project() {
     assert!(names(&over).await.contains(&"worktree".to_string()));
 }
 
+/// A code review of a side thread goes through the tool's own dispatch, not only the host: `review` starts one and
+/// `review_read` reads it, each reaching the host as the caller.
+#[tokio::test]
+async fn a_review_and_its_read_go_through_the_tools_dispatch() {
+    let host = Arc::new(Host {
+        caps: git_lead(),
+        ..Host::default()
+    });
+    let c = client(host.clone(), 0).await;
+    let desc = c
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.name == "worktree")
+        .and_then(|t| t.description.map(|d| d.to_string()))
+        .unwrap_or_default();
+    assert!(desc.contains("review_read"), "{desc}");
+    for action in ["review", "review_read"] {
+        let (ok, v) = call(&c, "worktree", json!({"action": action, "thread_id": 5})).await;
+        assert!(ok, "{action}: {v}");
+        assert_eq!(v["action"], action);
+    }
+    let calls = host.calls.lock().unwrap().clone();
+    let actions: Vec<&str> = calls.iter().map(|(_, a)| a.action.as_str()).collect();
+    assert_eq!(actions, ["review", "review_read"]);
+    assert!(calls
+        .iter()
+        .all(|(who, a)| who.run_id == "run-d0" && a.thread_id == 5));
+}
+
 /// Each action reaches the host as the caller, over the socket too; a wrong action or a commit with no message is
 /// refused before the host is asked; the schema offers no way to force a discard (only the person can).
 #[tokio::test]
@@ -214,7 +245,9 @@ async fn the_worktree_tool_reaches_the_host_and_cannot_force() {
     assert!(!ok && v.to_string().contains("message"), "{v}");
     let (ok, v) = call(&c, "worktree", json!({"action": "push", "thread_id": 5})).await;
     assert!(
-        !ok && v.to_string().contains("diff, commit, merge or discard"),
+        !ok && v
+            .to_string()
+            .contains("diff, commit, merge, discard, review or review_read"),
         "{v}"
     );
     let calls = host.calls.lock().unwrap().clone();

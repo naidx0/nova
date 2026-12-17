@@ -1939,8 +1939,8 @@ fn read_only_descriptor(t: &mut rmcp::model::Tool) {
             &["action", "thread_id", "prompt", "limit"],
         ),
         "worktree" => (
-            "A writing sub-agent's own git worktree (await gives its branch): diff: its changes.",
-            &["diff"],
+            "A writing sub-agent's own git worktree (await gives its branch): diff: its changes; review_read: its code review.",
+            &["diff", "review_read"],
             &["action", "thread_id"],
         ),
         // `affected` runs the checkout's own script — a write's trust — so a read only run is told of
@@ -2932,12 +2932,12 @@ impl HarnessServer {
             return err_text(HarnessError::DepthCap(self.max_depth).to_string());
         }
         match a.action.trim() {
-            "diff" | "merge" | "discard" => {}
+            "diff" | "merge" | "discard" | "review" | "review_read" => {}
             "commit" if a.message.as_deref().is_some_and(|m| !m.trim().is_empty()) => {}
             "commit" => return err_text("worktree commit needs message".into()),
             other => {
                 return err_text(format!(
-                    "worktree has no action {other:?}: use diff, commit, merge or discard"
+                    "worktree has no action {other:?}: use diff, commit, merge, discard, review or review_read"
                 ))
             }
         }
