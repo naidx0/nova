@@ -531,12 +531,15 @@ try {
         glass: card.backgroundColor === glass && card.backdropFilter.includes("blur(40px)"),
         eyebrow: !!title && getComputedStyle(title).textTransform === "uppercase",
         icon: !!el.querySelector(".toastIcon svg"),
+        // The close button is the kit's ghost action: no fill at rest, in either theme.
+        close: getComputedStyle(el.querySelector(".toastClose")).backgroundColor,
         above: composer ? composer.top - el.getBoundingClientRect().bottom : null,
       };
     });
     assert.ok(look.glass, "the toast wears the update sheet's glass");
     assert.ok(look.eyebrow, "its title is the sheet's eyebrow over the thread's title");
     assert.ok(look.icon, "its icon says what kind of notice it is");
+    assert.equal(look.close, "rgba(0, 0, 0, 0)", "its close button has no fill at rest in " + theme);
     assert.ok(look.above !== null && look.above >= 12, "it stands clear above the composer: " + look.above);
     assert.ok(await toast.getByRole("button", { name: "Dismiss", exact: true }).isVisible(), "it has a close button");
     await page.waitForTimeout(450);
