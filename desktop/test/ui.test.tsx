@@ -1855,7 +1855,8 @@ test("a pick made in a thread goes once it is sent and when the person leaves th
   assert.doesNotMatch(source, /useState<Record<string, Data>>\(\{\}\)/);
   const go = source.slice(source.indexOf("function go(page: string"), source.indexOf("function go(page: string") + 300);
   assert.match(go, /pin\(undefined\);/);
-  assert.match(source, /pin\(undefined\);\s*if \(!thread \|\| task\)/);
+  // The send's new-thread branch no longer names a Task switch (gone with it): the pick still goes right before it.
+  assert.match(source, /pin\(undefined\);\s*if \(!thread\)/);
 });
 
 // A switch used to be confirmed above the composer, keyed by thread, agent, model and last move, after a preview that
