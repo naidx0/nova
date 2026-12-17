@@ -112,7 +112,7 @@ export function ModelPicker({
         {listing || !provider || !model ? (
           <>
             <div className="pickBar">
-              {provider && model && <button title="Back to effort" onClick={() => list(false)}>
+              {provider && model && <button autoFocus title="Back to effort" onClick={() => list(false)}>
                 <ArrowLeft />
               </button>}
               <b>Select model</b>

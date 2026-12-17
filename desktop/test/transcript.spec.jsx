@@ -84,6 +84,7 @@ for (const surface of ["details", "DM", "editor"]) {
         await act(async () => picker.querySelector(".pickModel").click());
       }
       expect([...picker.querySelectorAll(".pickProvider h4")].map(h => h.textContent)).toEqual(["claude", "codex"]);
+      expect(picker.contains(document.activeElement)).toBe(true);
       expect(saves).toHaveLength(0);
       await act(async () => picker.querySelectorAll(".modelRow button")[1].click());
       const draft = { ...pilot, agent: "codex", model: "default" };
