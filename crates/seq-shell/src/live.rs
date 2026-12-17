@@ -250,6 +250,7 @@ struct LiveTask {
 pub struct Live {
     pub store: Arc<Mutex<Store>>,
     pub hub: Arc<ApprovalHub>,
+    card_waiters: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
     pub socket: PathBuf,
     pub seqd: PathBuf,
     /// seqd's data dir (accounts.db, usage.db): `SEQUENCE_DATA` or ~/.sequence.
@@ -840,6 +841,7 @@ impl Live {
             eprintln!("could not recover Pilot task results: {e}");
         }
         let live = Arc::new(Live {
+            card_waiters: Mutex::default(),
             browser: crate::browser::BrowserHub::new(data.clone(), hub.clone()),
             store,
             hub,

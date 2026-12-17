@@ -428,3 +428,179 @@ async fn rev1261_non_driver_question_leaves_no_stranded_reason() {
     card.await.unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn mcp_card_wake_over_the_harness_socket() {
+    use rmcp::{model::CallToolRequestParams, ClientHandler, ServiceExt};
+    use sequence_core::{asks::Who, threadtools::Scope};
+    use std::time::{Duration, Instant};
+
+    struct Client;
+    impl ClientHandler for Client {}
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let db = dir.join("cards.db");
+    let store = Arc::new(Mutex::new(Store::open(&db).unwrap()));
+    let TestApp { live, heard, .. } = live_app_on(dir, store.clone(), vec![]);
+    let thread_id = store.guard().create_thread("Ship", "claude", None).unwrap();
+    let run = "card-run";
+    assert!(live.activate_run(run, thread_id));
+    live.secrets.guard().insert(run.into(), String::new());
+    let path = dir.join("c.sock");
+    let listener = sequence_core::ipc::bind(&path).unwrap();
+    let host = tokio::spawn(seq_mcp::serve_listener(
+        listener,
+        Arc::new(AppHarness(live.clone())),
+    ));
+    let api = crate::Api {
+        store,
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: path.clone(),
+        runs: Arc::default(),
+        events: Arc::new(crate::NoEvents),
+        live: live.clone().into(),
+    };
+    let (tx, mut posted) = mpsc::unbounded_channel();
+    heard.listen_any("thread://tools", move |_| {
+        tx.send(()).unwrap();
+    });
+    let scope = Scope {
+        thread_id,
+        pilot: "claude".into(),
+        read_only: false,
+        on_its_own: false,
+    };
+    let server =
+        seq_mcp::thread::ThreadServer::new(Arc::new(Mutex::new(Store::open(db).unwrap())), scope)
+            .with_app(
+                Arc::new(seq_mcp::SocketHarness { path }),
+                Caller {
+                    run_id: run.into(),
+                    depth: 0,
+                },
+            );
+    let (a, b) = tokio::io::duplex(1 << 16);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let client = Client.serve(b).await.unwrap();
+    let ask = || {
+        let peer = client.peer().clone();
+        tokio::spawn(async move {
+            peer.call_tool(
+                CallToolRequestParams::new("approval_ask").with_arguments(
+                    json!({"question":"Ship?", "timeout": 10})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            )
+            .await
+            .unwrap()
+        })
+    };
+    let next = || async {
+        // wait: let the separate IPC request park after the post acknowledgement.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        api.asks().last().unwrap().id.clone()
+    };
+    let mut samples = Vec::new();
+    let first = ask();
+    tokio::time::timeout(Duration::from_secs(2), posted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let pending = next().await;
+    for _ in 0..20 {
+        let reply = ask();
+        tokio::time::timeout(Duration::from_secs(2), posted.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let id = next().await;
+        assert_ne!(pending, id);
+        let start = Instant::now();
+        api.ask_answer(&id, &json!({"pick":"Deny"}), Who::Owner)
+            .unwrap();
+        let answer = reply.await.unwrap();
+        samples.push(start.elapsed());
+        assert!(answer.content[0].as_text().unwrap().text.contains("Deny"));
+    }
+    samples.sort();
+    eprintln!(
+        "answer through MCP reply p95 (20 samples): {:?}",
+        samples[18]
+    );
+    assert!(!first.is_finished());
+    let other = ask();
+    tokio::time::timeout(Duration::from_secs(2), posted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let second = next().await;
+    api.ask_answer(&second, &json!({"pick":"Deny"}), Who::Owner)
+        .unwrap();
+    api.ask_answer(&pending, &json!({"pick":"Approve"}), Who::Owner)
+        .unwrap();
+    for (reply, pick) in [(first, "Approve"), (other, "Deny")] {
+        let answer = tokio::time::timeout(Duration::from_secs(1), reply)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(answer.content[0].as_text().unwrap().text.contains(pick));
+    }
+
+    let to_cancel = ask();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while live.card_waiters.guard().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    live.revoke_run(run);
+    let cancelled = tokio::time::timeout(Duration::from_secs(1), to_cancel)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled.is_error, Some(true));
+    assert!(cancelled.content[0]
+        .as_text()
+        .unwrap()
+        .text
+        .contains("run ended"));
+    assert!(live.card_waiters.guard().is_empty());
+    assert!(samples[18] < Duration::from_millis(50));
+
+    // The next run loses the listener while its protected settings change is pending.
+    assert!(live.activate_run(run, thread_id));
+    live.secrets.guard().insert(run.into(), String::new());
+    let change = client.call_tool(
+        CallToolRequestParams::new("settings_change").with_arguments(
+            json!({"settings":{"permission":"ask_first"}})
+                .as_object()
+                .unwrap()
+                .clone(),
+        ),
+    );
+    tokio::pin!(change);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::select! {
+            result = &mut change => panic!("changed without approval: {result:?}"),
+            _ = async {
+                while live.card_waiters.guard().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            } => host.abort(),
+        }
+        let reply = change.await.unwrap();
+        assert_eq!(reply.is_error, Some(true));
+    })
+    .await
+    .unwrap();
+    assert!(live.card_waiters.guard().is_empty());
+    assert_eq!(
+        api.store.guard().app_settings(None).unwrap().values["permission"],
+        "full_autonomy"
+    );
+}

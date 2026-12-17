@@ -1045,6 +1045,17 @@ pub trait Harness: Send + Sync {
             "this harness has no browser or screen to turn on".into(),
         ))
     }
+    /// Wait for a card pick to commit. True means reread the store, false means this
+    /// harness has no answer notifications. A failed or cancelled call is an error.
+    async fn wait_card(
+        &self,
+        _caller: &Caller,
+        _thread_id: i64,
+        _ask: i64,
+    ) -> Result<bool, HarnessError> {
+        Ok(false)
+    }
+
     /// Nova MCP slice 2: `seqd mcp thread` wrote the rows `(after, upto]` of `thread_id` into the store itself; the app
     /// draws them in the open thread at once. The default: nobody to tell.
     async fn thread_changed(

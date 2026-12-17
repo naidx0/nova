@@ -5,6 +5,35 @@ use super::*;
 /// thread_message over its earlier ones), shared memory and its writers' worktrees.
 pub struct AppHarness(pub Arc<Live>);
 
+impl Live {
+    pub(crate) fn card_answered(&self, id: &str) {
+        if let Some(waiters) = self.card_waiters.guard().remove(id) {
+            for waiter in waiters {
+                let _ = waiter.send(());
+            }
+        }
+    }
+}
+
+struct CardWait<'a> {
+    live: &'a Live,
+    id: String,
+    rx: oneshot::Receiver<()>,
+}
+
+impl Drop for CardWait<'_> {
+    fn drop(&mut self) {
+        self.rx.close();
+        let mut cards = self.live.card_waiters.guard();
+        if let Some(waiters) = cards.get_mut(&self.id) {
+            waiters.retain(|tx| !tx.is_closed());
+            if waiters.is_empty() {
+                cards.remove(&self.id);
+            }
+        }
+    }
+}
+
 pub(super) fn mapped_run_thread(
     runs: &Mutex<HashMap<String, i64>>,
     run_id: &str,
@@ -573,6 +602,47 @@ impl Harness for AppHarness {
                 && self.0.actions.get().is_some(),
             read_only,
         }
+    }
+
+    async fn wait_card(
+        &self,
+        caller: &Caller,
+        thread_id: i64,
+        ask: i64,
+    ) -> Result<bool, HarnessError> {
+        self.works_in(&self.at(caller), thread_id)?;
+        let id = format!("card:{thread_id}:{ask}");
+        let (tx, rx) = oneshot::channel();
+        // Register before looking for a pick committed while the IPC request was in flight.
+        self.0
+            .card_waiters
+            .guard()
+            .entry(id.clone())
+            .or_default()
+            .push(tx);
+        let mut wait = CardWait {
+            live: &self.0,
+            id,
+            rx,
+        };
+        if self
+            .0
+            .store
+            .guard()
+            .card_answer_of(thread_id, ask)
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .is_some()
+        {
+            return Ok(true);
+        }
+        tokio::time::timeout(
+            std::time::Duration::from_secs(seq_mcp::thread::WAIT_MAX_S),
+            &mut wait.rx,
+        )
+        .await
+        .map_err(|_| HarnessError::Failed("Card wait expired".into()))?
+        .map_err(|_| HarnessError::Failed("Card wait closed".into()))?;
+        Ok(true)
     }
 
     /// `seqd mcp thread` wrote rows into a thread the caller works in: the open thread draws them now.
