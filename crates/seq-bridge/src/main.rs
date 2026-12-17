@@ -134,6 +134,19 @@ async fn run() -> R<()> {
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("Missing launcher")?;
     let bearer = format!("Bearer {key}");
+    // The engine opens while the window connects; its services start only once the window is there.
+    let booting = tokio::task::spawn_blocking(|| {
+        let paths = boot::Paths::app()?;
+        let real = paths.guard_id.is_some();
+        // The credential store is asked about a session only when an account server is set (the setting, or
+        // SEQUENCE_ID_URL with no store yet).
+        let account = real
+            && sequence_core::Store::open_read_only(paths.store.join("sequence.db"))
+                .or_else(|_| sequence_core::Store::memory_db())
+                .is_ok_and(|s| seq_shell::account::signed_in(&s));
+        let b = boot::boot_with(paths, None, boot::app_peers(), account).map_err(e)?;
+        Ok::<_, String>((b, real))
+    });
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(e)?;
@@ -170,21 +183,13 @@ async fn run() -> R<()> {
         .await
         .map_err(e)??;
     drop(listener);
-    let app = tokio::task::spawn_blocking(|| {
-        let paths = boot::Paths::app()?;
-        let real = paths.guard_id.is_some();
-        // The credential store is asked about a session only when an account server is set (the setting, or
-        // SEQUENCE_ID_URL with no store yet).
-        let account = real
-            && sequence_core::Store::open_read_only(paths.store.join("sequence.db"))
-                .or_else(|_| sequence_core::Store::memory_db())
-                .is_ok_and(|s| seq_shell::account::signed_in(&s));
-        let b = boot::boot_with(paths, None, boot::app_peers(), account).map_err(e)?;
-        boot::start_services(&b, real);
-        Ok::<_, String>(b)
+    let (app, real) = booting.await.map_err(e)??;
+    let app = tokio::task::spawn_blocking(move || {
+        boot::start_services(&app, real);
+        app
     })
     .await
-    .map_err(e)??;
+    .map_err(e)?;
     let (mut send, mut receive) = ws.split();
     // Drop the receiver first so a blocked PTY reader can always finish.
     let (tx, receiver) = tokio::sync::mpsc::channel::<Value>(128);
