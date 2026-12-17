@@ -9,7 +9,6 @@ pub const ANTIGRAVITY_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 pub const ANTIGRAVITY_VALIDATION_TIMEOUT: Duration = Duration::from_secs(90);
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_EXECUTABLE_BYTES: u64 = 512 * 1024 * 1024;
-pub const FREE_SPACE_MARGIN: u64 = 256 * 1024 * 1024;
 
 /// T3's platform name inside managed runtime paths.
 pub fn managed_platform() -> &'static str {
@@ -651,26 +650,5 @@ pub fn install_antigravity(
             });
             Err(e)
         }
-    }
-}
-
-/// A conservative fallback validator: the runtime must answer `--version` with the expected version.
-pub fn validate_version(
-    executable: &ManagedExecutable,
-    expected: &str,
-) -> std::result::Result<(), String> {
-    let got = crate::read_version_within(
-        &executable.executable_path,
-        &[],
-        ANTIGRAVITY_VALIDATION_TIMEOUT,
-    )
-    .ok_or_else(|| "the downloaded runtime did not answer --version".to_string())?;
-    if got == expected {
-        Ok(())
-    } else {
-        Err(
-            "the downloaded runtime did not identify as the expected Google Antigravity release"
-                .into(),
-        )
     }
 }

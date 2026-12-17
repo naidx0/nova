@@ -545,17 +545,6 @@ fn text_of(b: &ContentBlock) -> Option<String> {
     }
 }
 
-/// A call to the harness `artifact` or `show` tool: known by the tool's name or title ("artifact (seq MCP Server)",
-/// "seq_show"), or by the shape of its input (an agent that titles a call with its arguments). Returns what the chat
-/// shows for it: "Published artifact <title>", "Showed <widget kind>".
-pub fn harness_call(
-    title: &str,
-    name: Option<&str>,
-    raw_input: Option<&serde_json::Value>,
-) -> Option<(String, String)> {
-    harness_step(title, name, raw_input).map(|(_, label, target)| (label, target))
-}
-
 /// The `action` values of the harness `computer` tool (`seq_mcp::computer`), and the argument keys only it takes.
 const COMPUTER_ACTIONS: &[&str] = &[
     "windows",
@@ -587,8 +576,11 @@ const COMPUTER_KEYS: &[&str] = &[
     "target",
 ];
 
-/// `harness_call` with the step kind: the `computer` tool draws with its own icon ("Clicked in Notepad"), the others as
-/// tools. Gemini and OpenCode name it by title ("computer (seq MCP Server)", "seq_computer") or send only its arguments.
+/// A call to the harness `artifact`, `show` or `computer` tool: known by the tool's name or title ("artifact (seq MCP
+/// Server)", "seq_show"), or by the shape of its input (an agent that titles a call with its arguments). Returns its step
+/// kind and what the chat shows for it ("Published artifact <title>", "Showed <widget kind>"): the `computer` tool draws
+/// with its own icon ("Clicked in Notepad"), the others as tools. Gemini and OpenCode name it by title ("computer (seq
+/// MCP Server)", "seq_computer") or send only its arguments.
 pub fn harness_step(
     title: &str,
     name: Option<&str>,

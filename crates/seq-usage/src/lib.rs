@@ -3204,32 +3204,10 @@ pub fn rolling_week(evs: &[UsageEvent], now: i64) -> Tagged<u64> {
 // input through `serde_json::Value` keeps one copy per type: the same impl the many `from_value`
 // callsites already link (the app binary's 17 MiB cap).
 #[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_string<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<String> {
-    serde_json::to_string(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_vec<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_vec_pretty<T: serde::Serialize + ?Sized>(
-    t: &T,
-) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec_pretty(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
 pub(crate) fn json_to_string_pretty<T: serde::Serialize + ?Sized>(
     t: &T,
 ) -> serde_json::Result<String> {
     serde_json::to_string_pretty(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_from_slice<T: serde::de::DeserializeOwned>(b: &[u8]) -> serde_json::Result<T> {
-    serde_json::from_value(serde_json::from_slice(b)?)
 }
 
 #[allow(dead_code)] // some crates only call it under a feature or a test

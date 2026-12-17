@@ -52,14 +52,6 @@ impl<T> StageController<T> {
         self.tabs.get(self.active?)
     }
 
-    pub fn active_mut(&mut self) -> Option<&mut StageTab<T>> {
-        self.tabs.get_mut(self.active?)
-    }
-
-    pub fn tab_mut(&mut self, i: usize) -> Option<&mut StageTab<T>> {
-        self.tabs.get_mut(i)
-    }
-
     /// The tab showing artifact `id`.
     pub fn position_of_artifact(&self, id: &str) -> Option<usize> {
         self.tabs

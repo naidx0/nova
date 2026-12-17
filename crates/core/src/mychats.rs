@@ -8,8 +8,6 @@ use crate::proof::redact;
 use crate::store::{Store, Thread};
 use serde_json::{json, Value};
 
-/// The actions `chats` answers.
-pub const ACTIONS: [&str; 3] = ["list", "search", "read"];
 /// Rows an answer gives by default, and at most.
 pub const DEFAULT_ROWS: usize = 10;
 pub const MAX_ROWS: usize = 30;

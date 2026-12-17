@@ -463,27 +463,8 @@ pub fn merge(lists: Vec<Vec<WireHit>>, budget: usize) -> Vec<WireHit> {
 }
 
 #[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_string<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<String> {
-    serde_json::to_string(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
 pub(crate) fn json_to_vec<T: serde::Serialize + ?Sized>(t: &T) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_vec_pretty<T: serde::Serialize + ?Sized>(
-    t: &T,
-) -> serde_json::Result<Vec<u8>> {
-    serde_json::to_vec_pretty(&serde_json::to_value(t)?)
-}
-
-#[allow(dead_code)] // some crates only call it under a feature or a test
-pub(crate) fn json_to_string_pretty<T: serde::Serialize + ?Sized>(
-    t: &T,
-) -> serde_json::Result<String> {
-    serde_json::to_string_pretty(&serde_json::to_value(t)?)
 }
 
 #[allow(dead_code)] // some crates only call it under a feature or a test

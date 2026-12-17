@@ -1,22 +1,11 @@
 //! Settings > Providers' sign-in half: Connect <provider> runs the CLI's own login, headless, on a new account
 //! (`claude auth login`, `codex login --device-auth`, `grok login --device-auth`), drawn as one line of progress;
-//! `install_url` is the row's link for a provider whose CLI is not on this computer; `Api::local_models` is Settings >
-//! Developer's list. The CLI keeps its own sign-in: nothing here reads, copies or forwards a token (AGENTS.md "Vendor terms").
+//! `Api::local_models` is Settings > Developer's list. The CLI keeps its own sign-in: nothing here reads, copies or
+//! forwards a token (AGENTS.md "Vendor terms").
 use crate::{e, Api, R};
 use sequence_core::sync::Mutex;
 use serde::Serialize;
 use std::path::PathBuf;
-
-/// Where to get a provider's CLI when it is not installed (the row says "No CLI installed" and links here).
-pub fn install_url(provider: &str) -> Option<&'static str> {
-    match provider {
-        "claude" => Some("https://docs.anthropic.com/en/docs/claude-code/setup"),
-        "codex" => Some("https://github.com/openai/codex"),
-        "gemini" => Some("https://github.com/google-gemini/gemini-cli"),
-        "grok" => Some("https://docs.x.ai/build/cli"),
-        _ => None,
-    }
-}
 
 // ---- Connect <provider>: the CLI's own login, headless, one plain line of progress (Hermes' device-code way) ----
 
