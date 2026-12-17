@@ -1,6 +1,6 @@
 /* Builders Toolkit inspector (mcp_inspector.tsx): the tool list on the left, the chosen tool's schema, arguments and
    last run on the right. Flat surfaces inside one floating dialog, tokens only, so light and dark follow theme.css. */
-.inspector {
+.mcpInspector {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 16px;
@@ -10,19 +10,19 @@
   padding: 20px;
   overflow: hidden;
 }
-.inspector .cols {
+.mcpInspector .cols {
   display: grid;
   grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
   gap: 16px;
   min-height: 0;
 }
-.inspector .tools {
+.mcpInspector .tools {
   display: grid;
   align-content: start;
   gap: 2px;
   overflow: auto;
 }
-.inspector .tools button {
+.mcpInspector .tools button {
   justify-content: flex-start;
   min-width: 0;
   overflow: hidden;
@@ -31,7 +31,7 @@
   border-radius: var(--r-row);
   font: 400 var(--f12) / 1.5 var(--mono);
 }
-.inspector .tool {
+.mcpInspector .tool {
   display: grid;
   align-content: start;
   grid-auto-rows: max-content;
@@ -39,39 +39,40 @@
   min-width: 0;
   overflow: auto;
 }
-.inspector .tool h3 {
+.mcpInspector .tool h3 {
+  margin: 0;
   font: 550 var(--f14) / 1.4 var(--mono);
   color: var(--t1);
 }
-.inspector .label {
+.mcpInspector .label {
   margin-top: 8px;
   font-size: var(--f11);
   color: var(--t3);
 }
-.inspector pre,
-.inspector textarea {
+.mcpInspector pre,
+.mcpInspector textarea {
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--r-ctl);
   font: 400 var(--f12) / 1.5 var(--mono);
   color: var(--t1);
 }
-.inspector pre {
+.mcpInspector pre {
   max-height: 140px;
   overflow: auto;
   background: var(--s1);
 }
-.inspector textarea {
+.mcpInspector textarea {
   width: 100%;
   min-height: 72px;
   resize: vertical;
   border: 1px solid var(--line2);
   background: var(--bg);
 }
-.inspector pre[aria-label="Output"] {
+.mcpInspector pre[aria-label="Output"] {
   max-height: 260px;
 }
-.inspector .meta {
+.mcpInspector .meta {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -79,18 +80,18 @@
   font-size: var(--f12);
   font-variant-numeric: tabular-nums;
 }
-.inspector .state {
+.mcpInspector .state {
   display: grid;
   align-content: start;
   justify-items: start;
   gap: 12px;
 }
-.inspector p.state {
+.mcpInspector p.state {
   display: flex;
   gap: 8px;
 }
 /* In the flow of the panel, not the app's bottom toast. */
-.inspector [role="alert"] {
+.mcpInspector [role="alert"] {
   position: static;
   transform: none;
   z-index: auto;

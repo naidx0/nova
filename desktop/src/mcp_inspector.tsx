@@ -110,7 +110,7 @@ export function InspectorView({
 }) {
   const failure = result && ("ok" in result ? (result.ok ? "" : result.error || "The tool failed.") : result.error);
   return (
-    <div className="dialog inspector enter" role="dialog" aria-modal="true" aria-label={name + " tools"}>
+    <div className="dialog mcpInspector enter" role="dialog" aria-modal="true" aria-label={name + " tools"}>
       <div className="line">
         <h2 className="grow">{name}</h2>
         <button type="button" title="Close" aria-label="Close" onClick={close}>
