@@ -5601,7 +5601,7 @@ function CopyValue({ value, name }: { value: string; name: string }) {
   }}><code>{value}</code>{copied ? <Check /> : <Copy />}</button>;
 }
 
-// Closed until asked for, like Enter an address: most people never run one.
+// Closed until asked for, like Another account server: most people never run one.
 export function Headless() {
   return <details className="connectHeadless">
     <summary>Headless server</summary>
@@ -5633,29 +5633,103 @@ export const needsServer = (server?: ConnectServer) => !!server && !server.url;
 export const DEPLOY_CONNECT =
   "https://deploy.workers.cloudflare.com/?url=https://github.com/naidx0/nova/tree/main/deploy/nova-connect";
 
-// With no server, one button deploys Nova Connect; the address can still be typed under Enter an address. Save sets
-// it and Clear removes it ("" to the bridge), so a mistyped one never has to be typed over.
-export function ServerSetup({ server, open, toggle, saved, fail }: {
-  server: ConnectServer; open: boolean;
-  toggle: (open: boolean) => void; saved: (url: string) => Promise<void>; fail: (why: string) => void;
-}) {
-  async function save(url: string) {
-    try {
-      await rpc("account_set_url", { url });
-      await saved(url);
-    } catch (e) { fail(reason(e)); }
+// The Worker Deploy to Cloudflare makes, on the workers.dev subdomain Cloudflare gave the account.
+export const CONNECT_SHAPE = "https://nova-connect.<your-subdomain>.workers.dev";
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// An Add a device invite, as the Worker's /add page reads it (deploy/nova-connect/src/landing.js).
+const INVITE = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** What ConnectFirst's field connects to: the link Add a device copied (its invite comes along), that link's
+ *  sequence://connect form, an address, or the bare workers.dev subdomain. Throws the reason for anything else.
+ *  main.cjs still checks the host answers as Nova Connect before anything is saved (adoptConnect). */
+export function connectAddress(typed: string): ConnectLink {
+  const text = typed.trim();
+  const deep = /^sequence:\/\/connect\//i.test(text);
+  const refused = Error("That is not a Nova Connect address. It looks like " + CONNECT_SHAPE + ".");
+  let url: URL;
+  try {
+    url = new URL(deep ? "https://" + text.slice(19) : /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : "https://" + text);
+  } catch {
+    throw refused;
   }
-  return <div className="connectServer">
-    {!server.url && <>
+  const name = url.hostname;
+  const labels = name.split(".");
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || !labels.every((l) => LABEL.test(l))
+    || (name === "localhost" && !url.port)) throw refused;
+  // Compare the original input because URL strips explicit default ports.
+  const bare = text.toLowerCase() === name;
+  const host = bare && labels.length === 1 ? `nova-connect.${name}.workers.dev`
+    : bare && labels.length === 3 && name.endsWith(".workers.dev") ? "nova-connect." + name
+    : url.host;
+  const hasInvite = url.pathname === "/add" || (deep && /#/.test(text));
+  if (!hasInvite) return { host };
+  const invite = url.hash.slice(1);
+  if (!INVITE.test(invite)) throw Error("This link is incomplete. Copy it again from Add a device.");
+  return { host, fragment: invite };
+}
+
+// No server here and none found: Nova Connect may well run already, for another computer of the person's, so
+// connecting to it comes first. Deploying again only makes Cloudflare refuse the name, or, renamed, a second Worker
+// the other computers never see. `connect` checks the host before saving it (SignIn's useOffered); `error`, why the
+// last try was refused, is said under the field.
+export function ConnectFirst({ busy, connect, fail, error }: {
+  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
+}) {
+  return <>
+    <div className="connectFirst" role="group" aria-label="Connect to it">
+      <p className="connectAsk">Already set up Nova Connect on another computer?</p>
+      <p>On that computer, open Settings / Computers &amp; Mesh, click Add a device, then Copy link. Paste the link
+        here, or enter your Nova Connect address.</p>
+      <form className="connectActions" onSubmit={(e) => {
+        e.preventDefault();
+        const typed = (e.currentTarget.elements.namedItem("connect") as HTMLInputElement | null)?.value ?? "";
+        let link: ConnectLink;
+        try {
+          link = connectAddress(typed);
+        } catch (err) {
+          return fail(reason(err));
+        }
+        connect(link);
+      }}>
+        <input name="connect" required autoComplete="off" spellCheck={false} maxLength={300}
+          placeholder="Link, address or subdomain" aria-label="Link from Add a device, or your Nova Connect address" />
+        <button className="sq solid" disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
+      </form>
+      {error && <span className="red" role="status">{error}</span>}
+      <p>Your address looks like <code>{CONNECT_SHAPE}</code> and the subdomain alone is enough. Or skip typing: in
+        Cloudflare, open Workers &amp; Pages, then nova-connect, click Visit, then Open in Nova.</p>
+    </div>
+    <div className="connectFirst" role="group" aria-label="First computer">
+      <p className="connectAsk">First computer?</p>
+      <p>Nova Connect runs on your own free Cloudflare account. Set it up once, then connect each computer to it.</p>
       <div className="connectActions">
-        <button className="primary" onClick={() => window.nova.openExternal(DEPLOY_CONNECT).catch((e) => fail(reason(e)))}>
+        <button type="button" className="sq" onClick={() => window.nova.openExternal(DEPLOY_CONNECT).catch((e) => fail(reason(e)))}>
           Set up Nova Connect
         </button>
       </div>
-      <p>When Cloudflare finishes, click Visit (top right), then click Open in Nova.</p>
-    </>}
+      <p>When Cloudflare finishes, click Visit (top right), then click Open in Nova. If Cloudflare says the name already
+        exists, it is already set up: do not rename it. Connect to it above.</p>
+    </div>
+  </>;
+}
+
+// An account server's address. Set, Save changes it and Clear removes it ("" to the bridge), so a mistyped one never
+// has to be typed over. Unset, ConnectFirst leads and this closed field, unchecked, is for a server of one's own.
+export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
+  server: ConnectServer; open: boolean;
+  toggle: (open: boolean) => void; beginSave?: () => () => boolean;
+  saved: (url: string, current: () => boolean) => Promise<void>; fail: (why: string) => void;
+}) {
+  async function save(url: string) {
+    const current = beginSave?.() ?? (() => true);
+    try {
+      await rpc("account_set_url", { url });
+      if (current()) await saved(url, current);
+    } catch (e) { if (current()) fail(reason(e)); }
+  }
+  return <div className="connectServer">
     <details open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
-      <summary>{server.url ? "Address / " + server.url : "Enter an address"}</summary>
+      <summary>{server.url ? "Address / " + server.url : "Another account server"}</summary>
       {server.from !== "env" && <form className="connectActions" key={server.url || ""} onSubmit={(e) => {
         e.preventDefault();
         void save(String(new FormData(e.currentTarget).get("server")).trim());
@@ -5725,6 +5799,10 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
   const [passed, pass] = useState<string>();
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
+  function chooseServer() {
+    const id = ++generation.current;
+    return () => id === generation.current;
+  }
   function cancel() {
     generation.current++;
     set(undefined);
@@ -5798,28 +5876,30 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
       if (id === generation.current) wait(false);
     }
   }
-  // Yes to an offered Nova Connect: main.cjs checks its /health and gives the address to save, then GitHub sign-in
-  // starts as if the person had pressed it. An invite the link carried waits in memory for that sign-in.
+  // Yes to an offered Nova Connect, or one typed in ConnectFirst: main.cjs checks its /health and gives the address to
+  // save, then GitHub sign-in starts as if the person had pressed it. An invite the link carried waits in memory for
+  // that sign-in.
   async function useOffered(offer: ConnectLink) {
     if (busy) return;
-    const id = ++generation.current;
+    const current = chooseServer();
     wait(true);
     fail("");
     // The offer replaced whatever sign-in was open: GitHub's starts next, never a leftover email form.
     enter(false);
     try {
-      await adoptConnect(offer.host);
+      await adoptConnect(offer.host, window.nova.connectCheck, current);
+      if (!current()) return;
       link?.hold(offer.fragment ? offer : undefined);
       link?.offer(undefined);
       hold(undefined);
       showSetup(false);
       reload();
       await link?.refreshStatus();
-      if (id !== generation.current) return;
+      if (!current()) return;
       wait(false);
       await submit({ provider: "github" }, undefined, true);
     } catch (e) {
-      if (id !== generation.current) return;
+      if (!current()) return;
       fail(reason(e));
       wait(false);
     }
@@ -5837,6 +5917,8 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
   const unset = needsServer(server);
   const found = !failed && !challenge && !email && unset && server?.from === "none" && server.found !== passed
     ? server.found : undefined;
+  // ConnectFirst says its own refusals, under its field.
+  const first = unset && !failed && !challenge && !email && !found;
   return <section className="connectSign">
     <b>Nova Connect</b>
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
@@ -5855,8 +5937,8 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
         <button disabled={busy} className="primary">{challenge ? "Verify code" : "Send code"}</button>
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
-      : unset ? <p>Nova Connect runs on your own free Cloudflare account. Set it up once, then sign in on each
-        computer to share threads and open remote previews.</p> : <>
+      : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
           <button className="primary" disabled={busy} onClick={() => submit({ provider: "github" })}>
@@ -5867,13 +5949,17 @@ export function SignIn({ failed = false, server, reload = () => {} }: {
         </div>
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
-    {error && <span className="red" role="status">{error}</span>}
+    {error && !first && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup}
-      toggle={showSetup} fail={fail} saved={async (url) => {
+      toggle={showSetup} fail={fail} beginSave={() => {
+        wait(false);
+        return chooseServer();
+      }} saved={async (url, current) => {
         // A server saved by hand replaces the one a held invite was for.
         link?.hold(undefined);
         reload();
         await link?.refreshStatus();
+        if (!current()) return;
         fail("");
         // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
         if (!url) return;

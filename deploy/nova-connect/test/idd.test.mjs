@@ -166,6 +166,10 @@ test("GitHub device flow: start answers what the app checks, poll waits, then si
   assert.equal(again.person.id, done.body.person.id);
 });
 
+// The owner's own second computer is refused too when it signs in another way (another GitHub account, or a Google
+// one whose email differs): the refusal says so, or the owner reads it as a stranger's Worker and deploys again.
+const TAKEN = "This Nova Connect belongs to someone else. If it is yours, sign in with the account you used on your first computer.";
+
 test("the first person to sign in owns the Worker; anyone else is refused", async () => {
   const reg = registry();
   const owner = await githubSignIn(reg, "rae@example.com");
@@ -173,10 +177,10 @@ test("the first person to sign in owns the Worker; anyone else is refused", asyn
   assert.equal(again.person.id, owner.person.id, "the owner signs in again");
   scriptGitHub(reg, "bo@example.com");
   const other = await reg.call("POST", "/v1/signin/github/poll", { body: { device_code: "dev-123" } });
-  assert.deepEqual(other, { status: 403, body: { error: "This Nova Connect belongs to someone else" } });
+  assert.deepEqual(other, { status: 403, body: { error: TAKEN } });
   const token = scriptGoogle(reg);
   const google = await reg.call("POST", "/v1/signin/google", { body: { credential: token(googleClaims(reg, { email: "bo@gmail.com" })) } });
-  assert.deepEqual(google, { status: 403, body: { error: "This Nova Connect belongs to someone else" } });
+  assert.deepEqual(google, { status: 403, body: { error: TAKEN } });
   assert.deepEqual(reg.db.rows("SELECT email FROM persons").map((r) => r.email), ["rae@example.com"]);
   assert.equal(reg.db.rows("SELECT * FROM identities").length, 0, "a refused Google account is not linked");
 });
@@ -199,7 +203,7 @@ test("two first sign-ins at once make one owner", async () => {
   );
   scriptGitHub(reg, "rae@example.com");
   const late = await reg.call("POST", "/v1/signin/github/poll", { body: { device_code: "dev-123" } });
-  assert.deepEqual(late, { status: 403, body: { error: "This Nova Connect belongs to someone else" } });
+  assert.deepEqual(late, { status: 403, body: { error: TAKEN } });
   assert.deepEqual(reg.db.rows("SELECT email FROM persons").map((r) => r.email), ["bo@example.com"]);
 });
 
