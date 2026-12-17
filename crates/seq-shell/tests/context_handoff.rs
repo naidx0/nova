@@ -158,16 +158,22 @@ pub(crate) async fn send(
             Arc::new(|_| false),
         )
         .await;
-    wait_for("the turn to end", || {
-        !api.store
+    // Checked every millisecond, so the next send goes the moment the thread reads as idle, as a script's or a routine's
+    // does: what the ended turn has not written yet shows, not hidden in a later gap.
+    for _ in 0..30_000 {
+        let working = api
+            .store
             .lock()
             .unwrap()
             .thread(t)
             .unwrap()
-            .is_some_and(|t| ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working))
-    })
-    .await;
-    sent
+            .is_some_and(|t| ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working));
+        if !working {
+            return sent;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    panic!("timed out waiting for the turn to end");
 }
 
 fn prompts(dir: &Path, kind: &str) -> Vec<String> {
