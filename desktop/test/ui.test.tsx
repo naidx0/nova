@@ -902,8 +902,11 @@ test("a notice stays two seconds and a quarter-second a word, at most fifteen", 
   assert.equal(renderToStaticMarkup(<Toasts theme="dark" />), "", "nothing draws before the toaster has loaded");
   await loadToasts();
   assert.match(renderToStaticMarkup(<Toasts theme="dark" />), /^<section aria-label="Notifications/);
-  for (const name of [".toast", ".toastIcon", ".toastNote", ".toastAction"])
+  for (const name of [".toast", ".toastIcon", ".toastNote"])
     assert.match(rule(name), /var\(--/, name + " wears the kit's tokens");
+  // A notice's action is the kit's washed row action (message.tsx toaster: "sq row toastAction"), so its tokens are
+  // that rule's; .toastAction itself only places it in the card's foot.
+  assert.match(rule("button.sq.row"), /var\(--/, "the washed row action wears the kit's tokens");
 });
 
 test("@ mentions and Looking Glass rank as cmdk ranks, and match plainly until its scorer is in", async () => {
