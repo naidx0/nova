@@ -1257,6 +1257,21 @@ try {
   await snap("limit-paused");
   await hold.getByRole("button", { name: "Dismiss", exact: true }).click();
   await page.locator(".limitHold").waitFor({ state: "detached" });
+  // A reply's Markdown link to a file of the thread's folder opens it in Files; before, the click went nowhere.
+  mkdirSync(join(project, "results"), { recursive: true });
+  writeFileSync(join(project, "results", "sweep.md"), "# Sweep results\n\nBest learning rate: **3e-4** after 12 runs.");
+  writeFileSync(reply, "The sweep finished. See the [sweep results](results/sweep.md) for every run.");
+  await page.locator("textarea").fill("Run the sweep and link its results.");
+  await click("Send");
+  const sweepLink = page.locator(".transcript article a", { hasText: "sweep results" }).last();
+  await sweepLink.waitFor();
+  await page.locator(".working").waitFor({ state: "detached" });
+  await sweepLink.click();
+  const opened = page.locator(".benchPane[data-tool=Files]");
+  await opened.getByTitle("results/sweep.md", { exact: true }).first().waitFor();
+  await opened.getByText("Best learning rate").waitFor();
+  await snap("chat-file-link");
+  await click("Close tools");
   // Drive show through the fake CLI, the real harness and the thread's own project.
   writeFileSync(join(project, "brief.md"), "# Forecast assumptions\n\nUse the **current** order value. <script></script>");
   writeFileSync(join(project, "chart.png"), png(100, 50));

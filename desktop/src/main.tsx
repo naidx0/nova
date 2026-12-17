@@ -906,8 +906,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const fileList = useRef<string[]>(undefined);
   fileList.current = steadyList(fileList.current, files.data);
   const projectFiles = useMemo(
-    () => (fileList.current ? { list: fileList.current, open: (name: string, line?: number) => open({ tool: "Files", name, line }) } : null),
-    [fileList.current],
+    () => (fileList.current ? {
+      list: fileList.current, root: current?.folder || scope.project,
+      open: (name: string, line?: number) => open({ tool: "Files", name, line }),
+    } : null),
+    [fileList.current, current?.folder, scope.project],
   );
   const messages: Data[] = detail.data?.messages || [];
   const edits = useQuery<{ id: number; files: Change[] }[]>(

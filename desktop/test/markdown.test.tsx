@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { resolveFileRef } from "../src/file_ref";
 import { ProjectFiles } from "../src/message";
-import Reply, { FileCode } from "../src/markdown";
+import Reply, { FileCode, openLink } from "../src/markdown";
 
 const files = [
   "drone-rl-3d/environment.html",
@@ -109,4 +109,50 @@ test("a line of 0 still names a line: the first, so a chip moves an editor alrea
   assert.deepEqual(resolveFileRef("src/app.ts:0", files), { path: "src/app.ts", line: 1 });
   assert.deepEqual(resolveFileRef("src/main.tsx#L0", files), { path: "src/main.tsx", line: 1 });
   assert.deepEqual(resolveFileRef("src/app.ts:0:3", files), { path: "src/app.ts", line: 1 });
+});
+
+// A reply's `[sweep results](results/sweep.md)` went nowhere when clicked: only a web link was followed.
+const root = "C:\\dev\\proj";
+const clicked = (href: string) => {
+  const followed: string[] = [], opened: [string, number | undefined][] = [];
+  openLink(href, (url) => followed.push(url), { list: files, root, open: (path, line) => opened.push([path, line]) });
+  return { followed, opened };
+};
+
+test("a link to a project file opens it in Files: from the folder, encoded, at a line, as a file URL or an absolute path", () => {
+  assert.deepEqual(clicked("src/app.ts").opened, [["src/app.ts", undefined]]);
+  assert.deepEqual(clicked("./src/main.tsx#L7").opened, [["src/main.tsx", 7]]);
+  assert.deepEqual(clicked("src/app.ts:42").opened, [["src/app.ts", 42]]);
+  assert.deepEqual(clicked("scene.html").opened, [["drone-rl-3d/scene.html", undefined]]);
+  // An ignored file the list leaves out (a run's results) is still the folder's own.
+  assert.deepEqual(clicked("results/sweep%20results.md").opened, [["results/sweep results.md", undefined]]);
+  assert.deepEqual(clicked("C:/dev/proj/results/sweep.md").opened, [["results/sweep.md", undefined]]);
+  assert.deepEqual(clicked("c:\\Dev\\Proj\\src\\app.ts").opened, [["src/app.ts", undefined]]);
+  assert.deepEqual(clicked("file:///C:/dev/proj/README.md#L3").opened, [["README.md", 3]]);
+  // A worktree's own copy of a listed file, by its absolute path: the listed file it ends with.
+  assert.deepEqual(clicked("/home/me/wt/feature/src/app.ts").opened, [["src/app.ts", undefined]]);
+});
+
+test("a link that leaves the project opens nothing, and a web link still goes to the browser", () => {
+  for (const href of ["../secret.env", "results/../../secret.env", "C:/dev/proj/../other/x.md", "C:/dev/other/x.md",
+    "file:///etc/passwd", "/etc/passwd", "~/notes.md", "#heading", "mailto:me@example.com", "javascript:alert(1)", "",
+    "%E0%A4%A", "src//app.ts"]) {
+    const { followed, opened } = clicked(href);
+    assert.deepEqual([followed, opened], [[], []], href);
+  }
+  assert.deepEqual(clicked("https://example.com/x").followed, ["https://example.com/x"]);
+  assert.deepEqual(clicked("http://localhost:5173").followed, ["http://localhost:5173"]);
+  assert.deepEqual(clicked("https://example.com/x").opened, []);
+  // With no project files listed (a page that is not a thread) a file link stays inert.
+  const opened: string[] = [];
+  openLink("src/app.ts", () => opened.push("followed"), null);
+  assert.deepEqual(opened, []);
+});
+
+test("a file link keeps its target through Markdown, and any other scheme is still dropped", () => {
+  const html = (text: string) => renderToStaticMarkup(<Reply text={text} />);
+  assert.match(html("[sweep](C:/dev/proj/results/sweep.md)"), /<a href="C:\/dev\/proj\/results\/sweep.md"/);
+  assert.match(html("[readme](file:///C:/dev/proj/README.md)"), /<a href="file:\/\/\/C:\/dev\/proj\/README.md"/);
+  assert.match(html("[sweep](<results/sweep results.md>)"), /<a href="results\/sweep%20results.md"/);
+  assert.match(html("[x](javascript:alert(1))"), /<a href=""/);
 });
