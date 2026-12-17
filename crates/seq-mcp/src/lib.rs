@@ -301,7 +301,7 @@ mod socket;
 pub mod thread;
 pub use browser::{BrowserArgs, BrowserOut};
 pub use local::{ApprovalAsk, Approver, HarnessLog, LocalHarness, Spawn, Spawner, NOT_A_BOT_CHAT};
-pub use socket::{serve_socket, SocketHarness};
+pub use socket::{serve_listener, serve_socket, SocketHarness};
 
 pub const DEFAULT_MAX_DEPTH: u32 = 2;
 

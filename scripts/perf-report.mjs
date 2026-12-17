@@ -281,6 +281,35 @@ const remove = (dir) => {
   }
 };
 
+/** Durations between existing demo events. Keep transcript payloads out of the report. */
+export function demoTimings(transcript) {
+  const steps = transcript.split(/\r?\n/).flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+  const lead = (step) => steps.find((s) => s?.from === "lead" && s.msg?.lead === step)?.t_ms;
+  const harness = (kind, predicate = () => true) =>
+    steps.find((s) => s?.from === "harness" && s.msg?.kind === kind && predicate(s.msg))?.t_ms;
+  const connect = lead("connected");
+  const delegated = harness("delegated");
+  const finished = harness("task_finished", (msg) => msg.status === "done");
+  const done = lead("done");
+  if (![connect, delegated, finished, done].every(Number.isFinite)
+      || !(0 <= connect && connect <= delegated && delegated <= finished && finished <= done)) {
+    throw new Error("seqd demo delegation did not complete all stages");
+  }
+  return {
+    inproc: done,
+    connect,
+    prepare: delegated - connect,
+    child: finished - delegated,
+    finish: done - finished,
+  };
+}
+
 /** CPU busy share over `ms`, from the kernel's per-core counters (works where os.loadavg() is all zeros: Windows). */
 async function cpuBusy(ms = 1000) {
   const snap = () => os.cpus().reduce((a, c) => ((a.idle += c.times.idle), (a.all += Object.values(c.times).reduce((x, y) => x + y, 0)), a), { idle: 0, all: 0 });
@@ -340,36 +369,28 @@ const SECTIONS = {
     for (const [k, v] of Object.entries(counts)) m(`lines.${k}`, [v], "lines");
   },
   seqd(o, m, report) {
-    report.how.seqd = `\`seqd demo delegation --bins tests/fixtures/fake-bins\` (a fake lead delegates to a fake sub-agent through seq-mcp), ${o.runs} runs in a throwaway home: wall time of the process, and its own clock (t_ms) at the lead's done step`;
+    report.how.seqd = `\`seqd demo delegation --bins tests/fixtures/fake-bins\` (a fake lead delegates to a fake sub-agent through seq-mcp), ${o.runs} runs in a throwaway home: wall time and the demo's own clock from start through lead connected, delegation, child finished, and lead done`;
     if (!fs.existsSync(o.seqd)) return `no ${o.seqd}`;
-    const wall = [];
-    const inproc = [];
+    const timings = [];
     for (let i = 0; i < o.runs; i++) {
-      const home = tempDir("nova-perf-seqd-");
+      // Keep the socket path short enough for sockaddr_un, even under macOS's temp folder.
+      const home = tempDir("nd-");
       try {
         // The demo runs in a project of its own: a folder that holds the data folder is refused as a project.
         for (const d of ["tmp", "project"]) fs.mkdirSync(path.join(home, d));
         const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, TEMP: path.join(home, "tmp"), TMP: path.join(home, "tmp"), TMPDIR: path.join(home, "tmp"), SEQUENCE_DATA: path.join(home, "data"), SystemRoot: process.env.SystemRoot, NOVA_DISABLE_UPDATE_CHECK: "1" };
         const r = run(o.seqd, ["demo", "delegation", "--bins", path.join(HARNESS, "tests", "fixtures", "fake-bins")], { env, cwd: path.join(home, "project"), timeout: 60000 });
-        const out = must(r, "seqd demo delegation");
-        const steps = out.trim().split(/\r?\n/).flatMap((l) => {
-          try {
-            return [JSON.parse(l)];
-          } catch {
-            return [];
-          }
-        });
-        // Timed only when the lead finished: an early error is a failed run, not a fast one.
-        const done = steps.find((s) => s.from === "lead" && s.msg?.lead === "done");
-        if (!done) throw new Error(`seqd demo delegation did not finish: ${out.slice(-300)}`);
-        wall.push(r.ms);
-        inproc.push(done.t_ms);
+        if (r.status !== 0) {
+          throw new Error(`seqd demo delegation failed (${r.error?.code ?? r.signal ?? r.status})`);
+        }
+        timings.push({ wall: r.ms, ...demoTimings(r.stdout) });
       } finally {
         remove(home);
       }
     }
-    m("seqd.demo_delegation_wall", wall, "ms");
-    m("seqd.demo_delegation_inproc", inproc, "ms");
+    for (const stage of Object.keys(timings[0])) {
+      m(`seqd.demo_delegation_${stage}`, timings.map((t) => t[stage]), "ms");
+    }
   },
   async bridge(o, m, report) {
     report.how.bridge = `crates/seq-bridge/bench/rpc-bench.mjs on the release seq-bridge (one authenticated WebSocket as the app opens it, fake Claude, a 400-file git repo, 2,000 usage rows), ${o.runs} runs: boot is spawn to the first home answer; turn is send to the first text and to the end of a new thread's turn (p50 of 6); each rpc is the p50 of 20 warm calls, usage being the Usage view's summary`;

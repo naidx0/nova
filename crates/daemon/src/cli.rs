@@ -1087,34 +1087,33 @@ pub async fn demo(args: &[String]) {
     let bins = std::fs::canonicalize(&bins).unwrap_or(bins);
     let dir = std::env::temp_dir().join(format!("seqd-demo-{}", std::process::id()));
     if let Err(e) = crate::brief::private_dir(&dir) {
-        eprintln!("seqd demo: {e}");
-        return;
+        fail(e);
     }
     let sock = dir.join("harness.sock");
     let t0 = std::time::Instant::now();
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<(String, Value)>();
-
-    let approver: seq_mcp::Approver = {
-        let out = out_tx.clone();
-        Arc::new(move |a: seq_mcp::ApprovalAsk| {
-            let d = if a.label.contains("push") {
-                seq_mcp::Decision::Deny
-            } else {
-                seq_mcp::Decision::Allow
-            };
-            let out = out.clone();
-            async move {
-                // Let the harness log line for the ask print first.
-                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-                let _ = out.send((
-                    "human".into(),
-                    json!({"approval_for": a.run_id, "label": a.label, "decision": d}),
-                ));
-                d
-            }
-            .boxed()
-        })
+    let listener = sequence_core::ipc::bind(&sock).unwrap_or_else(|e| {
+        let _ = std::fs::remove_dir(&dir);
+        fail(format!("bind demo harness: {e}"));
+    });
+    let line = move |who: &str, msg: Value| {
+        println!(
+            "{}",
+            json!({"t_ms": t0.elapsed().as_millis() as u64, "from": who, "msg": msg})
+        );
     };
+    let approver: seq_mcp::Approver = Arc::new(move |a: seq_mcp::ApprovalAsk| {
+        let decision = if a.label.contains("push") {
+            seq_mcp::Decision::Deny
+        } else {
+            seq_mcp::Decision::Allow
+        };
+        // The inline log sink has printed ApprovalAsked before the harness calls us.
+        line(
+            "human",
+            json!({"approval_for": a.run_id, "label": a.label, "decision": decision}),
+        );
+        futures::future::ready(decision).boxed()
+    });
     let exe = std::env::current_exe().unwrap_or_else(|e| fail(e));
     let spawner: seq_mcp::Spawner = {
         let (bins, exe, sock) = (bins.clone(), exe.clone(), sock.clone());
@@ -1167,37 +1166,15 @@ pub async fn demo(args: &[String]) {
             .boxed()
         })
     };
-    let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel();
     let store = sequence_core::Store::memory_db().unwrap_or_else(|e| fail(e));
-    let h = seq_mcp::LocalHarness::with_log(
+    let h = seq_mcp::LocalHarness::with_log_sink(
         store,
         approver,
         spawner,
         seq_mcp::DEFAULT_MAX_DEPTH,
-        log_tx,
+        move |event| line("harness", serde_json::to_value(event).unwrap_or_default()),
     );
-    let hd: Arc<dyn seq_mcp::Harness> = Arc::new(h);
-    {
-        let sock = sock.clone();
-        tokio::spawn(async move { seq_mcp::serve_socket(&sock, hd).await });
-    }
-    {
-        let out = out_tx.clone();
-        tokio::spawn(async move {
-            while let Some(l) = log_rx.recv().await {
-                let _ = out.send((
-                    "harness".into(),
-                    serde_json::to_value(l).unwrap_or_default(),
-                ));
-            }
-        });
-    }
-    for _ in 0..50 {
-        if sock.exists() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    let server = tokio::spawn(seq_mcp::serve_listener(listener, Arc::new(h)));
     let mcp_argv = json!([exe, "mcp", "--socket", sock, "--run", "lead", "--depth", "0"]);
     let mut lead = tokio::process::Command::new(bins.join(if cfg!(windows) {
         "fake-lead.cmd"
@@ -1210,32 +1187,13 @@ pub async fn demo(args: &[String]) {
         .kill_on_drop(true);
     let mut lead = lead.spawn().unwrap_or_else(|e| fail(e));
     let stdout = lead.stdout.take().unwrap_or_else(|| fail("no stdout"));
-    {
-        let out = out_tx.clone();
-        tokio::spawn(async move {
-            use tokio::io::AsyncBufReadExt;
-            let mut lines = tokio::io::BufReader::new(stdout).lines();
-            while let Ok(Some(l)) = lines.next_line().await {
-                let v: Value = crate::json_from_str(&l).unwrap_or(Value::String(l));
-                let _ = out.send(("lead".into(), v));
-            }
-            let _ = out.send(("lead".into(), json!({"lead": "exit"})));
-        });
-    }
-    drop(out_tx);
-    while let Some((who, v)) = out_rx.recv().await {
-        let exit = v.get("lead") == Some(&json!("exit"));
-        if !exit {
-            println!(
-                "{}",
-                json!({"t_ms": t0.elapsed().as_millis() as u64, "from": who, "msg": v})
-            );
-        }
-        if exit {
-            break;
-        }
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = tokio::io::BufReader::new(stdout).lines();
+    while let Ok(Some(l)) = lines.next_line().await {
+        line("lead", crate::json_from_str(&l).unwrap_or(Value::String(l)));
     }
     let _ = lead.wait().await;
+    server.abort();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

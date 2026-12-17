@@ -8,10 +8,25 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { NOISY, areaOf, compare, countLines, distReport, groupOf, launchAssets, noisy, parsePs, renderMarkdown, stage, summarize, treeMemory } from "./perf-report.mjs";
+import { NOISY, areaOf, compare, countLines, demoTimings, distReport, groupOf, launchAssets, noisy, parsePs, renderMarkdown, stage, summarize, treeMemory } from "./perf-report.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "perf-report-test-")));
+
+test("demo timings report only stage durations and require a completed child", () => {
+  const steps = [
+    { t_ms: 10, from: "lead", msg: { lead: "connected" } },
+    { t_ms: 17, from: "harness", msg: { kind: "delegated", prompt: "fixture prompt" } },
+    { t_ms: 58, from: "harness", msg: { kind: "task_finished", status: "done" } },
+    { t_ms: 62, from: "lead", msg: { lead: "done" } },
+  ];
+  const transcript = () => steps.map((step) => JSON.stringify(step)).join("\n");
+  assert.deepEqual(demoTimings(transcript()), {
+    inproc: 62, connect: 10, prepare: 7, child: 41, finish: 4,
+  });
+  steps[2].msg.status = "failed";
+  assert.throws(() => demoTimings(transcript()), { message: "seqd demo delegation did not complete all stages" });
+});
 
 test("summarize gives the median, min, max and spread, and a run with no value is not a zero", () => {
   assert.deepEqual(summarize([12, 10, 11]), { median: 11, min: 10, max: 12, spread: 0.182, n: 3 });

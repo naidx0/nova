@@ -102,6 +102,60 @@ fn delegation_demo_runs_end_to_end() {
         "push rejected"
     );
     assert_eq!(lines.last().unwrap()["msg"]["lead"], "done");
+    let approvals: Vec<_> = lines
+        .iter()
+        .filter(|v| {
+            v["from"] == "human"
+                || matches!(
+                    v["msg"]["kind"].as_str(),
+                    Some("approval_asked" | "approval_answered")
+                )
+        })
+        .collect();
+    assert_eq!(approvals.len(), 9);
+    let expected = [
+        ("Bash: git status", "allow"),
+        ("Bash: git fetch", "allow"),
+        ("Bash: git push --force", "deny"),
+    ];
+    for (events, (label, decision)) in approvals.chunks_exact(3).zip(expected) {
+        let [ask, human, answer] = events else {
+            unreachable!()
+        };
+        assert_eq!(ask["msg"]["kind"], "approval_asked");
+        assert_eq!(human["from"], "human");
+        assert_eq!(answer["msg"]["kind"], "approval_answered");
+        assert_eq!(ask["msg"]["run_id"], human["msg"]["approval_for"]);
+        assert_eq!(ask["msg"]["run_id"], answer["msg"]["run_id"]);
+        assert_eq!(ask["msg"]["label"], label);
+        assert_eq!(human["msg"]["label"], label);
+        assert_eq!(human["msg"]["decision"], decision);
+        assert_eq!(answer["msg"]["decision"], decision);
+    }
+}
+
+#[test]
+fn delegation_demo_reports_socket_bind_failure_before_starting_lead() {
+    let home = tmpdir("demo-bind");
+    // The directory is valid, but the endpoint exceeds the Unix socket path limit.
+    let temp = home.join("x".repeat(120));
+    std::fs::create_dir(&temp).unwrap();
+    let output = seqd()
+        .args(["demo", "delegation", "--bins"])
+        .arg(home.join("no-fixture-installed"))
+        .env("TMPDIR", &temp)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(home).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("bind demo harness"),
+        "{error}"
+    );
 }
 
 fn lines(c: &mut Command) -> Vec<Value> {
