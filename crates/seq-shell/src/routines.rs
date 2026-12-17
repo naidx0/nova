@@ -1503,7 +1503,12 @@ fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String>
         .flatten()
         .and_then(|v| v.parse::<i64>().ok())
     {
-        if s.thread(id).ok().flatten().is_some() {
+        // A run works in the routine's folder: a home made for another one is left to its runs, and a new one made.
+        if s.thread(id)
+            .ok()
+            .flatten()
+            .is_some_and(|th| th.project.as_deref() == project)
+        {
             return Ok(id);
         }
     }
