@@ -3304,7 +3304,9 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   the agent. Only one that comes while a `tools/call` is in flight, and no other question is open, is asked; any other is
   declined at once. Its `params` lose every secret value the wrapper keeps (strings and keys, `[secret removed]`), then go
   to the app (socket op `connector_elicit {connector, params}`). Only the connector's own scoped token may send that op:
-  the run's token, or another connector's, is refused. The app asks the run's hub with tool `elicitation` and the card's
+  the run's token, or another connector's, is refused. The socket takes the connector id from that scope and the
+  name from the stored row. Generic `approve` (including its legacy shape) refuses `elicitation`, `connector`,
+  connector attribution and headers of the form `<name>: <message>`. The app asks the run's hub with tool `elicitation` and the card's
   questions (`asks::elicit_answer`, the same card an ACP agent's form gets through `asks::elicit_form`, its label the
   message as `<connector name>: <message>`, each question followed by its field's limits, as in `Port (1 to 65535)`).
   The card's answers go back by field (`vendor_answer` adds `by_field: {"q0": words, "q1": [picked labels]}` for this

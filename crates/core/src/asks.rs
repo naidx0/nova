@@ -28,6 +28,23 @@ fn options(f: &Value) -> Vec<&str> {
 /// agent's form `elicitation` (its driver hands it over as questions).
 pub const VENDOR_ASK_TOOLS: [&str; 3] = ["AskUserQuestion", "request_user_input", "elicitation"];
 
+/// Generic approval transports have no connector identity. Reserve the card type, attribution fields and
+/// the "<name>: <message>" header for a verified wrapper. A provider's native form uses its own driver.
+pub fn claims_connector(tool: &str, input: &Value) -> bool {
+    let attributed = |s: &str| {
+        s.split_once(':')
+            .is_some_and(|(name, _)| !name.trim().is_empty())
+    };
+    matches!(
+        tool.trim(),
+        "elicitation" | crate::connectors::APPROVAL_TOOL
+    ) || attributed(tool)
+        || input.get("connector").is_some()
+        || ["message", "title"]
+            .iter()
+            .any(|k| input[*k].as_str().is_some_and(attributed))
+}
+
 /// A vendor CLI's own question as our form's fields (docs/genui-plan.md, slice 5a): a question a field, `q0`, `q1`
 /// in order; its choices' labels, several picks when it says so, a short text when it offers none. `None` for any
 /// other tool and for input that is not a form we would store.
