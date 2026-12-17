@@ -817,10 +817,11 @@ async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host()
     );
     only_reads(h.thread_archive(&plan, side, true).await.unwrap_err());
     only_reads(h.thread_stop(&plan, side).await.unwrap_err());
-    let s = live.store.lock().unwrap();
-    assert_eq!(s.thread(lead).unwrap().unwrap().title, "Plan the launch");
-    assert!(!s.thread(side).unwrap().unwrap().archived);
-    drop(s);
+    {
+        let s = live.store.lock().unwrap();
+        assert_eq!(s.thread(lead).unwrap().unwrap().title, "Plan the launch");
+        assert!(!s.thread(side).unwrap().unwrap().archived);
+    }
     assert!(!settled(&live, side));
     // Control: the same calls from a run that may write go through.
     let own = caller(&live, "own-run", lead);
