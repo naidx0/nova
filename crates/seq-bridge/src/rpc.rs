@@ -755,7 +755,8 @@ pub fn dispatch(
             json!(replies)
         }
         "tools" => {
-            json!({"catalog":api.tools_catalog()?,"installed":api.connectors_list(None)?.connectors})
+            let v = api.connectors_list(None)?;
+            json!({"catalog":api.tools_catalog()?,"installed":v.connectors,"states":v.states})
         }
         "connect" => json!(api.tools_connect(s("id")?, s("token").ok())?),
         "mcp" => json!(seq_shell::rt::block_on(api.connector_add(

@@ -530,6 +530,8 @@ export type Artifact = {
   language: string;
   path?: string;
 };
+/** What a connector's server last answered (`connectors_list` `states`). */
+export type ServerState = { answer: "ok" | "needs_sign_in" | "broken" | "not_asked"; error?: string };
 export type Connector = {
   id: string;
   name: string;
@@ -983,7 +985,7 @@ export interface DesktopRpc {
       prs: PullRequest[];
     },
   ];
-  tools: [NoArgs, { catalog: Data[]; installed: Connector[] }];
+  tools: [NoArgs, { catalog: Data[]; installed: Connector[]; states: Record<string, ServerState> }];
   connect: [{ id: string; token?: string }, Connector];
   mcp: [
     {

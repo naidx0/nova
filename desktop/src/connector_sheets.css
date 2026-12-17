@@ -1,0 +1,97 @@
+/* Customize > Connectors: the Add server and Import sheets (connector_sheets.tsx). The drawer is the setup sheet's own
+   (.dialog at full height); inside it, whitespace before lines, tokens only, so light and dark follow theme.css. */
+.connSheet {
+  width: min(520px, 94vw);
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+}
+.connSheet small {
+  display: block;
+  font-size: var(--f12);
+  font-weight: 400;
+}
+.connKind {
+  margin-top: var(--space-4);
+}
+.connPairs {
+  display: grid;
+  gap: var(--space-8);
+  margin: var(--space-16) 0 var(--space-8);
+  padding: 0;
+  border: 0;
+}
+.connPairs legend {
+  margin-bottom: var(--space-8);
+  color: var(--t1);
+  font-weight: 500;
+}
+.connPair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: var(--space-8);
+  align-items: center;
+}
+.connPairs > button.sq.row {
+  justify-self: start;
+}
+.connResult {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: var(--space-16) 0 0;
+}
+div.connResult {
+  display: grid;
+}
+.connResult p {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin: 0;
+}
+.connTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-12);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.connActions {
+  display: flex;
+  gap: var(--space-8);
+  margin-top: var(--space-16);
+}
+.connActions button.sq {
+  min-width: 0;
+  flex: 1;
+}
+.connSource {
+  margin-top: var(--space-16);
+}
+.connSource h3 {
+  margin: 0 0 var(--space-4);
+}
+.connFound {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-10) 0;
+  border-top: 1px solid var(--line);
+}
+.dialog .connFound[data-skip] .connPick {
+  color: var(--quiet);
+}
+.dialog label.connPick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+}
+.dialog label.connEnter {
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  font-weight: 400;
+}

@@ -1616,6 +1616,31 @@ export async function connectGitHub(
 }
 
 const McpInspector = lazy(() => import("./mcp_inspector").then((m) => ({ default: m.McpInspector })));
+const AddServer = lazy(() => import("./connector_sheets").then((m) => ({ default: m.AddServer })));
+const ImportServers = lazy(() => import("./connector_sheets").then((m) => ({ default: m.ImportServers })));
+
+type Status = { tone: "ok" | "ask" | "err" | "off" | "idle"; text: string; act?: "retry" | "sign_in" | "turn_on" };
+
+/** What an installed server's row says, from what its server last answered, and the one thing to do about it. A
+ * server that works but no agent has is off; one that never answered can be checked. */
+export function serverStatus(c: Data, state?: { answer: string; error?: string | null }): Status {
+  switch (state?.answer) {
+    case "broken":
+      return { tone: "err", text: state.error || "Its server did not answer.", act: "retry" };
+    case "needs_sign_in":
+      return c.kind === "http"
+        ? { tone: "ask", text: "Needs sign-in", act: "sign_in" }
+        : { tone: "ask", text: "A value it needs is not in the credential store. Remove it and add it again." };
+    case "ok": {
+      const on = !!c.all_agents || [c.providers, c.teammates].some((m) => Object.values(m || {}).some(Boolean));
+      if (!on) return { tone: "off", text: "Off for every agent", act: "turn_on" };
+      const n = c.tool_count ?? 0;
+      return { tone: "ok", text: "Connected, " + n + (n === 1 ? " tool" : " tools") };
+    }
+    default:
+      return { tone: "idle", text: "Not checked yet", act: "retry" };
+  }
+}
 
 export function Connectors({
   tools,
@@ -1629,7 +1654,10 @@ export function Connectors({
   const [row, select] = useState<Data>();
   const [busy, working] = useState(false);
   const [error, report] = useState("");
-  const [transport, change] = useState("HTTP");
+  const [sheet, openSheet] = useState<{ add?: string; import?: true }>();
+  const [checking, check] = useState("");
+  const [waiting, wait] = useState("");
+  const [said, say] = useState<Record<string, string>>({});
   const [agent, pick] = useState("");
   const [signing, sign] = useState("");
   const [through, went] = useState<Through>();
@@ -1672,10 +1700,25 @@ export function Connectors({
       refresh();
     }
   }
+  // A row's own Retry or Sign in: its answer lands on the row (a failure in words under its state), never a toast.
+  async function rowDo(id: string, act: "retry" | "sign_in") {
+    say((s) => ({ ...s, [id]: "" }));
+    (act === "retry" ? check : wait)(id);
+    try {
+      if (act === "retry") await rpc("connector_test", { id });
+      else await rpc("connector_sign_in", { id });
+    } catch (e) {
+      say((s) => ({ ...s, [id]: (act === "sign_in" ? "Sign-in did not start: " : "") + reason(e) }));
+    } finally {
+      (act === "retry" ? check : wait)("");
+      refresh();
+    }
+  }
   function setup(item?: Data) {
     if (busy) return;
+    // A server of the person's own (no catalogue entry) is added on its own sheet.
+    if (item && !item.known) return openSheet({ add: item.name || "" });
     select(item);
-    change(item?.name ? "HTTP" : "Command");
     pick("");
     went(undefined);
     type(false);
@@ -1700,31 +1743,12 @@ export function Connectors({
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
-    const data = Object.fromEntries(new FormData(e.currentTarget));
     working(true);
     report("");
     let run: GitHubRun | undefined;
     try {
-      if (!known) {
-        let args: unknown = [];
-        try {
-          args = JSON.parse(String(data.args || "[]"));
-        } catch {
-          args = null;
-        }
-        if (!Array.isArray(args) || !args.every((x) => typeof x === "string")) {
-          report("Enter arguments as a JSON array of strings.");
-          return;
-        }
-        await call("mcp", {
-          name: data.name,
-          kind: transport === "HTTP" ? "http" : "stdio",
-          url: data.url,
-          command: data.command,
-          args,
-          secrets: [],
-        });
-      } else if (via) {
+      if (!known) return;
+      if (via) {
         if (through) return select(undefined);
         const { url } = await call("tools_through_pick", { service: known.id, agent: current });
         went({ agent: current, url });
@@ -1747,13 +1771,11 @@ export function Connectors({
         }
       }
       select(undefined);
-      const done = known ? known.name + " connected" : "Added " + data.name;
+      const done = known.name + " connected";
       notify((toast) => toast.success(done, { duration: toastTime(done) }));
     } catch (err) {
       report(
-        !known
-          ? "Couldn’t add this server. Check the name and server details."
-          : via
+        via
             ? "Couldn’t save this provider."
             : github
               ? run?.stopped ? "" : "Couldn’t connect GitHub. " + reason(err)
@@ -1772,10 +1794,15 @@ export function Connectors({
     <>
       <div className="line">
         <h1>Connectors</h1>
-        <button className="pill" onClick={() => setup({})}>
-          <Plus />
-          Set up MCP
-        </button>
+        <span className="flex gap-2">
+          <button className="pill" onClick={() => openSheet({ import: true })}>
+            Import
+          </button>
+          <button className="pill" onClick={() => setup({})}>
+            <Plus />
+            Add server
+          </button>
+        </span>
       </div>
       {!row && error && <p role="alert">{error}</p>}
       {(installed.length > 0 || external.length > 0) && <h3>Installed</h3>}
@@ -1787,20 +1814,44 @@ export function Connectors({
         const access = (id: string, on: boolean) =>
           rpc("switch", { id: c.id, provider: id, enabled: !on }).then(refresh);
         const open = expanded === c.id;
+        // A server of the person's own says what it last answered, with the one thing to do about it.
+        const status = entry ? undefined : serverStatus(c, tools.states?.[c.id]);
+        const act = status?.act;
+        const where = c.kind === "http" ? c.url : [c.command, ...(c.args || [])].join(" ");
         return (
           <section key={c.id} className="group">
             <div className="line flex-wrap">
-              <span className="grow">
+              <span className="grow min-w-0">
                 <ServiceLogo name={entry?.known.logo || c.name} />
-                <span>
+                <span className="min-w-0">
                   <b>{c.name}</b>
-                  <p>
-                    {local ? entry.known.url : c.kind === "http" ? "HTTP" : "Local command"}
-                    {c.tool_count != null && " / " + c.tool_count + " tools"}
-                    {local ? (entry.state === "connected" && c.tool_count > 0
-                      ? " / Ready"
-                      : " / Start the local MCP server and check again") : entry?.why && " / " + entry.why}
-                  </p>
+                  {status ? (
+                    <>
+                      <p className="mono truncate" title={where}>{where}</p>
+                      <p>
+                        {checking === c.id ? (
+                          <span className="serverStatus" data-tone="busy"><Ring /> Checking</span>
+                        ) : waiting === c.id ? (
+                          <span className="serverStatus" data-tone="ask">Waiting for sign-in in your browser</span>
+                        ) : (
+                          <span className="serverStatus" data-tone={status.tone}>{status.text}</span>
+                        )}
+                      </p>
+                      {said[c.id] && (
+                        <p role="alert">
+                          <span className="red">{said[c.id]}</span>
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p>
+                      {local ? entry.known.url : c.kind === "http" ? "HTTP" : "Local command"}
+                      {c.tool_count != null && " / " + c.tool_count + " tools"}
+                      {local ? (entry.state === "connected" && c.tool_count > 0
+                        ? " / Ready"
+                        : " / Start the local MCP server and check again") : entry?.why && " / " + entry.why}
+                    </p>
+                  )}
                 </span>
               </span>
               {local ? (
@@ -1809,17 +1860,15 @@ export function Connectors({
                 <button onClick={() => setup(entry)}>
                   {entry.state === "broken" ? "Reconnect" : "Sign in"}
                 </button>
-              ) : (
-                !entry &&
-                c.kind === "http" && (
-                  <button
-                    onClick={() =>
-                      rpc("connector_sign_in", { id: c.id }).then(refresh)
-                    }
-                  >
-                    Sign in
-                  </button>
-                )
+              ) : waiting === c.id ? (
+                <button onClick={() => rpc("connector_sign_in_cancel", { id: c.id })}>Cancel sign-in</button>
+              ) : act && (
+                <button
+                  disabled={!!checking || !!waiting}
+                  onClick={() => (act === "turn_on" ? expand(c.id) : rowDo(c.id, act))}
+                >
+                  {act === "turn_on" ? "Turn on" : act === "sign_in" ? "Sign in" : status.tone === "idle" ? "Check" : "Retry"}
+                </button>
               )}
               <button aria-label={"Inspect " + c.name} onClick={() => inspect({ id: c.id, name: c.name })}>
                 Inspect
@@ -1917,7 +1966,34 @@ export function Connectors({
           <McpInspector connector={inspecting} close={() => inspect(undefined)} />
         </Suspense>
       )}
-      {row && (
+      {sheet && (
+        <Suspense fallback={null}>
+          {sheet.import ? (
+            <ImportServers
+              close={() => openSheet(undefined)}
+              imported={(names) => {
+                openSheet(undefined);
+                refresh();
+                const done = names.length ? "Imported " + names.join(", ") : "Nothing to import";
+                notify((toast) => toast.success(done, { duration: toastTime(done) }));
+              }}
+            />
+          ) : (
+            <AddServer
+              name={sheet.add || ""}
+              taken={tools.installed.map((c: Data) => c.name)}
+              close={() => openSheet(undefined)}
+              added={(name) => {
+                openSheet(undefined);
+                refresh();
+                const done = "Added " + name;
+                notify((toast) => toast.success(done, { duration: toastTime(done) }));
+              }}
+            />
+          )}
+        </Suspense>
+      )}
+      {row?.known && (
         <div
           className="mask"
           style={{ justifyItems: "end" }}
@@ -1935,7 +2011,7 @@ export function Connectors({
             <div className="line">
               <span>
                 <ServiceLogo name={known?.logo || row.name || ""} />
-                <h2>{known ? "Connect " + known.name : "Set up MCP"}</h2>
+                <h2>{"Connect " + known.name}</h2>
               </span>
               <button
                 type="button"
@@ -1946,54 +2022,8 @@ export function Connectors({
                 <X />
               </button>
             </div>
-            <p className="mt-4">
-              {known?.does ||
-                "Add a server, then choose which providers can use its tools."}
-            </p>
-            {!known ? (
-              <>
-                <label>
-                  Name
-                  <input
-                    name="name"
-                    autoFocus
-                    required
-                    defaultValue={row.name}
-                  />
-                </label>
-                <div className="line">
-                  Transport
-                  <SelectPill
-                    label="Transport"
-                    options={["Command", "HTTP"]}
-                    value={transport}
-                    onChange={change}
-                  />
-                </div>
-                {transport === "HTTP" ? (
-                  <label>
-                    Server URL
-                    <input
-                      name="url"
-                      type="url"
-                      required
-                      placeholder="https://"
-                    />
-                  </label>
-                ) : (
-                  <>
-                    <label>
-                      Command
-                      <input name="command" required />
-                    </label>
-                    <label>
-                      Arguments (JSON array)
-                      <input name="args" placeholder="[]" />
-                    </label>
-                  </>
-                )}
-              </>
-            ) : via ? (
+            <p className="mt-4">{known.does}</p>
+            {via ? (
               <ThroughAgent name={known.name} providers={providers} loading={!agents.data && !agents.error}
                 failed={!!agents.error} current={current} pick={pick} through={through}
                 instead={() => setup({ name: known.name })} />
@@ -2029,7 +2059,7 @@ export function Connectors({
                   ? throughButton({ loading: !agents.data && !agents.error, current, through })
                   : github
                     ? { label: githubButton({ signedIn: signedIn.data, typed }), disabled: false }
-                    : { label: known ? "Connect" : "Add server", disabled: false };
+                    : { label: "Connect", disabled: false };
                 return (
                   <button className="primary" disabled={busy || next.disabled}>
                     {busy ? "Working…" : next.label}
