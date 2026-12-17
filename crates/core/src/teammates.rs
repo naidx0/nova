@@ -1806,11 +1806,11 @@ impl Store {
 
     /// End every open run that never got a thread: at startup none is being started, so each was cut short by a stop.
     pub fn fail_unstarted_routine_runs(&self) -> Result<usize> {
-        Ok(self.conn.execute(
+        self.conn.execute(
             "UPDATE routine_runs SET status='failed', note='The app stopped before this run started.', ended_at=?1
              WHERE ended_at IS NULL AND status='running' AND thread_id IS NULL",
             [now()],
-        )?)
+        )
     }
 
     /// Newest first; `teammate` None is every teammate's.
