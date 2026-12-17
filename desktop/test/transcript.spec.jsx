@@ -424,7 +424,7 @@ test("an expanded prompt stays expanded when the next turn begins", async () => 
 test.each(["darwin", "win32"])("output menu on %s uses the card identity and keyboard kit", async platform => {
   window.nova.platform = platform;
   window.nova.outputAction = vi.fn(async (_, action) => action === "apps" ? [{ id: "reader", name: "Reader" }] : undefined);
-  window.nova.call.mockResolvedValue('{"ok":true}');
+  window.nova.call.mockImplementation(async method => method === "output_file" ? { opens: true } : '{"ok":true}');
   await previews("Draft");
   const card = host.querySelector(".inlineFile");
   const trigger = card.querySelector('[aria-haspopup="menu"]');
@@ -433,6 +433,9 @@ test.each(["darwin", "win32"])("output menu on %s uses the card identity and key
   const key = key => act(async () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
   trigger.focus();
   await act(async () => trigger.click());
+  expect(window.nova.call.mock.calls.filter(([m]) => m === "output_file")).toEqual([
+    ["output_file", { thread: "7", artifact_id: 1 }],
+  ]);
   expect(document.activeElement.textContent).toBe("Open");
   expect(menu().textContent).toContain(platform === "darwin" ? "Show in Finder" : "Show in Explorer");
   expect(menu().textContent.includes("Share")).toBe(platform === "darwin");
@@ -460,12 +463,41 @@ test.each(["darwin", "win32"])("output menu on %s uses the card identity and key
 test("dismissing Open With while handlers load cancels the chooser", async () => {
   const handlers = Promise.withResolvers();
   window.nova.outputAction = vi.fn(() => handlers.promise);
-  window.nova.call.mockResolvedValue('{"ok":true}');
+  window.nova.call.mockImplementation(async method => method === "output_file" ? { opens: true } : '{"ok":true}');
   await previews("Draft");
   await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
   await act(async () => document.querySelector('[aria-label="Open With"]').click());
+  expect(document.querySelector('[aria-label="Open With"]').getAttribute("aria-busy")).toBe("true");
+  expect(document.querySelector('[aria-label="Open With"]').textContent).toContain("Loading");
   await act(async () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
   await act(async () => handlers.resolve([]));
   expect(window.nova.outputAction).toHaveBeenCalledTimes(1);
+  delete window.nova.outputAction;
+});
+
+test.each([
+  ["missing", "File not found"], ["another computer", "On another computer"], ["script", ""],
+])("the output menu disables unavailable actions for %s", async (problem, message) => {
+  window.nova.outputAction = vi.fn();
+  window.nova.call.mockImplementation(async method => {
+    if (method !== "output_file") return '{"ok":true}';
+    if (problem === "script") return { opens: false };
+    throw Error(problem);
+  });
+  await previews("Draft");
+  await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
+  const menu = document.querySelector('[role="menu"]');
+  if (message) {
+    expect(menu.querySelector('[aria-label="' + message + '"]').disabled).toBe(true);
+    expect(menu.querySelectorAll("button:enabled")).toHaveLength(0);
+  } else {
+    expect(menu.querySelector('[aria-label="Copy file"]').disabled).toBe(false);
+  }
+  const item = menu.querySelector('[aria-label="Open With"]');
+  expect(item.disabled).toBe(true);
+  await act(async () => item.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+  expect(window.nova.outputAction).not.toHaveBeenCalled();
+  await act(async () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="menu"]')).toBeNull();
   delete window.nova.outputAction;
 });

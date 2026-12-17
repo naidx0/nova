@@ -271,11 +271,21 @@ try {
       await trigger.scrollIntoViewIfNeeded();
       if (theme === "light") await trigger.click();
       else await card.click({ button: "right" });
-      await menu.getByRole("menuitem", { name: "Copy file" }).waitFor();
-      await menu.getByRole("menuitem", { name: "Quick Look" }).hover({ trial: true });
+      if (scene === "missing-file-menu") {
+        await menu.getByRole("menuitem", { name: "File not found", disabled: true }).waitFor();
+        assert.equal(await menu.locator("button:enabled").count(), 0);
+      } else {
+        await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();
+        if (scene === "open-with-menu") {
+          await menu.getByRole("menuitem", { name: "Open With" }).click();
+          const apps = page.getByRole("menu", { name: "Open With", exact: true });
+          await apps.getByRole("menuitem", { name: "Choose another app" }).waitFor();
+          assert.ok(await apps.getByRole("menuitem").count() > 2);
+        } else await menu.getByRole("menuitem", { name: "Quick Look" }).hover({ trial: true });
+      }
       await page.screenshot({ path: join(evidence, "shots", scene + "-" + theme + ".png") });
       await page.keyboard.press("Escape");
-      await menu.waitFor({ state: "detached" });
+      await page.locator(".outputMenu").waitFor({ state: "detached" });
     }
   };
   await page.waitForSelector("textarea");
@@ -1307,6 +1317,9 @@ try {
   await page.locator(".bench .td").filter({ hasText: "12800" }).waitFor();
   await click("Close preview");
   await shootMenu(cards.last(), "transcript-menu");
+  await shootMenu(cards.last(), "open-with-menu");
+  rmSync(join(project, "totals.json"));
+  await shootMenu(cards.filter({ has: page.locator('[title="totals.json"]') }), "missing-file-menu");
   await shootMenu(launchers.locator(".artifactChipGroup").first(), "chip-menu");
   await click("Artifacts");
   await shootMenu(page.locator("section").filter({ has: page.getByTitle("File actions") }).first(), "artifacts-menu");

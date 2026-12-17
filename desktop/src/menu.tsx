@@ -106,7 +106,7 @@ export function Menu({
     const root = ref.current!;
     (root.querySelector<HTMLElement>("input[type='search']") ||
       root.querySelector<HTMLElement>("[data-current]") ||
-      items(root)[0]
+      items(root)[0] || (role === "menu" ? root : null)
     )?.focus({ preventScroll: true });
     return () => {
       if (!document.activeElement || document.activeElement === document.body)
@@ -150,6 +150,7 @@ export function Menu({
     <div
       ref={ref}
       role={role}
+      tabIndex={role === "menu" ? -1 : undefined}
       aria-label={label}
       className={"menu " + (at ? "floating " : "") + className}
       style={at ? { position: "fixed", left: at.x, top: at.y, bottom: "auto" } : undefined}

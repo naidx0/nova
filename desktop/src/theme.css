@@ -6395,6 +6395,7 @@ button.blockLink:not(:disabled):hover {
 .artifactChipGroup > .artAct:not(:last-child) {
   border-radius: 0;
 }
+/* Context menus and arrow-key submenu changes are instant, including the transition out of the file check. */
 .menu.outputMenu {
   animation: none;
 }

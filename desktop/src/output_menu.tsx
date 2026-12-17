@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { reason, type OutputAction, type OutputApp, type OutputRef } from "./api";
+import { reason, rpc, type OutputAction, type OutputApp, type OutputRef } from "./api";
 import { ArrowLeft, ChevronRight, Ellipsis } from "./icons";
 import { Item, Menu, pointOf, under, type Point } from "./menu";
 import { errorTime, notify } from "./message_base";
@@ -29,7 +29,7 @@ export function OutputCard({ file, name, preview, className, as: Tag = "div", ch
       show(pointOf(e));
     } : undefined}>
       {children(trigger)}
-      {file && at && <Actions file={file} at={at} close={() => show(undefined)} preview={preview} label={label} />}
+      {file && at && <Actions key={JSON.stringify(file)} file={file} at={at} close={() => show(undefined)} preview={preview} label={label} />}
     </Tag>
   );
 }
@@ -40,33 +40,46 @@ function Actions({ file, at, close, preview, label }: {
   const [apps, list] = useState<OutputApp[]>();
   const [back, returning] = useState(false);
   const pending = useRef(0);
-  useEffect(() => () => { pending.current++; }, []);
+  const [state, setState] = useState<"checking" | "document" | "reveal" | "File not found" | "On another computer">("checking");
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void rpc("output_file", file).then(
+      (found) => { if (live) setState(found.opens ? "document" : "reveal"); },
+      (error) => { if (live) setState(reason(error).includes("another computer") ? "On another computer" : "File not found"); },
+    );
+    return () => { live = false; pending.current++; };
+  }, []);
+  const ready = state === "document" || state === "reveal";
   const mac = window.nova.platform === "darwin";
   const parent = () => { list(undefined); returning(true); };
   async function pick(action: OutputAction, id?: string) {
     const request = ++pending.current;
-    if (action !== "apps") close();
+    if (action === "apps") setLoading(true);
+    else close();
     try {
       const found = await window.nova.outputAction(file, action, id);
       if (action === "apps" && Array.isArray(found) && request === pending.current) {
+        setLoading(false);
         if (found.length) list(found);
         else await pick("with");
       }
       if (action === "look" && !mac && found && !Array.isArray(found)) preview("path" in found ? found.path : undefined);
     } catch (error) {
+      if (action === "apps" && request !== pending.current) return;
       close();
       const message = reason(error);
       notify((toast) => toast.error(message, { duration: errorTime(message) }));
     }
   }
   const item = (action: OutputAction, title: string) =>
-    <Item role="menuitem" label={title} onClick={() => pick(action)} />;
+    <Item role="menuitem" disabled={!ready} label={title} onClick={() => pick(action)} />;
   return (
-    <Menu key={apps ? "apps" : "actions"} role="menu" label={apps ? "Open With" : label}
+    <Menu key={apps ? "apps" : state} role="menu" label={apps ? "Open With" : label}
       className="outputMenu" at={at} close={close}>
       {apps ? <>
         {apps.map(({ id, name }) => (
-          <Item role="menuitem" key={id} label={name} onClick={() => pick("with", id)}
+          <Item role="menuitem" key={id} label={name} title={id} onClick={() => pick("with", id)}
             onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
         ))}
         <Item role="menuitem" label="Choose another app" onClick={() => pick("with")}
@@ -74,11 +87,13 @@ function Actions({ file, at, close, preview, label }: {
         <Item role="menuitem" icon={ArrowLeft} label="Back" onClick={parent}
           onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
       </> : <>
-        {item("open", "Open")}
+        {!ready && <Item role="menuitem" disabled label={state === "checking" ? "Checking file..." : state} />}
+        {state !== "reveal" && item("open", "Open")}
         <button type="button" role="menuitem" className="item" aria-label="Open With" aria-haspopup="menu"
-          data-current={back || undefined} onClick={() => pick("apps")}
-          onKeyDown={(e) => { if (e.key === "ArrowRight") void pick("apps"); }}>
-          <span className="itemText">Open With</span><ChevronRight />
+          disabled={state !== "document"} aria-busy={loading}
+          data-current={back || undefined} onClick={() => !loading && pick("apps")}
+          onKeyDown={(e) => { if (e.key === "ArrowRight" && state === "document" && !loading) void pick("apps"); }}>
+          <span className="itemText">{loading ? "Loading apps..." : "Open With"}</span><ChevronRight />
         </button>
         {item("look", "Quick Look")}
         {item("show", mac ? "Show in Finder" : "Show in Explorer")}
