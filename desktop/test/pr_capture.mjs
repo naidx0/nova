@@ -1,6 +1,6 @@
 // The Pull request tool in the real app, light and dark: a coding thread whose agent opened a request, read through a
 // fake gh (tests/fixtures/fake-bins/fake-gh-pr) the run rewrites between shots. Ready, checks failing with a log open,
-// waiting, conflicts, blocked by a review, watched and fixing, the merge's confirmation, merged, GitHub unreachable
+// waiting, conflicts, fork, queued, blocked by a review, watched and fixing, the merge's confirmation, merged, GitHub unreachable
 // and no request. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile, no network). Shots land
 // in target/proof/desktop/pr/shots/.
 //
@@ -10,7 +10,7 @@ import { chromium } from "playwright-core";
 import { spawn, execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,7 +20,7 @@ import executablePath from "electron";
 import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
 
-const world = mkdtempSync(join(tmpdir(), "pr-")),
+const world = realpathSync(mkdtempSync(join(tmpdir(), "pr-"))),
   evidence = resolve("../target/proof/desktop/pr");
 const env = makeWorld({ world, evidence }, { env: [] }, fileURLToPath(import.meta.url));
 const git = execFileSync(process.platform === "win32" ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0];
@@ -52,8 +52,8 @@ const view = (more = {}) => ({
   ...more,
 });
 const thread = (id, path, line, who, body, more = {}) => ({
-  isResolved: false, isOutdated: false, path, line,
-  comments: { nodes: [{ databaseId: id, body, url: `${URL}#discussion_r${id}`, authorAssociation: "MEMBER", author: { login: who } }] },
+  id: `PRRT_${id}`, isResolved: false, isOutdated: false, path, line,
+  comments: { nodes: [{ id: `PRRC_${id}`, body, url: `${URL}#discussion_r${id}`, authorAssociation: "MEMBER", author: { login: who } }] },
   ...more,
 });
 const graphql = (threads = [], reviews = []) => ({ data: { repository: {
@@ -81,7 +81,7 @@ const LOG = [
   "Error: Process completed with exit code 1.",
 ].join("\n");
 const setWorld = (over = {}) =>
-  writeFileSync(ghWorld, JSON.stringify({ auth: true, view: view(), graphql: graphql(), logs: { 2: LOG }, merge: null, ...over }));
+  writeFileSync(ghWorld, JSON.stringify({ auth: true, view: view(), graphql: graphql(), perms: { "tomas-ek": "write", "priya-raman": "write" }, logs: { 2: LOG }, merge: null, ...over }));
 setWorld({ view: null });
 
 const project = join(world, "Shop");
@@ -156,6 +156,11 @@ try {
     await showing("Ready to merge");
     await shot(`ready-${theme}`);
 
+    setWorld({ view: view({ isCrossRepository: true, headRepositoryOwner: { login: "team" }, headRepository: { name: "shop" } }) });
+    await showing("Auto-fix is unavailable for forks.");
+    assert.ok(await panel.getByRole("switch", { name: "Watch this PR and fix" }).isDisabled());
+    await shot(`fork-${theme}`);
+
     setWorld({
       view: view({ reviewDecision: "", statusCheckRollup: [run("build", "SUCCESS", 1), run("unit tests", "FAILURE", 2), run("lint", "SUCCESS", 3), run("e2e", "SUCCESS", 4)] }),
       graphql: graphql([thread(901, "src/cart/total.ts", 58, "tomas-ek", "This drops the coupon before the total is read, so an expired coupon still lowers it. Read the total first.")]),
@@ -179,7 +184,7 @@ try {
       view: view({ reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "BLOCKED" }),
       graphql: graphql(
         [thread(902, "src/cart/coupon.ts", 22, "priya-raman", "Name this expiresAt so it reads as a time.")],
-        [{ databaseId: 77, state: "CHANGES_REQUESTED", body: "The expiry check needs a test for a coupon that expires mid-checkout.", url: `${URL}#pullrequestreview-77`, authorAssociation: "MEMBER", author: { login: "priya-raman" } }],
+        [{ id: "PRR_77", state: "CHANGES_REQUESTED", body: "The expiry check needs a test for a coupon that expires mid-checkout.", url: `${URL}#pullrequestreview-77`, authorAssociation: "MEMBER", author: { login: "priya-raman" } }],
       ),
     });
     await showing("Blocked");
@@ -202,7 +207,7 @@ try {
   await showing("Checks failing");
   await panel.getByRole("switch", { name: "Watch this PR and fix" }).click();
   await panel.getByText("Watching PR...").waitFor();
-  await panel.getByText(/^Asked the agent to fix/).waitFor();
+  await panel.getByText(/^Asked the agent to fix .*and 1 review comment/).waitFor();
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await showing("Watching PR...");
@@ -220,12 +225,20 @@ try {
   }
   await panel.getByRole("switch", { name: "Watch this PR and fix" }).click();
 
-  // The merge itself: the shown head, by the chosen method; the request lands and the thread settles.
-  setWorld({ graphql: graphql([], []) });
+  // The merge queue accepts the shown head. Only a later merged read settles the thread.
+  setWorld({ merge_queue: true });
   await showing("Ready to merge");
   await panel.getByRole("button", { name: "Merge pull request" }).click();
   await panel.getByRole("group", { name: "Confirm merge" }).getByRole("button", { name: "Merge", exact: true }).click();
-  await panel.getByText("Merged", { exact: true }).waitFor();
+  await panel.getByText("Queued", { exact: true }).waitFor();
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await page.waitForTimeout(300);
+    await shot(`queued-${theme}`);
+  }
+  setWorld({ view: view({ state: "MERGED" }) });
+  await showing("Merged");
+  assert.equal(await panel.getByText("Queued", { exact: true }).count(), 0);
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await page.waitForTimeout(300);
