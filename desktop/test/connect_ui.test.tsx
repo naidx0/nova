@@ -317,3 +317,101 @@ test("signed out with no server, a Connect another computer of the person's uses
   assert.doesNotMatch(draw(none), /Your other computer uses it/, "control: nothing found, nothing offered");
   assert.match(draw(none), /Set up \w+ Connect/);
 });
+
+// A second computer of a person who already runs Connect: no server is saved here and none was found, so the screen
+// asks first whether Connect is set up on another computer and leads with connecting to it. Deploying again only
+// makes Cloudflare refuse the name, or, renamed, a second Worker the first computer never sees.
+// product-copy: begin
+const WORKER = "nova-connect";
+// product-copy: end
+const SUB = "rae-lab";
+
+/** The submit event of a form whose field `name` holds `value`. */
+function entered(name: string, value: string) {
+  return {
+    preventDefault() {},
+    currentTarget: { elements: { namedItem: (n: string) => (n === name ? { value } : null) } },
+  };
+}
+
+test("the address helper takes the Add a device link, an address or the bare subdomain, and refuses anything else", () => {
+  const read = pages.connectAddress;
+  const worker = { host: `${WORKER}.${SUB}.workers.dev` };
+  // The workers.dev subdomain Cloudflare gave the account is enough: the Worker's own name is the deploy's.
+  assert.deepEqual(read(SUB), worker);
+  assert.deepEqual(read(`  ${SUB.toUpperCase()}  `), worker);
+  assert.deepEqual(read(`${SUB}.workers.dev`), worker);
+  assert.deepEqual(read(`${WORKER}.${SUB}.workers.dev`), worker);
+  assert.deepEqual(read(`https://${WORKER}.${SUB}.workers.dev/`), worker);
+  assert.deepEqual(read(`https://${HOST}`), { host: HOST }, "a Worker deployed under another name");
+  assert.deepEqual(read("connect.example.test"), { host: "connect.example.test" }, "a custom domain");
+  assert.deepEqual(read("http://localhost:8787"), { host: "localhost:8787" });
+  assert.deepEqual(read("localhost:8787"), { host: "localhost:8787" });
+  // The link Add a device copied brings its invite along, never shown: it is sent once this computer waits there.
+  assert.deepEqual(read(`https://${HOST}/add#${INVITE}`), offer);
+  assert.deepEqual(read(`${HOST}/add#${INVITE}`), offer);
+  assert.deepEqual(read(`sequence://connect/${HOST}#${INVITE}`), offer);
+  assert.deepEqual(read(`https://${HOST}/#${INVITE}`), { host: HOST }, "a hash on another page is no invite");
+  assert.deepEqual(read(`https://${HOST}/add#short`), { host: HOST }, "nor one of the wrong shape");
+  for (const bad of ["", "   ", "not an address", `ftp://${HOST}`, `https://rae@${HOST}`, "https://", "-rae",
+    `${WORKER}_x.${SUB}.workers.dev`, "[::1]", "localhost"])
+    assert.throws(() => read(bad), (e: Error) => {
+      assert.match(e.message, /^That is not a \w+ Connect address\. It looks like https:\/\/[a-z-]+\.<your-subdomain>\.workers\.dev\.$/, bad);
+      return true;
+    });
+});
+
+test("with no server, Connect asks whether it is set up on another computer and leads with connecting to it", async () => {
+  const connected: any[] = [];
+  const errors: string[] = [];
+  const first = pages.ConnectFirst({ busy: false, connect: (l: any) => connected.push(l), fail: (w: string) => errors.push(w) });
+  const html = renderToStaticMarkup(first);
+  assert.match(html, /<p class="connectAsk">Already set up \w+ Connect on another computer\?<\/p>/);
+  // The exact names the first computer shows, and the button there that copies the link.
+  assert.match(html, /On that computer, open Settings \/ Computers &amp; Mesh, click Add a device, then Copy link\./);
+  assert.match(html, /<input[^>]*name="connect"[^>]*required=""/);
+  assert.match(html, /aria-label="Link from Add a device, or your \w+ Connect address"/);
+  // Where the address comes from: its shape, that the subdomain is enough, and where Cloudflare shows it.
+  assert.match(html, /<code>https:\/\/[a-z-]+\.&lt;your-subdomain&gt;\.workers\.dev<\/code>/);
+  assert.match(html, /the subdomain alone is enough/);
+  assert.match(html, /In Cloudflare, open Workers &amp; Pages, then [a-z-]+, and click Visit\./);
+  // Connecting first, and the one primary; deploying waits under First computer?, and says what a taken name means.
+  const ask = html.indexOf("on another computer?");
+  const deploy = html.indexOf("First computer?");
+  assert.ok(ask >= 0 && deploy > ask, "connecting is asked before deploying");
+  assert.equal(html.match(/class="sq solid"/g)?.length, 1);
+  assert.match(html, /<button class="sq solid">Connect<\/button>/);
+  assert.match(html, /<button type="button" class="sq">Set up \w+ Connect<\/button>/);
+  assert.doesNotMatch(html, /class="primary"/);
+  assert.match(html, /If Cloudflare says the name already exists, it is already set up: do not rename it\. Connect to it above\./);
+  // The field connects to what was typed, the link's invite included; a refused address goes nowhere and says why.
+  const form = find(first, (p) => typeof p.onSubmit === "function");
+  form.props.onSubmit(entered("connect", ` ${SUB} `));
+  form.props.onSubmit(entered("connect", `https://${HOST}/add#${INVITE}`));
+  assert.deepEqual(connected, [{ host: `${WORKER}.${SUB}.workers.dev` }, offer]);
+  form.props.onSubmit(entered("connect", "not an address"));
+  assert.equal(connected.length, 2);
+  assert.deepEqual(errors, [`That is not a ${WORKER.split("-")[0].replace(/^./, (c) => c.toUpperCase())} Connect address. It looks like https://${WORKER}.<your-subdomain>.workers.dev.`]);
+  // While a check is on its way, Connect waits.
+  assert.match(renderToStaticMarkup(pages.ConnectFirst({ busy: true, connect() {}, fail() {} })),
+    /<button class="sq solid" disabled="">Checking…<\/button>/);
+});
+
+test("signed out with no server and nothing found, SignIn shows ConnectFirst in place of a lone deploy button", () => {
+  const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
+  const draw = (server: any) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.SignIn server={server} />
+  </fleet.ConnectContext.Provider>);
+  const unset = draw(none);
+  assert.match(unset, /Already set up \w+ Connect on another computer\?/);
+  assert.equal(unset.match(/Set up \w+ Connect</g)?.length, 1, "one deploy button, under First computer?");
+  assert.ok(unset.indexOf("on another computer?") < unset.indexOf("First computer?"));
+  assert.match(unset, /<summary>Another account server<\/summary>/);
+  assert.doesNotMatch(unset, /Sign in with GitHub/, "nothing to sign in to yet");
+  // A saved server: sign in, and no question about setting one up.
+  const set = draw(onHost);
+  assert.doesNotMatch(set, /on another computer\?|First computer\?/);
+  assert.match(set, /Sign in with GitHub/);
+  // A Connect found on a linked computer is offered instead, until Not now.
+  assert.doesNotMatch(draw({ ...none, found: HOST }), /First computer\?/);
+});
