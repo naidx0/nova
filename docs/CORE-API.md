@@ -5516,7 +5516,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 | Desktop RPC | Params | Result |
 |---|---|---|
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
-| `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens}`: the file's real path here and its size, whatever its bytes, and whether the system's own app may open it (`envapi::thread::opens_with_system`) |
+| `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens,modified}`: the file's real path here and its size, whatever its bytes, whether the system's own app may open it (`envapi::thread::opens_with_system`), and when it last changed (milliseconds since 1970, null where the system keeps no time): a preview reads the file again only once it changes |
 | `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
 | `artifact` | `{id,thread?}`; with the thread of a copy (the row's own `thread`), `id` is the host's artifact id | the content as a string |
 | `read` | as before; for a copy | `{before:null,after}`: the file as it is on the host; its git is not asked. The window opens it read-only |

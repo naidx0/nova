@@ -452,15 +452,20 @@ pub fn thread_file(api: &Api, p: &Value) -> R<Value> {
 }
 
 /// A file of thread `p.thread`, one this computer runs (or of the chosen project), for the system to open or show in
-/// its folder: its real path here and size, whatever its bytes, and whether the system's own app may open it. Never
-/// for a copy of another computer's thread ([`here`]): its file is there.
+/// its folder: its real path here, size and last change, whatever its bytes, and whether the system's own app may open
+/// it. Never for a copy of another computer's thread ([`here`]): its file is there.
 pub fn locate(api: &Api, p: &Value) -> R<Value> {
     use sequence_core::envapi::thread as at;
     let path = p["path"].as_str().ok_or("Missing path")?;
     let (_, own) = sequence_core::runfolder::own_folders()?;
-    let (real, size) = at::thread_path(&folder(api, p)?, path, &own).map_err(|e| e.message)?;
+    let (real, meta) = at::thread_path(&folder(api, p)?, path, &own).map_err(|e| e.message)?;
     let opens = at::opens_with_system(&real);
-    Ok(json!({"path": real.to_string_lossy(), "size": size, "opens": opens}))
+    let modified = (meta.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    Ok(
+        json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified}),
+    )
 }
 
 /// A picture pasted into thread `p.thread` (`p.path`, as its prompt names it): from the computer that runs it, read
@@ -823,6 +828,16 @@ mod tests {
         let ask = |thread: i64, path: &str| json!({"thread": thread.to_string(), "path": path});
         let zip = locate(&here, &ask(own, "bundle.zip")).unwrap();
         assert_eq!((&zip["size"], &zip["opens"]), (&json!(6), &json!(true)));
+        // When it last changed, in milliseconds: a preview reads the file again only after it changes.
+        let changed = std::fs::metadata(app.join("bundle.zip"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let ms = changed
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        assert_eq!(zip["modified"], json!(ms));
         let found = std::path::PathBuf::from(zip["path"].as_str().unwrap());
         assert_eq!(
             found.canonicalize().unwrap(),

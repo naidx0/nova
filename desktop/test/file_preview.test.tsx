@@ -97,6 +97,37 @@ test("a preview reads through the engine and draws only the type the file's name
   assert.deepEqual(outside.asked.map(([m]) => m), ["file_locate"]);
 });
 
+test("a preview read again keeps its view while the file is unchanged, and reads it anew once it changes", async () => {
+  // The workbench reads again on every engine event while an agent works: a view rebuilt each time would restart a
+  // film and reopen a PDF several times a second.
+  const local = { thread: "7", project: "C:/Studio" };
+  const pdf = fixture("report.pdf");
+  const found = { path: "C:/Studio/report.pdf", size: pdf.length, opens: true, modified: 1700000000000 };
+  const file = { mime: "application/pdf", data: b64(pdf) };
+  const first = await view.loadFile(local, "report.pdf", false, engine({ file_locate: found, thread_file: file }).ask);
+  const same = engine({ file_locate: found, thread_file: file });
+  assert.equal(await view.loadFile(local, "report.pdf", false, same.ask, first), first);
+  assert.deepEqual(same.asked.map(([m]) => m), ["file_locate"], "an unchanged file on this computer is not read again");
+  // Touched but the same: read once, its bytes kept (the view's input), and its new time known from then on.
+  const touched = engine({ file_locate: { ...found, modified: found.modified + 1 }, thread_file: file });
+  const again = await view.loadFile(local, "report.pdf", false, touched.ask, first);
+  assert.deepEqual(touched.asked.map(([m]) => m), ["file_locate", "thread_file"]);
+  assert.equal(again.state === "ready" && again.bytes, first.state === "ready" && first.bytes);
+  const settled = engine({ file_locate: { ...found, modified: found.modified + 1 }, thread_file: file });
+  assert.equal(await view.loadFile(local, "report.pdf", false, settled.ask, again), again);
+  assert.deepEqual(settled.asked.map(([m]) => m), ["file_locate"]);
+  const edited = Buffer.concat([pdf, Buffer.from("\n")]);
+  const changed = engine({ file_locate: { ...found, size: edited.length }, thread_file: { ...file, data: b64(edited) } });
+  const next = await view.loadFile(local, "report.pdf", false, changed.ask, first);
+  assert.notEqual(next, first);
+  assert.deepEqual(next.state === "ready" && Buffer.from(next.bytes), edited);
+  // Another computer's file has no time to compare: its bytes are.
+  const remote = { thread: "9" };
+  const there = engine({ thread_file: file });
+  const shown = await view.loadFile(remote, "report.pdf", true, there.ask);
+  assert.equal(await view.loadFile(remote, "report.pdf", true, there.ask, shown), shown);
+});
+
 test("a thread on another computer previews through its host, and a guest's view reads text only", async () => {
   const remote = engine({ thread_file: { mime: "application/pdf", data: b64(fixture("report.pdf")) } });
   const pdf = await view.loadFile({ thread: "9" }, "report.pdf", true, remote.ask);

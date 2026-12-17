@@ -27,7 +27,7 @@ import {
   type Notebook,
 } from "./file_parse";
 
-export type Located = { path: string; size: number; opens: boolean };
+export type Located = { path: string; size: number; opens: boolean; modified?: number };
 export type Loaded =
   | { state: "ready"; bytes: Uint8Array<ArrayBuffer>; local?: Located }
   | { state: "large"; local: Located }
@@ -40,24 +40,33 @@ const where = (scope: Data) => ({ thread: scope.thread, project: scope.project }
 // A file's bytes for its preview. On this computer the engine finds it first (inside the folder, never a secret, its
 // size), so a file past the cap is never read; another computer's thread is read from there; a guest of a shared
 // thread reads text only, through the host. Bytes the engine calls another type than the name's are not drawn.
-export async function loadFile(scope: Data, path: string, elsewhere: boolean, ask: Ask = call): Promise<Loaded> {
+// Read again (`last` is what the view shows), a file that has not changed keeps `last`'s bytes, so the view stays as it
+// is: on this computer known by its size and time without reading it, elsewhere by its bytes.
+export async function loadFile(scope: Data, path: string, elsewhere: boolean, ask: Ask = call, last?: Loaded): Promise<Loaded> {
   const kind = fileKind(path);
+  const shown = last?.state === "ready" ? last : undefined;
+  const kept = (bytes: Uint8Array<ArrayBuffer>, local?: Located): Loaded =>
+    !shown || !sameBytes(shown.bytes, bytes) ? { state: "ready", bytes, local }
+      : shown.local?.modified === local?.modified ? shown : { ...shown, local };
   let local: Located | undefined;
   try {
     if (scope.session) {
       if (kind && binaryKind(kind)) return { state: "failed", error: GUEST_TEXT };
       const read = await ask("session.files.read", { ...scope, name: path });
-      return { state: "ready", bytes: new TextEncoder().encode(String(read.after)) };
+      return kept(new TextEncoder().encode(String(read.after)));
     }
     if (!elsewhere) local = await ask("file_locate", { ...where(scope), path });
     if (local && local.size > PREVIEW_MAX) return { state: "large", local };
+    if (local?.modified != null && shown?.local?.modified === local.modified && shown.local.size === local.size)
+      return shown;
     const file = await ask("thread_file", { ...where(scope), path });
     if (file.mime !== fileType(path)) return { state: "failed", error: NOT_ITS_TYPE, local };
-    return { state: "ready", bytes: decodeBase64(file.data), local };
+    return kept(decodeBase64(file.data), local);
   } catch (e) {
     return { state: "failed", error: reason(e), local };
   }
 }
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const dataUrl = (mime: string, bytes: Uint8Array) => {
@@ -395,10 +404,12 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   const [mode, choose] = useState(start);
   const [loaded, load] = useState<Loaded>();
   const given = useMemo(() => (text === undefined ? undefined : new TextEncoder().encode(text)), [text]);
+  const shown = useRef<Loaded>(undefined);
+  shown.current = loaded;
   useEffect(() => {
     if (given) return;
     let live = true;
-    void loadFile(scope, path, elsewhere).then((r) => live && load(r));
+    void loadFile(scope, path, elsewhere, call, shown.current).then((r) => live && load(r));
     return () => {
       live = false;
     };

@@ -191,8 +191,11 @@ fn every_file_the_previews_fixture_holds_is_shown_as_its_own_type() {
 fn a_thread_file_is_found_for_the_system_by_the_same_rules_whatever_its_bytes() {
     let f = folder();
     std::fs::write(f.root.join("bundle.zip"), b"PK\x03\x04\0\0\0").unwrap();
-    let (path, size) = thread_path(&f.root, "bundle.zip", &[]).unwrap();
-    assert_eq!((real(&path), size), (real(&f.root.join("bundle.zip")), 7));
+    let (path, meta) = thread_path(&f.root, "bundle.zip", &[]).unwrap();
+    assert_eq!(
+        (real(&path), meta.len()),
+        (real(&f.root.join("bundle.zip")), 7)
+    );
     assert!(thread_path(&f.root, &shown(&f.root.join("index.html")), &[]).is_ok());
     let no = |path: &str, own: &[PathBuf]| thread_path(&f.root, path, own).unwrap_err().message;
     assert_eq!(no("../beside/plans.png", &[]), NOT_IN_THREAD);

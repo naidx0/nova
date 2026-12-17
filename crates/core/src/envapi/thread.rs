@@ -167,11 +167,15 @@ fn open_in(
     Ok((real, f, meta))
 }
 
-/// The real path and size of the file `path` names, by [`thread_file`]'s rules but whatever its bytes: what the
-/// system is asked to open or show in its folder.
-pub fn thread_path(folder: &Path, path: &str, own: &[PathBuf]) -> Result<(PathBuf, u64), ApiError> {
+/// The real path and metadata (size, last change) of the file `path` names, by [`thread_file`]'s rules but whatever
+/// its bytes: what the system is asked to open or show in its folder.
+pub fn thread_path(
+    folder: &Path,
+    path: &str,
+    own: &[PathBuf],
+) -> Result<(PathBuf, std::fs::Metadata), ApiError> {
     let (real, _, meta) = open_in(folder, path, own)?;
-    Ok((real, meta.len()))
+    Ok((real, meta))
 }
 
 /// Whether the system's own app may open a file of this name: a document, a picture, a film, a sound, a table, an
