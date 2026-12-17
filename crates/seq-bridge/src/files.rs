@@ -900,9 +900,11 @@ mod tests {
         };
         let kept = Listings::with(EDITS);
         assert_eq!(*kept.get(&dir, read).unwrap(), edited);
-        // wait: macOS FSEvents can replay the setup writes above right after `watch` starts.
         #[cfg(target_os = "macos")]
-        std::thread::sleep(Duration::from_millis(300));
+        {
+            // wait: macOS FSEvents can replay the setup writes above right after `watch` starts.
+            std::thread::sleep(Duration::from_millis(300));
+        }
         // Git may refresh its index once as it reads, which is a change to read again for.
         kept.get(&dir, read).unwrap();
         let baseline = runs.load(Ordering::SeqCst);
