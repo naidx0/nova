@@ -25,11 +25,7 @@ pub fn claude_line(line: &str, account_id: &str, project: &str) -> Option<UsageE
     let _ = usage;
     let mid = v.pointer("/message/id")?.as_str()?;
     let rid = v.get("requestId").and_then(Value::as_str).unwrap_or("");
-    let model = v
-        .pointer("/message/model")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
+    let model = claude_model(&v).unwrap_or("unknown").to_string();
     let (input, output) = (
         u(&v, "/message/usage/input_tokens"),
         u(&v, "/message/usage/output_tokens"),
@@ -48,11 +44,7 @@ pub fn claude_line(line: &str, account_id: &str, project: &str) -> Option<UsageE
     Some(UsageEvent {
         provider: "claude".into(),
         account_id: account_id.into(),
-        session_id: v
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .into(),
+        session_id: claude_session(&v).into(),
         project: project.into(),
         model,
         ts: ts_ms(&v)?,
@@ -81,11 +73,60 @@ pub fn claude_line(line: &str, account_id: &str, project: &str) -> Option<UsageE
 
 /// Per-file Codex parser state (the model comes from an earlier `turn_context` line).
 #[derive(Debug, Default, Clone)]
-pub struct CodexState {
+pub struct SessionMeta {
     pub session: String,
     pub model: String,
     /// `session_meta.cwd`, used as the project.
     pub cwd: String,
+}
+
+pub type CodexState = SessionMeta;
+
+impl SessionMeta {
+    /// Share vendor metadata with readers that already decoded the JSON for conversation text.
+    pub fn observe(&mut self, provider: &str, v: &Value) {
+        if provider == "claude" {
+            if self.session.is_empty() {
+                self.session = claude_session(v).into();
+            }
+            if self.cwd.is_empty() {
+                self.cwd = v["cwd"].as_str().unwrap_or_default().into();
+            }
+            if let Some(model) = claude_model(v).filter(|m| !m.is_empty() && !m.starts_with('<')) {
+                self.model = model.into();
+            }
+            return;
+        }
+        let p = &v["payload"];
+        match v["type"].as_str() {
+            Some("session_meta") => {
+                self.session = p["id"].as_str().unwrap_or("").into();
+                self.cwd = p["cwd"].as_str().unwrap_or("").into();
+                // Codex Desktop 0.167+ rollouts carry the model on session_meta with no turn_context line.
+                if let Some(m) = p
+                    .pointer("/base_instructions/provenance/model")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    self.model = m.into();
+                }
+            }
+            Some("turn_context") => {
+                self.model = p["model"].as_str().unwrap_or("").into();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn claude_model(v: &Value) -> Option<&str> {
+    v.pointer("/message/model").and_then(Value::as_str)
+}
+
+fn claude_session(v: &Value) -> &str {
+    v.get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 pub enum CodexOut {
@@ -107,21 +148,8 @@ pub fn codex_line(line: &str, st: &mut CodexState, account_id: &str) -> Vec<Code
     };
     let p = &v["payload"];
     match v.get("type").and_then(Value::as_str) {
-        Some("session_meta") => {
-            st.session = p["id"].as_str().unwrap_or("").into();
-            st.cwd = p["cwd"].as_str().unwrap_or("").into();
-            // Codex Desktop 0.167+ rollouts carry the model on session_meta with no turn_context line.
-            if let Some(m) = p
-                .pointer("/base_instructions/provenance/model")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                st.model = m.into();
-            }
-            vec![]
-        }
-        Some("turn_context") => {
-            st.model = p["model"].as_str().unwrap_or("").into();
+        Some("session_meta" | "turn_context") => {
+            st.observe("codex", &v);
             vec![]
         }
         Some("event_msg") if p["type"] == "token_count" => {

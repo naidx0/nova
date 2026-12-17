@@ -1,0 +1,5 @@
+{"timestamp":"2026-12-09T10:00:00Z","type":"session_meta","payload":{"id":"b1223344-5566-7788-9900-aabbccddeeff","cwd":"FOLDER"}}
+{"type":"turn_context","payload":{"model":"gpt-5.4"}}
+{"timestamp":"2026-12-09T10:01:00Z","type":"event_msg","payload":{"type":"user_message","message":"Check the preview markup"}}
+{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"echo ignored"}}
+{"timestamp":"2026-12-09T10:03:00Z","type":"event_msg","payload":{"type":"agent_message","message":"<img src=x onerror=alert(1)> [link](https://example.invalid)"}}

@@ -1630,6 +1630,20 @@ impl LogRoot {
             dir: codex_home.join("sessions"),
         }
     }
+    /// Active logs, newest write first. Only discovery: the transcript reader validates the layout and opens the file.
+    pub fn transcripts(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        if !self.dir.is_symlink() {
+            jsonl_files(&self.dir, &mut paths);
+        }
+        paths.sort_by_cached_key(|p| {
+            std::cmp::Reverse((
+                p.symlink_metadata().and_then(|m| m.modified()).ok(),
+                p.clone(),
+            ))
+        });
+        paths
+    }
     /// The folders its logs sit in: for Codex also the flat `archived_sessions` beside `sessions`, where the app moves
     /// a thread it archives (else 90 days of Codex read as none).
     pub fn dirs(&self) -> Vec<PathBuf> {
@@ -1795,7 +1809,7 @@ fn jsonl_files_at(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             if depth < WALK_DEPTH {
                 jsonl_files_at(&p, depth + 1, out);
             }
-        } else if p.extension().is_some_and(|x| x == "jsonl") {
+        } else if ft.is_file() && p.extension().is_some_and(|x| x == "jsonl") {
             out.push(p);
         }
     }

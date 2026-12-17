@@ -131,3 +131,34 @@ fn a_replaced_or_removed_file_is_followed() {
     drop(r);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn project_history_uses_log_roots_and_the_usage_metadata() {
+    let dir = scratch("history");
+    for (root, model) in [
+        (LogRoot::claude("fixture", &dir), "claude-sonnet-4-5"),
+        (LogRoot::codex("fixture", &dir), "gpt-5.4"),
+    ] {
+        let folder = root.dir.join("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("sample.jsonl");
+        let raw = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../tests/fixtures/sessions/bring-{}.jsonl",
+            root.provider
+        )))
+        .unwrap();
+        std::fs::write(&path, &raw).unwrap();
+        std::fs::write(folder.join("other.json"), "{}").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&path, folder.join("alias.jsonl")).unwrap();
+        assert_eq!(root.transcripts(), [path]);
+        let mut meta = sources::SessionMeta::default();
+        for line in raw.lines() {
+            meta.observe(&root.provider, &serde_json::from_str(line).unwrap());
+        }
+        assert_eq!(meta.cwd, "FOLDER");
+        assert_eq!(meta.model, model);
+        assert_eq!(meta.session.len(), 36);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
