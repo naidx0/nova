@@ -98,8 +98,11 @@ test("a prompt shows its pasted pictures in place of their paths; with the host 
     ),
     '<p class="pastedMissing" role="status">Host computer offline</p>',
   );
-  // The transcript hands each prompt its thread.
-  assert.match(source("src/main.tsx"), /<Message user text=\{first\.body\} author=\{first\.author\} thread=\{thread\} \/>/);
+  // The transcript hands each prompt its thread (and, since a prompt rises in when it arrives, whether it did).
+  assert.match(
+    source("src/main.tsx"),
+    /<Message user text=\{first\.body\} author=\{first\.author\} thread=\{thread\} rise=\{arrived\(first\)\} \/>/,
+  );
 });
 
 test("a remote thread whose computer is off says so once, calmly, at its top; online or local it says nothing", () => {
