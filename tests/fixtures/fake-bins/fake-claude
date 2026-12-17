@@ -443,11 +443,13 @@ for line in turns:
     for k, (name, raw) in enumerate(_tools if _tools_first else []):
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": f"tu_tool_{n}_{k}", "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu_tool_{n}_{k}", "content": "ok"}]}})
+    # A code review's prompt carries the change under review: no word of its diff is a switch for the hooks below.
+    _review = "You review a code change before it is merged." in text
     receipt = fake_shot.pilot_receipt(text, "Claude") if hasattr(fake_shot, "pilot_receipt") else None
     if receipt:
         assert "--tools=" not in a and "--mcp-config" in a
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
-    elif "You review a code change before it is merged." in text:
+    elif _review:
         # A code review (seq-shell review.rs). FAKE_REVIEW_FILE: the whole reply, as written there. Else one finding of
         # each severity on the first file the diff names, or, asked again about earlier findings, every earlier P1 and
         # P2 resolved and nothing new: the P3 is what is left.
@@ -631,6 +633,7 @@ for line in turns:
     new = _re.sub(r"<history>.*?</history>", "", text, flags=_re.S)
     # In shot mode the hooks below act on the person's own words only, never on a word of the prompt Nova built.
     if fake_shot.on(): new = fake_shot.ask(text)
+    if _review: new = ""
     wrote = []
     for rel, body in _re.findall(r"^WRITE (\S+)\n(.*?)\nEND$", new, _re.S | _re.M):
         f = _inside(rel)
@@ -916,7 +919,7 @@ for line in turns:
         for k, words in enumerate(_re.findall(rf"^{_hook} {_re.escape(_as[-1])}: (.+?)\r?$", new, _re.M)):
             out({"type": "assistant", "message": {"id": f"msg_{n}y{k}", "content": [{"type": "text", "text": "\n\n" + words.replace("{AT}", "@")}]}})
     # A delegated run is told the end of the chat that asked, then "Your task:"; it acts on its own task only.
-    task = text.split("Your task:")[-1]
+    task = "" if _review else text.split("Your task:")[-1]
     if fake_shot.on(): task = new
     if os.environ.get("FAKE_WAKE_ASKS") and "The tasks you delegated have ended" in new:
         # FAKE_WAKE_ASKS: a lead woken by its threads' results uses a tool that asks, so the mode the wake runs in shows.

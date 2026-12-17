@@ -49,9 +49,24 @@ function png(width, height) {
   ]);
 }
 const reply = join(world, "reply.md");
+// What the reviewer finds in the coding thread's change below: one finding of each severity on its two files.
+const reviewReply = join(world, "review.md");
+writeFileSync(reviewReply, "I read the diff and both files it touches.\n\n```json\n" + JSON.stringify({
+  findings: [
+    { severity: "P1", title: "A missing section throws before it is checked",
+      why: "pageTitle() calls section.trim() first, so a caller that passes no section crashes instead of getting Studio.",
+      file: "navigation.ts", start: 2, end: 2, fix: "Trim section ?? '' so a missing section falls back to Studio." },
+    { severity: "P2", title: "The workspace name is fixed to Studio",
+      why: "Every title ends in Studio, so pages in any other workspace show the wrong name.",
+      file: "navigation.ts", start: 3, end: 3, fix: "Take the workspace name as a second argument." },
+    { severity: "P3", title: "The test covers only the empty title",
+      why: "navigation.test.ts checks the fallback but not a named section, so a broken separator would still pass.",
+      file: "navigation.test.ts", start: 3, end: 3 },
+  ],
+}) + "\n```\n");
 const env = makeWorld(
   { world, evidence },
-  { env: ["FAKE_REPLY_MS=50"], reply },
+  { env: ["FAKE_REPLY_MS=50", "FAKE_REVIEW_FILE=" + reviewReply], reply },
   fileURLToPath(import.meta.url),
 );
 env.PATH +=
@@ -716,6 +731,45 @@ try {
   await page.waitForFunction(() =>
     document.activeElement?.classList.contains("xterm-helper-textarea"),
   );
+  await click("Close tools");
+  // Code review: the reviewer the person picks reads the thread's changes and lists findings, P1 first; Fix selected
+  // sends the chosen ones to the thread's own agent as one message.
+  await btn("Tools");
+  await btn("Changes");
+  await click("Review these changes before you merge");
+  const review = page.locator(".benchPane[data-tool=Review] .review");
+  await review.getByRole("button", { name: "Review changes" }).waitFor();
+  // The suggested reviewer is another agent than the writer's (Claude here); this review picks Claude's own model.
+  assert.notEqual(await review.locator(".model").innerText(), "No reviewer");
+  await snap("review-idle");
+  await review.locator(".model").click();
+  if (await page.locator(".picker .pickModel").count()) await page.locator(".picker .pickModel").click();
+  await page.locator(".picker .pickProvider").filter({ has: page.locator("h4", { hasText: "Claude" }) })
+    .locator(".modelRow button.grow").first().click();
+  // The picker stays open for the effort; its trigger closes it.
+  await review.locator(".model").click();
+  await page.locator(".picker").waitFor({ state: "detached" });
+  await review.getByRole("button", { name: "Review changes" }).click();
+  await review.locator(".finding").nth(2).waitFor();
+  assert.deepEqual(await review.locator(".finding > .sev").allInnerTexts(), ["P1", "P2", "P3"]);
+  // The scope is the folder's uncommitted change against HEAD, the files the earlier steps left included.
+  assert.match(await review.locator(".reviewScope").innerText(), /^\d+ files changed, \+\d+ -\d+, \d+ uncommitted on \S+$/);
+  await review.getByRole("checkbox", { name: "Choose A missing section throws before it is checked" }).check();
+  await review.getByRole("checkbox", { name: "Choose The workspace name is fixed to Studio" }).check();
+  await review.getByRole("button", { name: "Fix selected (2)" }).waitFor();
+  await snap("review");
+  const answered = await page.locator(".transcript article").count();
+  await review.getByRole("button", { name: "Fix selected (2)" }).click();
+  await review.locator(".finding[data-status=fixing]").nth(1).waitFor();
+  assert.equal(await review.locator(".finding[data-status=open]").count(), 1);
+  await page.locator(".transcript").getByText("Fix these findings", { exact: false }).first().waitFor();
+  // The thread's agent answers the fix message, then settles.
+  await page.locator(".transcript article").nth(answered).waitFor();
+  await page.locator(".working").waitFor({ state: "detached" });
+  await snap("review-fixing");
+  // A finding's place opens its file at that line in Files.
+  await review.getByRole("button", { name: "navigation.test.ts:3" }).click();
+  await page.locator(".benchPane[data-tool=Files] .cm-content").waitFor();
   await click("Close tools");
   // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
   // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.
