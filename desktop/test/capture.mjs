@@ -1048,8 +1048,28 @@ try {
         .getByRole("button", { name, exact: true })
         .click();
       await page.waitForTimeout(550);
-      if (name === "General")
-        assert.match(await page.locator(".sheet").innerText(), /1 project\b/);
+      if (name === "General") {
+        const sheet = page.locator(".sheet");
+        assert.match(await sheet.innerText(), /1 project\b/);
+        // The profile is set the way a person sets it: a picture picked from disk, shrunk on the page, and a name typed.
+        if (theme === "light") {
+          await sheet.locator("input[type=file]").setInputFiles({ name: "me.png", mimeType: "image/png", buffer: png(240, 180) });
+          await sheet.getByRole("button", { name: "Remove photo", exact: true }).waitFor();
+          await sheet.getByLabel("Display name").fill("  Ada   Lovelace ");
+          await sheet.getByLabel("Display name").press("Enter");
+        }
+        assert.equal(await sheet.getByLabel("Display name").inputValue(), "Ada Lovelace");
+        const face = page.locator(".rail .me img.avatar");
+        assert.match(await face.getAttribute("src"), /^data:image\/webp;base64,/);
+        assert.deepEqual(await face.evaluate((img) => [img.naturalWidth, img.naturalHeight]), [128, 128]);
+        // The app saves without waiting for the bridge, so its answer is read until the name lands.
+        let stored = (await call("settings")).profile;
+        for (let i = 0; i < 30 && !stored?.name; i++) {
+          await page.waitForTimeout(100);
+          stored = (await call("settings")).profile;
+        }
+        assert.deepEqual(stored, { name: "Ada Lovelace", photo: await face.getAttribute("src") });
+      }
       if (name === "Providers") {
         const continuity = page.locator(".sheet .continuity");
         assert.match(await continuity.innerText(), /Auto-failover to another signed-in provider/);
@@ -1083,6 +1103,17 @@ try {
         ),
       });
     }
+    await click("Close settings");
+    // The profile menu wears the photo and the name; Edit profile opens Settings at General.
+    await click("Account");
+    const menu = page.locator(".profileMenu");
+    assert.equal(await menu.locator(".who b").innerText(), "Ada Lovelace");
+    assert.equal(await menu.locator(".who img.avatar").count(), 1);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(evidence, "shots", "profile-photo-" + theme + ".png") });
+    await menu.getByRole("button", { name: "Edit profile" }).click();
+    await page.getByLabel("Display name").waitFor();
+    assert.equal(await page.locator(".sheet .scroll > h2").innerText(), "General");
     await click("Close settings");
   }
   await click("Threads");
