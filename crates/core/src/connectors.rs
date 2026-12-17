@@ -1759,6 +1759,20 @@ pub fn scrub(text: &str, secrets: &[String]) -> String {
     out
 }
 
+/// `v` with every secret taken out of its strings and its keys ([`scrub`]): a server's question goes on to a card, whose
+/// input is stored with the run.
+fn scrub_value(v: &Value, secrets: &[String]) -> Value {
+    match v {
+        Value::String(s) => Value::String(scrub(s, secrets)),
+        Value::Array(a) => a.iter().map(|x| scrub_value(x, secrets)).collect(),
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, x)| (scrub(k, secrets), scrub_value(x, secrets)))
+            .collect(),
+        other => other.clone(),
+    }
+}
+
 /// A message from the agent to the server, as the wrapper sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientMsg {
@@ -2759,7 +2773,7 @@ async fn handshake(
 ///
 /// With `elicit`, the agent's `initialize` tells the server it may ask a form (`capabilities.elicitation`), and a
 /// server's `elicitation/create` is answered with what `elicit(params)` gives (the person's card, or a decline); the
-/// agent never sees it. It is awaited as `approve` is: nothing else moves until it is answered.
+/// agent never sees it, and `params` come with every secret taken out ([`scrub`]). It is awaited as `approve` is: nothing else moves until it is answered.
 #[allow(clippy::too_many_arguments)]
 pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut, E, Eut>(
     mut child: Box<dyn ChildWrapper>,
@@ -2918,7 +2932,7 @@ where
                             m["method"] == "elicitation/create" && m.get("id").is_some()
                         });
                         if let Some(m) = asked {
-                            let result = elicit(m["params"].clone()).await;
+                            let result = elicit(scrub_value(&m["params"], &secrets)).await;
                             let answer = json!({"jsonrpc": "2.0", "id": m["id"], "result": result});
                             to_server.write_all(format!("{answer}\n").as_bytes()).await?;
                             to_server.flush().await?;
