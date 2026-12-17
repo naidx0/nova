@@ -3129,6 +3129,15 @@ is not kept, a kept 401, or a last answer that asked for a sign-in) or `broken` 
 failed): `why` then carries that answer (`connectors::broken_reason`, the row's `last_error`). A server the agent's own
 CLI reports as connected still reads `connected`.
 
+**GitHub** (catalogue id `github`) connects on Nova's own GitHub sign-in (`github_app`, GitHub's device flow), with no
+token to make or paste. The desktop's Connect asks `github_signed_in` (`bool`) to name its button, then
+`github_sign_in_start` (`{}`): `null` when a session is kept already, else `{ user_code, verification_uri,
+expires_at_ms }`, the code the person enters on GitHub. One code is open at a time; a newer one ends the older one's
+wait. `github_sign_in_wait` (`{}`) blocks until GitHub approves the code (the session goes to the OS credential store
+only), denies it, it expires or `github_sign_in_cancel` (`{}`, `true` when it closed an open code) ends it, and fails
+with the reason in plain words. Then `connect` with `id: "github"` and no token installs the row on that sign-in. A token
+pasted under **Use an access token instead** is sent as `connect`'s `token`, and no sign-in starts.
+
 **Local Firecrawl** (catalogue id `local-firecrawl`, auth `local`). The person starts a trusted
 [Firecrawl MCP server](https://github.com/firecrawl/firecrawl-mcp-server#running-via-streamable-http-local-mode)
 with `HTTP_STREAMABLE_SERVER=true`, `HOST=127.0.0.1`, `PORT=3000` and

@@ -11,8 +11,10 @@
 
 use seq_accounts::oauth::mcp::{Failed, Fetch};
 use seq_vault::{Store, VaultError};
+use sequence_core::sync::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// The Nova GitHub App's client id (public: device flow, no client secret).
 pub const CLIENT_ID: &str = "Iv23liPb7yX6H2UXOM8P";
@@ -198,7 +200,7 @@ pub fn start(fetch: &dyn Fetch, client_id: &str, now: u64) -> Result<Prompt, Str
     Ok(Prompt {
         user_code,
         verification_uri: uri,
-        expires_at_ms: now + expires_in * 1000,
+        expires_at_ms: now.saturating_add(expires_in.min(3600) * 1000),
         device_code,
         interval_s: r.interval.unwrap_or(5).max(1),
     })
@@ -290,6 +292,103 @@ pub fn wait(
     }
 }
 
+/// [`Open::wait`] with no code open.
+pub const NOT_OPEN: &str = "No GitHub sign-in is open.";
+
+/// The sign-in Connectors > GitHub has open: its code and the flag its Cancel sets. One at a time.
+#[derive(Default)]
+pub struct Open {
+    slot: Mutex<Slot>,
+    woken: Condvar,
+}
+type Slot = Option<(Prompt, Arc<AtomicBool>)>;
+
+/// Closes the open sign-in when dropped: the bridge holds one for as long as its window is connected.
+pub struct Closes<'a>(&'a Open);
+
+impl Drop for Closes<'_> {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+impl Open {
+    pub const fn new() -> Open {
+        Open {
+            slot: Mutex::new(None),
+            woken: Condvar::new(),
+        }
+    }
+
+    /// Waits `secs` between polls, or less: Cancel and a newer code set `stop` and wake it at once.
+    pub fn nap(&self, secs: u64, stop: &AtomicBool) {
+        let slot = self.slot();
+        let secs = std::time::Duration::from_secs(secs);
+        let _ = self
+            .woken
+            .wait_timeout_while(slot, secs, |_| !stop.load(Ordering::SeqCst));
+    }
+
+    /// A code for the person to enter on GitHub, or `None` when a session is kept already (GitHub connects on it as it
+    /// is). A newer code ends the wait of the one it replaces.
+    pub fn start(
+        &self,
+        store: &dyn Store,
+        fetch: &dyn Fetch,
+        client_id: &str,
+        now: u64,
+    ) -> Result<Option<Prompt>, String> {
+        if signed_in(store) {
+            self.cancel();
+            return Ok(None);
+        }
+        let p = start(fetch, client_id, now)?;
+        self.close(Some((p.clone(), Arc::default())));
+        Ok(Some(p))
+    }
+
+    /// [`wait`] on the open code; it is closed when the wait ends, unless a newer code replaced it.
+    pub fn wait(
+        &self,
+        store: &dyn Store,
+        fetch: &dyn Fetch,
+        client_id: &str,
+        sleep: &dyn Fn(u64, &AtomicBool),
+        now: &dyn Fn() -> u64,
+    ) -> Result<(), String> {
+        let (prompt, cancel) = self.slot().clone().ok_or(NOT_OPEN)?;
+        let nap = |s| sleep(s, &cancel);
+        let r = wait(fetch, store, client_id, &prompt, &cancel, &nap, now);
+        let mut slot = self.slot();
+        if slot.as_ref().is_some_and(|(_, c)| Arc::ptr_eq(c, &cancel)) {
+            *slot = None;
+        }
+        r
+    }
+
+    /// Cancel: the open code's wait ends and keeps nothing. False when none is open.
+    pub fn cancel(&self) -> bool {
+        self.close(None)
+    }
+
+    /// Puts `next` in the slot and ends the wait of the code it held, if any. The flag is set under the lock, so a
+    /// wait between polls cannot miss the wake.
+    fn close(&self, next: Slot) -> bool {
+        let mut slot = self.slot();
+        let old = std::mem::replace(&mut *slot, next);
+        if let Some((_, stop)) = &old {
+            stop.store(true, Ordering::SeqCst);
+        }
+        drop(slot);
+        self.woken.notify_all();
+        old.is_some()
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
 /// github.com through the system curl: what the app and `seq-node` sign in and renew with. A debug run (a test profile,
 /// `seq_vault::backend` other than the OS store) never reaches the real site: each call is refused with a clear error
 /// before curl runs, so in a test world only a fake GitHub a test passes in answers.
@@ -372,6 +471,32 @@ pub mod here {
     }
     pub fn sign_out() -> Result<(), String> {
         super::sign_out(&*seq_vault::default_store()).map_err(|e| e.to_string())
+    }
+
+    /// The app's one open connector sign-in ([`Open`]).
+    static OPEN: Open = Open::new();
+    pub fn closes() -> Closes<'static> {
+        Closes(&OPEN)
+    }
+    pub fn open_start() -> Result<Option<Prompt>, String> {
+        OPEN.start(
+            &*seq_vault::default_store(),
+            &Site::here(),
+            &client_id(),
+            now_ms(),
+        )
+    }
+    pub fn open_wait() -> Result<(), String> {
+        OPEN.wait(
+            &*seq_vault::default_store(),
+            &Site::here(),
+            &client_id(),
+            &|s, stop| OPEN.nap(s, stop),
+            &now_ms,
+        )
+    }
+    pub fn open_cancel() -> bool {
+        OPEN.cancel()
     }
 }
 
@@ -809,6 +934,125 @@ mod tests {
             Some("fake_ana")
         );
         assert!(gh.sent().is_empty(), "never renewed");
+    }
+
+    /// Connectors > GitHub: signed in already, Connect needs no code and GitHub is not asked; signed out, one
+    /// code is open, and its wait keeps the session and closes it.
+    #[test]
+    fn the_connector_sign_in_opens_a_code_only_when_signed_out() {
+        let (open, store) = (Open::default(), MemStore::default());
+        let idle = |open: &Open| open.wait(&store, &Fake::new(&[]), "cid", &|_, _| {}, &|| 1);
+        assert_eq!(idle(&open).unwrap_err(), NOT_OPEN);
+        assert!(!open.cancel(), "nothing open to cancel");
+        let gh = Fake::new(&[CODE, TOKEN]);
+        let p = open.start(&store, &gh, "cid", 0).unwrap().expect("a code");
+        assert_eq!(p.user_code, "ABCD-1234");
+        open.wait(&store, &gh, "cid", &|_, _| {}, &|| 1).unwrap();
+        assert!(signed_in(&store), "kept");
+        assert_eq!(idle(&open).unwrap_err(), NOT_OPEN, "the wait closed it");
+        let none = Fake::new(&[]);
+        assert_eq!(open.start(&store, &none, "cid", 0).unwrap(), None);
+        assert!(none.sent().is_empty(), "signed in: GitHub was not asked");
+    }
+
+    /// Cancel closes the open code; a wait already polling ends at its next tick when Cancel or a newer code lands,
+    /// keeps nothing, and leaves the newer code open.
+    #[test]
+    fn cancel_and_a_newer_code_end_the_open_wait_with_nothing_kept() {
+        let (open, store) = (Open::default(), MemStore::default());
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        assert!(open.cancel());
+        let left = open.wait(&store, &Fake::new(&[]), "cid", &|_, _| {}, &|| 1);
+        assert_eq!(left.unwrap_err(), NOT_OPEN, "Cancel closed it");
+
+        let open = std::sync::Arc::new(Open::default());
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        let (asleep, sleeping) = std::sync::mpsc::channel();
+        let (wake, woken) = std::sync::mpsc::channel::<()>();
+        let o = open.clone();
+        let waiting = std::thread::spawn(move || {
+            let (store, gh) = (MemStore::default(), Fake::new(&[TOKEN]));
+            let tick = |_: u64, _: &AtomicBool| {
+                asleep.send(()).unwrap();
+                woken.recv().unwrap();
+            };
+            let r = o.wait(&store, &gh, "cid", &tick, &|| 1);
+            (r, signed_in(&store), gh.sent().len())
+        });
+        sleeping.recv().unwrap();
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        wake.send(()).unwrap();
+        let (r, kept, asked) = waiting.join().unwrap();
+        assert_eq!(r.unwrap_err(), CANCELLED);
+        assert!(!kept && asked == 0, "the replaced code kept nothing");
+        assert!(open.cancel(), "the newer code is still open");
+    }
+
+    /// Signed in elsewhere while a code was open (Settings, another window): Connect finds the session, and the stale
+    /// code closes with it rather than lingering for a later wait.
+    #[test]
+    fn a_sign_in_found_at_start_closes_a_stale_code() {
+        let (open, store) = (Open::default(), MemStore::default());
+        open.start(&store, &Fake::new(&[CODE]), "cid", 0).unwrap();
+        let gh = Fake::new(&[CODE, TOKEN]);
+        let p = start(&gh, "cid", 0).unwrap();
+        wait(
+            &gh,
+            &store,
+            "cid",
+            &p,
+            &AtomicBool::new(false),
+            &|_| {},
+            &|| 1,
+        )
+        .unwrap();
+        assert_eq!(open.start(&store, &Fake::new(&[]), "cid", 0).unwrap(), None);
+        assert!(!open.cancel(), "the stale code was closed");
+    }
+
+    /// A code lives an hour at most, whatever lifetime the answer claims, and a huge one never overflows the clock.
+    #[test]
+    fn a_code_lives_an_hour_at_most() {
+        let huge = r#"{"device_code":"d","user_code":"u","verification_uri":"https://github.com/login/device","expires_in":18446744073709551615}"#;
+        let p = start(&Fake::new(&[huge]), "cid", 1_000).unwrap();
+        assert_eq!(p.expires_at_ms, 1_000 + 3_600_000);
+        let p = start(&Fake::new(&[CODE]), "cid", 1_000).unwrap();
+        assert_eq!(
+            p.expires_at_ms, 901_000,
+            "control: a normal lifetime stands"
+        );
+    }
+
+    /// Cancel wakes the wait between polls at once, not at the end of GitHub's interval.
+    #[test]
+    fn cancel_wakes_the_wait_between_polls_at_once() {
+        let open = std::sync::Arc::new(Open::default());
+        open.start(&MemStore::default(), &Fake::new(&[CODE]), "cid", 0)
+            .unwrap();
+        let stop = open.slot().clone().expect("open").1;
+        let (done, finished) = std::sync::mpsc::channel();
+        let o = open.clone();
+        std::thread::spawn(move || {
+            o.nap(30, &stop);
+            done.send(()).unwrap();
+        });
+        assert!(open.cancel());
+        assert!(
+            finished
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .is_ok(),
+            "Cancel ended a 30 second wait"
+        );
+    }
+
+    /// The bridge's guard closes the open code when the window goes, so its wait ends and keeps nothing.
+    #[test]
+    fn the_window_going_closes_its_open_code() {
+        let open = Open::default();
+        open.start(&MemStore::default(), &Fake::new(&[CODE]), "cid", 0)
+            .unwrap();
+        drop(Closes(&open));
+        assert!(!open.cancel(), "dropping the guard closed it");
     }
 
     #[test]

@@ -560,6 +560,8 @@ export type PullRequest = {
   thread_id: string | null;
 };
 type NoArgs = Record<string, never>;
+// The code Nova's GitHub sign-in asks the person to enter on GitHub, and where.
+export type GitHubCode = { user_code: string; verification_uri: string; expires_at_ms: number };
 export type ConnectMachine = {
   key: string;
   name: string;
@@ -1122,6 +1124,11 @@ export interface DesktopRpc {
   ];
   gates_list: [{ project?: string | null }, Array<Data>];
   github_import_note: [{ repo: Data; folder: string }, null];
+  // Nova's own GitHub sign-in (device flow): start answers null when already signed in, else the code to enter.
+  github_signed_in: [NoArgs, boolean];
+  github_sign_in_start: [NoArgs, GitHubCode | null];
+  github_sign_in_wait: [NoArgs, null];
+  github_sign_in_cancel: [NoArgs, boolean];
   gmail_import_count: [{ pick: Data }, Data];
   gmail_import_labels: [NoArgs, Array<string>];
   gmail_import_run: [{ pick: Data }, Data];
