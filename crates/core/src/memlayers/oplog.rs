@@ -2652,11 +2652,49 @@ impl Store {
         self.apply_ops(ops, Some(trust))
     }
 
+    /// A displayed piece must precede an incoming message in the same thread. Its write can start a
+    /// transaction of its own, so resolve existing destinations before the fold opens one.
+    fn flush_text_before_sync(&self, ops: &[MemOp]) -> Result<(), String> {
+        if self.pending_text.borrow().is_empty() {
+            return Ok(());
+        }
+        let mut threads = HashSet::new();
+        let mut pilots = HashSet::new();
+        for op in ops.iter().filter(|o| o.kind == "msg") {
+            if let Ok(m) = crate::json_from_str::<MsgBody>(&op.body) {
+                threads.insert(m.thread);
+                pilots.extend(m.dm);
+            }
+        }
+        for uid in &threads {
+            if let Some(id) = self.thread_with_uid(uid)? {
+                self.flush_text(id).map_err(db)?;
+            }
+        }
+        // Two independently opened DMs can meet here before their uids are aliases. Older messages
+        // name the Pilot only in the accompanying thread op.
+        for op in ops
+            .iter()
+            .filter(|o| o.kind == "thread" && threads.contains(&o.uid))
+        {
+            if let Ok(t) = crate::json_from_str::<ThreadBody>(&op.body) {
+                pilots.extend(t.dm);
+            }
+        }
+        for pilot in pilots {
+            if let Some(id) = dm_here(&self.conn, &pilot).map_err(db)? {
+                self.flush_text(id).map_err(db)?;
+            }
+        }
+        Ok(())
+    }
+
     fn apply_ops(
         &self,
         ops: &[MemOp],
         trust: Option<&super::snapshot::Trust>,
     ) -> Result<usize, String> {
+        self.flush_text_before_sync(ops)?;
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
