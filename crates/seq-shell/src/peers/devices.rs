@@ -12909,7 +12909,7 @@ mod tests {
         );
         assert_eq!(logs.requests("turn/interrupt"), 1);
         let thread = tid;
-        api.v2_set_permission_mode(thread.clone(), req.model.clone(), "read-only".into())
+        api.v2_set_permission_mode(thread.clone(), req.model.clone(), "read-only".into(), None)
             .unwrap();
         let follow_up = crate::v2_bridge::V2PromptRequest {
             provider: None,
