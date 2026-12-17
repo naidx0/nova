@@ -79,7 +79,7 @@ impl Live {
                 .unwrap()
                 .set_kv(&key(tid), &after.to_string());
         }
-        text.map(|t| self.send_fix_turn(tid, t, WHO))
+        text.and_then(|t| self.send_fix_turn(tid, t, WHO))
     }
 }
 

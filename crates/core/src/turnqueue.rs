@@ -41,6 +41,20 @@ fn clean(text: &str) -> Result<String, ApiError> {
 }
 
 impl Store {
+    /// Commit a queued turn and the sender's bookkeeping together, or neither.
+    pub fn queue_transaction<T>(
+        &self,
+        write: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let result = write()?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
+    }
+
     fn thread_or_refuse(&self, thread_id: i64) -> Result<crate::store::Thread, ApiError> {
         self.thread(thread_id)?
             .ok_or_else(|| ApiError::not_found(format!("There is no thread {thread_id}.")))

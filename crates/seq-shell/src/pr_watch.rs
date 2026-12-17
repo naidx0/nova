@@ -26,7 +26,10 @@ fn key(tid: i64) -> String {
 }
 
 fn watch_in(s: &sequence_core::Store, tid: i64) -> Option<Watch> {
-    let row = s.kv(&key(tid)).ok().flatten()?;
+    let row = s
+        .kv(&key(tid))
+        .inspect_err(|e| eprintln!("PR watch {tid} read failed: {e}"))
+        .ok()??;
     crate::json_from_str(&row).ok()
 }
 
@@ -407,9 +410,11 @@ impl Live {
         watch_in(&self.store.guard(), tid)
     }
 
-    fn save_watch(&self, s: &sequence_core::Store, tid: i64, w: Option<&Watch>) {
+    fn save_watch(&self, s: &sequence_core::Store, tid: i64, w: Option<&Watch>) -> crate::R<()> {
         let row = w.map(|w| json!(w).to_string()).unwrap_or_default();
-        let _ = s.set_kv(&key(tid), &row);
+        s.set_kv(&key(tid), &row)
+            .map_err(crate::e)
+            .inspect_err(|e| eprintln!("PR watch {tid} write failed: {e}"))
     }
 
     /// Whether thread `tid`'s request is watched: `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}`.
@@ -445,14 +450,18 @@ impl Live {
         }
         {
             let s = self.store.guard();
-            self.save_watch(&s, tid, on.then(Watch::default).as_ref());
-            if !on {
-                for item in s.queue_list(tid).map_err(crate::e)? {
-                    if item.who.as_deref() == Some(WHO) {
-                        s.queue_remove(item.id).map_err(crate::e)?;
+            s.queue_transaction(|| {
+                self.save_watch(&s, tid, on.then(Watch::default).as_ref())?;
+                if !on {
+                    for item in s.queue_list(tid).map_err(crate::e)? {
+                        if item.who.as_deref() == Some(WHO) {
+                            s.queue_remove(item.id).map_err(crate::e)?;
+                        }
                     }
                 }
-            }
+                Ok(())
+            })
+            .inspect_err(|e| eprintln!("PR watch {tid} change failed: {e}"))?;
         }
         if on {
             self.thread_pr_status(tid, path).await;
@@ -474,18 +483,13 @@ impl Live {
     }
 
     /// Change thread `tid`'s watch row by `f`, under the store's lock; an unwatched thread is left alone.
-    fn watch_change(&self, tid: i64, f: impl FnOnce(&mut Watch)) {
+    fn watch_change(&self, tid: i64, f: impl FnOnce(&mut Watch)) -> bool {
         let s = self.store.guard();
-        let Some(mut w) = s
-            .kv(&key(tid))
-            .ok()
-            .flatten()
-            .and_then(|r| crate::json_from_str::<Watch>(&r).ok())
-        else {
-            return;
+        let Some(mut w) = watch_in(&s, tid) else {
+            return false;
         };
         f(&mut w);
-        self.save_watch(&s, tid, Some(&w));
+        self.save_watch(&s, tid, Some(&w)).is_ok()
     }
 
     /// One good read of a watched thread's request, `st`, from `dir` (called by every good `gh pr view` read). Everything
@@ -560,19 +564,14 @@ impl Live {
                     }
                 }
             }
-            if !answers.is_empty() {
-                self.watch_change(tid, |w| w.knew(&st.head_sha, &answers));
+            if !answers.is_empty() && !self.watch_change(tid, |w| w.knew(&st.head_sha, &answers)) {
+                return;
             }
         }
         let now = seq_accounts::now_ms();
         let (decided, ask) = {
             let s = self.store.guard();
-            let Some(w) = s
-                .kv(&key(tid))
-                .ok()
-                .flatten()
-                .and_then(|r| crate::json_from_str::<Watch>(&r).ok())
-            else {
+            let Some(w) = watch_in(&s, tid) else {
                 return;
             };
             let (decided, next) = plan(&w, st, detail.as_ref(), now);
@@ -580,10 +579,17 @@ impl Live {
                 Some(ask) => (decided, ask),
                 // Nothing to send: this read is recorded now.
                 None => {
-                    if let Some(n) = &decided.note {
-                        let _ = s.add_message(tid, "system", "system", n);
+                    if self
+                        .save_watch(&s, tid, (!decided.landed).then_some(&next))
+                        .is_err()
+                    {
+                        return;
                     }
-                    self.save_watch(&s, tid, (!decided.landed).then_some(&next));
+                    if let Some(n) = &decided.note {
+                        if let Err(e) = s.add_message(tid, "system", "system", n) {
+                            eprintln!("PR watch {tid} note failed: {e}");
+                        }
+                    }
                     drop(s);
                     if decided.changed {
                         self.emit_watch(tid, st, &decided, None, next.fixes, next.tries);
@@ -624,36 +630,38 @@ impl Live {
             st,
             log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())),
         );
-        {
-            let s = self.store.guard();
-            if !fix_wanted(&s, tid)
-                || !watch_in(&s, tid).is_some_and(|w| {
-                    plan(&w, st, detail.as_ref(), now).0.ask.as_ref() == Some(&ask)
-                })
-            {
-                return;
+        let s = self.store.guard();
+        let result = s.queue_transaction(|| {
+            if !fix_wanted(&s, tid) {
+                return Ok(None);
+            }
+            let Some(w) = watch_in(&s, tid) else {
+                return Ok(None);
+            };
+            let (current, mut next) = plan(&w, st, detail.as_ref(), now);
+            if current.ask.as_ref() != Some(&ask) {
+                return Ok(None);
+            }
+            let start = self.prepare_turn(&s, tid, text, WHO.into(), None, None)?;
+            sent(&mut next, &ask, st, now);
+            self.save_watch(&s, tid, Some(&next))?;
+            Ok(Some((start, next.fixes, next.tries)))
+        });
+        let Ok(Some((start, fixes, tries))) =
+            result.inspect_err(|e| eprintln!("PR watch {tid} dispatch failed: {e}"))
+        else {
+            return;
+        };
+        let how = start.map_or("queued", |run| {
+            run();
+            "started"
+        });
+        if let Some(n) = &decided.note {
+            if let Err(e) = s.add_message(tid, "system", "system", n) {
+                eprintln!("PR watch {tid} note failed: {e}");
             }
         }
-        let how = self.send_fix_turn(tid, text, WHO);
-        // It went: now it counts, and its comments are not sent again.
-        let (fixes, tries) = {
-            let s = self.store.guard();
-            let Some(w) = s
-                .kv(&key(tid))
-                .ok()
-                .flatten()
-                .and_then(|r| crate::json_from_str::<Watch>(&r).ok())
-            else {
-                return;
-            };
-            let (_, mut next) = plan(&w, st, detail.as_ref(), now);
-            sent(&mut next, &ask, st, now);
-            if let Some(n) = &decided.note {
-                let _ = s.add_message(tid, "system", "system", n);
-            }
-            self.save_watch(&s, tid, Some(&next));
-            (next.fixes, next.tries)
-        };
+        drop(s);
         self.emit_watch(tid, st, &decided, Some(how), fixes, tries);
     }
 
@@ -691,7 +699,12 @@ impl Live {
 
     /// Send a fix turn from `who` (the PR watch, or the team checks of `check_fix`): behind a working thread it waits
     /// on the thread's queue; on an idle one it is the next turn. `queued` or `started`.
-    pub(crate) fn send_fix_turn(&self, tid: i64, text: String, who: &'static str) -> &'static str {
+    pub(crate) fn send_fix_turn(
+        &self,
+        tid: i64,
+        text: String,
+        who: &'static str,
+    ) -> Option<&'static str> {
         self.send_turn_as(tid, text, who.into(), None, None)
     }
 
@@ -707,36 +720,40 @@ impl Live {
         who: String,
         mode: Option<sequence_core::approval::Mode>,
         origin: Option<sequence_core::approval::Origin>,
-    ) -> &'static str {
-        let (busy, agent, project) = {
-            let s = self.store.lock().unwrap();
-            let t = s.thread(tid).ok().flatten();
-            let busy = t.as_ref().is_none_or(|t| {
-                ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working)
-            });
-            (
-                busy,
-                t.as_ref().map(|t| t.agent.clone()),
-                t.and_then(|t| t.project),
-            )
-        };
+    ) -> Option<&'static str> {
+        let s = self.store.guard();
+        let start = s
+            .queue_transaction(|| self.prepare_turn(&s, tid, text, who, mode, origin))
+            .inspect_err(|e| eprintln!("Thread {tid} dispatch failed: {e}"))
+            .ok()?;
+        Some(start.map_or("queued", |run| {
+            run();
+            "started"
+        }))
+    }
+
+    // An idle turn may start only after the transaction commits.
+    fn prepare_turn(
+        &self,
+        s: &sequence_core::Store,
+        tid: i64,
+        text: String,
+        who: String,
+        mode: Option<sequence_core::approval::Mode>,
+        origin: Option<sequence_core::approval::Origin>,
+    ) -> crate::R<Option<impl FnOnce() + 'static>> {
+        let t = s.thread(tid).map_err(crate::e)?.ok_or("missing thread")?;
+        let busy = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
         let api = self.api.get().and_then(std::sync::Weak::upgrade);
-        let (Some(api), Some(agent), false) = (api, agent, busy) else {
-            let _ = self.store.lock().unwrap().queue_add_in(
-                tid,
-                &text,
-                Some(&who),
-                mode,
-                origin.as_ref(),
-            );
-            return "queued";
+        let (Some(api), false) = (api, busy) else {
+            s.queue_add_in(tid, &text, Some(&who), mode, origin.as_ref())
+                .map_err(crate::e)?;
+            return Ok(None);
         };
-        {
-            let s = self.store.lock().unwrap();
-            if let Some(m) = mode {
-                let _ = s.set_next_mode(tid, m);
-            }
+        if let Some(m) = mode {
+            s.set_next_mode(tid, m).map_err(crate::e)?;
         }
+        let (agent, project) = (t.agent, t.project);
         let events = self.events.clone();
         let emit: crate::Emit = std::sync::Arc::new(move |event| {
             let _ = events.send(
@@ -760,12 +777,13 @@ impl Live {
             teammate: None,
             class: seq_usage::RunClass::ChatTurn,
         };
-        crate::rt::spawn(async move {
-            if let Err(e) = crate::turn::start_turn_from(&api, turn, &who, emit, origin).await {
-                eprintln!("{who} could not start the fix turn: {e}");
-            }
-        });
-        "started"
+        Ok(Some(move || {
+            crate::rt::spawn(async move {
+                if let Err(e) = crate::turn::start_turn_from(&api, turn, &who, emit, origin).await {
+                    eprintln!("{who} could not start the fix turn: {e}");
+                }
+            });
+        }))
     }
 }
 

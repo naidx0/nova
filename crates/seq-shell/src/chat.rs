@@ -683,11 +683,9 @@ impl Api {
         who: String,
         origin: Option<sequence_core::approval::Origin>,
     ) -> Option<&'static str> {
-        Some(
-            self.live
-                .get()?
-                .send_turn_as(thread_id, text, who, None, origin),
-        )
+        self.live
+            .get()?
+            .send_turn_as(thread_id, text, who, None, origin)
     }
 
     /// The turn ended (`last_reply` is its answer): what to send now. The queue's head first; else, after an Auto send,
