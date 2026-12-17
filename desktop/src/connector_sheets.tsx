@@ -1,7 +1,7 @@
 // Customize > Connectors: the Add server sheet (a command or an address, its variables or headers, Test connection) and
 // the Import sheet (the servers other apps on this computer already list, previewed before anything is added). Loaded
 // only when the person opens one, so the launch chunk never carries it.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, rpc, type Data } from "./api";
 import { Check, Plus, Ring, X } from "./icons";
 import "./connector_sheets.css";
@@ -151,17 +151,22 @@ export function AddServer({ name = "", taken, close, added }: {
   const [testing, test] = useState(false);
   const [saving, save] = useState(false);
   const [problem, report] = useState("");
+  // Each test and each edit takes the next number: an answer is shown only while its test is the last thing done.
+  const last = useRef(0);
   const edit = (p: Partial<Draft>) => {
+    last.current++;
     set({ ...d, ...p });
     record(undefined);
     report("");
   };
   const stdio = d.kind === "stdio";
   async function check() {
+    const mine = ++last.current;
     test(true);
     record(undefined);
     report("");
-    record(await testDraft(d, taken));
+    const got = await testDraft(d, taken);
+    if (mine === last.current) record(got);
     test(false);
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -268,7 +273,7 @@ export function importable(scans: Scan[]): Set<string> {
 export function missingValue(scans: Scan[], picked: Set<string>, values: Values): string | null {
   for (const s of scans)
     for (const f of s.servers)
-      if (picked.has(pick(s.source, f.name)))
+      if (!f.skip && picked.has(pick(s.source, f.name)))
         for (const p of f.secrets)
           if (p.keep === "enter" && !values[s.source]?.[f.name]?.[p.key])
             return "Enter " + p.key + " for " + f.name + ", or leave " + f.name + " out.";
@@ -319,7 +324,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
       left: string[] = [];
     try {
       for (const s of scans || []) {
-        const chosen = s.servers.filter((f) => picked.has(pick(s.source, f.name)));
+        const chosen = s.servers.filter((f) => !f.skip && picked.has(pick(s.source, f.name)));
         if (!chosen.length) continue;
         // Each goes with the digest of the entry shown here: one changed since is left out, to be looked at again.
         const names = chosen.map((f) => f.name);
@@ -356,12 +361,13 @@ export function ImportServers({ close, imported }: { close: () => void; imported
           <h3>{s.label}</h3>
           {s.error && <p className="red">{s.error}</p>}
           {!s.error && !s.servers.length && <p>Lists no servers.</p>}
-          {s.servers.map((f) => {
+          {s.servers.map((f, i) => {
+            // A name can come twice (the copy is skipped): `key` picks the one that can go, the row is its own.
             const key = pick(s.source, f.name);
             const on = picked.has(key);
             const where = f.kind === "http" ? f.url : [f.command, ...(f.args || [])].join(" ");
             return (
-              <div className="connFound" key={key} data-skip={f.skip ? "" : undefined}>
+              <div className="connFound" key={key + "#" + i} data-skip={f.skip ? "" : undefined}>
                 <label className="connPick">
                   <input type="checkbox" checked={on && !f.skip} disabled={!!f.skip || busy} onChange={() => toggle(key)} />
                   <b>{f.name}</b>
