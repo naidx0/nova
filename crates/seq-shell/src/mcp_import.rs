@@ -223,6 +223,18 @@ fn resolve(raw: &str, env: Env) -> (Option<String>, Option<String>) {
     (Some(out), var)
 }
 
+/// Whether `raw` takes part of its value from a default written in the file: a `${VAR:-default}` whose variable is not
+/// set in `env`.
+fn defaulted(raw: &str, env: Env) -> bool {
+    raw.split("${").skip(1).any(|part| {
+        let inner = part.split('}').next().unwrap_or_default();
+        inner.split_once(":-").is_some_and(|(name, _)| {
+            let name = name.strip_prefix("env:").unwrap_or(name);
+            is_var(name) && env(name).is_none()
+        })
+    })
+}
+
 /// Collects a server's secrets: each value resolved; an empty one is dropped (nothing to keep).
 #[derive(Default)]
 struct Secrets {
@@ -233,8 +245,11 @@ struct Secrets {
 impl Secrets {
     fn add(&mut self, key: &str, place: Place, raw: &str, env: Env) {
         let (value, var) = resolve(raw, env);
-        // Written in the file itself (no variable named), or asked by VS Code when it starts the server: never copied.
-        let typed_in_file = var.is_none() && value.as_deref().is_some_and(|v| looks_secret(key, v));
+        // Written in the file itself (no variable named, or a default the unset variable falls back to), or asked by VS
+        // Code when it starts the server: never copied.
+        let typed_in_file = value.as_deref().is_some_and(|v| {
+            (var.is_none() || (!v.is_empty() && defaulted(raw, env))) && looks_secret(key, v)
+        });
         if typed_in_file || raw.contains("${input:") {
             self.plans.push(SecretPlan {
                 key: key.into(),
