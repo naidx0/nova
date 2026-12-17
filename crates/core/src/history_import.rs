@@ -459,6 +459,49 @@ fn read_in(
     never: &[(u64, u64)],
 ) -> Result<Option<Session>, &'static str> {
     let file = open_listed(root, path, never, FILE_MAX)?;
+    parse(source, path, file, false, |_| {})
+}
+
+/// Read a candidate from log discovery. Validate its full relative layout here, before opening anything.
+/// A preview stops at the first visible message. Metadata shares the same decoded records as the text reader.
+pub fn read_project_session(
+    source: Source,
+    root: &Path,
+    path: &Path,
+    preview: bool,
+    observe: impl FnMut(&Value),
+) -> Result<Option<Session>, &'static str> {
+    let rel = path.strip_prefix(root).map_err(|_| "outside root")?;
+    let parts: Vec<_> = rel.iter().map(|s| s.to_str().unwrap_or("")).collect();
+    let date = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let valid = match (source, parts.as_slice()) {
+        (Source::Claude, ["projects", dir, name]) => {
+            !is_nova_cwd(dir) && is_session_name(source, name)
+        }
+        (Source::Codex, ["sessions", y, m, d, name]) => {
+            date(y, 4) && date(m, 2) && date(d, 2) && is_session_name(source, name)
+        }
+        _ => false,
+    };
+    if !valid
+        || path
+            .ancestors()
+            .take_while(|p| *p != root)
+            .any(Path::is_symlink)
+    {
+        return Err("not a transcript");
+    }
+    let file = open_listed(root, path, &credential_ids_in(root, None), FILE_MAX)?;
+    parse(source, path, file, preview, observe)
+}
+
+fn parse(
+    source: Source,
+    path: &Path,
+    file: std::fs::File,
+    preview: bool,
+    mut observe: impl FnMut(&Value),
+) -> Result<Option<Session>, &'static str> {
     let id = path.file_stem().unwrap_or_default().to_string_lossy();
     let key = format!("{}:{id}", source_id(source));
     let mut acc = Acc::default();
@@ -475,7 +518,11 @@ fn read_in(
                 Source::Claude => acc.claude(&rec),
                 Source::Codex => acc.codex(&rec)?,
             }
+            observe(&rec);
             acc.records += 1;
+            if preview && !acc.lines.is_empty() {
+                break;
+            }
         }
     }
     match (acc.records, acc.long_lines) {

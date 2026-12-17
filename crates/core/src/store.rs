@@ -2931,16 +2931,52 @@ impl Store {
     /// the session's own times, so it sorts where it belongs; it is idle and seen already (never unread). Naming its
     /// key last seals it: `imported_read_only` refuses every later message.
     pub fn import_session(&self, agent: &str, s: &crate::history_import::Session) -> Result<bool> {
+        Ok(self
+            .import_project_session(agent, s, &s.key, "", "")?
+            .is_some())
+    }
+
+    /// Keep the old filename key too, so a session imported through either entry point stays imported.
+    pub fn import_project_session(
+        &self,
+        agent: &str,
+        s: &crate::history_import::Session,
+        file_key: &str,
+        folder: &str,
+        model: &str,
+    ) -> Result<Option<i64>> {
         let tx = self.conn.unchecked_transaction()?;
-        let known = "SELECT 1 FROM imported_keys WHERE key=?1";
-        if tx.prepare_cached(known)?.exists([&s.key])? {
-            return Ok(false);
+        let known = "SELECT 1 FROM imported_keys WHERE key IN (?1,?2)";
+        if tx.prepare_cached(known)?.exists([&s.key, file_key])? {
+            return Ok(None);
         }
+        let project = (!folder.is_empty()).then_some(folder);
+        let last = s
+            .lines
+            .iter()
+            .map(|l| l.at)
+            .max()
+            .unwrap_or_default()
+            .max(s.at);
         tx.execute(
-            "INSERT INTO threads(title,agent,created_at,updated_at) VALUES(?1,?2,?3,?3)",
-            params![s.title, agent, s.at],
+            "INSERT INTO threads(title,agent,created_at,updated_at,project) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                s.title,
+                agent,
+                s.at,
+                if project.is_some() { last } else { s.at },
+                project
+            ],
         )?;
         let id = tx.last_insert_rowid();
+        if let Some(path) = project {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path);
+            self.add_project(path, name, path)?;
+            self.set_kv(&Self::turn_identity_key(id), &format!("{agent}\t{model}"))?;
+        }
         for l in &s.lines {
             let at = if l.at == 0 { s.at } else { l.at };
             tx.execute(
@@ -2958,9 +2994,12 @@ impl Store {
             "UPDATE threads SET imported=?2 WHERE id=?1",
             params![id, s.key],
         )?;
-        tx.execute("INSERT INTO imported_keys(key) VALUES(?1)", [&s.key])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO imported_keys(key) VALUES(?1),(?2)",
+            [&s.key, file_key],
+        )?;
         tx.commit()?;
-        Ok(true)
+        Ok(Some(id))
     }
     /// The key of the past session a thread was imported from (`claude:<session id>`); `None` for a thread made here.
     pub fn imported_key(&self, thread_id: i64) -> Result<Option<String>> {

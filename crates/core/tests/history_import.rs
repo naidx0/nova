@@ -1430,3 +1430,54 @@ fn the_store_is_free_while_each_session_is_read() {
     );
     assert_eq!(store.lock().unwrap().threads().unwrap().len(), 2);
 }
+
+#[test]
+fn project_history_keeps_the_vendor_key_and_file_seal() {
+    let dir = temp("recent");
+    let root = dir.path();
+    let text = fixture("bring-codex.jsonl");
+    let path = codex_at(root, CODEX_ID, &text);
+    let mut seen = 0;
+    let mut session = sequence_core::history_import::read_project_session(
+        Source::Codex,
+        root,
+        &path,
+        false,
+        |_| seen += 1,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(seen, text.lines().count());
+    assert_eq!(session.lines.len(), 2);
+    let bad = put(root, "sessions/2026/03/05/unrelated.jsonl", &text);
+    assert!(sequence_core::history_import::read_project_session(
+        Source::Codex,
+        root,
+        &bad,
+        false,
+        |_| panic!()
+    )
+    .is_err());
+    let db = Store::open(root.join("store.db")).unwrap();
+    let legacy = session.key.clone();
+    session.key = format!("codex:{CODEX_ID}");
+    let project = root.to_str().unwrap();
+    let id = db
+        .import_project_session("codex", &session, &legacy, project, "gpt-5.4")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        db.thread(id).unwrap().unwrap().project.as_deref(),
+        Some(project)
+    );
+    assert_eq!(db.last_turn_identity(id).unwrap().1, "gpt-5.4");
+    assert_eq!(db.imported_key(id).unwrap().unwrap(), session.key);
+    assert!(db.add_message(id, "user", "text", "change").is_err());
+    assert_eq!(
+        db.import_project_session("codex", &session, "codex:renamed", project, "gpt-5.4")
+            .unwrap(),
+        None
+    );
+    session.key = legacy;
+    assert!(!db.import_session("codex", &session).unwrap());
+}
