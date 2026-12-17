@@ -1106,15 +1106,31 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
         // Keep the Store lock through validation and claim so a concurrent teammate edit/remove
         // cannot make us launch a stale routine snapshot after the approval is committed.
         let mate = if allow {
-            Some(
-                s.teammate(&h.teammate)
-                    .map_err(|error| error.to_string())?
-                    .filter(|t| t.routine.is_some() && t.device.is_none())
-                    .ok_or("That teammate's local routine is gone or remote, so nothing ran.")?,
-            )
+            let t = s
+                .teammate(&h.teammate)
+                .map_err(|error| error.to_string())?
+                .filter(|t| t.routine.is_some() && t.device.is_none())
+                .ok_or("That teammate's local routine is gone or remote, so nothing ran.")?;
+            let r = t
+                .routine
+                .as_ref()
+                .filter(|r| r.enabled)
+                .ok_or(OFF_OR_GONE)?;
+            let asked = h
+                .thread_id
+                .and_then(|thread| s.routine_run_started_of_thread(thread))
+                .ok_or(CHANGED_SINCE_ASKED)?;
+            if !tm::may_resume(r, asked) {
+                return Err(CHANGED_SINCE_ASKED.into());
+            }
+            Some(t)
         } else {
             None
         };
+        let rev = mate
+            .as_ref()
+            .and_then(|t| t.routine.as_ref())
+            .and_then(|r| r.rev);
         let answer = s.answer_held_with(id, if allow { tm::HeldState::Allowed } else { tm::HeldState::Denied }, now, |tx, h| {
             if let Some(t) = h.thread_id {
                 let thread_exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1)", [t], |r| r.get::<_, bool>(0))?;
@@ -1129,7 +1145,7 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
             }
             // The replacement run is owed from the moment the Allow is saved: a stop before it starts is replayed at startup.
             if allow {
-                tm::record_resume_intent(tx, h)?;
+                tm::record_resume_intent(tx, h, rev)?;
             }
             Ok(())
         }).map_err(|error| error.to_string())?;
@@ -1199,6 +1215,14 @@ pub fn start(live: Arc<Live>) {
         return;
     }
     hold_questions(&live);
+    if let Err(error) = live
+        .store
+        .lock()
+        .expect("core locks do not poison")
+        .fail_unstarted_routine_runs()
+    {
+        eprintln!("[routines] runs a stop cut short could not be closed: {error}");
+    }
     resume_approved(&live);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
@@ -1526,43 +1550,79 @@ fn run(live: &Arc<Live>, t: &Teammate, why: &str) {
     let _ = run_with(live, t, why, None);
 }
 
-/// Start `t`'s routine. With `intent` (an approved relaunch), the run record and the consumption of the relaunch are one
-/// write, so one approval starts at most one run; an intent already consumed starts nothing.
-fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> Result<(), String> {
-    let Some(r) = t.routine.clone() else {
-        return Err("Teammate routine is missing.".into());
-    };
-    let read_only = r.access == Some(tm::Access::Read);
-    let t = &run_mate(t);
-    // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311),
-    // and its approvals come back here (docs/PEER-CHATS-PLAN.md 17d). One that only looks stays here (fail closed).
-    if t.device.is_some() {
-        if read_only {
-            return Err(READ_ONLY_HERE.into());
-        }
-        let parent = home(live, t, r.project.as_deref())?;
-        crate::peers::commands::ask_device(live, parent, t, &r.prompt, crate::pilot_run_mode(t))
-            .map_err(|error| error.to_string())?;
-        return Ok(());
+/// Why nothing ran for a routine that is off or gone.
+const OFF_OR_GONE: &str = "That routine is off or gone, so nothing ran.";
+/// Why an answer to a question asked by an earlier version of a routine starts nothing.
+const CHANGED_SINCE_ASKED: &str = "That routine changed after it asked, so nothing ran.";
+
+/// The run `why` claims for teammate `id`, read again from the store under the caller's lock: its profile as it runs
+/// (read only when its routine only looks), the routine, and the run record. `None` for an approved relaunch already
+/// consumed. A routine that is off, gone, already running, or changed since an approved relaunch was saved claims nothing.
+fn claim(
+    s: &sequence_core::Store,
+    id: &str,
+    why: &str,
+    intent: Option<&str>,
+) -> Result<Option<(Teammate, tm::Routine, i64)>, String> {
+    let t = s
+        .teammate(id)
+        .map_err(|e| e.to_string())?
+        .ok_or(OFF_OR_GONE)?;
+    let r = t.routine.clone().filter(|r| r.enabled).ok_or(OFF_OR_GONE)?;
+    if tm::only_looks(&r) && t.device.is_some() {
+        return Err(READ_ONLY_HERE.into());
     }
-    let id = {
-        let s = live.store.lock().unwrap();
-        if why == "manual" && s.routine_running(&t.id) {
-            return Err("That routine is already running.".into());
-        }
-        match intent {
-            Some(key) => match s
-                .begin_routine_run_for_intent(key, &t.id, why)
-                .map_err(|error| error.to_string())?
+    if s.routine_running(id) {
+        return Err("That routine is already running.".into());
+    }
+    let run = match intent {
+        Some(key) => {
+            let Some(saved) = s
+                .resume_intents()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|i| i.key == key)
+            else {
+                return Ok(None);
+            };
+            if saved.rev != r.rev {
+                return Err(CHANGED_SINCE_ASKED.into());
+            }
+            match s
+                .begin_routine_run_for_intent(key, id, why)
+                .map_err(|e| e.to_string())?
             {
-                Some(id) => id,
-                None => return Ok(()),
-            },
-            None => s
-                .begin_routine_run(&t.id, why, "running", "")
-                .map_err(|error| error.to_string())?,
+                Some(run) => run,
+                None => return Ok(None),
+            }
+        }
+        None => s
+            .begin_routine_run(id, why, "running", "")
+            .map_err(|e| e.to_string())?,
+    };
+    Ok(Some((run_mate(&t), r, run)))
+}
+
+/// Start `t`'s routine on every path (its schedule, an event, Run now, an approved relaunch). The routine is read again,
+/// checked and its run recorded under one store lock ([`claim`]), so a switch turned off, an edit or another start
+/// between the plan and here wins. With `intent`, the record consumes the relaunch, so one approval starts at most one
+/// run; a relaunch that can no longer run is dropped.
+fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> Result<(), String> {
+    let (t, r, id) = {
+        let s = live.store.lock().expect("core locks do not poison");
+        match claim(&s, &t.id, why, intent) {
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if let Some(key) = intent {
+                    let _ = s.drop_resume_intent(key);
+                }
+                return Err(error);
+            }
         }
     };
+    let t = &t;
+    let read_only = tm::only_looks(&r);
     // Read before the spawn, which takes the store itself.
     let hold_ms = u64::from(
         live.store
@@ -1571,6 +1631,19 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
             .hold_hours(),
     ) * 3_600_000;
     let started = home(live, t, r.project.as_deref()).and_then(|parent| {
+        // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311), and
+        // its approvals come back here (docs/PEER-CHATS-PLAN.md 17d). Recorded above first, so a send that fails or
+        // never answers is not sent again every pass.
+        if t.device.is_some() {
+            let (tid, _) = crate::peers::commands::ask_device(
+                live,
+                parent,
+                t,
+                &r.prompt,
+                crate::pilot_run_mode(t),
+            )?;
+            return Ok((parent, tid));
+        }
         // Auto (item 4): the router picks the computer for this run; none qualifies fails the run, never runs here.
         let place = live
             .store

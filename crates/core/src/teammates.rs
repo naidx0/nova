@@ -78,6 +78,10 @@ pub struct Routine {
     /// What a slot missed while this computer slept or the app was closed owes ([`Missed`]); absent is one run on wake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missed: Option<Missed>,
+    /// Epoch ms what a run does last changed (its prompt, access or folder), stamped by [`check_routine_at`]; a value sent
+    /// by a caller is ignored. A question a run asked is answered only while this is unchanged ([`may_resume`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<i64>,
 }
 
 /// What a routine's run may do with nobody watching.
@@ -98,6 +102,13 @@ impl<'de> Deserialize<'de> for Access {
             _ => Access::Read,
         })
     }
+}
+
+/// Whether an answer to a question asked by a run of `r` that started at `run_started` may start `r` again: it is on, and
+/// what a run does has not changed since that run started. A routine from before [`Routine::rev`] has no version to
+/// compare and counts as unchanged.
+pub fn may_resume(r: &Routine, run_started: i64) -> bool {
+    r.enabled && r.rev.is_none_or(|rev| rev <= run_started)
 }
 
 /// Why a question that asks the person to pick or type an answer offers no Allow: a yes carries no answer.
@@ -566,6 +577,17 @@ pub fn check_routine_at(
     if r.enabled && every.is_none() && on.is_none() && at.is_none() {
         return Err("Pick when it runs.".into());
     }
+    let access = Some(r.access.unwrap_or(Access::Read));
+    let project = r
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let rev = match prev {
+        Some(p) if p.prompt == prompt && p.access == access && p.project == project => p.rev,
+        _ => Some(now_ms),
+    };
     Ok(Routine {
         at,
         since,
@@ -573,15 +595,11 @@ pub fn check_routine_at(
         on,
         prompt,
         name,
-        access: Some(r.access.unwrap_or(Access::Read)),
+        access,
         missed: r.missed,
         enabled: r.enabled,
-        project: r
-            .project
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from),
+        project,
+        rev,
     })
 }
 
@@ -1419,6 +1437,7 @@ impl Store {
                 key,
                 // An intent an older build saved also names a one-time `grant`; full auto needs none, so it is not read.
                 teammate: v["teammate"].as_str().unwrap_or_default().to_string(),
+                rev: v["rev"].as_i64(),
             });
         }
         Ok(out)
@@ -1494,6 +1513,19 @@ impl Store {
             .ok()
             .flatten()
             .is_some()
+    }
+
+    /// When the routine run that thread `thread_id` belongs to started, if it is one.
+    pub fn routine_run_started_of_thread(&self, thread_id: i64) -> Option<i64> {
+        self.conn
+            .query_row(
+                "SELECT started_at FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
     }
 
     /// When a teammate's routine last started a run (skipped runs do not count).
@@ -1811,12 +1843,14 @@ pub const RESUME_INTENT_PREFIX: &str = "routine_resume:";
 pub struct ResumeIntent {
     pub key: String,
     pub teammate: String,
+    /// The routine's [`Routine::rev`] the Allow was given for; a relaunch of a changed routine is refused.
+    pub rev: Option<i64>,
 }
 
 /// Record, inside the transaction that saves the Allow, that `h`'s teammate must be started again. Startup replays what a
 /// stopped app left behind ([`Store::resume_intents`]).
-pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk) -> Result<()> {
-    let value = serde_json::json!({ "teammate": h.teammate }).to_string();
+pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk, rev: Option<i64>) -> Result<()> {
+    let value = serde_json::json!({ "teammate": h.teammate, "rev": rev }).to_string();
     tx.execute(
         "INSERT INTO app_kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![format!("{RESUME_INTENT_PREFIX}{:020}", h.id), value],
@@ -3455,7 +3489,7 @@ mod tests {
             s.orphan_held().unwrap();
             let answered = s
                 .answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-                    record_resume_intent(tx, h)
+                    record_resume_intent(tx, h, None)
                 })
                 .unwrap();
             assert!(answered.is_some());
@@ -3501,7 +3535,7 @@ mod tests {
             .unwrap();
         s.orphan_held().unwrap();
         let failed = s.answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-            record_resume_intent(tx, h)?;
+            record_resume_intent(tx, h, None)?;
             Err(rusqlite::Error::QueryReturnedNoRows)
         });
         assert!(failed.is_err());
@@ -3962,23 +3996,6 @@ mod tests {
     }
 
     #[test]
-    fn a_template_that_only_looks_needs_no_shell() {
-        for t in crate::routine_templates::all() {
-            if t.routine.access != Some(Access::Read) {
-                continue;
-            }
-            for shell in [" gh ", "CLI", " git ", "terminal", "shell"] {
-                assert!(
-                    !t.routine.prompt.contains(shell),
-                    "{} asks for {shell:?}: {}",
-                    t.id,
-                    t.routine.prompt
-                );
-            }
-        }
-    }
-
-    #[test]
     fn a_routines_version_moves_when_what_a_run_does_changes() {
         let first = check_routine_at(None, &timed(at("08:00", &[])), 100).unwrap();
         assert_eq!(first.rev, Some(100));
@@ -4068,5 +4085,22 @@ mod tests {
             Some(ANSWER_IN_THREAD)
         );
         assert!(by("npm").can_allow);
+    }
+
+    #[test]
+    fn a_template_that_only_looks_needs_no_shell() {
+        for t in crate::routine_templates::all() {
+            if t.routine.access != Some(Access::Read) {
+                continue;
+            }
+            for shell in [" gh ", "CLI", " git ", "terminal", "shell"] {
+                assert!(
+                    !t.routine.prompt.contains(shell),
+                    "{} asks for {shell:?}: {}",
+                    t.id,
+                    t.routine.prompt
+                );
+            }
+        }
     }
 }

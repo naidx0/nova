@@ -845,10 +845,11 @@ fn file_routine(r: &Routine) -> Option<FileRoutine> {
         project: _,
         at,
         since: _,
-        // Not in the file's schema: a routine brought in starts paused, with the Pilot's own access.
+        // Not in the file's schema: a routine brought in starts paused, and only looks until the person says otherwise.
         name: _,
         access: _,
         missed: _,
+        rev: _,
     } = r;
     let on = match on.as_deref() {
         None => None,
@@ -960,6 +961,7 @@ impl Plan {
             t.pilot_uid = None;
             if let Some(r) = &mut t.routine {
                 r.since = None;
+                r.rev = None;
                 if let Some(a) = &mut r.at {
                     a.since = None;
                 }
