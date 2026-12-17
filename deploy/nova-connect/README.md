@@ -23,7 +23,14 @@ message in the clear or a provider credential.
 3. **Click Open in Nova.** Nova asks whether to use this Nova Connect, checks it, and starts GitHub sign-in. Nothing is
    copied or typed.
 
-The first person to sign in owns the Worker. Anyone else who tries is told "This Nova Connect belongs to someone else".
+**Your other computers join this same Worker. Never deploy a second one for them.** On a computer already signed in,
+open Settings > Computers & Mesh > Add a device and click Copy link. On the new computer, open Nova Connect and paste
+the link (or just enter the address, or the workers.dev subdomain alone), then sign in with the same account. Opening
+this Worker's page on the new computer and clicking Open in Nova works too. If Cloudflare's deploy says the name
+already exists, Nova Connect is already set up on your account: connect to it instead of renaming it.
+
+The first person to sign in owns the Worker. Anyone else who tries is told "This Nova Connect belongs to someone else",
+with a hint for the owner's own computers: sign in with the same account as on the first one.
 Friends' chats still pass through the relay. To let a team sign in to one Worker, set `OPEN_SIGNUP` to `1`.
 
 GitHub sign-in needs `GITHUB_CLIENT_ID`. Until it ships in `wrangler.toml`, set it yourself: on GitHub, open Settings >
@@ -32,7 +39,7 @@ Flow** and copy the app's **Client ID**. In the Cloudflare dashboard, open your 
 Secrets. Add `GITHUB_CLIENT_ID` with that value. The client ID is not a secret, and the device flow needs no client
 secret.
 
-To enter the address by hand instead, open Nova Connect > Enter an address. To check the Worker, open
+To enter the address by hand instead, type it (or only the subdomain) in Nova Connect's field; Nova checks it first. To check the Worker, open
 `https://nova-connect.<your-subdomain>.workers.dev/health`. The answer is `{"ok":true,"service":"nova-connect"}`.
 
 ## Settings
@@ -41,7 +48,7 @@ To enter the address by hand instead, open Nova Connect > Enter an address. To c
 |---|---|
 | `GITHUB_CLIENT_ID` | GitHub sign-in (device flow). Without it, the GitHub calls answer "GitHub sign-in is not set up on this registry". |
 | `GOOGLE_CLIENT_ID` | Google sign-in: `POST /v1/signin/google` checks Google ID tokens issued for this OAuth client ID. |
-| `OPEN_SIGNUP` | `1` lets more than one person sign in. Otherwise the first person to sign in owns the Worker, and any other sign-in answers 403 "This Nova Connect belongs to someone else". |
+| `OPEN_SIGNUP` | `1` lets more than one person sign in. Otherwise the first person to sign in owns the Worker, and any other sign-in answers 403 "This Nova Connect belongs to someone else. If it is yours, sign in with the account you used on your first computer." |
 
 A Google sign-in finds its account by Google's account ID (`sub`), which never changes. The first time, it joins the
 account with the same email only when Google owns the address: Gmail, or a Workspace domain the token names in `hd`.

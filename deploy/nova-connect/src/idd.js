@@ -37,6 +37,8 @@ class Refusal extends Error {
   }
 }
 const no = (message, status = 400) => new Refusal(status, message);
+const TAKEN =
+  "This Nova Connect belongs to someone else. If it is yours, sign in with the account you used on your first computer.";
 
 const defaultIo = { fetch: (...a) => fetch(...a), now: () => Date.now() };
 
@@ -210,7 +212,8 @@ class Registry {
       this.openSignup ? 1 : 0,
     ).run();
     const person = await this.q("SELECT id, email, created_at FROM persons WHERE email = ?", email).first();
-    if (!person) throw no("This Nova Connect belongs to someone else", 403);
+    // The owner's own second computer lands here too when it signs in another way: say so, or it reads as a stranger's.
+    if (!person) throw no(TAKEN, 403);
     return person;
   }
 

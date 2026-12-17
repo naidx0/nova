@@ -1118,7 +1118,7 @@ svg.bot[style*="--mark-size"] {
 .connectState.Active {
   color: var(--add-text);
 }
-/* Headless server opens like Enter an address: one quiet line until asked for. */
+/* Headless server opens like Another account server: one quiet line until asked for. */
 .connectHeadless > :not(summary) {
   margin-top: 8px;
 }
@@ -1164,6 +1164,27 @@ button.connectCopy {
 .connectOffer {
   display: grid;
   gap: 12px;
+}
+/* No server yet: connecting to one already set up, then, apart, setting up the first. */
+.connectFirst {
+  display: grid;
+  gap: 12px;
+}
+.connectFirst + .connectFirst {
+  margin-top: 12px;
+}
+/* The two ways in read as the card's two questions. */
+.connectPanel .connectFirst .connectAsk {
+  font-size: var(--f13);
+  font-weight: 550;
+}
+/* The field stands as tall as its button. */
+.connectFirst form {
+  align-items: stretch;
+}
+.connectFirst input {
+  flex: 1;
+  min-width: 0;
 }
 .connectOffer b, .connectAsk {
   color: var(--t1);
