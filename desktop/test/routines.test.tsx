@@ -108,8 +108,9 @@ test("the editor starts a new routine safe and saves one clock or one event, nev
   };
   const back = r.routineOf(r.draftOf(template, "atlas", ""));
   assert.deepEqual(back, template);
-  // An older routine with no access keeps its Pilot's own access when edited.
-  assert.equal(r.draftOf(routine({ every_minutes: 30 }), "atlas", "").access, "work");
+  // Changed contract: a missing access now reads as read only, matching the store, which fails closed.
+  assert.equal(r.draftOf(routine({ every_minutes: 30 }), "atlas", "").access, "read");
+  assert.equal(r.draftOf(routine({ every_minutes: 30, access: "work" }), "atlas", "").access, "work");
 });
 
 test("a routine row says who, when, next, how it went and what waits on you, with Run now and the switch", () => {
