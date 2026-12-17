@@ -195,6 +195,7 @@ declare global {
       previewConsole?: (op?: "clear") => Promise<{ level: string; text: string; source?: string; at: number }[]>;
       // An OS notification, which the main process raises only while the window is away (notices.cjs).
       notify?: (notice: { title: string; body: string; page: string; thread: string }) => Promise<boolean>;
+      setBadge: (count: number) => Promise<void>;
     };
   }
 }

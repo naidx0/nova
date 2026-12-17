@@ -6,10 +6,12 @@ const {
   ipcMain,
   dialog,
   Menu,
+  nativeImage,
   nativeTheme,
   Notification,
   session,
   shell,
+  systemPreferences,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
@@ -87,9 +89,35 @@ let paneTeachView, paneTarget, teachPreload, failedTarget = "";
 // The thread whose Browser tab shows the page: a live coding thread's guests see only their own thread's preview.
 let paneThread = null;
 const pending = new Map();
+let badge = 0;
+let badgeIcon;
+function taskbarBadge() {
+  const [red, green, blue] = Buffer.from(systemPreferences.getAccentColor().slice(0, 6), "hex");
+  const pixels = Buffer.alloc(16 * 16 * 4);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const opacity = Math.max(0, Math.min(1, 7.5 - Math.hypot(x - 7.5, y - 7.5)));
+      pixels.set([blue * opacity, green * opacity, red * opacity, 255 * opacity], (y * 16 + x) * 4);
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width: 16, height: 16 });
+}
+function setBadge(count) {
+  if (!Number.isSafeInteger(count) || count < 0) return;
+  const next = Math.min(count, process.platform === "linux" ? 999 : 100);
+  if (badge === next) return;
+  const label = next > 99 ? "99+" : String(next);
+  if (process.platform === "darwin") app.dock?.setBadge(next ? label : "");
+  else if (process.platform === "win32") {
+    if (!win || win.isDestroyed()) return;
+    win.setOverlayIcon(next ? (badgeIcon ??= taskbarBadge()) : null, next ? label + " unread items" : "");
+  } else app.setBadgeCount?.(next);
+  badge = next;
+}
 function stop() {
   if (closing) return;
   closing = true;
+  setBadge(0);
   google?.cancel();
   for (const call of pending.values())
     call.reject(new Error("Engine disconnected"));
@@ -566,6 +594,9 @@ else app
     handle("connectCheck", (host) => roomLinks.checkConnect(host, fetch));
     handle("saveImage", saveImage);
     handle("notify", notices.show);
+    handle("setBadge", (count) => {
+      if (!closing) setBadge(count);
+    });
     handle("clipboardImage", () => {
       const image = clipboard.readImage();
       if (image.isEmpty()) return null;
