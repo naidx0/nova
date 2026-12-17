@@ -5079,6 +5079,196 @@ button.filehead .stats,
 .terminalHost .xterm {
   height: 100%;
 }
+/* xterm 6 paints only its scroll area with the theme; below the last row its stylesheet's black viewport showed. */
+.terminalHost .xterm .xterm-viewport {
+  background: var(--bg);
+}
+/* Project actions: the header's Actions control and its menu, the run tabs beside the shell, and a run's own pane. A
+   run's state wears the one glyph and colour it has everywhere: Ring running, a green check done, a red cross failed. */
+header .tb.actionsButton {
+  max-width: 220px;
+}
+.runFailed,
+header .tb.actionsButton[data-state="failed"] > svg {
+  color: var(--del-text);
+}
+.runDone {
+  color: var(--add-text);
+}
+.menu.actionsMenu {
+  width: 340px;
+  max-height: min(480px, 70vh);
+}
+.actionsMenu .actionState {
+  display: flex;
+  flex: none;
+  color: var(--t2);
+}
+.actionsMenu .actionState svg {
+  width: 14px;
+  height: 14px;
+}
+.actionsMenu .actionsEmpty,
+.actionsMenu .actionsError {
+  margin: 0;
+  padding: 8px;
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.actionsMenu .actionsError {
+  color: var(--del-text);
+  overflow-wrap: anywhere;
+}
+.actionsMenu .actionsFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 8px 8px 4px;
+  border-top: 1px solid var(--line);
+  font-size: var(--f11);
+  color: var(--t3);
+}
+.dialog.actionApprove {
+  display: grid;
+  gap: 12px;
+  width: min(480px, 92vw);
+  padding: 20px;
+}
+.actionApprove:focus {
+  outline: none;
+}
+.actionApprove h2 {
+  margin: 0;
+  font-size: var(--f14);
+  font-weight: 550;
+  color: var(--t1);
+}
+.actionApprove p {
+  margin: 0;
+  font-size: var(--f13);
+}
+.actionApprove .actionCommand {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  font: var(--f12) var(--mono);
+  color: var(--t1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.actionApprove .bgActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.actionApprove .bgActions button.sq {
+  min-height: 32px;
+  min-width: 0;
+  padding: 0 14px;
+  font-size: var(--f12);
+}
+.runTabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--r-sm);
+  background: var(--s1);
+}
+.runTabs button {
+  flex: none;
+  max-width: 200px;
+  min-height: 26px;
+  height: 26px;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--r-xs);
+  font-size: var(--f12);
+  color: var(--t2);
+  transition: none;
+}
+.runTabs button svg {
+  width: 13px;
+  height: 13px;
+}
+.runTabs button:not(:disabled):hover {
+  background: none;
+  color: var(--t1);
+}
+.runTabs button[aria-selected="true"] {
+  background: var(--pop);
+  color: var(--t1);
+  box-shadow: 0 0 0 1px var(--line2);
+}
+.shellPane,
+.runPane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.shellPane[hidden] {
+  display: none;
+}
+.runHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  font-size: var(--f13);
+}
+.runHead > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.runHead b {
+  flex: none;
+  max-width: 40%;
+  font-weight: 500;
+  color: var(--t1);
+}
+.runHead code {
+  flex: 1;
+  min-width: 0;
+  font: var(--f12) var(--mono);
+  color: var(--t3);
+}
+.runHead .runState {
+  flex: none;
+  margin-left: auto;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+.runHead[data-state="failed"] .runState {
+  color: var(--del-text);
+}
+.runHead[data-state="succeeded"] .runState {
+  color: var(--add-text);
+}
+.runHead button.sq {
+  flex: none;
+  min-height: 28px;
+  min-width: 0;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: var(--f12);
+}
+.runHead button.sq svg {
+  width: 13px;
+  height: 13px;
+}
 /* A page that scrolls keeps the same column as one that does not, so its title and tabs hold still between tabs. */
 .scroll:has(> .station):not(.inspector) {
   scrollbar-gutter: stable both-edges;

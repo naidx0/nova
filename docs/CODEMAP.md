@@ -202,6 +202,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 
 | Path | Owns |
 |---|---|
+| `crates/seq-bridge/src/actions.rs` | One-click project actions: the commands a project offers (its files, its `.nova/actions.json`), run and stopped for the person, an agent and a new worktree's setup |
 | `crates/seq-bridge/src/boot.rs` | Profile selection, single instance, store startup and shell services |
 | `crates/seq-bridge/src/connect.rs` | Headless enrollment and the Connect RPCs for sign-in, admissions, fleet, previews and handoff |
 | `crates/seq-bridge/src/engine.rs` | Allowlist of named engine operations and the arguments each takes over IPC |

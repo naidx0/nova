@@ -825,6 +825,42 @@ async fn a_turns_checkpoint_is_taken_while_its_cli_starts_and_before_its_prompt(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A thread's new worktree tells the desktop bridge once, with its folder and the thread's project, so the project's
+/// setup runs there; a turn on a worktree that is already there tells it nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_worktree_is_told_once_so_the_projects_setup_runs_there() {
+    let dir = scratch("worktree-made");
+    let project = wt_project(&dir);
+    let app = live_app(&dir, vec![]);
+    let live = app.live.clone();
+    let folder = project.to_string_lossy().into_owned();
+    let tid = {
+        let s = live.store.lock().unwrap();
+        let t = s
+            .create_thread_as("Edit", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        s.set_thread_worktree(t, Some(("", &folder))).unwrap();
+        t
+    };
+    let told: Arc<Mutex<Vec<(i64, PathBuf, String)>>> = Arc::default();
+    let heard = told.clone();
+    assert!(live
+        .worktree_made
+        .set(Arc::new(move |t, at, project| {
+            heard
+                .lock()
+                .unwrap()
+                .push((t, at.to_path_buf(), project.to_owned()))
+        }))
+        .is_ok());
+    let wt = live.work_folder(tid, None).unwrap().expect("a worktree");
+    assert_eq!(*told.lock().unwrap(), [(tid, wt.clone(), folder.clone())]);
+    // The worktree is there now: the next turn's folder is it, and nothing runs again.
+    assert_eq!(live.work_folder(tid, None).unwrap(), Some(wt));
+    assert_eq!(told.lock().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// New worktree can start from another branch than the folder's current one, as T3 Code's base-branch pick does: the
 /// repository's branches are listed (the current one first, Nova's own `seq/` thread branches left out), and a base
 /// set on the thread is what its worktree branches from on the first turn. A base that is not a branch is refused.

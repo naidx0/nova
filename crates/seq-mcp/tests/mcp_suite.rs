@@ -30,6 +30,9 @@ mod plugins;
 #[path = "preview_tool.rs"]
 mod preview_tool;
 
+#[path = "project_actions_tool.rs"]
+mod project_actions_tool;
+
 #[path = "read_cap.rs"]
 mod read_cap;
 
