@@ -964,6 +964,12 @@ impl Live {
         if !self.hub.has_policy(run_id) {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
+        // A code review's side thread, and every thread under it, reads only, whoever sends it a message and across a
+        // restart (`review::mark_run`); an agent Nova cannot hold to reads never opens there.
+        let reviewing = sequence_core::review::under_review(&self.store.guard(), thread_id);
+        if reviewing && !crate::review::holds_reads(agent) {
+            return Err(crate::review::not_held(agent));
+        }
         let (chat, mate, pilot) = match how {
             Opening::Chat(pilot) => (true, None, pilot),
             Opening::Continuation(_) => (true, None, None),
@@ -1048,8 +1054,7 @@ impl Live {
         if self.plan_turns.guard().contains(&thread_id) {
             self.hub.set_run_plan(run_id);
         }
-        // A code review's side thread reads only, whoever sends it a message and across a restart (`review::mark_run`).
-        if sequence_core::review::read_only(&self.store.guard(), thread_id) {
+        if reviewing {
             self.hub.set_run_pilot(run_id, true, &[]);
         }
         // A read only Pilot, and a plan turn, read as a run outside a coding thread does: its CLI refuses its writes

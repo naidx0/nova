@@ -102,6 +102,11 @@ fn fake_claude(dir: &Path, env: &[(&str, &Path)]) -> PathBuf {
 /// of the fake's turns asks permission for (`FAKE_ASKS_FILE`); `reply`: the reviewer's whole reply
 /// (`FAKE_REVIEW_FILE`).
 fn boot(tag: &str, asks: Option<Value>, reply: Option<&str>) -> App {
+    boot_with(tag, asks, reply, vec![])
+}
+
+/// [`boot`], with `more` CLIs found beside the fake Claude.
+fn boot_with(tag: &str, asks: Option<Value>, reply: Option<&str>, more: Vec<DetectedCli>) -> App {
     let dir = std::env::temp_dir().join(format!("seq-review-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let folder = dir.join("work");
@@ -131,11 +136,12 @@ fn boot(tag: &str, asks: Option<Value>, reply: Option<&str>) -> App {
         env.push(("FAKE_REVIEW_FILE", p));
     }
     let env: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
-    let found = vec![DetectedCli {
+    let mut found = vec![DetectedCli {
         kind: "claude".into(),
         name: "claude".into(),
         path: fake_claude(&dir, &env),
     }];
+    found.extend(more);
     let (hub, asked) = ApprovalHub::new(Mode::Auto);
     let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
     let runs = Arc::new(sequence_core::runs::RunRegistry::default());
@@ -571,5 +577,92 @@ fn the_suggested_reviewer_is_another_agent_else_another_model_of_the_writers() {
     assert!(m != "opus" && m != "default", "{m}");
     assert_eq!(pick_reviewer("claude", "", &found(&[]), &reg), None);
     assert!(!can_review("pi"), "Pi cannot keep a run to reads");
+    // An ACP agent keeps its own settings and MCP servers, which may grant a write Nova never sees asked.
+    for acp in ["gemini", "antigravity", "cursor", "opencode"] {
+        assert!(!can_review(acp), "{acp}");
+    }
     assert!(can_review("claude") && can_review("codex"));
+}
+
+/// A turn of `agent` in `thread`, started as the app starts one, run to its end.
+async fn turn_on(a: &App, thread: i64, agent: &str) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let t = crate::Turn {
+        thread_id: thread,
+        prompt: "Write the fix now.".into(),
+        agent: agent.into(),
+        mode: Mode::Auto,
+        model: None,
+        effort: None,
+        project: Some(a.folder.to_string_lossy().into_owned()),
+        unattended: true,
+        role: None,
+        peer: false,
+        device: false,
+        teammate: None,
+        class: seq_usage::RunClass::ChatTurn,
+    };
+    let start = crate::start_turn(
+        &a.api,
+        t,
+        Arc::new(|_| true),
+        Some(Box::new(move |o| {
+            let _ = tx.send(o);
+        })),
+    )
+    .await;
+    if start.is_ok() {
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await;
+    }
+    start
+}
+
+/// An agent Nova cannot hold to reads never runs in a review: not as the reviewer the person picks, not in a message
+/// sent to the review's side thread on it, and not in a thread under that side thread (what a review run delegates).
+#[tokio::test]
+async fn an_agent_nova_cannot_hold_to_reads_never_runs_in_a_review() {
+    let acp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins/fake-acp")
+        .with_extension(if cfg!(windows) { "cmd" } else { "" });
+    let a = boot_with(
+        "acp",
+        None,
+        None,
+        vec![DetectedCli {
+            kind: "gemini".into(),
+            name: "gemini".into(),
+            path: acp,
+        }],
+    );
+    let t = a.thread();
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    let pick = Reviewer {
+        provider: "gemini".into(),
+        model: None,
+        effort: None,
+    };
+    let why = a.api.code_review_start(t, pick).await.unwrap_err();
+    assert!(why.contains("cannot keep a run to reads"), "{why}");
+    assert_eq!(a.api.code_review(t).unwrap().review.state, State::Idle);
+    let folder = a.folder.to_string_lossy().into_owned();
+    let (run, under) = {
+        let s = a.store.lock().unwrap();
+        let run = s
+            .create_thread_as(TITLE, "claude", Some(t), "chat", Some(&folder))
+            .unwrap();
+        review::mark_run(&s, run, t).unwrap();
+        let under = s
+            .create_thread_as("helper", "gemini", Some(run), "chat", Some(&folder))
+            .unwrap();
+        (run, under)
+    };
+    for thread in [run, under] {
+        let why = turn_on(&a, thread, "gemini").await.unwrap_err();
+        assert!(why.contains("cannot be held to reads"), "{thread}: {why}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(a.folder.join("src").join("lib.rs")).unwrap(),
+        NEW,
+        "nothing wrote"
+    );
 }

@@ -46,11 +46,24 @@ struct Change {
     files: Vec<String>,
 }
 
-/// Whether `provider` can run a review: a chat agent that keeps a run to reads (Pi has no permission prompts, so it
-/// cannot; `seq_providers::refusal_for`).
+/// Whether Nova itself holds `provider`'s runs to reads: Claude starts without its shell and edit tools and asks the hub
+/// for every other call, and Codex runs in its read only sandbox. An ACP agent keeps its own settings and MCP servers,
+/// which may grant a write Nova never sees asked, and Pi asks nothing, so neither is held.
+pub(crate) fn holds_reads(provider: &str) -> bool {
+    matches!(
+        seq_providers::transport_for(provider),
+        seq_providers::Transport::ClaudeStreamJson | seq_providers::Transport::CodexAppServer
+    )
+}
+
+/// Why `agent` does not run in a review's side thread or under it ([`sequence_core::review::under_review`]).
+pub(crate) fn not_held(agent: &str) -> String {
+    format!("{agent} cannot be held to reads, so it does not run in a code review.")
+}
+
+/// Whether `provider` can run a review: a chat agent Nova holds to reads ([`holds_reads`]).
 fn can_review(provider: &str) -> bool {
-    seq_providers::chat_runnable(provider)
-        && seq_providers::transport_for(provider) != seq_providers::Transport::PiRpc
+    seq_providers::chat_runnable(provider) && holds_reads(provider)
 }
 
 /// The reviewer a new review starts on: another agent than the one that wrote the code, in `found` order; else the

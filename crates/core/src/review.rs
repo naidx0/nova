@@ -460,5 +460,29 @@ pub fn read_only(s: &Store, run_thread: i64) -> bool {
     !matches!(s.kv(&run_key(run_thread)), Ok(None))
 }
 
+/// How many parents [`under_review`] reads before it calls a chain a review's: deeper than any delegation goes.
+const UNDER_MAX: usize = 16;
+
+/// Whether `thread` is a review's side thread or a thread under one (what a review run delegates): every run there
+/// only reads. Fails closed, as [`read_only`] does: a parent it cannot read, or a chain deeper than [`UNDER_MAX`], is
+/// a review's.
+pub fn under_review(s: &Store, thread: i64) -> bool {
+    let mut at = thread;
+    for _ in 0..UNDER_MAX {
+        if read_only(s, at) {
+            return true;
+        }
+        match s.thread(at) {
+            Ok(Some(t)) => match t.parent_id {
+                Some(parent) => at = parent,
+                None => return false,
+            },
+            Ok(None) => return false,
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests;

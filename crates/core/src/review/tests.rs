@@ -359,6 +359,30 @@ fn a_review_is_kept_with_its_thread_and_a_run_thread_is_marked() {
     assert!(!read_only(&s, t), "the reviewed thread itself still writes");
 }
 
+/// A review's side thread and every thread under it (what its runs delegate) only read; the reviewed thread and its
+/// other side threads do not. A thread whose parents cannot be read counts as under review.
+#[test]
+fn a_thread_under_a_reviews_side_thread_only_reads() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("work", "claude", None).unwrap();
+    let run = s.create_thread("Code review", "claude", Some(t)).unwrap();
+    let child = s.create_thread("helper", "claude", Some(run)).unwrap();
+    let grandchild = s.create_thread("helper", "claude", Some(child)).unwrap();
+    let other = s.create_thread("side", "claude", Some(t)).unwrap();
+    mark_run(&s, run, t).unwrap();
+    for under in [run, child, grandchild] {
+        assert!(under_review(&s, under), "{under}");
+    }
+    for free in [t, other] {
+        assert!(!under_review(&s, free), "{free}");
+    }
+    s.conn.execute_batch("DROP TABLE threads;").unwrap();
+    assert!(
+        under_review(&s, other),
+        "a thread whose parents cannot be read"
+    );
+}
+
 /// Unknown means read only: a mark that does not parse, or a store that cannot say, never lets a review's run write.
 #[test]
 fn a_run_whose_mark_cannot_be_read_only_reads() {
