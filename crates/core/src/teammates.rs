@@ -100,6 +100,9 @@ impl<'de> Deserialize<'de> for Access {
     }
 }
 
+/// Why a question that asks the person to pick or type an answer offers no Allow: a yes carries no answer.
+pub const ANSWER_IN_THREAD: &str = "It asks for an answer: give it in its thread.";
+
 /// Whether a run of `r` only looks: everything but an explicit [`Access::Work`] (fail closed).
 pub fn only_looks(r: &Routine) -> bool {
     r.access != Some(Access::Work)
@@ -1581,7 +1584,7 @@ impl Store {
         let limit = limit.clamp(1, HELD_ASK_PAGE_MAX);
         let total = self.held_pending_count()?;
         let mut st = self.conn.prepare(
-            "SELECT id,thread_id,teammate,tool,label,asked_at,deadline,live FROM held_approvals
+            "SELECT id,thread_id,teammate,tool,label,asked_at,deadline,live,input FROM held_approvals
              WHERE state='pending' AND (?1 IS NULL OR id>?1) ORDER BY id ASC LIMIT ?2",
         )?;
         let rows = st.query_map(params![after_id, limit as i64], |r| {
@@ -1594,12 +1597,16 @@ impl Store {
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
                 r.get::<_, i64>(7)? != 0,
+                r.get::<_, String>(8)?,
             ))
         })?;
         let raw = rows.collect::<Result<Vec<_>>>()?;
         drop(st);
-        let items = raw.into_iter().map(|(id,thread_id,teammate,tool,label,asked_at,deadline,live)| {
-            let (can_allow, allow_unavailable_reason) = if live { (true, None) } else {
+        let items = raw.into_iter().map(|(id,thread_id,teammate,tool,label,asked_at,deadline,live,input)| {
+            let input: Value = crate::json_from_str(&input).unwrap_or(Value::Null);
+            let (can_allow, allow_unavailable_reason) = if crate::asks::vendor_fields(&tool, &input).is_some() {
+                (false, Some(ANSWER_IN_THREAD.into()))
+            } else if live { (true, None) } else {
                 match self.teammate(&teammate)? {
                     Some(t) if t.device.is_some() => (false, Some("This teammate is on another device; this approval cannot be replayed here.".into())),
                     Some(t) if t.routine.is_some() => (true, None),

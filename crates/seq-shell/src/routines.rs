@@ -1072,6 +1072,9 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
         .map_err(|e| e.to_string())?
         .filter(|h| h.state == "pending")
         .ok_or("That question was already answered.")?;
+    if allow && sequence_core::asks::vendor_fields(&h.tool, &h.input).is_some() {
+        return Err(tm::ANSWER_IN_THREAD.into());
+    }
     if h.live {
         let d = if allow {
             Decision::Allow
