@@ -3025,6 +3025,110 @@ mod tests {
         );
     }
 
+    /// A routine edited on another computer before its run started, and synced in after the run asked, has changed all
+    /// the same: an answer to that question starts nothing. Unchanged, the answer starts it again.
+    #[test]
+    fn an_edit_synced_in_after_a_question_stops_its_answer_whenever_it_was_made() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let ask = |t: &Teammate| {
+            let s = store.lock().unwrap();
+            s.put_teammate(t).unwrap();
+            let (_, _, run) = claim(&s, &t.id, "every", Ask::Now).unwrap().unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            let id = s
+                .put_held(
+                    &format!("a{run}"),
+                    "r",
+                    Some(thread),
+                    &t.id,
+                    "Bash",
+                    "npm test",
+                    &serde_json::Value::Null,
+                    i64::MAX,
+                )
+                .unwrap();
+            s.orphan_held().unwrap();
+            id
+        };
+        let mut t = hourly(tm::Access::Work);
+        t.routine = Some(tm::check_routine_at(None, t.routine.as_ref().unwrap(), 0).unwrap());
+        let asked = ask(&t);
+        let mut synced = t.clone();
+        synced.routine = Some(
+            tm::check_routine_at(
+                t.routine.as_ref(),
+                &Routine {
+                    prompt: "Check CI and deploy".into(),
+                    ..t.routine.clone().unwrap()
+                },
+                1,
+            )
+            .unwrap(),
+        );
+        store.lock().unwrap().put_teammate(&synced).unwrap();
+        let e = answer(&live, asked, true).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let again = ask(&synced);
+        if let Err(e) = answer(&live, again, true) {
+            assert!(!e.contains("changed after it asked"), "unchanged: {e}");
+        }
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap();
+        assert!(runs.iter().any(|r| r.trigger == "resume"), "{runs:?}");
+    }
+
+    /// A Read only Pilot's routine only looks whatever access it was saved with, so it is never sent to the computer its
+    /// Pilot works on (the wire cannot carry a read-only seat), and nothing is recorded.
+    #[test]
+    fn a_read_only_pilots_routine_is_not_sent_to_another_computer() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+        t.device = Some(tm::Device {
+            key: "a".repeat(64),
+            name: "Desk".into(),
+        });
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let e = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        assert_eq!(e, READ_ONLY_HERE);
+        assert!(store
+            .lock()
+            .unwrap()
+            .routine_runs(Some(&t.id), 5)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A routine the router sends to another computer goes as its own Pilot, with that Pilot's restrictions: one with
+    /// custom approval words, which the wire cannot carry, is refused before anything is sent.
+    #[test]
+    fn a_routine_the_router_sends_elsewhere_keeps_its_pilots_restrictions() {
+        let (live, store, _dir, _asks) = live_on();
+        let key = "b".repeat(64);
+        let desk: Teammate = serde_json::from_value(serde_json::json!({
+            "id": "desk", "name": "Desk", "agent": "claude", "device": { "key": key, "name": "Desk" }
+        }))
+        .unwrap();
+        let mut t = hourly(tm::Access::Work);
+        t.pilot.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        t.pilot.ask_before = vec!["git push".into()];
+        let parent = {
+            let s = store.lock().unwrap();
+            s.put_teammate(&desk).unwrap();
+            s.put_teammate(&t).unwrap();
+            s.create_thread("Home", "claude", None).unwrap()
+        };
+        let before = store.lock().unwrap().threads().unwrap().len();
+        let e = on_computer(&live, parent, &run_mate(&t), &key, "Check CI").unwrap_err();
+        assert!(e.contains("restrictions require a local run"), "{e}");
+        assert_eq!(
+            store.lock().unwrap().threads().unwrap().len(),
+            before,
+            "nothing was sent"
+        );
+    }
+
     #[test]
     fn a_slot_skipped_after_sleep_is_recorded_as_late_and_missed() {
         let (live, store, _dir, _asks) = live_on();

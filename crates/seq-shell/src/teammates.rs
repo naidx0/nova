@@ -1733,5 +1733,19 @@ mod overview_tests {
         assert!(api
             .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
             .is_ok());
+        // A Read only Pilot's routine only looks whatever it was saved with, so its computer cannot take it either.
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = s.teammate("atlas").unwrap().unwrap();
+            t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+            s.put_teammate(&t).unwrap();
+        }
+        let reads = api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
+            .unwrap_err();
+        assert!(
+            reads.contains("this computer"),
+            "a Read only Pilot: {reads}"
+        );
     }
 }
