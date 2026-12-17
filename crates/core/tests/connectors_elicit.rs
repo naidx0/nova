@@ -391,6 +391,15 @@ async fn a_question_outside_a_tool_call_is_declined_unasked() {
 /// cancelled with it (the server is told), and the wrapper goes on.
 #[tokio::test]
 async fn a_cancelled_call_cancels_its_servers_question() {
+    cancel_question(false).await;
+}
+
+#[tokio::test]
+async fn a_completed_overlap_cannot_keep_a_cancelled_question_alive() {
+    cancel_question(true).await;
+}
+
+async fn cancel_question(overlap: bool) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let (asked_tx, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let elicit = move |_: Value| {
@@ -413,14 +422,27 @@ async fn a_cancelled_call_cancels_its_servers_question() {
         Some(elicit),
     );
     let drive = async {
-        iw.write_all(input(&["ask"]).as_bytes()).await.unwrap();
+        let tools: &[&str] = if overlap {
+            &["overlap", "ask"]
+        } else {
+            &["ask"]
+        };
+        let call = tools.len() + 1;
+        iw.write_all(input(tools).as_bytes()).await.unwrap();
         asked.recv().await.expect("the person is asked");
+        let mut lines = tokio::io::BufReader::new(r).lines();
+        if overlap {
+            for id in [1, 2] {
+                let reply: Value =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                assert_eq!(reply["id"], id);
+            }
+        }
         let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
-            "params": {"requestId": 2, "reason": "stop"}});
+            "params": {"requestId": call, "reason": "stop"}});
         iw.write_all(format!("{cancel}\n").as_bytes())
             .await
             .unwrap();
-        let mut lines = tokio::io::BufReader::new(r).lines();
         let answer = loop {
             let l = lines
                 .next_line()
@@ -428,7 +450,7 @@ async fn a_cancelled_call_cancels_its_servers_question() {
                 .unwrap()
                 .expect("an answer to the call");
             let v: Value = serde_json::from_str(&l).unwrap();
-            if v["id"] == 2 {
+            if v["id"] == call {
                 break v;
             }
         };

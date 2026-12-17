@@ -2767,6 +2767,30 @@ async fn handshake(
     Ok((w, r))
 }
 
+struct OpenQuestion<F> {
+    id: Value,
+    during: BTreeSet<String>,
+    answer: std::pin::Pin<Box<F>>,
+}
+
+// The server need not name the parent call. A reply (including a repaired id) and a cancellation both retire it.
+async fn retire_calls<F>(
+    asking: &mut Option<OpenQuestion<F>>,
+    calls: &BTreeMap<String, String>,
+    server: &mut tokio::process::ChildStdin,
+) -> std::io::Result<()> {
+    if let Some(q) = asking {
+        q.during.retain(|id| calls.contains_key(id));
+        if q.during.is_empty() {
+            let id = asking.take().expect("an open question").id;
+            let cancel = json!({"jsonrpc":"2.0","id":id,"result":{"action":"cancel"}});
+            server.write_all(format!("{cancel}\n").as_bytes()).await?;
+            server.flush().await?;
+        }
+    }
+    Ok(())
+}
+
 /// [`relay_scoped`] with `renew(started)` asked after the hub allowed a call, while no request is in flight (an answer
 /// the old server owes is never lost): `started` is what the running server was started with (at first `secrets`). It
 /// may restart the server, refuse the call or stop the server ([`Renew`]).
@@ -2815,7 +2839,7 @@ where
     let mut deferral = crate::toolsearch::Deferral::over(search_over);
     // The server's question the person is being asked: its id, the calls in flight when it came (it belongs to one of
     // them), and the answer it waits on. One at a time.
-    let mut asking: Option<(Value, BTreeSet<String>, std::pin::Pin<Box<Eut>>)> = None;
+    let mut asking: Option<OpenQuestion<Eut>> = None;
     let r: std::io::Result<()> = async {
         loop {
             tokio::select! {
@@ -2852,15 +2876,7 @@ where
                             let rid = v["params"]["requestId"].to_string();
                             pending.remove(&rid);
                             calls.remove(&rid);
-                            // Every call the open question may have come in is cancelled: so is the question.
-                            if let Some((_, during, _)) = asking.as_mut() {
-                                during.remove(&rid);
-                                if during.is_empty() {
-                                    let (id, ..) = asking.take().expect("an open question");
-                                    let cancel = json!({"jsonrpc": "2.0", "id": id, "result": {"action": "cancel"}});
-                                    to_server.write_all(format!("{cancel}\n").as_bytes()).await?;
-                                }
-                            }
+                            retire_calls(&mut asking, &calls, &mut to_server).await?;
                         }
                         _ => {}
                     }
@@ -2955,12 +2971,13 @@ where
                                 to_server.flush().await?;
                             } else {
                                 let answer = Box::pin(elicit(scrub_value(&m["params"], &secrets)));
-                                asking = Some((m["id"].clone(), calls.keys().cloned().collect(), answer));
+                                asking = Some(OpenQuestion { id: m["id"].clone(), during: calls.keys().cloned().collect(), answer });
                             }
                             continue;
                         }
                     }
                     let out = server_line(&l, name, &mut calls, &secrets);
+                    retire_calls(&mut asking, &calls, &mut to_server).await?;
                     let out = deferral.to_agent(out, name);
                     // A reply settles its request, read from what goes on, never the raw line: an over-long or
                     // unreadable line is withheld as a short error that carries the id it answered (PR 1276 review).
@@ -2974,11 +2991,11 @@ where
                 }
                 result = async {
                     match asking.as_mut() {
-                        Some((_, _, answer)) => answer.as_mut().await,
+                        Some(q) => q.answer.as_mut().await,
                         None => std::future::pending().await,
                     }
                 } => {
-                    let (id, ..) = asking.take().expect("an open question");
+                    let id = asking.take().expect("an open question").id;
                     let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
                     to_server.write_all(format!("{answer}\n").as_bytes()).await?;
                     to_server.flush().await?;
@@ -2988,6 +3005,7 @@ where
         Ok(())
     }
     .await;
+    drop(asking);
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     r

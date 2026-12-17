@@ -67,7 +67,7 @@ if (argv.includes("--http")) {
   }).listen(Number(opt("--port", "0")), "127.0.0.1", function () { process.stdout.write(`PORT ${this.address().port}\n`); });
 }
 
-let caps = {};
+let caps = {}, overlapping;
 const asking = new Map();
 createInterface({ input: process.stdin }).on("line", (line) => {
   if (silent || argv.includes("--http")) return;
@@ -88,7 +88,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   note(m);
   if (m.method === "initialize") caps = m.params?.capabilities ?? {};
-  if (m.method === "tools/call" && m.params?.name === "caps") {
+  if (m.method === "tools/call" && m.params?.name === "overlap") {
+    overlapping = m.id;
+  } else if (m.method === "tools/call" && m.params?.name === "caps") {
     send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } });
   } else if (m.method === "tools/call" && m.params?.name === "ask") {
     const id = "elicit-" + m.id;
@@ -100,6 +102,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       : { project: { type: "string", title: "Project" } };
     send({ jsonrpc: "2.0", id, method: "elicitation/create", params: { message: s ? `Which project? key ${s}` : "Which project?",
       requestedSchema: { type: "object", properties, required: ["project"] } } });
+    if (overlapping !== undefined) {
+      send({ jsonrpc: "2.0", id: overlapping, result: { content: [] } });
+      overlapping = undefined;
+    }
   } else if (m.method === "initialize") {
     send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
   } else if (m.method === "tools/list" && askFirst) {
