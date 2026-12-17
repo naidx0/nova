@@ -3148,7 +3148,7 @@ user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read
 carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
 `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
 it), else left in the environment (`keep: "env"`). A value written in the file that looks like a secret
-(`mcp_import::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
+(`connectors::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
 `Cookie` header, a known token's start, a URL with a password, a long run of letters and digits), and a VS Code
 `${input:...}`, is never copied out of another app's file (AGENTS.md "Vendor terms"): it reads `keep: "enter"`, the person types it
 on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
@@ -3157,6 +3157,14 @@ in the credential store as every connector value is. `skip` says why a server is
 name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
 same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
 `validate` refuses. A parse error never quotes the file.
+
+**A credential on a command line or in an address** (`connectors::credentials`) is refused by `validate`, so by
+`connector_add`, `connector_try` and an import alike: a flag named like a credential (`connectors::named_secret`) with a
+value (`--token v`, `--api-key=v`; a variable reference, a path, a number or a mode word such as `oauth` is no value), an
+address with a password (`postgresql://app:pw@host`) or a credential key in its query (`?api_key=v`), or a known token's
+start. The reason reads `Its command line holds a credential (...). Pass it in an environment variable instead.` or `Its
+address holds a credential (...). Send it in a header instead.`; a scan shows such a server's arguments and address with
+each credential replaced by `[hidden]`, and skips it with that reason.
 
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
 `connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is

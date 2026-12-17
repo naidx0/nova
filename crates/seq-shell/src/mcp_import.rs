@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use sequence_core::connectors::{self as cx, Connector, Draft, Kind, Place, SecretValue};
+use sequence_core::connectors::{
+    self as cx, looks_secret, Connector, Draft, Kind, Place, SecretValue,
+};
 use sequence_core::Store;
 use serde::Serialize;
 use serde_json::Value;
@@ -179,90 +181,6 @@ pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// What the person entered at import for the secrets planned `enter`: server name, then secret name, then the value.
 pub type Typed = BTreeMap<String, BTreeMap<String, String>>;
-
-/// Header names that carry a credential whatever they hold.
-const SECRET_HEADERS: [&str; 3] = ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE"];
-
-/// Words in a variable or header name that say it holds a credential.
-const SECRET_WORDS: [&str; 14] = [
-    "TOKEN",
-    "SECRET",
-    "PASSWORD",
-    "PASSWD",
-    "PASS",
-    "KEY",
-    "APIKEY",
-    "AUTH",
-    "CREDENTIAL",
-    "CREDENTIALS",
-    "COOKIE",
-    "SESSION",
-    "BEARER",
-    "PAT",
-];
-
-/// How known tokens start.
-const SECRET_PREFIXES: [&str; 16] = [
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "glpat-",
-    "sk-",
-    "sk_",
-    "xox",
-    "AKIA",
-    "AIza",
-    "eyJ",
-    "Bearer ",
-    "Basic ",
-    "lin_api_",
-];
-
-/// Whether a value written in another app's config file under `key` looks like a credential: by the name's words
-/// ([`SECRET_WORDS`], split at `_`, `-` and a lower-to-upper case change), a credential header, a known token's start, a
-/// URL with a password in it, or a long run of letters and digits with no space or path in it. A doubt counts as a
-/// secret: the person then enters it.
-pub fn looks_secret(key: &str, value: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    if SECRET_HEADERS.contains(&upper.as_str()) {
-        return true;
-    }
-    let (mut words, mut word, mut prev_lower) = (vec![], String::new(), false);
-    for c in key.chars() {
-        let starts = !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && prev_lower);
-        if starts {
-            words.push(std::mem::take(&mut word));
-        }
-        prev_lower = c.is_ascii_lowercase();
-        if c.is_ascii_alphanumeric() {
-            word.push(c.to_ascii_uppercase());
-        }
-    }
-    words.push(word);
-    if words.iter().any(|w| SECRET_WORDS.contains(&w.as_str())) {
-        return true;
-    }
-    let v = value.trim();
-    if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
-        return true;
-    }
-    if let Some((_, rest)) = v.split_once("://") {
-        let auth = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        if auth
-            .rsplit_once('@')
-            .is_some_and(|(user, _)| user.contains(':'))
-        {
-            return true;
-        }
-    }
-    v.len() >= 24
-        && !v.contains(['/', '\\', ' ', '.', ':'])
-        && v.chars().any(|c| c.is_ascii_digit())
-        && v.chars().any(|c| c.is_ascii_alphabetic())
-}
 
 fn is_var(s: &str) -> bool {
     !s.is_empty()
@@ -668,6 +586,11 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             match parse(source, &text, env) {
                 Ok(mut entries) => {
                     mark(&mut entries, existing);
+                    // A credential on a command line or in an address never leaves the scan (`mark` says why).
+                    for e in &mut entries {
+                        let f = &mut e.found;
+                        (_, f.args, f.url) = cx::credentials(&f.args, &f.url);
+                    }
                     out.servers = entries.into_iter().map(|e| e.found).collect();
                 }
                 Err(e) => out.error = Some(e),

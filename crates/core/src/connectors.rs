@@ -256,6 +256,205 @@ fn check_url(url: &str) -> Result<(), String> {
     )
 }
 
+/// Header names that carry a credential whatever they hold.
+const SECRET_HEADERS: [&str; 3] = ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE"];
+
+/// Words in a variable or header name that say it holds a credential.
+const SECRET_WORDS: [&str; 14] = [
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "PASS",
+    "KEY",
+    "APIKEY",
+    "AUTH",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "COOKIE",
+    "SESSION",
+    "BEARER",
+    "PAT",
+];
+
+/// How known tokens start.
+const SECRET_PREFIXES: [&str; 16] = [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "sk-",
+    "sk_",
+    "xox",
+    "AKIA",
+    "AIza",
+    "eyJ",
+    "Bearer ",
+    "Basic ",
+    "lin_api_",
+];
+
+/// Whether `key`, a variable, header, flag or query key, names a credential: a credential header, or a word of it
+/// ([`SECRET_WORDS`], split at `_`, `-` and a lower-to-upper case change) that says so.
+pub fn named_secret(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    if SECRET_HEADERS.contains(&upper.as_str()) {
+        return true;
+    }
+    let (mut words, mut word, mut prev_lower) = (vec![], String::new(), false);
+    for c in key.chars() {
+        let starts = !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && prev_lower);
+        if starts {
+            words.push(std::mem::take(&mut word));
+        }
+        prev_lower = c.is_ascii_lowercase();
+        if c.is_ascii_alphanumeric() {
+            word.push(c.to_ascii_uppercase());
+        }
+    }
+    words.push(word);
+    words.iter().any(|w| SECRET_WORDS.contains(&w.as_str()))
+}
+
+/// Whether a value written in another app's config file under `key` looks like a credential: by its name
+/// ([`named_secret`]), a known token's start, a URL with a password in it, or a long run of letters and digits with no
+/// space or path in it. A doubt counts as a secret: the person then enters it.
+pub fn looks_secret(key: &str, value: &str) -> bool {
+    if named_secret(key) {
+        return true;
+    }
+    let v = value.trim();
+    if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
+        return true;
+    }
+    if url_password(v).is_some() {
+        return true;
+    }
+    v.len() >= 24
+        && !v.contains(['/', '\\', ' ', '.', ':'])
+        && v.chars().any(|c| c.is_ascii_digit())
+        && v.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+/// What is shown in place of a credential found on a command line or in an address.
+pub const HIDDEN: &str = "[hidden]";
+
+/// Values a flag named like a credential takes that are not one: a mode or a switch.
+const NOT_SECRET: [&str; 18] = [
+    "none", "true", "false", "yes", "no", "on", "off", "auto", "oauth", "oauth2", "bearer",
+    "basic", "env", "header", "query", "stdio", "http", "https",
+];
+
+/// Whether `v`, a flag's or a query key's value, could be the credential its name says: not empty, not a variable
+/// reference, a path, a number or a mode word.
+fn could_be_secret(v: &str) -> bool {
+    let v = v.trim();
+    !v.is_empty()
+        && !v.starts_with('$')
+        && !(v.contains(['/', '\\']) && !v.contains("://"))
+        && !v.chars().all(|c| c.is_ascii_digit())
+        && !NOT_SECRET.contains(&v.to_ascii_lowercase().as_str())
+}
+
+/// The URL `u` with its userinfo password hidden, when it has one.
+fn url_password(u: &str) -> Option<String> {
+    let (scheme, rest) = u.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (user, host) = rest[..end].rsplit_once('@')?;
+    let (name, pw) = user.split_once(':')?;
+    (!pw.is_empty()).then(|| format!("{scheme}://{name}:{HIDDEN}@{host}{}", &rest[end..]))
+}
+
+/// The URL `u` with each credential in it hidden (its userinfo password, the value of each query key named like a
+/// credential), and what that was; `None` when it holds none.
+fn url_credential(u: &str) -> Option<(String, String)> {
+    let mut what = None;
+    let mut out = match url_password(u) {
+        Some(hidden) => {
+            what = Some("a password in an address".to_string());
+            hidden
+        }
+        None if u.contains("://") => u.to_string(),
+        None => return None,
+    };
+    if let Some(q) = out.find('?') {
+        let end = out[q..].find('#').map_or(out.len(), |i| q + i);
+        let query: Vec<String> = out[q + 1..end]
+            .split('&')
+            .map(|kv| match kv.split_once('=') {
+                Some((k, v)) if named_secret(k) && could_be_secret(v) => {
+                    what.get_or_insert_with(|| k.to_string());
+                    format!("{k}={HIDDEN}")
+                }
+                _ => kv.to_string(),
+            })
+            .collect();
+        out = format!("{}?{}{}", &out[..q], query.join("&"), &out[end..]);
+    }
+    what.map(|w| (w, out))
+}
+
+/// A credential written on a command line (`args`) or in an address (`url`): why it is refused, then the arguments and
+/// the address with each one hidden ([`HIDDEN`]). A flag named like a credential ([`named_secret`]) with a value, as
+/// `--token=v` or `--token v`; an address with a password or a credential in its query; a known token's start. A
+/// command line keeps nothing it starts with secret, so the person passes it in a variable instead (AGENTS.md "No
+/// secrets").
+pub fn credentials(args: &[String], url: &str) -> (Option<String>, Vec<String>, String) {
+    let mut out = args.to_vec();
+    let mut found = None::<String>;
+    let mut i = 0;
+    while i < out.len() {
+        let a = out[i].clone();
+        let flag = a.strip_prefix('-').map(|f| f.trim_start_matches('-'));
+        let (name, value) = match flag.map(|f| f.split_once('=')) {
+            Some(Some((n, v))) => (Some(n), Some(v)),
+            Some(None) => (flag, None),
+            None => (None, Some(a.as_str())),
+        };
+        let lead = &a[..a.len() - value.map_or(0, str::len)];
+        if let (Some(n), Some(v)) = (name, value) {
+            if named_secret(n) && could_be_secret(v) {
+                found.get_or_insert_with(|| format!("--{n}"));
+                out[i] = format!("{lead}{HIDDEN}");
+                i += 1;
+                continue;
+            }
+        }
+        if let Some(v) = value {
+            if let Some((what, hidden)) = url_credential(v) {
+                found.get_or_insert(what);
+                out[i] = format!("{lead}{hidden}");
+            } else if SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) {
+                found.get_or_insert_with(|| "a token".into());
+                out[i] = format!("{lead}{HIDDEN}");
+            }
+        } else if let (Some(n), Some(next)) = (name, out.get(i + 1)) {
+            if named_secret(n) && !next.starts_with('-') && could_be_secret(next) {
+                found.get_or_insert_with(|| format!("after --{n}"));
+                out[i + 1] = HIDDEN.into();
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    let why = found.map(|w| {
+        format!("Its command line holds a credential ({w}). Pass it in an environment variable instead.")
+    });
+    match url_credential(url) {
+        Some((what, hidden)) => (
+            why.or(Some(format!(
+                "Its address holds a credential ({what}). Send it in a header instead."
+            ))),
+            out,
+            hidden,
+        ),
+        None => (why, out, url.to_string()),
+    }
+}
+
 /// Check a draft and its secrets, and make the new connector (enabled for nobody).
 pub fn validate(
     d: &Draft,
@@ -277,6 +476,9 @@ pub fn validate(
         }
         Kind::Http => check_url(&d.url)?,
         _ => {}
+    }
+    if let (Some(why), _, _) = credentials(&d.args, &d.url) {
+        return Err(why);
     }
     if secrets.len() > MAX_SECRETS {
         return Err(format!("At most {MAX_SECRETS} secrets per connector."));
