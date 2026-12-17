@@ -1,9 +1,111 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
-Object.assign(globalThis, { matchMedia: () => ({ matches: false }), window: { nova: {} } });
-const { Execution, Earlier } = await import("../src/session");
+const bridge = { answer: (_method: string, _args: { thread: string; state: string }): Promise<object> => {
+  throw new Error("Unexpected RPC");
+} };
+Object.assign(globalThis, {
+  matchMedia: () => ({ matches: false }),
+  window: { nova: { call: (method: string, args: { thread: string; state: string }) => bridge.answer(method, args) } },
+});
+const { Execution, Earlier, watchPresence } = await import("../src/session");
+
+class SessionDocument extends EventTarget {
+  visibilityState: DocumentVisibilityState = "visible";
+  change(state: DocumentVisibilityState) {
+    this.visibilityState = state;
+    this.dispatchEvent(new Event("visibilitychange"));
+  }
+}
+
+function presenceFixture(t: TestContext, answer: () => Promise<object> = async () => ({})) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clearTimer = t.mock.method(globalThis, "clearTimeout").mock;
+  const page = new SessionDocument();
+  const addListener = t.mock.method(page, "addEventListener").mock;
+  const removeListener = t.mock.method(page, "removeEventListener").mock;
+  const states: string[] = [];
+  t.mock.method(bridge, "answer", (method: string, args: { thread: string; state: string }) => {
+    assert.equal(method, "session.presence");
+    assert.equal(args.thread, "sample");
+    states.push(args.state);
+    return answer();
+  });
+  const globals = globalThis as unknown as { document?: SessionDocument };
+  globals.document = page;
+  t.after(() => { delete globals.document; });
+  return { page, states, addListener, removeListener, clearTimer };
+}
+
+for (const [guest, cadence] of [[false, 1200], [true, 450]] as const) {
+  test(`presence pauses while hidden and resumes on the ${guest ? "guest" : "host"} cadence`, async (t) => {
+    const { page, states, addListener, removeListener, clearTimer } = presenceFixture(t);
+    const stop = watchPresence("sample", guest, () => "viewing", () => {});
+    try {
+      assert.deepEqual(states, ["viewing"]);
+      await Promise.resolve();
+      const clearsBeforeHide = clearTimer.callCount();
+      page.change("hidden");
+      assert.equal(clearTimer.callCount(), clearsBeforeHide + 1);
+      assert.ok(clearTimer.calls.at(-1)?.arguments[0]);
+      t.mock.timers.tick(10 * cadence);
+      assert.deepEqual(states, ["viewing"], "no hidden polls");
+
+      page.change("visible");
+      assert.deepEqual(states, ["viewing", "viewing"], "refresh immediately on restore");
+      await Promise.resolve();
+      t.mock.timers.tick(cadence - 1);
+      assert.equal(states.length, 2);
+      t.mock.timers.tick(1);
+      assert.equal(states.length, 3);
+      await Promise.resolve();
+      t.mock.timers.tick(cadence);
+      assert.equal(states.length, 4);
+      await Promise.resolve();
+    } finally {
+      stop();
+    }
+
+    assert.deepEqual(states, ["viewing", "viewing", "viewing", "viewing", "away"]);
+    assert.equal(addListener.callCount(), 1);
+    assert.deepEqual(removeListener.calls.map(call => call.arguments), addListener.calls.map(call => call.arguments));
+    assert.ok(clearTimer.calls.at(-1)?.arguments[0], "unmount clears the scheduled timer");
+    t.mock.timers.tick(10 * cadence);
+    page.change("hidden");
+    page.change("visible");
+    assert.equal(states.length, 5);
+  });
+}
+
+test("a session mounted hidden waits until visible and coalesces a restore during a read", async (t) => {
+  let resolveFirst!: (snapshot: object) => void;
+  const first = new Promise<object>(resolve => { resolveFirst = resolve; });
+  let reads = 0;
+  const { page, states } = presenceFixture(t, () => ++reads === 1 ? first : Promise.resolve({}));
+  page.change("hidden");
+  const stop = watchPresence("sample", true, () => "viewing", () => {});
+  try {
+    t.mock.timers.tick(4500);
+    assert.deepEqual(states, []);
+    page.change("visible");
+    assert.deepEqual(states, ["viewing"]);
+    page.change("hidden");
+    page.change("visible");
+    page.change("hidden");
+    page.change("visible");
+    assert.deepEqual(states, ["viewing"], "the in-flight read owns the snapshot lock");
+    resolveFirst({});
+    await Promise.resolve();
+    assert.deepEqual(states, ["viewing", "viewing"], "run one catch-up as soon as the read settles");
+    await Promise.resolve();
+    t.mock.timers.tick(450);
+    assert.equal(states.length, 3);
+    await Promise.resolve();
+  } finally {
+    stop();
+  }
+});
 
 test("sharing keeps the coding sidebar, worktree and composer on the host", () => {
   const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
