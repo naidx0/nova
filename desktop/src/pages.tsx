@@ -5386,7 +5386,7 @@ export function ServerSetup({ server, open, toggle, saved, fail }: {
           Set up Nova Connect
         </button>
       </div>
-      <p>When Cloudflare finishes, open your Worker and click Open in Nova.</p>
+      <p>When Cloudflare finishes, click Visit (top right), then click Open in Nova.</p>
     </>}
     <details open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
       <summary>{server.url ? "Address / " + server.url : "Enter an address"}</summary>
