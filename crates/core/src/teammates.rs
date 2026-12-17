@@ -918,18 +918,9 @@ pub struct RoutineRun {
     pub ended_at: Option<i64>,
 }
 
-/// The runs of one routine its history keeps: a new run drops the oldest ended ones past this, never one still open.
+/// The ended runs of one routine its history keeps, never counting one still open: the store's `routine_runs_kept`
+/// triggers drop older ones whenever a run ends, whoever ends it.
 pub const ROUTINE_RUNS_KEPT: usize = 50;
-
-/// Make room for one more run of `teammate`'s routine within [`ROUTINE_RUNS_KEPT`].
-fn prune_routine_runs(c: &rusqlite::Connection, teammate: &str) -> Result<()> {
-    c.execute(
-        "DELETE FROM routine_runs WHERE teammate=?1 AND ended_at IS NOT NULL AND id NOT IN (
-           SELECT id FROM routine_runs WHERE teammate=?1 AND ended_at IS NOT NULL ORDER BY id DESC LIMIT ?2)",
-        params![teammate, (ROUTINE_RUNS_KEPT - 1) as i64],
-    )?;
-    Ok(())
-}
 
 /// How long a routine's question waits for the owner before it is denied (wave 35; a setting, 1 to 168 hours).
 pub const DEFAULT_HOLD_HOURS: u32 = 4;
@@ -1401,7 +1392,6 @@ impl Store {
         status: &str,
         note: &str,
     ) -> Result<i64> {
-        prune_routine_runs(&self.conn, teammate)?;
         self.conn.execute(
             "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at) VALUES(?1, ?2, ?3, ?4, ?5, CASE WHEN ?3='running' THEN NULL ELSE ?5 END)",
             params![teammate, trigger, status, note, now()],
@@ -1443,7 +1433,6 @@ impl Store {
         if tx.execute("DELETE FROM app_kv WHERE key=?1", [key])? == 0 {
             return Ok(None);
         }
-        prune_routine_runs(&tx, teammate)?;
         tx.execute(
             "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at) VALUES(?1, ?2, 'running', '', ?3, NULL)",
             params![teammate, trigger, now()],
