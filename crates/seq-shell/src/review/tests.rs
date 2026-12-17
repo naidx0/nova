@@ -666,3 +666,53 @@ async fn an_agent_nova_cannot_hold_to_reads_never_runs_in_a_review() {
         "nothing wrote"
     );
 }
+
+/// A fake CLI by name, as the app finds it (the `.cmd` wrapper on Windows).
+fn fake_bin(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins")
+        .join(name)
+        .with_extension(if cfg!(windows) { "cmd" } else { "" })
+}
+
+/// Fix selected goes to the agent the thread runs on now, with its model, not the one it started on: a thread moved
+/// from Claude to Codex gets its fixes from Codex (whose saved permission mode then applies, keyed by that agent).
+#[tokio::test]
+async fn fix_selected_goes_to_the_agent_the_thread_runs_on_now() {
+    let a = boot_with(
+        "switched",
+        None,
+        None,
+        vec![DetectedCli {
+            kind: "codex".into(),
+            name: "codex".into(),
+            path: fake_bin("fake-codex"),
+        }],
+    );
+    let t = a.thread();
+    turn_on(&a, t, "codex").await.unwrap();
+    let before = a.store.lock().unwrap().thread_side(t).unwrap().unwrap();
+    assert_eq!(before.agent, "codex", "the thread moved to Codex");
+    std::fs::write(a.folder.join("src").join("lib.rs"), NEW).unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let v = a.reviewed(t).await;
+    assert_eq!(
+        v.review.reviewer.map(|r| r.provider).as_deref(),
+        Some("claude"),
+        "another agent than the writer reviews"
+    );
+    assert!(!v.review.findings.is_empty(), "{:?}", v.review.error);
+    a.api.code_review_fix(t, vec!["f1".into()]).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !a.said(t).contains("Fix these findings") {
+        assert!(std::time::Instant::now() < end, "the fixes were never sent");
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    a.settled(t).await;
+    let after = a.store.lock().unwrap().thread_side(t).unwrap().unwrap();
+    assert_eq!(
+        (after.agent.as_str(), after.model.as_str()),
+        (before.agent.as_str(), before.model.as_str()),
+        "the fix ran on the thread's own agent and model"
+    );
+}

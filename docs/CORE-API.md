@@ -3835,7 +3835,7 @@ reviewer a new review starts on unless one is picked (`{provider, model, effort?
 |---|---|---|
 | `code_review` | `{thread}` | reads it |
 | `code_review.start` | `{thread, provider?, model?, effort?}` | starts a review. Refused while one runs, when the thread has no changes or no git folder, and when the agent is not here or cannot run read only |
-| `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the thread's own agent, under the thread's own permission mode, then marks them `fixing`. Refused while the thread's agent is working |
+| `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the agent the thread runs on now, on its model and effort (`Store::thread_side`; no model recorded: that agent's default), under that agent's saved permission mode, then marks them `fixing`. Refused while the thread's agent is working |
 | `code_review.dismiss` | `{thread, ids}` | marks them `dismissed` |
 
 The message Fix selected sends (`fix_prompt`), P1 first:

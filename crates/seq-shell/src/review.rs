@@ -359,11 +359,12 @@ impl Api {
         crate::live_of(self)?.review_start(thread, pick).await
     }
 
-    /// `code_review.fix`: the chosen findings as one message to the thread's own agent, sent as the person's own
-    /// message is (the thread's own permission mode), then marked as being fixed. Refused while the agent works.
+    /// `code_review.fix`: the chosen findings as one message to the agent the thread runs on now, on its model and
+    /// effort (`Store::thread_side`), sent as the person's own message is (that agent's permission mode), then marked as
+    /// being fixed. Refused while the agent works.
     pub fn code_review_fix(&self, thread: i64, ids: Vec<String>) -> R<View> {
         let live = crate::live_of(self)?;
-        let text = {
+        let (text, side) = {
             let s = live.store.guard();
             let working = (s.thread(thread).map_err(|e| e.to_string())?)
                 .ok_or_else(|| format!("thread {thread} not found"))?
@@ -372,15 +373,36 @@ impl Api {
                 return Err(WORKING.into());
             }
             let r = review::load(&s, thread)?;
-            review::fix_prompt(&r.chosen(&ids)?)
+            let side = (s.thread_side(thread).map_err(|e| e.to_string())?)
+                .filter(|side| !side.agent.is_empty());
+            (review::fix_prompt(&r.chosen(&ids)?), side)
+        };
+        // A side with no model recorded (a thread with no turn yet) runs on its agent's default, else its first model; an
+        // agent with none listed sends as a message naming no agent does, on the thread's own.
+        let reg = Api::models_for(Some(&live));
+        let (provider, model, effort) = match side {
+            Some(side) => {
+                let model = Some(side.model)
+                    .filter(|m| !m.trim().is_empty())
+                    .or_else(|| {
+                        let p = reg.provider(&side.agent)?;
+                        let m = p.model("default").or_else(|| p.models.first())?;
+                        Some(m.id.clone())
+                    });
+                match model {
+                    Some(model) => (Some(side.agent), model, side.effort.unwrap_or_default()),
+                    None => (None, String::new(), String::new()),
+                }
+            }
+            None => (None, String::new(), String::new()),
         };
         self.v2_send_prompt(V2PromptRequest {
-            provider: None,
+            provider,
             thread_id: Some(thread.to_string()),
             project: None,
             machine: None,
-            model: String::new(),
-            effort: String::new(),
+            model,
+            effort,
             text,
             worktree: false,
             permission_mode: None,
