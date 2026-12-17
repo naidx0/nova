@@ -3147,7 +3147,8 @@ in Claude Code's `~/.claude.json` (`mcpServers`, then each project's), Claude De
 user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read-only (the files are never written). A scan
 carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
 `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
-it), else left in the environment (`keep: "env"`). A `${VAR:-default}` whose variable is not set here falls back to a
+it), else left in the environment (`keep: "env"`), which only a command's variable can be: a header's variable that is
+not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here falls back to a
 default written in the file, so that default is judged as a value written in the file. A value written in the file that looks like a secret
 (`connectors::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
 `Cookie` header, a known token's start, a URL with a password, a long run of letters and digits), and a VS Code

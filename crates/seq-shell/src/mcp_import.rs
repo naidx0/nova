@@ -120,8 +120,9 @@ impl Source {
 }
 
 /// How one secret of a server is kept: `store` (its value goes to the credential store; `var` names the environment
-/// variable it was read from, if any), `env` (the variable is not set here: it stays in the environment) or `enter` (the
-/// file holds the secret itself, or VS Code asks for it: it is not copied, the person enters it at import).
+/// variable it was read from, if any), `env` (a command's variable not set here: it stays in the environment) or `enter`
+/// (the file holds the secret itself, VS Code asks for it, or a header's variable, named in `var`, is not set here: the
+/// person enters it at import).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct SecretPlan {
     pub key: String,
@@ -274,10 +275,16 @@ impl Secrets {
                     value: v,
                 });
             }
+            // A command's variable stays in the environment its server starts in; nothing reads a header from there,
+            // so the person enters it (`var` says which variable it would have been).
             None => self.plans.push(SecretPlan {
                 key: key.into(),
                 place,
-                keep: "env",
+                keep: if place == Place::Header {
+                    "enter"
+                } else {
+                    "env"
+                },
                 var,
             }),
         }

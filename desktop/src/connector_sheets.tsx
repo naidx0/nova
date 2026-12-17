@@ -278,6 +278,7 @@ export function missingValue(scans: Scan[], picked: Set<string>, values: Values)
 function planText(p: Plan, label: string) {
   if (p.keep === "store") return p.var ? "from " + p.var + " in this app's environment" : "copied";
   if (p.keep === "env") return "read from the environment when the server runs";
+  if (p.var) return p.var + " is not set in this app's environment";
   return "not copied from " + label + ": it looks like a secret";
 }
 
