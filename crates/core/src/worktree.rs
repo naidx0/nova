@@ -1038,7 +1038,7 @@ fn status_word(letter: char) -> &'static str {
     }
 }
 
-/// A copy of a worktree's index, deleted when dropped: [`diff`] marks untracked files in it (intent to add, which writes
+/// A copy of a checkout's index, deleted when dropped: [`changes_since`] marks untracked files in it (intent to add, which writes
 /// no file content), so `git diff` counts them, and the real index is never touched.
 struct TempIndex(PathBuf);
 impl Drop for TempIndex {
@@ -1047,15 +1047,15 @@ impl Drop for TempIndex {
     }
 }
 
-fn temp_index(wt: &Worktree) -> Result<TempIndex, String> {
+fn temp_index(dir: &Path) -> Result<TempIndex, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let index = run(&wt.path, &["rev-parse", "--git-path", "index"], QUICK)?;
+    let index = run(dir, &["rev-parse", "--git-path", "index"], QUICK)?;
     let index = PathBuf::from(index);
     let index = if index.is_absolute() {
         index
     } else {
-        wt.path.join(index)
+        dir.join(index)
     };
     let copy = std::env::temp_dir().join(format!(
         "seq-wt-index-{}-{}",
@@ -1067,7 +1067,7 @@ fn temp_index(wt: &Worktree) -> Result<TempIndex, String> {
         std::fs::copy(&index, &copy).map_err(|e| format!("Could not read the index: {e}"))?;
     }
     let out = git_with(
-        &wt.path,
+        dir,
         &["add", "-A", "-N"],
         SLOW,
         &[("GIT_INDEX_FILE", &copy)],
@@ -1095,19 +1095,55 @@ pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
     )?
     .parse()
     .unwrap_or(0);
-    let open: HashSet<String> = uncommitted(&wt.path)?.into_iter().collect();
-    let index = temp_index(wt)?;
+    let (files, stat, patch, patch_truncated) = changes_since(&wt.path, &base, patch_max)?;
+    Ok(Diff {
+        branch: wt.branch.clone(),
+        into,
+        base,
+        commits,
+        files,
+        stat,
+        patch,
+        patch_truncated,
+    })
+}
+
+/// What `dir`, a checkout worked in with no worktree of its own, changed against its `HEAD`: uncommitted and new files,
+/// with the patch cut at `patch_max` bytes. Its branch is both `branch` and `into`, with no commits since `base`.
+pub fn folder_diff(dir: &Path, patch_max: usize) -> Result<Diff, String> {
+    let base = sha_of(dir, "HEAD")?;
+    let branch = current_branch(dir).unwrap_or_else(|_| "HEAD".into());
+    let (files, stat, patch, patch_truncated) = changes_since(dir, &base, patch_max)?;
+    Ok(Diff {
+        into: branch.clone(),
+        branch,
+        base,
+        commits: 0,
+        files,
+        stat,
+        patch,
+        patch_truncated,
+    })
+}
+
+type Changes = (Vec<FileChange>, String, String, bool);
+
+/// What `dir` changed since commit `base`, uncommitted and untracked files included: its files, the stat line, and the
+/// patch cut at `patch_max` bytes (0: no patch) with whether it was cut.
+fn changes_since(dir: &Path, base: &str, patch_max: usize) -> Result<Changes, String> {
+    let open: HashSet<String> = uncommitted(dir)?.into_iter().collect();
+    let index = temp_index(dir)?;
     let env: [(&str, &Path); 1] = [("GIT_INDEX_FILE", &index.0)];
     let numstat = git_with(
-        &wt.path,
-        &["diff", "--numstat", "-z", "-M", &base],
+        dir,
+        &["diff", "--numstat", "-z", "-M", base],
         SLOW,
         &env,
         OUT_MAX,
     )?;
     let status = git_with(
-        &wt.path,
-        &["diff", "--name-status", "-z", "-M", &base],
+        dir,
+        &["diff", "--name-status", "-z", "-M", base],
         SLOW,
         &env,
         OUT_MAX,
@@ -1159,7 +1195,7 @@ pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
     let (patch, patch_truncated) = if patch_max == 0 {
         (String::new(), false)
     } else {
-        let out = git_with(&wt.path, &["diff", "-M", &base], SLOW, &env, patch_max)?;
+        let out = git_with(dir, &["diff", "-M", base], SLOW, &env, patch_max)?;
         (
             String::from_utf8_lossy(&out.stdout).into_owned(),
             out.truncated,
@@ -1176,16 +1212,7 @@ pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
     if pending > 0 {
         stat.push_str(&format!(", {pending} uncommitted"));
     }
-    Ok(Diff {
-        branch: wt.branch.clone(),
-        into,
-        base,
-        commits,
-        files,
-        stat,
-        patch,
-        patch_truncated,
-    })
+    Ok((files, stat, patch, patch_truncated))
 }
 
 /// Stage everything in the worktree and commit it on its branch, through the repository's hooks; the author is the

@@ -2107,3 +2107,50 @@ fn remote_preparation_only_checks_out_the_requested_commit() {
     assert!(!worktree::verify_revision(&wt, &rev));
     main_clean(&work);
 }
+
+/// A thread that works in its project folder, with no worktree: what it changed against `HEAD`, the edited file and a
+/// new one alike, and the patch cut at the size asked for. The folder's index and files are left as they were.
+#[test]
+fn a_folder_diff_is_its_uncommitted_and_new_files_against_head() {
+    let t = Tmp::new("folder-diff");
+    let work = repo(&t);
+    std::fs::write(work.join("README.md"), "hello\nthere\n").unwrap();
+    std::fs::write(work.join("notes.txt"), "new\n").unwrap();
+    let d = worktree::folder_diff(&work, 64 * 1024).unwrap();
+    let mut files: Vec<(&str, &str, bool)> = d
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status.as_str(), f.uncommitted))
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            ("README.md", "modified", true),
+            ("notes.txt", "added", true)
+        ]
+    );
+    assert_eq!((d.branch.as_str(), d.commits), ("main", 0));
+    assert_eq!(d.base, out(&work, &["rev-parse", "HEAD"]));
+    assert!(
+        d.patch.contains("+there") && d.patch.contains("+new"),
+        "{}",
+        d.patch
+    );
+    assert!(!d.patch_truncated);
+    assert_eq!(d.stat, "2 files changed, +2 -1, 2 uncommitted");
+    assert_eq!(
+        out(&work, &["status", "--porcelain"]),
+        "M README.md\n?? notes.txt",
+        "nothing was staged"
+    );
+    let cut = worktree::folder_diff(&work, 40).unwrap();
+    assert!(
+        cut.patch_truncated && cut.patch.len() <= 40,
+        "{}",
+        cut.patch
+    );
+    std::fs::write(work.join("README.md"), "hello\nworld\n").unwrap();
+    std::fs::remove_file(work.join("notes.txt")).unwrap();
+    assert!(worktree::folder_diff(&work, 1024).unwrap().files.is_empty());
+}
