@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 import { _electron } from "playwright-core";
 import { build } from "vite";
 
+// product-copy: begin
+const disconnected = "Engine disconnected. Restart Nova.";
+const marks = { script: "nova:script", interactive: "nova:interactive", commit: "nova:commit", ready: "nova:ready" };
+// product-copy: end
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const world = realpathSync(mkdtempSync(join(tmpdir(), "first-frame-")));
 const executablePath = createRequire(import.meta.url)("electron") as string;
@@ -37,7 +41,12 @@ before(async () => {
       if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: [] },
         pilots: [], spaces: [], channels: [], pending: [] };
       if (op === "models") return { providers: [{ id: "claude", models: [{ id: "one", efforts: [] }] }], defaults: {} };
-      if (op === "send") { sends.push(args.text); throw Error("Test refusal"); }
+      if (op === "send") {
+        sends.push(args.text);
+        if (args.text === "first") return new Promise(resolve => global.finish = () => resolve("7"));
+        throw Error("Test refusal");
+      }
+      if (op === "detail") return new Promise(() => {});
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
       if (op === "files" || op === "remote_jobs") return [];
       if (op === "branch") return "main";
@@ -73,10 +82,10 @@ async function open(t: TestContext, theme: string) {
   assert.ok(await box.isVisible(), "New thread is usable while React and the engine are blocked");
   await page.waitForFunction(() => !!document.documentElement.dataset.first);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.first), theme);
-  assert.equal(await page.evaluate(() => performance.getEntriesByName("nova:commit").length), 0);
+  assert.equal(await page.evaluate(n => performance.getEntriesByName(n).length, marks.commit), 0);
   const commit = async () => {
     await page.evaluate(() => (window as any).release());
-    await page.waitForFunction(() => performance.getEntriesByName("nova:commit").length);
+    await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.commit);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
   };
   return { app, page, box, commit };
@@ -105,8 +114,8 @@ test("the first light frame keeps the live input, selection, paste and IME throu
   await page.getByText("Test refusal").waitFor();
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["a🌿日cb"]);
   assert.equal(await box.inputValue(), "a🌿日cb");
-  for (const name of ["script", "interactive", "commit", "ready"])
-    assert.equal(await page.evaluate(n => performance.getEntriesByName("nova:" + n).length, name), 1);
+  for (const name of Object.values(marks))
+    assert.equal(await page.evaluate(n => performance.getEntriesByName(n).length, name), 1);
 });
 
 test("dark first paint still consumes cold room links, resumes after update and reports loss", async t => {
@@ -115,7 +124,7 @@ test("dark first paint still consumes cold room links, resumes after update and 
   await page.getByRole("dialog", { name: "Join room" }).waitFor();
   await page.locator("header").getByText("Command Center").waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
-  await page.getByText("Engine disconnected. Restart Nova.").waitFor();
+  await page.getByText(disconnected).waitFor();
 });
 
 test("paste before React retains attachments, refuses untrusted native reads and queues only one send", async t => {
@@ -142,7 +151,7 @@ test("an offline signal between first paint and commit reaches the toaster", asy
   const { app, page, commit } = await open(t, "light");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
   await commit();
-  await page.getByText("Engine disconnected. Restart Nova.").waitFor();
+  await page.getByText(disconnected).waitFor();
 });
 
 test("editing a queued draft cancels send and the first shortcut opens the palette", async t => {
@@ -155,7 +164,21 @@ test("editing a queued draft cancels send and the first shortcut opens the palet
   await page.locator("[cmdk-input]").waitFor();
   await page.keyboard.press("Escape");
   await app.evaluate(() => (globalThis as any).startEngine());
-  await page.waitForFunction(() => performance.getEntriesByName("nova:ready").length);
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
   assert.equal(await box.inputValue(), "one more");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("a successful queued send leaves keystrokes typed while it was in flight", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await page.keyboard.type("first");
+  await page.getByTitle("Send", { exact: true }).click();
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine());
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.pressSequentially("next");
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.getByPlaceholder("Send a follow-up…").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  assert.equal(await box.inputValue(), "next");
 });

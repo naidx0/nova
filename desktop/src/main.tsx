@@ -679,6 +679,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     settingsTab(tab);
     menu("Settings");
   }
+  const queued = useRef<string | undefined>(undefined);
+  const [configured, configure] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
     ...JSON.parse(localStorage.getItem("appearance") || "{}"),
@@ -693,9 +695,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     let current = true;
     call<Partial<Prefs>>("settings").then(
       (p) => {
-        if (current) setPrefs((last) => ({ ...last, ...p }));
+        if (current) {
+          setPrefs((last) => ({ ...last, ...p }));
+          configure(true);
+        }
       },
-      () => {},
+      () => {
+        queued.current = undefined;
+        if (current) configure(true);
+      },
     );
     return () => {
       current = false;
@@ -745,7 +753,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }, [thread]);
   const input = useRef<HTMLTextAreaElement | null>(null);
   const slot = useRef<HTMLDivElement>(null);
-  const queued = useRef<string | undefined>(undefined);
   const [pasted, finishPaste] = useState(!launch?.pastes.length);
   const archived = useQuery<Pick<Thread, "id" | "title">[]>(
     popup === "Archive" ? "archived_threads" : "",
@@ -1057,6 +1064,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   function attach(files: File[]) {
     if (!files.length) return;
     if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
+      queued.current = undefined;
       report("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
       return;
     }
@@ -1109,17 +1117,17 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (offer) link.offer(offer);
     });
     // Restoring the page closes dialogs. Consume pending links only once that navigation is over.
-    const restored = window.nova.update?.("resume").then((s) => {
+    const restored = Promise.resolve(window.nova.update?.("resume")).then((s) => {
       if (s?.thread) now.current.go("Thread", s.thread);
       else if (s?.page) now.current.go(s.page);
     }, () => {});
-    void Promise.resolve(restored).then(() => {
+    void restored.then(() => {
       void takeLink();
       void takeConnect();
     });
     const unlisten = window.nova.listen(({ topic, payload }) => {
-      if (topic === "room-link") return void Promise.resolve(restored).then(takeLink);
-      if (topic === "connect-link") return void Promise.resolve(restored).then(takeConnect);
+      if (topic === "room-link") return void restored.then(takeLink);
+      if (topic === "connect-link") return void restored.then(takeConnect);
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
         notify((toast) => toast.info("Someone wants to join " + payload.target.title, {
           action: { label: "Review", onClick: () => form("Join room") },
@@ -1134,7 +1142,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (topic.startsWith("terminal://") || topic.startsWith("actions.")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
       if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
-      if (topic === "offline") report("Engine disconnected. Restart Nova.");
+      if (topic === "offline") {
+        queued.current = undefined;
+        report("Engine disconnected. Restart Nova.");
+      }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1276,16 +1287,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
-  const ready = !!snapshots.data && !!models.data && pasted;
+  const ready = !!snapshots.data && !!models.data && configured && pasted;
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
+    if (snapshots.error || models.error) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
     if (newThread && queued.current === text && canSend) void send();
     queued.current = undefined;
-  }, [ready]);
+  }, [ready, snapshots.error, models.error]);
   async function send() {
     if (!ready && newThread) {
+      if (snapshots.error || models.error) return;
       if (text.trim() || pictures.length || !pasted) queued.current = text;
       return;
     }
@@ -1369,7 +1382,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         setPage("Thread");
       }
       drafts.delete(thread || "new");
-      type("");
+      // The engine may have taken long enough for the next draft to have started.
+      type(current => current.startsWith(text) ? current.slice(text.length) : current);
       refreshThread(tid);
     } catch (err) {
       report(reason(err));
@@ -1714,7 +1728,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           : "Send a follow-up…";
   // Keep the browser's live editing session (including composition and undo) as the panes take over.
   useLayoutEffect(() => {
-    if (!launch || !slot.current) return;
+    if (!launch || !slot.current) {
+      input.current = null;
+      return;
+    }
     const box = launch.box;
     input.current = box;
     if (box.parentNode !== slot.current) {
@@ -1750,7 +1767,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       document.getElementById("first")!.remove();
       performance.mark("nova:commit");
       if (launch.search) menu("Search");
-      if (launch.click) Array.from(document.querySelectorAll<HTMLButtonElement>("#root button")).find(
+      if (launch.click) Array.from(document.getElementById("root")!.querySelectorAll("button")).find(
         b => (b.title || b.textContent) === launch.click,
       )?.click();
     } else if (box.value !== text) box.value = text;

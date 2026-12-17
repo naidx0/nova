@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig, runnerImport, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwind from "@tailwindcss/vite";
@@ -9,6 +10,7 @@ const firstFrame = (): Plugin => ({
   name: "first-frame",
   async transformIndexHtml(html) {
     const { module } = await runnerImport<{ frame: string }>("./first_frame.tsx", {
+      root: fileURLToPath(new URL(".", import.meta.url)),
       define: {
         "window.nova": "{}",
         "matchMedia": "() => ({ matches: false })",
