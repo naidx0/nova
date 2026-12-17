@@ -969,20 +969,21 @@ mod tests {
         std::fs::create_dir_all(outside.join("heads")).unwrap();
         std::fs::write(outside.join("heads/main"), "outside").unwrap();
         std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
-        let refs = root.join(".git/refs");
+        let refs = root.join(".git").join("refs");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, &refs).unwrap();
         #[cfg(windows)]
         {
             let mut cmd = Command::new("cmd");
             sequence_core::process::hide_console(&mut cmd);
-            let result = cmd
-                .args(["/C", "mklink", "/J"])
-                .arg(&refs)
-                .arg(&outside)
-                .output()
-                .unwrap();
-            assert!(result.status.success(), "{result:?}");
+            cmd.args(["/C", "mklink", "/J"]).arg(&refs).arg(&outside);
+            let result =
+                sequence_core::process::run_bounded(cmd, Duration::from_secs(5), 4096).unwrap();
+            assert!(
+                result.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
         }
         no_git_cache(&root);
     }

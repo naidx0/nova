@@ -513,7 +513,9 @@ fn git_metadata_limits_apply_to_the_worktree_pointer_and_head() {
     let head = t.0.join("private/HEAD");
     std::fs::create_dir(t.0.join("private")).unwrap();
     let write = |path: &Path, text: &str, size: usize| {
-        std::fs::write(path, format!("{text:<size$}")).unwrap();
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.resize(size, b' ');
+        std::fs::write(path, bytes).unwrap();
     };
     let limit = 64 * 1024;
     write(&dot, "gitdir: private", limit);
