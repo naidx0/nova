@@ -99,46 +99,6 @@ pub(crate) fn debug_isolation(
     Ok(())
 }
 
-#[cfg(test)]
-mod isolation_tests {
-    use super::debug_isolation;
-    use std::path::Path;
-
-    #[test]
-    fn a_debug_build_opens_only_its_own_throwaway_profile() {
-        let (a, b) = (Path::new("/tmp/nova-a"), Path::new("/tmp/nova-b"));
-        let home = |p: &Path| p.join("home");
-        // No profile: nothing opens, whatever else is set.
-        assert!(debug_isolation(None, None, &home(a)).is_err());
-        assert!(debug_isolation(None, Some(&a.join("data")), &home(a)).is_err());
-        // The profile with its own data folder and home: each of two profiles opens, on its own folders.
-        for p in [a, b] {
-            assert_eq!(debug_isolation(Some(p), None, &home(p)), Ok(()));
-            assert_eq!(
-                debug_isolation(Some(p), Some(&p.join("data")), &home(p)),
-                Ok(())
-            );
-        }
-        // A data folder or home outside the profile conflicts with it: the person's own, another profile's, a
-        // sibling that only shares the name's start.
-        for outside in [
-            Path::new("/home/ana/.sequence"),
-            &b.join("data"),
-            Path::new("/tmp/nova-a2/data"),
-        ] {
-            assert!(
-                debug_isolation(Some(a), Some(outside), &home(a)).is_err(),
-                "{outside:?}"
-            );
-            assert!(
-                debug_isolation(Some(a), None, outside).is_err(),
-                "{outside:?}"
-            );
-        }
-        assert!(debug_isolation(Some(a), Some(Path::new("")), &home(a)).is_err());
-    }
-}
-
 /// Why the engine did not start.
 #[derive(Debug, PartialEq)]
 pub enum BootError {
@@ -443,4 +403,44 @@ pub fn start_peers(
         return Err("Could not start the peer listener".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::debug_isolation;
+    use std::path::Path;
+
+    #[test]
+    fn a_debug_build_opens_only_its_own_throwaway_profile() {
+        let (a, b) = (Path::new("/tmp/nova-a"), Path::new("/tmp/nova-b"));
+        let home = |p: &Path| p.join("home");
+        // No profile: nothing opens, whatever else is set.
+        assert!(debug_isolation(None, None, &home(a)).is_err());
+        assert!(debug_isolation(None, Some(&a.join("data")), &home(a)).is_err());
+        // The profile with its own data folder and home: each of two profiles opens, on its own folders.
+        for p in [a, b] {
+            assert_eq!(debug_isolation(Some(p), None, &home(p)), Ok(()));
+            assert_eq!(
+                debug_isolation(Some(p), Some(&p.join("data")), &home(p)),
+                Ok(())
+            );
+        }
+        // A data folder or home outside the profile conflicts with it: the person's own, another profile's, a
+        // sibling that only shares the name's start.
+        for outside in [
+            Path::new("/home/ana/.sequence"),
+            &b.join("data"),
+            Path::new("/tmp/nova-a2/data"),
+        ] {
+            assert!(
+                debug_isolation(Some(a), Some(outside), &home(a)).is_err(),
+                "{outside:?}"
+            );
+            assert!(
+                debug_isolation(Some(a), None, outside).is_err(),
+                "{outside:?}"
+            );
+        }
+        assert!(debug_isolation(Some(a), Some(Path::new("")), &home(a)).is_err());
+    }
 }
