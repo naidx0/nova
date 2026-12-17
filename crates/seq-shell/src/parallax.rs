@@ -1,6 +1,5 @@
 //! Trusted local probes only. A fresh working directory is not an OS sandbox.
 use crate::Api;
-use regex::Regex;
 use sequence_core::{
     parallax::{self, Brief, Capture, Regression, Spec},
     process::{hide_console, run_bounded},
@@ -13,23 +12,151 @@ use std::{
     io::{self, Write},
     path::{Component, Path, PathBuf},
     process::Command,
-    sync::LazyLock,
     time::{Duration, Instant},
 };
 
 fn normalize(bytes: &[u8], root: &Path) -> String {
-    static VOLATILE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"(?i)\b(?:pid[ :=#]+\d+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)\b"
-    ).expect("constant normalization pattern")
-    });
     let root = root.to_string_lossy();
     let text = String::from_utf8_lossy(bytes)
         .replace("\r\n", "\n")
         .replace(root.as_ref(), "<tmp>");
     #[cfg(windows)]
     let text = text.replace(root.trim_start_matches(r"\\?\"), "<tmp>");
-    VOLATILE.replace_all(&text, "<volatile>").into_owned()
+    volatile(&text)
+}
+
+/// `text` with each process id, UUID and time of day (a date and zone with it) as `<volatile>`: the spans the pattern
+/// [`VOLATILE`] matches, found without a regex engine in the app (a test holds the two equal).
+fn volatile(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    let mut chars = text.char_indices();
+    while let Some((i, _)) = chars.next() {
+        if i < copied || word_before(text, i) {
+            continue;
+        }
+        if let Some(end) = pid(text, i)
+            .or_else(|| uuid(text, i))
+            .or_else(|| time(text, i))
+        {
+            out.push_str(&text[copied..i]);
+            out.push_str("<volatile>");
+            copied = end;
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// The pattern [`volatile`] matches, Unicode digits and word boundaries included.
+#[cfg(test)]
+const VOLATILE: &str = r"(?i)\b(?:pid[ :=#]+\d+|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?)\b";
+
+/// A character of a word, as `\w` has it: alphabetic, a mark, a decimal digit, a connector or a joiner.
+fn word(c: char) -> bool {
+    use icu_properties::props::{
+        Alphabetic, GeneralCategory as Gc, GeneralCategoryGroup, JoinControl,
+    };
+    use icu_properties::{CodePointMapData, CodePointSetData};
+    if c.is_ascii() {
+        return c.is_ascii_alphanumeric() || c == '_';
+    }
+    let gc = CodePointMapData::<Gc>::new().get(c);
+    matches!(gc, Gc::DecimalNumber | Gc::ConnectorPunctuation)
+        || GeneralCategoryGroup::Mark.contains(gc)
+        || CodePointSetData::new::<Alphabetic>().contains(c)
+        || CodePointSetData::new::<JoinControl>().contains(c)
+}
+/// A decimal digit of any script, as `\d` has it.
+fn digit(c: char) -> bool {
+    use icu_properties::{props::GeneralCategory as Gc, CodePointMapData};
+    c.is_ascii_digit()
+        || (!c.is_ascii() && CodePointMapData::<Gc>::new().get(c) == Gc::DecimalNumber)
+}
+fn word_before(t: &str, i: usize) -> bool {
+    t[..i].chars().next_back().is_some_and(word)
+}
+fn word_at(t: &str, i: usize) -> bool {
+    t[i..].chars().next().is_some_and(word)
+}
+/// The end of one character at `i` that `f` takes.
+fn one(t: &str, i: usize, f: impl Fn(char) -> bool) -> Option<usize> {
+    let c = t[i..].chars().next().filter(|c| f(*c))?;
+    Some(i + c.len_utf8())
+}
+/// The end of `n` characters from `i` that `f` takes.
+fn many(t: &str, i: usize, n: usize, f: impl Fn(char) -> bool) -> Option<usize> {
+    (0..n).try_fold(i, |j, _| one(t, j, &f))
+}
+/// The end of the longest run, of one or more, of characters from `i` that `f` takes.
+fn run(t: &str, i: usize, f: impl Fn(char) -> bool) -> Option<usize> {
+    let mut end = one(t, i, &f)?;
+    while let Some(next) = one(t, end, &f) {
+        end = next;
+    }
+    Some(end)
+}
+/// The end of a match at `i` that a word boundary follows.
+fn bounded(t: &str, end: usize) -> Option<usize> {
+    (!word_at(t, end)).then_some(end)
+}
+/// `pid[ :=#]+\d+\b`, any case. A shorter run of either never ends at a boundary.
+fn pid(t: &str, i: usize) -> Option<usize> {
+    let after = i + 3;
+    if !t.get(i..after)?.eq_ignore_ascii_case("pid") {
+        return None;
+    }
+    let digits = run(t, after, |c| matches!(c, ' ' | ':' | '=' | '#'))?;
+    bounded(t, run(t, digits, digit)?)
+}
+/// `[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b`, any case.
+fn uuid(t: &str, i: usize) -> Option<usize> {
+    let hex = |c: char| c.is_ascii_hexdigit();
+    let dash = |c: char| c == '-';
+    let mut end = many(t, i, 8, hex)?;
+    for _ in 0..3 {
+        end = many(t, one(t, end, dash)?, 4, hex)?;
+    }
+    bounded(t, many(t, one(t, end, dash)?, 12, hex)?)
+}
+/// `(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?\b`, any case, trying each optional part with it
+/// first and then without, as the pattern does. A fraction cut short ends before a digit, never at a boundary.
+fn time(t: &str, i: usize) -> Option<usize> {
+    let digits = |j: usize, n: usize| many(t, j, n, digit);
+    let is = |j: usize, f: fn(char) -> bool| one(t, j, f);
+    let date = digits(i, 4)
+        .and_then(|j| is(j, |c| c == '-'))
+        .and_then(|j| digits(j, 2))
+        .and_then(|j| is(j, |c| c == '-'))
+        .and_then(|j| digits(j, 2))
+        .and_then(|j| is(j, |c| matches!(c, 'T' | 't' | ' ')));
+    for start in date.into_iter().chain([i]) {
+        let Some(seconds) = digits(start, 2)
+            .and_then(|j| is(j, |c| c == ':'))
+            .and_then(|j| digits(j, 2))
+            .and_then(|j| is(j, |c| c == ':'))
+            .and_then(|j| digits(j, 2))
+        else {
+            continue;
+        };
+        let fraction = is(seconds, |c| c == '.').and_then(|j| run(t, j, digit));
+        for part in fraction.into_iter().chain([seconds]) {
+            let zone = is(part, |c| matches!(c, 'Z' | 'z')).or_else(|| {
+                is(part, |c| matches!(c, '+' | '-'))
+                    .and_then(|j| digits(j, 2))
+                    .and_then(|j| is(j, |c| c == ':'))
+                    .and_then(|j| digits(j, 2))
+            });
+            if let Some(end) = zone
+                .into_iter()
+                .chain([part])
+                .find_map(|end| bounded(t, end))
+            {
+                return Some(end);
+            }
+        }
+    }
+    None
 }
 
 pub fn capture(spec: &Spec) -> io::Result<Capture> {
@@ -314,6 +441,82 @@ fn parallax_replays_cleanly() {
     assert!(Api::parallax_replay(&decoded.probe).unwrap());
     broken.files.insert("../bad".into(), "".into());
     assert!(capture(&broken).is_err());
+}
+
+/// The scanner finds what the pattern finds, on strings put together from the pieces either looks at: every case,
+/// digits of other scripts, marks, connectors, joiners, and letters that fold near `i`.
+#[cfg(test)]
+#[test]
+fn volatile_spans_are_the_patterns() {
+    let pattern = regex::Regex::new(VOLATILE).unwrap();
+    let pieces = [
+        "pid",
+        "PID",
+        "pId",
+        "p\u{130}d",
+        "p\u{131}d",
+        " ",
+        ":",
+        "=",
+        "#",
+        "0",
+        "7",
+        "42",
+        "2026",
+        "-",
+        "+",
+        ".",
+        "T",
+        "t",
+        "Z",
+        "z",
+        "a",
+        "F",
+        "g",
+        "x",
+        "_",
+        "/",
+        "\n",
+        "\u{e9}",
+        "\u{65e5}",
+        "\u{663}",
+        "\u{96b}",
+        "\u{ff19}",
+        "\u{b2}",
+        "\u{216b}",
+        "\u{301}",
+        "\u{203f}",
+        "\u{200d}",
+        "12:34:56",
+        "2026-04-05",
+        "+02:00",
+        ".5",
+        "deadbeef",
+        "-abcd",
+        "-1234",
+        "123456789abc",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "550E8400-E29B-41D4-A716-446655440000",
+        "\u{663}\u{663}:\u{663}\u{663}:\u{663}\u{663}",
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut found = 0;
+    for _ in 0..50_000 {
+        let text: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
+        let want = pattern.replace_all(&text, "<volatile>");
+        found += usize::from(want != text);
+        assert_eq!(volatile(&text), want, "{text:?}");
+    }
+    assert!(
+        found > 5_000,
+        "control: the strings hold spans to find ({found})"
+    );
 }
 
 #[cfg(test)]
