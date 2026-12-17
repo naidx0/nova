@@ -672,3 +672,40 @@ async fn a_request_from_a_fork_is_shown_but_never_watched() {
     assert!(queued(&live, tid).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A secret in what GitHub says, a log's token or key or a comment's password, is redacted before the follow-up is
+/// written, so it is neither sent to the agent nor stored with the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn secrets_in_what_github_says_never_reach_the_agent() {
+    let (dir, app, tid, gh) = pr_thread("pr-redact");
+    let live = app.live.clone();
+    live.store
+        .lock()
+        .unwrap()
+        .set_status(tid, "running")
+        .unwrap();
+    // Built here, so no key-shaped literal sits in the source.
+    let token = format!("gh{}_{}", "p", "Z".repeat(36));
+    let key = format!("AKIA{}", "Q".repeat(16));
+    let pass = format!("pass{}=hunter22here", "word");
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[(11, 12, "rui", &format!("Do not log {pass} here."))]),
+    );
+    w["logs"]["100"] = json!(format!(
+        "== build\nexport GH_TOKEN={token}\naws key {key}\nerror: total expected 2, got 3"
+    ));
+    gh.set(w);
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    let q = queued(&live, tid);
+    assert_eq!(q.len(), 1, "{q:?}");
+    let text = &q[0].text;
+    for secret in [token.as_str(), key.as_str(), "hunter22here"] {
+        assert!(!text.contains(secret), "{secret}: {text}");
+    }
+    assert!(
+        text.contains("[redacted]") && text.contains("error: total expected 2, got 3"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
