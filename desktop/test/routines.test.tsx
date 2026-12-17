@@ -53,7 +53,6 @@ test("the next run reads on this computer's clock, and a run's time and length r
   assert.equal(r.nextWords(at(1, 9), now), "Tomorrow 09:00");
   assert.equal(r.nextWords(at(3, 9), now), "Mon 09:00");
   assert.equal(r.nextWords(at(10, 9), now), "Nov 9 09:00");
-  // A routine kept on another zone's time reads its next run on that zone's clock, as its schedule does.
   const evening = Date.UTC(2026, 11, 17, 20, 0);
   assert.equal(r.nextWords(Date.UTC(2026, 11, 18, 8, 0), evening, "Europe/Lisbon"), "Tomorrow 08:00");
   assert.equal(r.nextWords(Date.UTC(2026, 11, 18, 8, 0), evening, "Asia/Tokyo"), "Today 17:00");
@@ -78,7 +77,6 @@ test("a routine's state: a waiting question first, then its newest run that did 
   const failed = r.stateOf({ runs: [run({ status: "failed", thread_id: 12 })], needs_you: null });
   assert.equal(failed.kind, "Failed");
   assert.equal(failed.thread, 12);
-  // A skip recorded while a run is still going says nothing new: the run is.
   const going = r.stateOf({ runs: [run({ status: "skipped", thread_id: null }), run({ status: "running", ended_at: null })], needs_you: null });
   assert.equal(going.kind, "Working");
   const missed = r.stateOf({ runs: [run({ status: "missed", thread_id: null })], needs_you: null });
@@ -104,7 +102,6 @@ test("the editor starts a new routine safe and saves one clock or one event, nev
   const event = r.routineOf({ ...blank, when: "on", event: "ci_failed" });
   assert.equal(event.on, "ci_failed");
   assert.equal(event.missed, undefined, "an event run is never missed");
-  // A template's routine comes back as it went in: name, clock, access and missed policy.
   const template: Routine = {
     enabled: true, name: "Write standup notes", prompt: "Write my notes", access: "read", missed: "skip",
     at: { time: "09:30", weekdays: [1, 2, 3, 4, 5] },
@@ -134,7 +131,6 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
   assert.match(html, /Waits for you:<\/b> Which runtime should the brief assume\?/);
   for (const action of ["Allow", "Decline", "Open"]) assert.match(html, new RegExp(">" + action + "<"));
   assert.match(html, /role="switch"[^>]*aria-checked="true"/);
-  // Open: the history lists the failed run with its note and a way into its thread.
   assert.match(html, /aria-label="Run history"/);
   assert.match(html, /class="routineState Failed"><b>Failed<\/b>/);
   assert.ok(html.includes("Build broke"));

@@ -1,6 +1,4 @@
-//! The starting points the Routines editor offers ([`all`]): each one a whole routine the store accepts as it is, which
-//! [`expand`] gives a folder and the store's stamps. The editor fills its form from `routine`; the person may change
-//! anything before saving.
+//! The starting points the Routines editor offers: each one a whole routine the store accepts as it is.
 use crate::teammates::{check_routine_at, Access, At, Missed, Routine};
 use serde::Serialize;
 

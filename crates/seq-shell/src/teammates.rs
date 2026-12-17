@@ -686,7 +686,6 @@ impl Api {
     }
 }
 
-/// The runs of each routine the Routines list shows.
 const RUNS_SHOWN: usize = 20;
 
 /// One routine as the Routines list shows it (docs/CORE-API.md, "AI teammates and routines").
@@ -1626,8 +1625,6 @@ mod overview_tests {
         t
     }
 
-    /// One row per routine: who runs it, its name, the zone its time is read in, when it next runs on its own, its run
-    /// history newest first, and the question it waits on, if any ("needs you"). A Pilot with no routine has no row.
     #[test]
     fn the_routines_list_says_who_when_next_what_ran_and_what_needs_you() {
         let api = api();
@@ -1670,7 +1667,7 @@ mod overview_tests {
             )
             .unwrap();
         }
-        // Friday 2026-10-30 at 14:00 UTC (10:00 in New York), after that morning's run: Monday 09:00 New York.
+        // Friday 10:00 in New York, after that morning's run.
         let now = ms("2026-10-30T14:00:00Z");
         let rows = api
             .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
@@ -1693,7 +1690,6 @@ mod overview_tests {
         assert_eq!(row.runs[1].status, "done");
         let ask = row.needs_you.as_ref().unwrap();
         assert_eq!((ask.label.as_str(), ask.thread_id), ("git push", Some(42)));
-        // A routine that is off says nothing about when it runs next.
         {
             let s = api.store.lock().unwrap();
             let mut t = s.teammate("juniper").unwrap().unwrap();

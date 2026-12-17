@@ -1339,7 +1339,6 @@ pub enum Wake {
     No,
 }
 
-/// The note a "missed" run record carries ([`Wake::Missed`]).
 pub const MISSED_NOTE: &str =
     "Missed while this computer was asleep or the app was closed. Skipped, as this routine is set to.";
 
@@ -1483,8 +1482,6 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
     }
 }
 
-/// The Pilot a routine's run goes out as: a routine set to only look ([`tm::Access::Read`]) runs it as a Read only Pilot,
-/// whatever its own access.
 fn run_mate(t: &Teammate) -> Teammate {
     let mut t = t.clone();
     if t.routine.as_ref().and_then(|r| r.access) == Some(tm::Access::Read) {
@@ -2601,9 +2598,6 @@ mod tests {
         assert_eq!(wake(&off, None, None, 0, false, false, false), Wake::No);
     }
 
-    /// A slot missed while the computer slept: the routine's missed policy decides. "run" (and absent) is one late run;
-    /// "skip" records the slot as missed instead. A run that starts within its slot's minute tick is on time either way,
-    /// and the brake and a run still going win over both, as they do for a run on time.
     #[test]
     fn a_missed_slot_runs_late_or_is_recorded_as_missed_by_the_routines_policy() {
         let utc = jiff::tz::TimeZone::UTC;
@@ -2638,7 +2632,6 @@ mod tests {
             Wake::Skip,
             "a run still going wins"
         );
-        // An event run is never late.
         let event = mate(Routine {
             on: Some("ci_failed".into()),
             missed: Some(tm::Missed::Skip),
@@ -2661,8 +2654,6 @@ mod tests {
         );
     }
 
-    /// A routine's question is kept by what it asks: the line under its row reads "Waits for you: Which runtime?", not
-    /// the asking tool's name. Any other call keeps the hub's label.
     #[test]
     fn a_routines_question_is_kept_by_what_it_asks() {
         let ask = serde_json::json!({"questions": [{"question": " Which runtime? "}, {"question": "Which folder?"}]});
@@ -2694,8 +2685,6 @@ mod tests {
         assert_eq!(held_label("Bash", &ask, "Bash: git push"), "Bash: git push");
     }
 
-    /// A routine set to look only runs as a Read only Pilot does, whatever the Pilot's own access; "work" and absent run
-    /// the Pilot as it is.
     #[test]
     fn a_routine_that_only_looks_runs_its_pilot_read_only() {
         use sequence_core::pilots::Permission;

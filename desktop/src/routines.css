@@ -1,5 +1,3 @@
-/* The Routines area (routines.tsx): a list group of routine rows, each with its run history under it, and the editor's
-   template cards. Loaded with the area. */
 .routineLead {
   margin: 0 0 16px;
   font-size: var(--f13);

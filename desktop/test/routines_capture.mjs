@@ -1,9 +1,5 @@
-// The Routines area in the real app, light and dark: the empty page's templates, the editor started from one, then a
-// list where one routine has not run yet, one's run failed and one waits on the person, with the failed run's history
-// open. Everything after the Pilots exist is done the way a person does it: a template card, the editor's fields,
-// Create routine, Run now. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile): the fake
-// Claude ends a turn on a usage limit when its prompt says "USAGE LIMIT" (the run fails) and asks the person a question
-// when it says "NARRATE ASK" (the run waits). Shots land in target/proof/desktop/routines/shots/.
+// The fake Claude ends a turn on a usage limit when its prompt says "USAGE LIMIT" (the run fails) and asks the person a
+// question when it says "NARRATE ASK" (the run waits).
 //
 //   cargo build --locked -p seq-bridge -p sequence-daemon && npm run build --prefix desktop
 //   cd desktop && node test/routines_capture.mjs
@@ -77,7 +73,6 @@ try {
   await click("Refresh");
   await click("Customize");
   await btn(page.locator(".stationHead"), "Routines");
-  // No routine yet: the page opens on the templates.
   const cards = page.locator(".routineStart .templateCard");
   await cards.first().waitFor();
   assert.deepEqual(await page.locator(".routineStart .templateCard b").allInnerTexts(), [
@@ -89,7 +84,6 @@ try {
     await shot("empty-" + theme);
   }
   const editor = page.getByRole("dialog", { name: "New routine" });
-  // A template fills the editor: its name, words, days and time, a missed run made up once, and it only looks.
   const openTemplate = async (name) => {
     await cards.filter({ hasText: name }).click();
     await editor.waitFor();
@@ -105,7 +99,6 @@ try {
     assert.equal(await editor.locator("[aria-label=Access] [aria-pressed=true]").innerText(), "Only look");
     assert.equal(await editor.locator("[aria-label='Missed runs'] [aria-pressed=true]").innerText(), "Run once when it wakes");
     await shot("editor-template-" + theme);
-    // The rest of the sheet: when, what a missed run does, and what it may do with nobody watching.
     await editor.evaluate((form) => form.scrollTo({ top: form.scrollHeight }));
     await shot("editor-schedule-" + theme);
     if (theme === "light") await btn(editor, "Cancel");
@@ -115,7 +108,6 @@ try {
   await editor.waitFor({ state: "detached" });
   const row = (title) => page.locator(".routineItem").filter({ has: page.locator(".routineMain b", { hasText: title }) });
   await row("Triage my inbox").waitFor();
-  // Two more from New routine, in a person's own words: one whose run fails, one whose run asks a question.
   const make = async ({ template, pilot, name, words, access }) => {
     await btn(page.locator(".routines"), "New routine");
     await editor.waitFor();
@@ -137,7 +129,6 @@ try {
     words: "Find my open pull requests with failing checks and fix them. NARRATE ASK",
   });
   assert.match(await row("Fix failing checks").locator(".routineMeta").innerText(), /When a pull request's checks fail/);
-  // Run now, as a person would: one run fails, the other waits on a question.
   await btn(row("Nightly build check"), "Run now");
   await btn(row("Fix failing checks"), "Run now");
   await row("Nightly build check").locator(".routineState.Failed").waitFor({ timeout: 60000 });
@@ -152,7 +143,6 @@ try {
     await setTheme(theme);
     await shot("list-" + theme);
   }
-  // The store keeps what the list shows: the failed run, the one waiting, and the third with none.
   const { rows } = await call("routines", {});
   const by = Object.fromEntries(rows.map((r) => [r.title, r]));
   assert.equal(by["Nightly build check"].runs[0].status, "failed");
@@ -162,7 +152,6 @@ try {
   assert.equal(by["Triage my inbox"].routine.access, "read");
   assert.equal(by["Triage my inbox"].routine.at.tz, "Europe/Lisbon");
   assert.equal(by["Triage my inbox"].runs.length, 0);
-  // Declined, the question leaves and the row stops waiting on the person.
   await btn(row("Fix failing checks").locator(".routineAsk"), "Decline");
   await row("Fix failing checks").locator(".routineAsk").waitFor({ state: "detached", timeout: 30000 });
   console.log("Verified the Routines area in", evidence);

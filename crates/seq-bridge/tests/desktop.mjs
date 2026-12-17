@@ -343,7 +343,6 @@ test(
     assert.ok(Array.isArray(await call("audit")));
     const routines = await call("routines");
     assert.ok(Array.isArray(routines.pilots));
-    // One row per routine (none yet) and the editor's five starting points, each a whole routine.
     assert.deepEqual(routines.rows, []);
     assert.deepEqual(routines.templates.map((t) => t.id), ["inbox", "prs", "ci", "deps", "standup"]);
     assert.ok(routines.templates.every((t) => t.name && t.blurb && t.routine.prompt && t.routine.enabled));

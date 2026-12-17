@@ -1,5 +1,3 @@
-// The Routines area: one row per routine (who runs it, when in plain words, when it runs next, how its last run went),
-// each routine's run history, and the editor that starts from a template. Loaded only when the page or the editor opens.
 import { useState } from "react";
 import {
   reason,
@@ -36,7 +34,6 @@ const EVERY: [number, string][] = [
   [240, "Every 4 hours"],
 ];
 
-/** "Mon, Wed and Fri". */
 const listed = (words: string[]) =>
   words.length < 2 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words.at(-1);
 
@@ -72,7 +69,6 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const clock = (d: Date) => pad(d.getHours()) + ":" + pad(d.getMinutes());
 const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-/** A moment on a zone's wall clock (this computer's when none): its day count, "HH:MM", weekday and "Mon D". */
 function wall(at: number, tz?: string) {
   const zone = { timeZone: tz || undefined };
   const p = Object.fromEntries(
@@ -130,7 +126,6 @@ export function took(run: RoutineRun): string {
   return m < 60 ? m + "m" : Math.floor(m / 60) + "h" + (m % 60 ? " " + (m % 60) + "m" : "");
 }
 
-/** Why a run started, in words. */
 export function triggerWords(trigger: string): string {
   const event = EVENTS.find(([k]) => k === trigger)?.[1];
   return (
@@ -156,7 +151,6 @@ export function stateOf(row: Pick<RoutineRow, "runs" | "needs_you">): State {
   return { kind, words, thread: run.thread_id, at };
 }
 
-/** What the editor holds while a routine is made or changed. */
 export type Draft = {
   name: string;
   pilot: string;
@@ -214,7 +208,6 @@ const zones = (): string[] => (Intl as { supportedValuesOf?: (k: string) => stri
 type Data = { pilots: Pilot[]; rows: RoutineRow[]; templates: RoutineTemplate[]; state: { hold_hours?: number } };
 const useRoutines = (rev: number) => useQuery<Data>("routines", {}, rev);
 
-/** A template as a card: its name, when it runs and what it does. */
 function TemplateCard({ t, pick }: { t: RoutineTemplate; pick: () => void }) {
   return (
     <button type="button" className="templateCard" onClick={pick}>
@@ -411,7 +404,6 @@ type PageProps = {
   project?: string;
 };
 
-/** The Routines page: every routine, newest state first in each row, with the editor one click away. */
 export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProps) {
   const { data, error } = useRoutines(rev);
   const [filter, setFilter] = useState("All");
@@ -488,7 +480,6 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
   );
 }
 
-/** A Pilot's own routine on its page: what and when, with Edit and the switch. */
 export function PilotRoutine({ pilot, edit, refresh }: { pilot: Pilot; edit: (action: string) => void; refresh: () => void }) {
   const r = pilot.routine as Routine | undefined;
   if (!r)
@@ -531,8 +522,6 @@ type EditorProps = {
   template?: RoutineTemplate;
 };
 
-/** Make, change or remove a routine: start from a template or blank, then who, what, where, when, and what happens
- * with nobody watching. */
 export function RoutineEditor({ edit, home, project, refresh, form, pilot, template }: EditorProps) {
   const adding = edit === "Add routine";
   const { data } = useRoutines(0);

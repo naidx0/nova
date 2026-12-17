@@ -1616,7 +1616,6 @@ export async function connectGitHub(
 }
 
 const McpInspector = lazy(() => import("./mcp_inspector").then((m) => ({ default: m.McpInspector })));
-// The Routines area loads when its page, a Pilot's routine or the routine editor first opens.
 const loadRoutines = () => import("./routines");
 const RoutinesPage = lazy(() => loadRoutines().then((m) => ({ default: m.RoutinesPage })));
 const RoutineEditor = lazy(() => loadRoutines().then((m) => ({ default: m.RoutineEditor })));

@@ -736,7 +736,6 @@ pub fn due_at(
     owed_slot(r, last_started, now_ms, tz).is_some()
 }
 
-/// The slot a time-of-day routine owes now ([`due_at`]), read in its own zone ([`zone_of`]).
 fn owed_slot(
     r: &Routine,
     last_started: Option<i64>,
@@ -3497,9 +3496,6 @@ mod tests {
         assert_eq!(s.held_pending_count().unwrap(), 1, "still waiting");
     }
 
-    /// A time of day may name its own zone: "09:00 New York" runs at 09:00 in New York whatever this computer's zone is,
-    /// across New York's own DST change. A zone this computer does not know is refused on save; one a newer build stored
-    /// follows this computer's zone, as an automation's schedule does.
     #[test]
     fn a_time_of_day_in_its_own_zone_runs_on_that_zones_wall_clock() {
         let utc = jiff::tz::TimeZone::UTC;
@@ -3532,7 +3528,6 @@ mod tests {
             "09:00 UTC is not 09:00 in New York"
         );
         assert!(due_at(&r, None, ms("2026-10-30T13:00:00Z"), &utc));
-        // Saved: a known zone is kept, trimmed; an unknown one is refused.
         let saved = check_routine_at(
             None,
             &timed(At {
@@ -3555,7 +3550,6 @@ mod tests {
             .unwrap_err(),
             "Pick a time zone this computer knows."
         );
-        // Changing only the zone is a new schedule: it owes from the change, not from the old stamp.
         let moved = check_routine_at(
             Some(&since_at(at("09:00", &[]), "2026-10-01T00:00:00Z")),
             &timed(nine_ny.clone()),
@@ -3572,7 +3566,6 @@ mod tests {
             "2026-10-30T00:00:00Z",
         );
         assert!(due_at(&unknown, None, ms("2026-10-30T09:00:00Z"), &utc));
-        // An older row has no zone and writes none.
         assert!(!crate::json_to_string(&timed(at("09:00", &[])))
             .unwrap()
             .contains("\"tz\""));
@@ -3585,8 +3578,6 @@ mod tests {
         })
     }
 
-    /// The list says when a routine next runs on its own: the next slot of a time of day, the end of an interval (now
-    /// when it is already owed), and nothing for a routine that only wakes on an event or is off.
     #[test]
     fn next_run_is_the_next_slot_or_the_end_of_the_interval() {
         let utc = jiff::tz::TimeZone::UTC;
@@ -3629,7 +3620,6 @@ mod tests {
             prompt: "Check CI".into(),
             ..Default::default()
         };
-        // An interval: 30 minutes after it last started, else after it was set.
         assert_eq!(
             next_run(&every(Some(0)), Some(60_000), 120_000, &utc),
             Some(60_000 + 1_800_000)
@@ -3638,7 +3628,7 @@ mod tests {
             next_run(&every(Some(0)), None, 120_000, &utc),
             Some(1_800_000)
         );
-        // Past due (asleep through it): now. A hand-written row with no stamp is owed at once.
+        // A hand-written row with no stamp is owed at once.
         assert_eq!(
             next_run(&every(Some(0)), Some(0), 9_000_000, &utc),
             Some(9_000_000)
@@ -3658,8 +3648,6 @@ mod tests {
         assert_eq!(next_run(&off, None, 0, &utc), None);
     }
 
-    /// A run owed for a slot that passed 10 minutes or more before now was missed: this computer slept or the app was
-    /// closed through it. A run that starts within the minute tick of its slot was not.
     #[test]
     fn a_run_owed_long_after_its_slot_was_missed() {
         let utc = jiff::tz::TimeZone::UTC;
@@ -3669,7 +3657,6 @@ mod tests {
         assert!(!owed_late(&daily, last, ms("2026-10-30T09:09:59Z"), &utc));
         assert!(owed_late(&daily, last, ms("2026-10-30T09:10:00Z"), &utc));
         assert!(owed_late(&daily, last, ms("2026-10-30T14:00:00Z"), &utc));
-        // Not owed at all: not late either.
         assert!(!owed_late(
             &daily,
             Some(ms("2026-10-30T09:00:05Z")),
@@ -3686,7 +3673,6 @@ mod tests {
         // Last started at 0: owed at 60 min, late from 70 min.
         assert!(!owed_late(&every, Some(0), 3_600_000 + 60_000, &utc));
         assert!(owed_late(&every, Some(0), 3_600_000 + 600_000, &utc));
-        // A row with no stamp and no run is owed at once and never late.
         let bare = Routine {
             since: None,
             ..every.clone()
@@ -3694,9 +3680,7 @@ mod tests {
         assert!(!owed_late(&bare, None, 99_000_000, &utc));
     }
 
-    /// The fields the Routines list and editor add: a name, what an unattended run may do and what a missed slot owes.
-    /// Each is written only when set, so an older row reads and writes as it did; an unknown value a newer build wrote
-    /// fails closed (a run that only looks, a missed slot skipped).
+    /// Each field is written only when set, so an older row reads and writes as it did.
     #[test]
     fn a_routines_name_access_and_missed_policy_round_trip_and_fail_closed() {
         let saved = check_routine_at(
@@ -3716,7 +3700,6 @@ mod tests {
         assert_eq!(json["missed"], "skip");
         let back: Routine = serde_json::from_value(json).unwrap();
         assert_eq!(back, saved);
-        // Blank names are no name; a long one is refused.
         let blank = check_routine_at(
             None,
             &Routine {
@@ -3751,7 +3734,6 @@ mod tests {
         assert_eq!(newer.missed, Some(Missed::Skip));
     }
 
-    /// The title the list shows: the routine's own name, else the prompt's first line cut at a word near 48 characters.
     #[test]
     fn a_routines_title_is_its_name_else_the_start_of_its_prompt() {
         let named = Routine {
@@ -3778,8 +3760,6 @@ mod tests {
         assert_eq!(routine_title(&Routine::default()), "Routine");
     }
 
-    /// Run history is kept per routine: the newest 50 ended runs stay, older ones go as a new run starts, and a run that
-    /// has not ended is never dropped.
     #[test]
     fn run_history_keeps_the_newest_runs_of_each_routine() {
         let s = Store::memory_db().unwrap();
@@ -3811,7 +3791,6 @@ mod tests {
         assert!(s.last_routine_start("tide").is_some());
     }
 
-    /// The starting points the editor offers: each is a routine the store accepts as it is, with a folder added.
     #[test]
     fn every_template_expands_to_a_routine_the_store_accepts() {
         let all = crate::routine_templates::all();
