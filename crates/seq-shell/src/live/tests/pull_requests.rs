@@ -811,3 +811,39 @@ async fn turning_a_watch_off_takes_back_its_waiting_follow_ups() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A merge goes only when GitHub's fresh read says the request is ready, though branch protection might let it
+/// through: changes requested or a failing check refuse it, and gh is never asked to merge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_is_refused_unless_github_says_it_is_ready() {
+    let (dir, app, tid, gh) = pr_thread("pr-not-ready");
+    let live = app.live.clone();
+    let mut asked_for_changes = view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]);
+    asked_for_changes["reviewDecision"] = json!("CHANGES_REQUESTED");
+    asked_for_changes["mergeStateStatus"] = json!("BLOCKED");
+    for v in [
+        asked_for_changes,
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+    ] {
+        gh.set(world(v, graphql(&[])));
+        let err = live
+            .pr_merge(
+                tid,
+                URL.into(),
+                HEAD_A.into(),
+                "main".into(),
+                worktree::MergeMethod::Squash,
+                false,
+                gh.path.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("not ready"), "{err}");
+    }
+    assert!(
+        !gh.calls().iter().any(|c| c.starts_with("pr merge")),
+        "{:?}",
+        gh.calls()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

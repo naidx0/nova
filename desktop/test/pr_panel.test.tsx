@@ -1,7 +1,7 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PrDetail, PrPanelData, PrStatus } from "../src/api";
 
@@ -96,4 +96,44 @@ test("no request, an unreachable GitHub and a landed request say so and offer no
   const merged = draw({ status: status({ state: "merged", mergeability: "merged" }), detail, watch });
   assert.ok(merged.includes("<b>Merged</b>") && merged.includes("Merged into main"));
   assert.ok(!merged.includes("Merge pull request") && !merged.includes("Watch this PR"));
+});
+
+/** `PrView` drawn live in a DOM, so its effects run: `show` draws a new read, `click` presses a button by its text. */
+async function mount(first: PrPanelData) {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const dom = new JSDOM("<main></main>", { url: "https://example.test" });
+  const host = dom.window.document.querySelector("main")!;
+  const previous = { window: g.window, document: g.document };
+  g.window = Object.assign(dom.window, { nova: g.nova });
+  g.document = dom.window.document;
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  const show = (data: PrPanelData) => React.act(async () => root.render(<PrView data={data} thread={4} refresh={() => {}} />));
+  await show(first);
+  return {
+    host,
+    show,
+    button: (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text),
+    click: (text: string) => React.act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!.click()),
+    async done() {
+      await React.act(async () => root.unmount());
+      g.window = previous.window;
+      g.document = previous.document;
+    },
+  };
+}
+
+test("the merge's confirmation goes away when the request stops being ready", async () => {
+  const ready = { status: status(), detail, watch };
+  const view = await mount(ready);
+  try {
+    await view.click("Merge pull request");
+    assert.ok(view.host.querySelector('[aria-label="Confirm merge"]'), "Merge asks first");
+    await view.show({ status: status({ mergeability: "checks_failing", checks: [2, 1, 0] }), detail, watch });
+    assert.equal(view.host.querySelector('[aria-label="Confirm merge"]'), null, "a check failed: the question is gone");
+    assert.ok(view.button("Merge pull request")?.disabled, "and Merge is off");
+  } finally {
+    await view.done();
+  }
 });
