@@ -263,6 +263,21 @@ try {
       });
     }
   };
+  const shootMenu = async (card, scene) => {
+    const trigger = card.getByRole("button", { name: /^File actions for / }).first();
+    const menu = page.getByRole("menu", { name: /^File actions for / });
+    for (const theme of ["light", "dark"]) {
+      await setTheme(theme);
+      await trigger.scrollIntoViewIfNeeded();
+      if (theme === "light") await trigger.click();
+      else await card.click({ button: "right" });
+      await menu.getByRole("menuitem", { name: "Copy file" }).waitFor();
+      await menu.getByRole("menuitem", { name: "Quick Look" }).hover({ trial: true });
+      await page.screenshot({ path: join(evidence, "shots", scene + "-" + theme + ".png") });
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+    }
+  };
   await page.waitForSelector("textarea");
   const { providers } = await call("models");
   const claude = providers.find((p) => p.id === "claude");
@@ -1291,21 +1306,6 @@ try {
   await cards.last().getByRole("button", { name: "Expand" }).click();
   await page.locator(".bench .td").filter({ hasText: "12800" }).waitFor();
   await click("Close preview");
-  const shootMenu = async (card, scene) => {
-    const trigger = card.getByRole("button", { name: /^File actions for / }).first();
-    const menu = page.getByRole("menu", { name: /^File actions for / });
-    for (const theme of ["light", "dark"]) {
-      await setTheme(theme);
-      await trigger.scrollIntoViewIfNeeded();
-      if (theme === "light") await trigger.click();
-      else await card.click({ button: "right" });
-      await menu.getByRole("menuitem", { name: "Copy file" }).waitFor();
-      await menu.getByRole("menuitem", { name: "Quick Look" }).hover({ trial: true });
-      await page.screenshot({ path: join(evidence, "shots", scene + "-" + theme + ".png") });
-      await page.keyboard.press("Escape");
-      await menu.waitFor({ state: "detached" });
-    }
-  };
   await shootMenu(cards.last(), "transcript-menu");
   await shootMenu(launchers.locator(".artifactChipGroup").first(), "chip-menu");
   await click("Artifacts");
