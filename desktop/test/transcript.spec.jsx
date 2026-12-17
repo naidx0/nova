@@ -30,6 +30,8 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(640);
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(16000);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function () {
+    // The virtualized history spacer sets its own height. Only individual turns use the simulated row height.
+    if (this.style.height.endsWith("px")) return parseFloat(this.style.height);
     return this.classList.contains("transcript") ? 640 : 160;
   });
   host = document.body.appendChild(document.createElement("div"));
