@@ -785,7 +785,14 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
 /// Accept harness requests on the local IPC endpoint (Unix socket, or localhost TCP with a
 /// token file on Windows) until the task is dropped.
 pub async fn serve_socket(path: &Path, h: Arc<dyn Harness>) -> std::io::Result<()> {
-    let l = sequence_core::ipc::bind(path)?;
+    serve_listener(sequence_core::ipc::bind(path)?, h).await
+}
+
+/// Serve a listener already bound by a caller that needs to know when the endpoint is ready.
+pub async fn serve_listener(
+    l: sequence_core::ipc::Listener,
+    h: Arc<dyn Harness>,
+) -> std::io::Result<()> {
     loop {
         let conn = l.accept().await?;
         let h = h.clone();
