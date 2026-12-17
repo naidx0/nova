@@ -28,6 +28,7 @@ import {
   Square,
   FolderOpen,
   Monitor,
+  MachineBadge,
   GitBranch,
   Plus,
   AtSign,
@@ -1667,6 +1668,7 @@ function App() {
                   <div className="line">
                     <div className="min-w-0">
                       <b className="block truncate">{child.title}</b>
+                      <MachineBadge name={child.machine} />
                       <small className="block truncate">{[child.model, child.effort, child.worktree].filter(Boolean).join(" / ")}</small>
                     </div>
                     <button className="shrink-0" onClick={() => go("Thread", child.id)}>

@@ -2223,6 +2223,27 @@ article .fileRef:hover > code {
 .ovModel {
   margin-right: 8px;
 }
+.machineBadge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 16ch;
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.machineBadge svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.overview .ovRow:has(.machineBadge) {
+  height: auto;
+  padding-block: 4px;
+}
+.ovLabel .machineBadge {
+  max-width: 100%;
+}
 .waitingOn .what {
   min-width: 0;
   flex: 1;

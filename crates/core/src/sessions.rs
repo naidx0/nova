@@ -194,13 +194,26 @@ fn fold(line: &str) -> String {
     one.chars().take(LATEST_MAX).collect()
 }
 
-/// Where the session runs: the linked computer of the teammate its thread is for, else here.
+/// Where the session runs: [`runs_on`], else here.
 fn runs_on_of(s: &Store, thread: i64) -> String {
-    s.thread_teammate(thread)
-        .and_then(|t| t.device)
-        .map(|d| d.name)
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| RUNS_LOCAL.to_string())
+    runs_on(s, thread).unwrap_or_else(|| RUNS_LOCAL.to_string())
+}
+
+fn runs_on_key(thread: i64) -> String {
+    format!("runs_on_machine:{thread}")
+}
+
+/// The linked computer side thread `thread` runs on, by name: the one it was sent to ([`set_runs_on`]), else the
+/// computer of the teammate it is for; `None` for a thread of this computer.
+pub fn runs_on(s: &Store, thread: i64) -> Option<String> {
+    let sent = s.kv(&runs_on_key(thread)).ok().flatten();
+    sent.or_else(|| s.thread_teammate(thread)?.device.map(|d| d.name))
+        .filter(|n| !n.trim().is_empty())
+}
+
+/// Record the linked computer a side thread was sent to run on, when it is opened there.
+pub fn set_runs_on(s: &Store, thread: i64, name: &str) -> crate::store::Result<()> {
+    s.set_kv(&runs_on_key(thread), name)
 }
 
 /// A prompt to a session by id (`Api::session_prompt`). The session is one of the lead's side threads; anything else
@@ -423,6 +436,45 @@ mod tests {
         let r = rows(&s, None, lead).unwrap().remove(0);
         assert_eq!(r.status, "stopped");
         assert_eq!(r.runs_on, "Studio Mac");
+    }
+
+    /// A lead's `delegate {machine}` sends a side thread to a linked computer with no teammate: its row names the
+    /// computer it was sent to, which outranks a teammate's own computer; a thread of this computer names none.
+    #[test]
+    fn a_side_thread_sent_to_a_linked_computer_names_it_without_a_teammate() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Lead", "codex", None).unwrap();
+        let (side, _) = s
+            .create_remote_task("Run the tests", "claude", lead, None, "run them", "")
+            .unwrap();
+        assert_eq!(rows(&s, None, lead).unwrap()[0].runs_on, RUNS_LOCAL);
+        set_runs_on(&s, side, "Home PC").unwrap();
+        assert_eq!(rows(&s, None, lead).unwrap()[0].runs_on, "Home PC");
+        assert_eq!(runs_on(&s, side).as_deref(), Some("Home PC"));
+        let (_, local) = lead_and_session(&s);
+        assert_eq!(runs_on(&s, local), None, "a thread of this computer");
+        // Sent elsewhere than its teammate's own computer, it names where it was sent.
+        s.put_teammate(
+            &serde_json::from_value(serde_json::json!({
+                "id": "studio", "name": "Studio", "agent": "claude",
+                "device": {"key": "a".repeat(64), "name": "Studio Mac"}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (placed, _) = s
+            .create_remote_task(
+                "Check it",
+                "claude",
+                lead,
+                None,
+                "check it",
+                &serde_json::json!({"id": "studio"}).to_string(),
+            )
+            .unwrap();
+        assert_eq!(runs_on(&s, placed).as_deref(), Some("Studio Mac"));
+        set_runs_on(&s, placed, "Home PC").unwrap();
+        assert_eq!(runs_on(&s, placed).as_deref(), Some("Home PC"));
     }
 
     #[test]

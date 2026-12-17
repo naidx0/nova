@@ -83,6 +83,7 @@ impl AppHarness {
             thread_id: Some(child),
             agent: Some(t.agent),
             model: sequence_core::team::model_of(&s, child),
+            machine: sequence_core::sessions::runs_on(&s, child),
             ..TaskResult::new(task_id, status, "")
         };
         if status == TaskStatus::Running {
@@ -478,6 +479,30 @@ pub(super) async fn request_tool_in(
 
 #[async_trait]
 impl Harness for AppHarness {
+    /// The person's linked computers a `delegate {machine}` of this run may name, with whether each is online and on
+    /// (Settings, Devices), for its instructions. A run that may not send work to another computer, or one at the depth
+    /// cap, hears of none.
+    async fn machines(&self, caller: &Caller) -> Vec<seq_mcp::LinkedMachine> {
+        let caller = &self.at(caller);
+        if self.require_seated_caller(caller).is_err()
+            || self.lead_within_depth(caller).is_err()
+            || machine_refused(&self.0, &caller.run_id).is_some()
+        {
+            return vec![];
+        }
+        let rows = machine_rows(&self.0);
+        let s = self.0.store.guard();
+        rows.into_iter()
+            .filter(|r| !r.this)
+            .map(|r| seq_mcp::LinkedMachine {
+                on: !sequence_core::settings::device_off(&s, &r.key),
+                online: r.online,
+                name: r.name,
+                key: r.key,
+            })
+            .collect()
+    }
+
     /// What a run here can use, so its `seqd mcp` lists only those tools (polish 1.3). The browser by its one switch
     /// (on by default) and the person's screen once switched on ([`listed_switches`], read here at every listing so a
     /// change needs no restart), and then only where the app has them (a browser installed; computer use set up here).
@@ -952,6 +977,67 @@ impl Harness for AppHarness {
             ),
             None => None,
         };
+        // `machine` (cross-machine delegation): none named, `local` or this computer's name is the delegate it always
+        // was. Another computer is judged on the live device list and Settings, and refused with nothing made or sent
+        // when it is unknown, unlinked, offline, turned off or one of two by that name, when this run may not send
+        // work to another computer, or when the ask carries what a linked computer cannot honour.
+        let machine = match task
+            .machine
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            None => None,
+            Some(wanted) => {
+                let rows = machine_rows(&live);
+                let picked = {
+                    let s = live.store.guard();
+                    pick_machine(
+                        &rows,
+                        |k| sequence_core::settings::device_off(&s, k),
+                        wanted,
+                    )
+                };
+                // A run that may not reach another computer learns nothing of them.
+                if !matches!(picked, Ok(MachinePick::Here)) {
+                    if let Some(why) = machine_refused(&live, &caller.run_id) {
+                        return Err(HarnessError::Failed(why.into()));
+                    }
+                }
+                match picked {
+                    Ok(MachinePick::Here) => None,
+                    Ok(MachinePick::There(r)) => Some(r),
+                    // Peer chats off: no device list, so only this computer's own name is here.
+                    Err(_)
+                        if rows.is_empty()
+                            && wanted.eq_ignore_ascii_case(
+                                &crate::peers::devices::default_device_name(),
+                            ) =>
+                    {
+                        None
+                    }
+                    Err(why) => return Err(HarnessError::Failed(why)),
+                }
+            }
+        };
+        let machine_ask = match &machine {
+            None => None,
+            Some(r) => {
+                if mate.is_some() {
+                    return Err(HarnessError::Failed(MACHINE_TEAMMATE_REFUSED.into()));
+                }
+                if task.readonly {
+                    return Err(HarnessError::Failed(MACHINE_READ_ONLY_REFUSED.into()));
+                }
+                if task.folder.as_deref().is_some_and(|f| !f.trim().is_empty()) {
+                    return Err(HarnessError::Failed(format!(
+                        "folder names a folder on this computer: leave it out, and the work runs in the folder picked on {}.",
+                        r.name
+                    )));
+                }
+                Some(machine_pick(&live, &caller.run_id, task, r)?)
+            }
+        };
         // Where a Pilot runs is one fact (541, 650): allowed by its sandbox first, then placed on a linked computer
         // (itself one, or a sandbox naming one) it runs there through that computer's Pilot, judged as the lead's
         // run is here; a place that resolves to nothing refuses, never running here instead.
@@ -997,7 +1083,7 @@ impl Harness for AppHarness {
         // `Some(None)`: nothing to pick, so no folder (it runs where it would have). A friend's run picks nothing of the
         // person's: the folder it names (a relative one from where its lead works), else where its lead works.
         let folder = match (friend, routed || task.folder.is_some()) {
-            _ if placed.is_some() => None,
+            _ if placed.is_some() || machine.is_some() => None,
             (true, _) => {
                 let base = side_folder(&live.store.guard(), parent, None).1;
                 task.folder
@@ -1036,9 +1122,9 @@ impl Harness for AppHarness {
         };
         // The folder the side thread works in, as `spawn_side_at` places it: on the card, and for a friend's run
         // within its own.
-        let (project, works_in) = match placed {
-            Some(_) => (None, None),
-            None => side_folder(&live.store.guard(), parent, folder.clone()),
+        let (project, works_in) = match (&placed, &machine) {
+            (None, None) => side_folder(&live.store.guard(), parent, folder.clone()),
+            _ => (None, None),
         };
         if friend && !friend_may_work_in(root.as_deref(), project.as_deref().map(Path::new)) {
             return Err(HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()));
@@ -1061,6 +1147,27 @@ impl Harness for AppHarness {
         live.turn_spawns
             .admit(&caller.run_id, now)
             .map_err(HarnessError::Failed)?;
+        if let (Some(r), Some(pick)) = (machine.as_ref(), machine_ask) {
+            let mode = if live.hub.is_unattended(&caller.run_id) {
+                sequence_core::approval::Mode::Ask
+            } else {
+                live.hub.run_mode(&caller.run_id)
+            };
+            let device = sequence_core::teammates::Device {
+                key: r.key.clone(),
+                name: r.name.clone(),
+            };
+            return crate::peers::commands::ask_machine(
+                &live,
+                ask_in,
+                &device,
+                &task.prompt,
+                mode,
+                pick,
+            )
+            .map(|(_, task_id)| task_id)
+            .map_err(HarnessError::Failed);
+        }
         if let (Some(d), Some(t)) = (placed.as_ref(), mate.as_ref()) {
             let mode = if live.hub.is_unattended(&caller.run_id) {
                 sequence_core::approval::Mode::Ask
@@ -1434,6 +1541,17 @@ impl Harness for AppHarness {
             let s = live.store.guard();
             let t =
                 sequence_core::team::owned(&s, parent, thread_id).map_err(HarnessError::NoTeam)?;
+            // A remote child has no local session to resume.
+            if s.remote_task(&format!("remote-{thread_id}"))
+                .map_err(|e| HarnessError::Failed(e.to_string()))?
+                .is_some()
+            {
+                let name = sequence_core::sessions::runs_on(&s, thread_id)
+                    .unwrap_or_else(|| "another computer".into());
+                return Err(HarnessError::Failed(format!(
+                    "Thread {thread_id} ran on {name}. Delegate the next step to that computer."
+                )));
+            }
             // A read only run continues only the side threads its own run started: the lead's tree is
             // shared by every turn the lead takes, and a later read only turn must not unarchive and
             // re-queue a thread an earlier run made. A thread no run claims is not its own (fail closed).
@@ -1635,7 +1753,9 @@ impl Harness for AppHarness {
                 .is_some_and(|th| ThreadStatus::Queued.is(&th.status));
             queued.then(|| "a free slot in its batch".to_string())
         };
-        Ok(seq_mcp::await_with(rx, timeout_ms, seq_mcp::AWAIT_HARD_MS, waiting).await)
+        let mut r = seq_mcp::await_with(rx, timeout_ms, seq_mcp::AWAIT_HARD_MS, waiting).await;
+        r.machine = sequence_core::sessions::runs_on(&self.0.store.guard(), thread);
+        Ok(r)
     }
 
     async fn memory_read_scoped(
@@ -2520,6 +2640,103 @@ pub(super) const FRIEND_COMPUTER_REFUSED: &str =
 /// mode, not the read-only hold, so it would run writable there.
 pub(super) const READ_ONLY_COMPUTER_REFUSED: &str =
     "A read only run hands no work to another computer.";
+
+/// Why a run another computer started here may not hand work on to a linked computer: work goes one hop, from the
+/// person's own seat.
+pub(super) const PEER_COMPUTER_REFUSED: &str =
+    "A run another computer started here hands no work to a linked computer.";
+
+/// Why `delegate` takes a Pilot or a computer, not both: a Pilot runs where it is placed.
+pub(super) const MACHINE_TEAMMATE_REFUSED: &str =
+    "delegate takes teammate or machine, not both: a Pilot runs where it is placed.";
+
+/// Why a read only child runs only here: a linked computer is sent an approval mode, not the read only hold.
+pub(super) const MACHINE_READ_ONLY_REFUSED: &str =
+    "A read only sub-thread runs on this computer only: a linked computer is sent an approval mode, not the read only hold.";
+
+/// Why run `run_id` may not send work to a linked computer, or `None`: a friend's run, a run another computer started
+/// here, and a run that only reads may not.
+fn machine_refused(live: &Live, run_id: &str) -> Option<&'static str> {
+    if live.hub.is_friend(run_id) {
+        Some(FRIEND_COMPUTER_REFUSED)
+    } else if live.hub.is_peer(run_id) {
+        Some(PEER_COMPUTER_REFUSED)
+    } else if live.hub.run_read_only(run_id) {
+        Some(READ_ONLY_COMPUTER_REFUSED)
+    } else {
+        None
+    }
+}
+
+/// This computer's row and its linked computers' rows of the device list, as the peer layer has them now; none while
+/// peer chats are off. A computer waiting for its pairing yes, or no longer linked, is not one.
+fn machine_rows(live: &Live) -> Vec<crate::peers::devices::DeviceRow> {
+    let Some(peers) = live.peers.get().filter(|p| p.running()) else {
+        return vec![];
+    };
+    peers
+        .with_quiet(|m| {
+            let rows = m.device_list().devices;
+            Ok(rows
+                .into_iter()
+                .filter(|r| r.this || (r.pair_number.is_none() && m.is_linked(&r.key)))
+                .collect())
+        })
+        .unwrap_or_default()
+}
+
+/// The agent, model and effort a `delegate {machine}` runs on there: the ones it names, else the caller's own as its
+/// turn was opened (a model named alone picks its own agent), checked against what that computer offers before
+/// anything is made.
+fn machine_pick(
+    live: &Live,
+    run_id: &str,
+    task: &DelegateArgs,
+    row: &crate::peers::devices::DeviceRow,
+) -> Result<crate::peers::devices::DevicePick, HarnessError> {
+    let failed = HarnessError::Failed;
+    let named = (task.model.as_deref().map(str::trim))
+        .filter(|m| !m.is_empty())
+        .map(String::from);
+    let own = (live.starts.guard().get(run_id))
+        .map(|s| (s.agent.clone(), s.model.clone(), s.effort.clone()));
+    let (provider, model, effort) = match (task.agent.trim(), own) {
+        ("", Some((agent, model, effort))) => match named {
+            Some(m) => (
+                sequence_core::providers::agent_for(&agent, Some(&m)),
+                Some(m),
+                task.effort.clone(),
+            ),
+            None => (agent, model, task.effort.clone().or(effort)),
+        },
+        ("", None) => {
+            return Err(failed(format!(
+                "Name the agent to run on {}: delegate's agent, such as claude or codex.",
+                row.name
+            )))
+        }
+        (agent, _) => (agent.to_string(), named, task.effort.clone()),
+    };
+    if row.agents.is_empty() {
+        return Err(failed(format!(
+            "{} has not said which agents it runs yet. Try again in a moment.",
+            row.name
+        )));
+    }
+    if !row.agents.iter().any(|a| a.provider == provider) {
+        return Err(failed(format!("{} does not offer {provider}.", row.name)));
+    }
+    let model = (model.map(|m| crate::peers::runner::sent_model(&row.name, &provider, &m)))
+        .transpose()
+        .map_err(failed)?;
+    sequence_core::providers::delegate_args(&provider, model.as_deref(), effort.as_deref())
+        .map_err(failed)?;
+    Ok(crate::peers::devices::DevicePick {
+        provider,
+        model,
+        effort,
+    })
+}
 
 /// A Pilot's side thread is named by that Pilot's task: when an open thread already has its
 /// `title` (two Pilots asked for "Open items"), the Pilot's name leads it, so the two read apart in Threads.

@@ -240,7 +240,7 @@ async fn a_task_id_answers_after_the_app_restarts() {
         let said = json!({"type": "text", "delta": "Half the page is written."}).to_string();
         s.add_message(cut, "agent", "text", &said).unwrap();
         s.set_status(cut, "running").unwrap();
-        let (_, remote) = s
+        let (side, remote) = s
             .create_remote_task(
                 "on the laptop",
                 "claude",
@@ -250,6 +250,7 @@ async fn a_task_id_answers_after_the_app_restarts() {
                 "mate",
             )
             .unwrap();
+        sequence_core::sessions::set_runs_on(&s, side, "Studio").unwrap();
         (cut, remote)
     };
     drop(h);
@@ -272,6 +273,8 @@ async fn a_task_id_answers_after_the_app_restarts() {
     );
     let unconfirmed = h.await_task(&caller, &remote, 1_000).await;
     let unconfirmed = unconfirmed.unwrap_or_else(|e| panic!("{remote} after the restart: {e}"));
+    assert_eq!(after.machine, None);
+    assert_eq!(unconfirmed.machine.as_deref(), Some("Studio"));
     assert_eq!(unconfirmed.status, TaskStatus::Failed, "{unconfirmed:?}");
     assert!(
         unconfirmed.result.contains("result was confirmed")

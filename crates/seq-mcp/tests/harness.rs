@@ -183,6 +183,22 @@ async fn delegate_profile_still_parses_but_is_not_advertised() {
 }
 
 #[tokio::test]
+async fn a_local_harness_never_runs_a_remote_delegate_here() {
+    let (h, seen) = team_harness(4);
+    let caller = Caller {
+        run_id: "run-d0".into(),
+        depth: 0,
+    };
+    let mut task = DelegateArgs::new("codex", "check it");
+    task.machine = Some("Studio".into());
+    assert!(h.delegate(&caller, &task).await.is_err());
+    assert!(seen.lock().unwrap().is_empty());
+    assert!(h.threads(&caller).await.unwrap().is_empty());
+    task.machine = Some("local".into());
+    h.delegate(&caller, &task).await.unwrap();
+}
+
+#[tokio::test]
 async fn delegate_profile_is_refused_without_starting_a_child() {
     let (h, seen) = team_harness(4);
     let caller = Caller {

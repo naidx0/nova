@@ -1251,14 +1251,21 @@ impl Live {
             run_id: run_id.to_string(),
             depth,
         };
-        let caps = seq_mcp::Harness::caps(&AppHarness(self.clone()), &caller).await;
+        let harness = AppHarness(self.clone());
+        let caps = seq_mcp::Harness::caps(&harness, &caller).await;
+        let machines = seq_mcp::Harness::machines(&harness, &caller).await;
         let store = self.store.guard();
         let thread_tools = Some(scope.read_only);
-        if with_card {
+        let mut text = if with_card {
             seq_mcp::environment_text(&store, scope, caps, depth, thread_tools)
         } else {
             seq_mcp::environment_notice(&store, scope, caps, depth, thread_tools)
+        };
+        if let Some(note) = seq_mcp::machines_note(&machines) {
+            text.push_str("\n\n");
+            text.push_str(&note);
         }
+        text
     }
 }
 

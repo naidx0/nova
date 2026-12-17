@@ -21,6 +21,9 @@ mod dm_tool;
 #[path = "harness.rs"]
 mod harness;
 
+#[path = "machines_tool.rs"]
+mod machines_tool;
+
 #[path = "plugin_manifest.rs"]
 mod plugin_manifest;
 

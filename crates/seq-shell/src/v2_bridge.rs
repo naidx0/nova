@@ -84,6 +84,9 @@ pub struct V2ThreadRow {
 /// One coding subagent (side session) belonging to a thread.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2SubagentRow {
+    /// Name of the linked computer, omitted for local work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     pub id: String,
     pub title: String,
     pub model: String,
@@ -590,6 +593,8 @@ fn build_thread_detail(
             None => 0,
         };
         subagents.push(V2SubagentRow {
+            machine: (row.runs_on != sequence_core::sessions::RUNS_LOCAL)
+                .then(|| row.runs_on.clone()),
             id: row.id.to_string(),
             title: row.title.clone(),
             model: if row.model.is_empty() {
@@ -2384,6 +2389,10 @@ mod tests {
         assert_eq!(detail.subagents.len(), 1);
         assert_eq!(detail.subagents[0].title, "Audit retry tests");
         assert!(detail.subagents[0].running);
+        assert!(serde_json::to_value(&detail.subagents[0])
+            .unwrap()
+            .get("machine")
+            .is_none());
         assert!(!detail.subagents[0].done);
 
         let pr = detail.pr.expect("expected PR summary");

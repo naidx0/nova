@@ -130,7 +130,7 @@ test("Details opens Background work with the whole command and its output, and S
 test("a side thread in Background work says Waiting, shows its task, and can be opened or stopped on its own", () => {
   const work: Background[] = [
     { id: "7", kind: "thread", title: "Fix the flaky test", detail: "Fix the flaky test", model: "Sonnet", since: T0 },
-    { id: "8", kind: "thread", title: "Draft the notes", detail: "Draft the notes", since: T0 + 30_000 },
+    { id: "8", kind: "thread", title: "Draft the notes", detail: "Draft the notes", machine: "Studio", since: T0 + 30_000 },
   ];
   const opened: string[] = [];
   const stopped: string[] = [];
@@ -139,6 +139,8 @@ test("a side thread in Background work says Waiting, shows its task, and can be 
   assert.equal(html.match(/<section class="bgItem">/g)?.length, 2);
   assert.match(html, /<span class="bgTitle truncate" title="Fix the flaky test">Fix the flaky test<\/span><span class="bgState">Waiting<\/span><span class="clock">1m 0s<\/span>/);
   assert.match(html, /<pre class="bgDetail">Fix the flaky test\n\nModel  Sonnet<\/pre>/);
+  assert.equal(html.match(/class="machineBadge"/g)?.length, 1);
+  assert.match(html, />Studio</);
   assert.match(html, /<span class="clock">30s<\/span>/);
   const first = find(dialog, (p) => p.className === "bgItem");
   find(first, named("Open")).props.onClick();

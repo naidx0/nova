@@ -5692,6 +5692,284 @@ mod tests {
         );
     }
 
+    /// A lead in the laptop's app (`session_app`): its run `lead` is seated in Auto on a chat, and the harness its
+    /// `seq` server calls. Returns the harness, the lead's caller and the chat.
+    fn machine_lead(api: &Api) -> (crate::live::AppHarness, seq_mcp::Caller, i64) {
+        let live = api.live.get().unwrap().clone();
+        let chat = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Ship it", "claude", None)
+            .unwrap();
+        live.runs.lock().unwrap().insert("lead".into(), chat);
+        live.hub.set_run_mode("lead", Mode::Auto);
+        let lead = seq_mcp::Caller {
+            run_id: "lead".into(),
+            depth: 0,
+        };
+        (crate::live::AppHarness(live), lead, chat)
+    }
+
+    fn delegate_on(
+        h: &crate::live::AppHarness,
+        lead: &seq_mcp::Caller,
+        machine: &str,
+        edit: impl FnOnce(&mut seq_mcp::DelegateArgs),
+    ) -> Result<String, String> {
+        use seq_mcp::Harness;
+        let mut task = seq_mcp::DelegateArgs::new("claude", "run the tests");
+        task.machine = Some(machine.into());
+        edit(&mut task);
+        crate::rt::block_on(h.delegate(lead, &task)).map_err(|e| e.to_string())
+    }
+
+    /// A lead's `delegate {machine}` names a linked computer (in any case): the sub-thread is made here under the lead,
+    /// names the computer, and its turn runs there as a Machine ask, never here. When that computer's run ends, `await`
+    /// returns its result, its thread and the computer it ran on. A follow-up `thread message` is refused rather than
+    /// run on this computer.
+    #[test]
+    fn a_delegate_naming_a_linked_computer_runs_there_and_await_names_it() {
+        use seq_mcp::Harness;
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
+        let (h, lead, chat) = machine_lead(&api);
+        let task = delegate_on(&h, &lead, "home pc", |_| {}).expect("the delegate goes to Home PC");
+        let tid = sequence_core::team::task_thread(&task).expect("a thread's task id");
+        let rows = api.thread_sessions(chat).unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!((rows[0].id, rows[0].runs_on.as_str()), (tid, "Home PC"));
+        let detail = api.v2_thread_detail(chat.to_string()).unwrap();
+        assert_eq!(json!(detail.subagents[0])["machine"], "Home PC");
+        let mut reached = None;
+        for _ in 0..500 {
+            if let Some(r) = pump_pair(&api, &mut home, &mut now).into_iter().next() {
+                reached = Some(r);
+                break;
+            }
+        }
+        let r = reached.expect("the delegate never reached Home PC");
+        assert_eq!(
+            r.envelope.as_ref().map(|e| e.route),
+            Some(seq_peer::PilotRoute::Machine)
+        );
+        assert!(
+            r.prompt.text.contains("run the tests"),
+            "{:?}",
+            r.prompt.text
+        );
+        let at = now;
+        home.run_event(
+            &r.chat_id,
+            &r.run,
+            AgentEvent::Text {
+                delta: "the tests pass on Home PC".into(),
+            },
+            at,
+        );
+        home.run_event(
+            &r.chat_id,
+            &r.run,
+            AgentEvent::Done {
+                summary: String::new(),
+            },
+            at,
+        );
+        home.set_run_outcome(
+            &r.chat_id,
+            &r.run,
+            PeerOutcome {
+                kind: PeerOutcomeKind::Finished,
+                reason: None,
+            },
+        );
+        home.run_event(
+            &r.chat_id,
+            &r.run,
+            AgentEvent::Exit {
+                code: Some(0),
+                duration_ms: 1,
+                stderr_tail: String::new(),
+                termination: None,
+            },
+            at,
+        );
+        let ended = || {
+            api.thread_sessions(chat)
+                .unwrap()
+                .iter()
+                .any(|r| r.id == tid && r.status == "done")
+        };
+        for _ in 0..500 {
+            if ended() {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        assert!(ended(), "the result never settled the sub-thread");
+        let got = crate::rt::block_on(h.await_task(&lead, &task, 5_000)).unwrap();
+        assert_eq!(got.status, seq_mcp::TaskStatus::Done);
+        assert_eq!(got.thread_id, Some(tid));
+        assert_eq!(got.machine.as_deref(), Some("Home PC"));
+        assert!(got.result.contains("the tests pass"), "{:?}", got.result);
+        let before = api.store.lock().unwrap().threads().unwrap().len();
+        let again = crate::rt::block_on(h.thread_message(&lead, tid, "and once more"))
+            .unwrap_err()
+            .to_string();
+        assert!(again.contains("Home PC"), "{again}");
+        assert_eq!(api.store.lock().unwrap().threads().unwrap().len(), before);
+        assert_eq!(
+            api.store
+                .lock()
+                .unwrap()
+                .thread(tid)
+                .unwrap()
+                .unwrap()
+                .status,
+            "done",
+            "the refused message queued nothing"
+        );
+    }
+
+    /// A `delegate {machine}` that cannot run there fails closed: nothing is made here and nothing is sent. A computer
+    /// turned off in Settings, a name no linked computer has, and the asks a linked computer cannot carry: a read only
+    /// child, a folder of this computer, a Pilot (which runs where it is placed), a run that only reads, a friend's
+    /// run and a run another computer asked for. Control: `local` is the delegate it always was.
+    #[test]
+    fn a_delegate_to_a_linked_computer_that_cannot_take_it_makes_nothing() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let claude = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "claude".into(),
+            path: laptop_claude(dir.path()),
+        };
+        let (api, _heard) = session_app(laptop, dir.path(), vec![claude]);
+        let (h, lead, chat) = machine_lead(&api);
+        api.store
+            .lock()
+            .unwrap()
+            .put_teammate(
+                &serde_json::from_value(
+                    json!({ "id": "juniper", "name": "Juniper", "agent": "claude" }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let count = || api.store.lock().unwrap().threads().unwrap().len();
+        let before = count();
+        type Edit = fn(&mut seq_mcp::DelegateArgs);
+        let refusals: &[(&str, Edit, &str)] = &[
+            ("Desktop", |_| {}, "Home PC"),
+            ("Home PC", |t| t.readonly = true, "read only"),
+            ("Home PC", |t| t.folder = Some("/tmp".into()), "folder"),
+            (
+                "Home PC",
+                |t| t.teammate = Some("juniper".into()),
+                "teammate",
+            ),
+        ];
+        for &(machine, edit, says) in refusals {
+            let why = delegate_on(&h, &lead, machine, edit).unwrap_err();
+            assert!(why.contains(says), "{machine}: {why}");
+        }
+        api.store
+            .lock()
+            .unwrap()
+            .app_settings_set(None, &json!({ "devices_enabled": { &hk: false } }))
+            .unwrap();
+        assert_eq!(
+            delegate_on(&h, &lead, "Home PC", |_| {}).unwrap_err(),
+            sequence_core::settings::device_off_line("Home PC")
+        );
+        api.store
+            .lock()
+            .unwrap()
+            .app_settings_set(None, &json!({ "devices_enabled": { &hk: true } }))
+            .unwrap();
+        let live = api.live.get().unwrap().clone();
+        for (run, seat) in [("plan", 0), ("friend", 1), ("device", 2)] {
+            live.runs.lock().unwrap().insert(run.into(), chat);
+            match seat {
+                0 => {
+                    live.hub.set_run_mode(run, Mode::Auto);
+                    live.hub.set_run_plan(run);
+                }
+                1 => live.hub.set_run_peer(run, Mode::Auto),
+                _ => live.hub.set_run_device(run, Mode::Auto, 1_000, None),
+            }
+            let caller = seq_mcp::Caller {
+                run_id: run.into(),
+                depth: 0,
+            };
+            assert!(
+                delegate_on(&h, &caller, "Home PC", |_| {}).is_err(),
+                "{run} sent work to a linked computer"
+            );
+        }
+        assert_eq!(count(), before, "a refusal made a thread");
+        for _ in 0..200 {
+            assert!(
+                pump_pair(&api, &mut home, &mut now).is_empty(),
+                "a refused delegate reached Home PC"
+            );
+        }
+        // Control: `local` is this computer's delegate (a thread's task id, not a linked computer's).
+        let here = delegate_on(&h, &lead, "local", |_| {}).unwrap();
+        assert!(here.starts_with("thread-"), "{here}");
+    }
+
+    /// A lead is told its person's linked computers: each by name and key, online or not, on or turned off; this
+    /// computer is never one. A run that may not send work to another computer hears of none.
+    #[test]
+    fn a_lead_hears_its_linked_computers_and_how_each_stands() {
+        use seq_mcp::Harness;
+        let net = MemNetwork::new();
+        let Pair {
+            home, laptop, dir, ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let hk = home.key().to_hex();
+        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
+        let (h, lead, _) = machine_lead(&api);
+        let heard = crate::rt::block_on(h.machines(&lead));
+        assert_eq!(
+            heard,
+            vec![seq_mcp::LinkedMachine {
+                name: "Home PC".into(),
+                key: hk.clone(),
+                online: true,
+                on: true,
+            }]
+        );
+        api.store
+            .lock()
+            .unwrap()
+            .app_settings_set(None, &json!({ "devices_enabled": { &hk: false } }))
+            .unwrap();
+        assert!(!crate::rt::block_on(h.machines(&lead))[0].on);
+        let unknown = seq_mcp::Caller {
+            run_id: "unknown".into(),
+            depth: 0,
+        };
+        assert!(crate::rt::block_on(h.machines(&unknown)).is_empty());
+        h.0.hub.set_run_plan("lead");
+        assert!(crate::rt::block_on(h.machines(&lead)).is_empty());
+    }
+
     /// A linked computer is a Machine, never a Pilot: the computer that showed the code and said yes creates no
     /// stand-in Pilot for the computer that joined, and can still send asks to run on the joiner's own agent (never in
     /// the chat it hosts on itself) — both directly via `device_ask_placed` with no stand-in Pilot, and via

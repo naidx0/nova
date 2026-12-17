@@ -539,6 +539,9 @@ pub struct TaskResult {
     pub branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
+    /// The linked computer the side thread ran on, by name; `None` for one that ran here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
 }
 
 /// How `await` waits: until the task is no longer running, or `timeout_ms` of the task's own working time passed.
@@ -608,8 +611,74 @@ impl TaskResult {
             waiting_on: None,
             branch: None,
             diff: None,
+            machine: None,
         }
     }
+}
+
+/// One of the person's linked computers, as a lead hears of it ([`Harness::machines`], [`machines_note`]): its name,
+/// its key (64 hex characters), whether it is online now and whether it is on in Settings, Devices. Only one that is
+/// both takes a `delegate {machine}`; this computer is never one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedMachine {
+    pub name: String,
+    pub key: String,
+    pub online: bool,
+    pub on: bool,
+}
+
+/// Reserved names for local work, shared by the app and the standalone harness.
+pub fn local_machine(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "" | "local" | "here" | "this computer"
+    )
+}
+
+/// The most linked computers the lead's note names, and the characters it keeps of each name.
+const NOTE_MACHINES: usize = 12;
+const NOTE_NAME_CHARS: usize = 40;
+
+/// The line a lead is told of its person's linked computers (after its instructions), or `None` when there is none.
+/// A name is text another computer sent: it is kept to one short line, and computers that share a name carry the
+/// start of their key, which `delegate {machine}` also takes.
+pub fn machines_note(list: &[LinkedMachine]) -> Option<String> {
+    let clean = |n: &str| -> String {
+        let one: String = n
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let one = one.split_whitespace().collect::<Vec<_>>().join(" ");
+        one.chars().take(NOTE_NAME_CHARS).collect()
+    };
+    let named: Vec<String> = list
+        .iter()
+        .take(NOTE_MACHINES)
+        .map(|m| {
+            let name = clean(&m.name);
+            let twin = list
+                .iter()
+                .filter(|o| clean(&o.name).to_lowercase() == name.to_lowercase())
+                .count()
+                > 1;
+            let state = match (m.on, m.online) {
+                (false, _) => "turned off",
+                (true, true) => "online",
+                (true, false) => "offline",
+            };
+            let key: String = m.key.chars().take(8).collect();
+            match twin {
+                true => format!("{name} [{key}] ({state})"),
+                false => format!("{name} ({state})"),
+            }
+        })
+        .collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "Linked computers: {}. delegate with machine set to one's name runs the sub-thread there, if it is online and on; await names the machine.",
+            named.join(", ")
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -659,6 +728,12 @@ pub trait Harness: Send + Sync {
     async fn caps(&self, caller: &Caller) -> Caps {
         let _ = caller;
         Caps::default()
+    }
+    /// The person's linked computers a `delegate {machine}` from the caller's run could name ([`LinkedMachine`]). A
+    /// host with none, or a run that may not send work to one, answers none (the default).
+    async fn machines(&self, caller: &Caller) -> Vec<LinkedMachine> {
+        let _ = caller;
+        vec![]
     }
     async fn research(
         &self,
@@ -1491,6 +1566,9 @@ pub struct DelegateArgs {
     // The project folder the work is in (a path or a project's name); none: this thread's. Its name says it, so the
     // listing carries no description for it (the tool list's byte caps).
     pub folder: Option<String>,
+    // The linked computer it runs on, by name or key, as the lead's instructions list them; none: this computer. The
+    // listing carries no description for it either: the note that lists the computers says how to use it.
+    pub machine: Option<String>,
 }
 
 impl DelegateArgs {
@@ -1844,6 +1922,9 @@ pub struct HarnessServer {
     /// The host's [`Caps`] as first heard (the `initialize` handshake, else the first listing): the instructions name the
     /// tools that run lists, and they are sent before any listing.
     caps: Arc<tokio::sync::OnceCell<Caps>>,
+    /// The person's linked computers as the host named them at `initialize`, when this run may delegate: the
+    /// instructions end with [`machines_note`].
+    machines: Arc<tokio::sync::OnceCell<Vec<LinkedMachine>>>,
 }
 
 /// A tool's card as `tools/list` serves it: the schema through the same [`lean_schema`] transform the model reads.
@@ -1902,13 +1983,21 @@ impl HarnessServer {
             Some(t) => (t.facts(), t.where_block(false)),
             None => (None, None),
         };
-        run_instructions(
+        let mut out = run_instructions(
             self.caller.depth,
             self.max_depth,
             facts.as_ref(),
             &names,
             card.as_deref(),
-        )
+        );
+        let note = (names.iter().any(|n| n == "delegate"))
+            .then(|| self.machines.get().and_then(|m| machines_note(m)))
+            .flatten();
+        if let Some(note) = note {
+            out.push_str("\n\n");
+            out.push_str(&note);
+        }
+        out
     }
 }
 
@@ -1939,6 +2028,7 @@ impl HarnessServer {
             thread: None,
             restricted: Arc::default(),
             caps: Arc::default(),
+            machines: Arc::default(),
         }
     }
 
@@ -2913,6 +3003,9 @@ impl ServerHandler for HarnessServer {
         context.peer.set_peer_info(request.clone());
         let caps = self.tightened(self.harness.caps(&self.caller).await);
         let _ = self.caps.set(caps);
+        if lists("delegate", self.caller.depth, self.max_depth, caps) {
+            let _ = self.machines.set(self.harness.machines(&self.caller).await);
+        }
         self.negotiate_initialize(&request)
     }
 

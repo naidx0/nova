@@ -76,6 +76,13 @@ impl Harness for SocketHarness {
         caps.read_only = v.get("read_only") != Some(&Value::Bool(false));
         caps
     }
+    /// The person's linked computers, from the app. A failed request or a reply that is not that list offers none.
+    async fn machines(&self, caller: &Caller) -> Vec<crate::LinkedMachine> {
+        match self.call(json!({"op":"machines","caller":caller})).await {
+            Ok(v) => serde_json::from_value(v).unwrap_or_default(),
+            Err(_) => vec![],
+        }
+    }
     async fn approve(&self, caller: &Caller, tool: &str, input: &Value) -> Decision {
         self.approve_why(caller, tool, input).await.0
     }
@@ -104,7 +111,7 @@ impl Harness for SocketHarness {
             ));
         }
         let v = self
-            .call(json!({"op":"delegate","caller":caller,"agent":task.agent,"prompt":task.prompt,"title":task.title,"model":task.model,"effort":task.effort,"teammate":task.teammate,"profile":task.profile,"readonly":task.readonly,"folder":task.folder}))
+            .call(json!({"op":"delegate","caller":caller,"agent":task.agent,"prompt":task.prompt,"title":task.title,"model":task.model,"effort":task.effort,"teammate":task.teammate,"profile":task.profile,"readonly":task.readonly,"folder":task.folder,"machine":task.machine}))
             .await?;
         Ok(v.as_str().unwrap_or_default().into())
     }
@@ -496,6 +503,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                 json!({"ok": d, "why": why})
             }
             "caps" => json!({"ok": h.caps(&caller).await}),
+            "machines" => json!({"ok": h.machines(&caller).await}),
             "delegate" => {
                 let opt = |k: &str| v[k].as_str().map(String::from);
                 let task = DelegateArgs {
@@ -508,10 +516,15 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     profile: opt("profile"),
                     readonly: v["readonly"].as_bool().unwrap_or(false),
                     folder: opt("folder"),
+                    machine: opt("machine"),
                 };
                 if v.get("profile").is_some_and(|profile| !profile.is_null()) {
                     wrap(Err(HarnessError::Failed(
                         "delegate profile is unsupported".into(),
+                    )))
+                } else if !v["machine"].is_null() && !v["machine"].is_string() {
+                    wrap(Err(HarnessError::Failed(
+                        "delegate machine must be a string".into(),
                     )))
                 } else {
                     wrap(h.delegate(&caller, &task).await.map(Value::from))
@@ -843,6 +856,8 @@ mod lifecycle_tests {
                 unreachable!()
             }
         }
+        let malformed = dispatch(&RejectDispatch, json!({"op":"delegate", "machine":42})).await;
+        assert!(malformed["error"].to_string().contains("machine"));
         for profile in [json!("reviewer"), json!(42)] {
             let result =
                 dispatch(&RejectDispatch, json!({"op":"delegate", "profile":profile})).await;
@@ -912,6 +927,7 @@ mod lifecycle_tests {
             profile: None,
             readonly: true,
             folder: Some("~/tmp/demo".into()),
+            machine: Some("Home PC".into()),
         };
         let client = SocketHarness { path: path.clone() };
         let caller = Caller {
