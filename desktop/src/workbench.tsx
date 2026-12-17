@@ -451,7 +451,9 @@ export function Browser({
   useEffect(() => {
     if (hidden || (!url && !page)) return;
     const sync = () => {
-      const bounds = host.current!.getBoundingClientRect();
+      // A resize or a theme flip can arrive after the pane has gone and before this effect is cleaned up.
+      if (!host.current) return;
+      const bounds = host.current.getBoundingClientRect();
       const { x, y, width: across } = bounds;
       const height = Math.floor(bounds.height);
       const dark = document.documentElement.dataset.theme === "dark";
