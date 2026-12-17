@@ -1536,7 +1536,7 @@ export function GitHubSetup({ signedIn, code, credential, type }: {
   if (code) {
     return (
       <>
-        <p className="my-3">Paste this code on GitHub. GitHub connects as soon as you approve it.</p>
+        <p className="my-3">Paste this code on GitHub. Nova connects once you approve.</p>
         <div className="connectActions">
           <code className="connectCode">{code.user_code}</code>
           <button type="button" className="sq solid" onClick={async () => {

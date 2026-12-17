@@ -182,7 +182,7 @@ the same account link to each other, friends can find you by your GitHub name, a
 picture.
 
 **Customize > Connectors > GitHub** connects with that same sign-in. Choose **Sign in with GitHub**, then
-**Copy code and open GitHub**, and approve the code there; GitHub connects as soon as you do. Already signed in, the
+**Copy code and open GitHub**, and approve it there; Nova connects as soon as you do. Already signed in, the
 button reads **Connect with GitHub** and connects in one click. There is no token to create or paste. If you would rather
 use a token of your own, open **Use an access token instead**.
 
