@@ -6392,3 +6392,9 @@ button.blockLink:not(:disabled):hover {
   font-size: var(--f12);
   color: var(--t2);
 }
+.artifactChipGroup > .artAct:not(:last-child) {
+  border-radius: 0;
+}
+.menu.outputMenu {
+  animation: none;
+}

@@ -1,3 +1,4 @@
+import { OutputCard } from "./output_menu";
 import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
@@ -1216,46 +1217,49 @@ function Artifacts({
         }}
       >
         {rows.map((a) => (
-          <section
-            key={a.id}
+          <OutputCard as="section" name={a.title || a.key} file={{ thread: String(a.thread_id), artifact_id: a.id }}
+            preview={() => preview(a)} key={a.id}
             className="min-w-0 rounded-(--r-card) border border-[var(--line)] overflow-hidden bg-[var(--card18)] hover:border-[var(--line2)]"
           >
-            <button
-              className="w-full flex-col items-stretch! gap-0! text-left p-0! rounded-none!"
-              onClick={() => preview(a)}
-              aria-label={"Preview " + (a.title || a.key)}
-            >
-              <span
-                aria-hidden
-                className="block h-24 overflow-hidden bg-[var(--s1)] px-4 pt-3 font-normal"
-                style={{ maskImage: "linear-gradient(currentColor 45%, transparent)" }}
-              >
-                <span className="block origin-top-left scale-75 w-4/3">
-                  <ArtifactThumbnail item={a} />
-                </span>
-              </span>
-              <span className="flex items-center gap-2 px-4 py-1">
-                <b className="truncate text-(color:--t1)" title={a.title || a.key}>
-                  {a.title || a.key}
-                </b>
-                <span className="ml-auto" />
-                <Badge>{artifactType(a)}</Badge>
-              </span>
-            </button>
-            {missing === a.id && <p role="status" className="px-4 text-xs">Preview unavailable</p>}
-            <div className="flex items-center gap-2 pl-2 pr-4 pb-3 text-xs">
+            {(trigger) => <>
               <button
-                className="min-w-0 font-normal! text-(color:--quiet)!"
-                title={a.thread_title || "Source thread"}
-                onClick={() => go("Thread", String(a.thread_id))}
+                className="w-full flex-col items-stretch! gap-0! text-left p-0! rounded-none!"
+                onClick={() => preview(a)}
+                aria-label={"Preview " + (a.title || a.key)}
               >
-                <MessageSquare />
-                <span className="truncate">{a.thread_title || "Source thread"}</span>
+                <span
+                  aria-hidden
+                  className="block h-24 overflow-hidden bg-[var(--s1)] px-4 pt-3 font-normal"
+                  style={{ maskImage: "linear-gradient(currentColor 45%, transparent)" }}
+                >
+                  <span className="block origin-top-left scale-75 w-4/3">
+                    <ArtifactThumbnail item={a} />
+                  </span>
+                </span>
+                <span className="flex items-center gap-2 px-4 py-1">
+                  <b className="truncate text-(color:--t1)" title={a.title || a.key}>
+                    {a.title || a.key}
+                  </b>
+                  <span className="ml-auto" />
+                  <Badge>{artifactType(a)}</Badge>
+                </span>
               </button>
-              <span className="muted ml-auto">v{a.version}</span>
-              <Stamp at={a.at} />
-            </div>
-          </section>
+              {missing === a.id && <p role="status" className="px-4 text-xs">Preview unavailable</p>}
+              <div className="flex items-center gap-2 pl-2 pr-4 pb-3 text-xs">
+                <button
+                  className="min-w-0 font-normal! text-(color:--quiet)!"
+                  title={a.thread_title || "Source thread"}
+                  onClick={() => go("Thread", String(a.thread_id))}
+                >
+                  <MessageSquare />
+                  <span className="truncate">{a.thread_title || "Source thread"}</span>
+                </button>
+                <span className="muted ml-auto">v{a.version}</span>
+                <Stamp at={a.at} />
+                {trigger}
+              </div>
+            </>}
+          </OutputCard>
         ))}
       </div>
     </>

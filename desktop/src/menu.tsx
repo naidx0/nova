@@ -83,6 +83,7 @@ export function under(el: HTMLElement): Point {
 // A search field in the menu hands ArrowDown to the first row under it.
 export function Menu({
   label,
+  role = "group",
   close,
   className = "",
   keepOpenOnPick = false,
@@ -90,6 +91,7 @@ export function Menu({
   children,
 }: {
   label: string;
+  role?: "group" | "menu";
   close: () => void;
   className?: string;
   keepOpenOnPick?: boolean;
@@ -147,7 +149,7 @@ export function Menu({
   const menu = (
     <div
       ref={ref}
-      role="group"
+      role={role}
       aria-label={label}
       className={"menu " + (at ? "floating " : "") + className}
       style={at ? { position: "fixed", left: at.x, top: at.y, bottom: "auto" } : undefined}

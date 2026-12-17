@@ -493,7 +493,7 @@ test("inline references keep their place, discard untrusted fields and load the 
   ], "");
   assert.deepEqual(reply, ["Start", "End"]);
   assert.deepEqual(visuals, [
-    { at: 1, key: "w1", data: { path: "plan.md", title: "Plan" } },
+    { at: 1, key: "w1", data: { path: "plan.md", title: "Plan", message_id: 1 } },
     { at: 2, key: "w2", data: { artifact_id: 17, language: "json", title: "Data" } },
   ]);
   // Chat shares the pane's loader so both the code and stylesheet stay behind one dynamic import.
@@ -544,6 +544,7 @@ test("each artifact and its own preview toggle stay together in one row", async 
   assert.equal(groups.length, artifacts.length);
   groups.forEach(([, group], i) => {
     const label = artifacts[i].title + ".md";
+    assert.ok(group.includes('aria-label="File actions for ' + label + '"'));
     assert.ok(group.includes(label + '</button><button class="artAct"'));
     assert.ok(group.includes('aria-label="Preview in chat: ' + label + '" aria-expanded="false"'));
   });

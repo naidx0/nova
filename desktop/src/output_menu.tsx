@@ -1,0 +1,88 @@
+import { useState, type ReactNode } from "react";
+import { reason, type OutputAction, type OutputApp, type OutputRef } from "./api";
+import { ArrowLeft, ChevronRight, Ellipsis } from "./icons";
+import { Item, Menu, pointOf, under, type Point } from "./menu";
+import { notify } from "./message_base";
+
+// Keep the trigger beside the card's primary button. Both it and the card's context menu use the same identity.
+export function OutputCard({ file, name, preview, className, as: Tag = "div", children }: {
+  file?: OutputRef;
+  name: string;
+  preview: () => void;
+  className: string;
+  as?: "div" | "section";
+  children: (trigger: ReactNode) => ReactNode;
+}) {
+  const [at, show] = useState<Point>();
+  const label = "File actions for " + name;
+  const trigger = file && (
+    <button type="button" className="artAct" data-trigger aria-label={label} title="File actions"
+      aria-haspopup="menu" aria-expanded={!!at} onClick={(e) => show(at ? undefined : under(e.currentTarget))}>
+      <Ellipsis />
+    </button>
+  );
+  return (
+    <Tag className={className} onContextMenu={file ? (e) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      show(pointOf(e));
+    } : undefined}>
+      {children(trigger)}
+      {file && at && <Actions file={file} at={at} close={() => show(undefined)} preview={preview} label={label} />}
+    </Tag>
+  );
+}
+
+function Actions({ file, at, close, preview, label }: {
+  file: OutputRef; at: Point; close: () => void; preview: () => void; label: string;
+}) {
+  const [apps, list] = useState<OutputApp[]>();
+  const [back, returning] = useState(false);
+  const mac = window.nova.platform === "darwin";
+  const parent = () => { list(undefined); returning(true); };
+  async function pick(action: OutputAction, id?: string) {
+    if (action !== "apps") close();
+    try {
+      const found = await window.nova.outputAction(file, action, id);
+      if (action === "apps" && found) {
+        if (found.length) list(found);
+        else await pick("with");
+      }
+      if (action === "look" && !mac) preview();
+    } catch (error) {
+      close();
+      notify((toast) => toast.error(reason(error)));
+    }
+  }
+  const item = (action: OutputAction, title: string) =>
+    <Item role="menuitem" label={title} onClick={() => pick(action)} />;
+  return (
+    <Menu key={apps ? "apps" : "actions"} role="menu" label={apps ? "Open With" : label}
+      className="outputMenu" at={at} close={close}>
+      {apps ? <>
+        {apps.map(({ id, name }) => (
+          <Item role="menuitem" key={id} label={name} onClick={() => pick("with", id)}
+            onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
+        ))}
+        <Item role="menuitem" label="Choose another app" onClick={() => pick("with")}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
+        <Item role="menuitem" icon={ArrowLeft} label="Back" onClick={parent}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
+      </> : <>
+        {item("open", "Open")}
+        <button type="button" role="menuitem" className="item" aria-label="Open With" aria-haspopup="menu"
+          data-current={back || undefined} onClick={() => pick("apps")}
+          onKeyDown={(e) => { if (e.key === "ArrowRight") void pick("apps"); }}>
+          <span className="itemText">Open With</span><ChevronRight />
+        </button>
+        {item("look", "Quick Look")}
+        {item("show", mac ? "Show in Finder" : "Show in Explorer")}
+        <div className="menu-sep" role="separator" />
+        {item("copy", "Copy file")}
+        {item("path", "Copy path")}
+        {mac && item("share", "Share")}
+      </>}
+    </Menu>
+  );
+}
