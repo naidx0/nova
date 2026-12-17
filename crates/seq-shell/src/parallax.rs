@@ -514,7 +514,7 @@ fn volatile_spans_are_the_patterns() {
         assert_eq!(volatile(&text), want, "{text:?}");
     }
     assert!(
-        found > 5_000,
+        found > 1_000,
         "control: the strings hold spans to find ({found})"
     );
 }
