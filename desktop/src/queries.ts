@@ -1,5 +1,5 @@
 import type { Data } from "./api";
-import { endsStream } from "./message_base";
+import { endsStream, storedText } from "./message_base";
 
 type Listener = () => void;
 export type Identity = { workspace?: string; session?: string };
@@ -13,14 +13,29 @@ type Entry = {
   listeners: Set<Listener>;
   generation: number;
   reading?: boolean;
+  trailing?: boolean;
   timer?: ReturnType<typeof setTimeout>;
   delay?: number;
   bytes?: number;
-  suspended?: "archived" | "offline";
+  archived?: boolean;
 };
-type Stream = { text: string; finished?: boolean };
+type Stream = { text: string; after?: number; finished?: boolean };
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
 const threadState = ["home", "detail", "activity"];
+
+// Status and messages are read separately. An idle thread can still have the preceding reply,
+// even one with identical text. Only compare agent text after the most recent prompt.
+function persisted(stream: Stream, messages: Data[] = []) {
+  const parts: string[] = [];
+  for (let i = messages.length - 1; i >= 0; --i) {
+    const row = messages[i];
+    if (row.role === "user") break;
+    if (row.kind && row.kind !== "text") continue;
+    if (!parts.length && stream.after != null && row.id <= stream.after) return false;
+    parts.push(storedText(row));
+  }
+  return parts.length > 0 && parts.reverse().join("").endsWith(stream.text);
+}
 
 // A renderer has one bridge. Handles are cheap to make during render. Only subscribing creates a read or
 // promotes a cached detail, so an abandoned React render cannot hold a thread or change eviction order.
@@ -33,7 +48,17 @@ export class QueryStore {
   private pending = new Map<string, Stream>();
   private frame = false;
   private turns = new Map<string, symbol>();
-  speakers: Record<string, string> = {};
+  private authors = new Map<string, string>();
+  private offline = false;
+  private account?: string | false;
+
+  get speakers() {
+    return Object.fromEntries(this.authors);
+  }
+
+  private get paused() {
+    return this.offline || this.account === false;
+  }
 
   constructor(
     private call: (method: string, params: Data) => Promise<any>,
@@ -52,7 +77,7 @@ export class QueryStore {
         this.entries.set(key, entry);
       }
       this.removeRecent(entry);
-      if (!entry.listeners.size) entry.suspended = undefined;
+      if (!entry.listeners.size) entry.archived = false;
       entry.listeners.add(fn);
       if (entry.listeners.size === 1 && !entry.reading) this.invalidate(entry);
       return () => {
@@ -62,7 +87,7 @@ export class QueryStore {
         entry.timer = undefined;
         // Only inactive details count against the cache. Measure the whole payload, including artifacts
         // and members, once on departure rather than once per streaming update.
-        if (method === "detail" && entry.snapshot?.data && !entry.suspended) {
+        if (method === "detail" && entry.snapshot?.data && !entry.archived && !this.paused) {
           const bytes = new TextEncoder().encode(JSON.stringify(entry.snapshot.data)).byteLength;
           if (bytes <= this.maxBytes) {
             this.recent.add(entry);
@@ -88,15 +113,19 @@ export class QueryStore {
 
   private drop(entry: Entry) {
     this.removeRecent(entry);
+    if (entry.method === "detail") this.authors.delete(entry.params.thread);
+    clearTimeout(entry.timer);
+    entry.timer = undefined;
+    entry.trailing = false;
     ++entry.generation;
     entry.snapshot = undefined;
-    if (!entry.reading) this.entries.delete(entry.key);
+    if (!entry.reading && !entry.listeners.size) this.entries.delete(entry.key);
   }
 
-  // A detached read still owns its flight. Reopening the same key joins it. An invalidation during
-  // that flight rejects both stale data and stale errors and requests just one follow-up.
+  // A detached read still owns its flight. Reopening the same key joins it.
   private async read(entry: Entry) {
     entry.reading = true;
+    entry.trailing = false;
     const generation = entry.generation;
     const { method, params } = entry;
     let result: Snapshot;
@@ -111,7 +140,7 @@ export class QueryStore {
       return;
     }
     if (generation !== entry.generation) {
-      if (!entry.timer && !entry.suspended) void this.read(entry);
+      if (!entry.timer) this.invalidate(entry);
       return;
     }
     const previous = entry.snapshot;
@@ -120,25 +149,31 @@ export class QueryStore {
       result.position = previous?.position ?? {};
       const id = params.thread, detail = result.data?.detail;
       if (result.error) result.data = previous?.data;
-      if (detail?.thread_id === id && detail.turn_started_at_ms == null && this.streams.get(id)?.finished)
+      const stream = this.streams.get(id);
+      if (detail?.thread_id === id && detail.turn_started_at_ms == null && stream?.finished
+        && persisted(stream, result.data.messages))
         this.publish(id);
     }
     entry.listeners.forEach((fn) => fn());
+    if (entry.trailing) this.invalidate(entry);
   }
 
   private invalidate(entry: Entry, delay = 0) {
-    if (entry.suspended) return;
+    if (entry.archived || (entry.method === "detail" && this.paused)) return;
     if (!entry.listeners.size) {
       if (entry.reading) ++entry.generation;
       return;
     }
-    if (entry.timer && delay && entry.delay! <= delay) return;
-    ++entry.generation;
+    if (delay && (entry.trailing || (entry.timer && entry.delay! <= delay))) return;
+    // Home includes approvals. Background writes queue a follow-up without invalidating the
+    // pending answer. A later timer must never postpone an already queued urgent read.
+    if (entry.method !== "home" || !delay) ++entry.generation;
     clearTimeout(entry.timer);
     entry.delay = delay;
     const run = () => {
       entry.timer = undefined;
-      if (!entry.reading) void this.read(entry);
+      if (entry.reading) entry.trailing = true;
+      else void this.read(entry);
     };
     if (delay) entry.timer = setTimeout(run, delay);
     else run();
@@ -158,19 +193,17 @@ export class QueryStore {
       this.pending.delete(id);
       this.turns.delete(id);
       this.publish(id);
-      delete this.speakers[id];
-    }
+      this.authors.delete(id);
+    } else this.authors.clear();
     for (const entry of this.entries.values()) {
       if (entry.method !== "detail" || (id && entry.params.thread !== id)) continue;
+      if (!id && !active && entry.listeners.size) continue;
+      this.drop(entry);
       if (entry.listeners.size) {
-        if (!id && !active) continue;
-        entry.suspended = id ? "archived" : "offline";
-        clearTimeout(entry.timer);
-        entry.timer = undefined;
-        ++entry.generation;
-        entry.snapshot = undefined;
+        if (id) entry.archived = true;
         entry.listeners.forEach((fn) => fn());
-      } else this.drop(entry);
+        if (!id) this.invalidate(entry);
+      }
     }
   }
 
@@ -220,15 +253,30 @@ export class QueryStore {
     return true;
   }
 
+  private lastIdleMessage(id: string): number | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.method !== "detail" || entry.params.thread !== id || !entry.listeners.size) continue;
+      const data = entry.snapshot?.data;
+      if (data?.detail?.turn_started_at_ms == null) return data?.messages?.at(-1)?.id;
+    }
+  }
+
   dispatch(topic: string, payload: Data = {}, schedule?: (flush: () => void) => void) {
     const id = payload?.thread_id == null ? undefined : String(payload.thread_id);
     const event = payload?.event;
     if (topic === "thread://event" && id) {
       if (event?.type === "text") {
-        if (payload.author) this.speakers[id] = payload.author;
+        if (this.paused) return;
+        if (payload.author && this.authors.get(id) !== payload.author) {
+          // Background speakers can be needed for a notification without ever opening a detail.
+          this.authors.delete(id);
+          this.authors.set(id, payload.author);
+          if (this.authors.size > this.maxThreads) this.authors.delete(this.authors.keys().next().value!);
+        }
         const prior = this.pending.get(id) ?? this.streams.get(id);
         if (prior?.finished) this.turns.delete(id);
-        this.pending.set(id, { text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
+        const after = prior && !prior.finished ? prior.after : this.lastIdleMessage(id);
+        this.pending.set(id, { after, text: (prior?.finished ? "" : prior?.text ?? "") + event.delta });
         if (schedule && !this.frame) {
           this.frame = true;
           schedule(() => this.flush());
@@ -251,33 +299,51 @@ export class QueryStore {
       return this.refresh(threadState, id, stream && !stream.finished ? 1000 : 100);
     }
     const account = topic === "account://changed" || topic === "connect://status";
-    if (topic === "offline" || (account && payload?.signed_in === false)) {
-      this.forget(undefined, true);
+    const person = account && typeof payload?.signed_in === "boolean"
+      ? payload.signed_in ? payload.person?.id ?? (this.account || "") : false
+      : this.account;
+    const changed = person !== this.account;
+    if (topic === "offline" || changed) {
+      if (topic === "offline") this.offline = true;
+      this.account = person;
       this.pending.clear();
       this.turns.clear();
       this.streams.forEach((_, key) => this.publish(key));
-      this.speakers = {};
+      // Advance every detail generation, including detached reads, on either side of sign-in.
+      this.forget(undefined, true);
       if (topic === "offline") return;
     }
-    const restored = topic === "thread://archived" && payload.archived === false;
-    if (topic === "online" || account || restored) {
-      for (const entry of this.entries.values()) {
-        if (entry.suspended === (restored ? "archived" : "offline") && (!id || entry.params.thread === id)) {
-          entry.suspended = undefined;
-          if (topic !== "online") this.invalidate(entry);
-        }
-      }
-    }
+    if (changed || topic === "account://changed" || topic === "accounts://changed")
+      this.refresh(["usage"], undefined, 100);
     if (topic === "threads://synced" || topic === "online") {
+      if (topic === "online") this.offline = false;
       this.forget();
       return this.refresh(topic === "online" ? undefined : [...threadState, "archived_threads"]);
     }
     if (topic === "thread://archived" || topic === "thread://deleted") {
-      if (id && !restored) this.forget(id);
+      if (id && topic === "thread://archived" && payload.archived === false) {
+        for (const entry of this.entries.values()) {
+          if (!entry.archived || entry.params.thread !== id) continue;
+          entry.archived = false;
+          this.invalidate(entry);
+        }
+      } else if (id) this.forget(id);
+      // Deletion cascades to descendants whose IDs can be reused. The event only names the root.
+      if (topic === "thread://deleted") this.forget(undefined, true);
       return this.refresh(["home", "archived_threads"]);
+    }
+    if (topic === "thread://report" || topic === "thread://settlement") {
+      // Settlement precedes the report that names the parent. An open lead already lists its children.
+      for (const entry of this.entries.values()) {
+        if (entry.method !== "detail" || !entry.listeners.size) continue;
+        if (entry.snapshot?.data?.detail?.subagents?.some((child: Data) => child.id === id))
+          this.refresh(["detail", ...metadata], entry.params.thread, 100);
+      }
+      if (payload?.parent != null) this.refresh(["detail", ...metadata], String(payload.parent), 100);
     }
     if (topic === "thread://settlement" || topic === "thread://done" || topic === "thread://worktree")
       return this.refresh([...threadState, "usage", "branch", ...metadata], id, 100);
+    if (topic === "thread://renamed") this.refresh(["artifacts"], id, 100);
     if (topic === "thread://renamed" || topic === "thread://pinned" || topic === "thread://unread")
       return this.refresh(["home", "archived_threads"], id, 100);
     if (topic === "threads://live") return this.refresh(["home", "detail"], undefined, 100);
