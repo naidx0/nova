@@ -1,4 +1,4 @@
-import { useId, useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
+import { useId, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
 import { openPage } from "./turn_files";
@@ -585,7 +585,7 @@ function fileTree(paths: string[]) {
   }
   return root;
 }
-function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
+export function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   changes: Change[]; select: (path?: string) => void;
   // The tab is out of sight: a PDF's view, drawn over the window, steps aside.
@@ -595,10 +595,20 @@ function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
   const [filter, search] = useState("");
   const [limit, show] = useState(300);
   const [folds, fold] = useState<Record<string, boolean>>({});
+  // The file a link or a row names: the folders it sits in unfold, and it stays marked once Back to files clears the
+  // name (narrow, the file shows alone).
+  const [opened, keep] = useState(name);
+  useLayoutEffect(() => {
+    if (!name) return;
+    keep(name);
+    fold((f) => Object.fromEntries(Object.entries(f).filter(([dir]) => !name.startsWith(dir))));
+  }, [name]);
   const query = filter.trim().toLowerCase();
   const tree = useMemo(() => fileTree((data || []).filter((p) => p.toLowerCase().includes(query))), [data, query]);
   const changed = new Map(changes.map((c) => [c.name, c]));
-  const selected = name || (query ? undefined : data?.[0]);
+  const selected = name || (query ? undefined : opened && data?.includes(opened) ? opened : data?.[0]);
+  // A new selection, or the list shown again, brings its row into view.
+  const reveal = useCallback((el: HTMLButtonElement | null) => el?.scrollIntoView({ block: "nearest" }), [selected, name]);
   const items: React.ReactNode[] = [];
   const row = "wide min-h-6! h-6.5 pl-[calc(var(--spacing)*(2+3.5*var(--depth)))]! gap-1.5! py-0! text-xs font-normal! [&_svg]:size-3.5!";
   function visit(dir: Folder, base: string, depth: number) {
@@ -622,7 +632,7 @@ function Files({ scope, prefs, rev, name, line, changes, select, hidden }: {
       const diff = changed.get(path);
       items.push(
         <button key={path} className={row + " aria-current:bg-(--s2)!"} title={path} style={style}
-          aria-current={selected === path} onClick={() => select(path)}>
+          aria-current={selected === path} ref={selected === path ? reveal : undefined} onClick={() => select(path)}>
           <span className="w-3.5 shrink-0" /><FileCode2 />
           <span className="truncate grow">{label}</span>
           {diff && <Stats {...diff} />}

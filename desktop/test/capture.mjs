@@ -1256,9 +1256,30 @@ try {
   await page.locator(".working").waitFor({ state: "detached" });
   await sweepLink.click();
   const filesPane = page.locator(".benchPane[data-tool=Files]");
-  await filesPane.getByTitle("results/sweep.md", { exact: true }).first().waitFor();
   await filesPane.getByText("Best learning rate").waitFor();
+  assert.equal(await filesPane.count(), 1, "one Files pane");
   await snap("chat-file-link");
+  // Narrower than its two columns (a smaller screen) Files shows the file alone. Back to files returns to the list with
+  // that file still marked and in view, and a folder folded since opens again when a link names a file in it.
+  const narrow = await page.context().newCDPSession(page);
+  const tall = await page.evaluate(() => innerHeight);
+  await narrow.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: tall, deviceScaleFactor: 0, mobile: false });
+  const sweepRow = filesPane.locator('button[title="results/sweep.md"]');
+  await sweepRow.waitFor({ state: "hidden" });
+  await filesPane.getByTitle("Back to files").click();
+  await sweepRow.waitFor();
+  assert.equal(await sweepRow.getAttribute("aria-current"), "true");
+  await filesPane.getByRole("button", { name: "results", exact: true }).click();
+  await sweepRow.waitFor({ state: "detached" });
+  await sweepLink.click();
+  await filesPane.getByText("Best learning rate").waitFor();
+  await filesPane.getByTitle("Back to files").click();
+  await sweepRow.waitFor();
+  assert.ok(await sweepRow.evaluate((row) => {
+    const at = row.getBoundingClientRect(), list = row.closest(".scroll").getBoundingClientRect();
+    return at.top >= list.top && at.bottom <= list.bottom;
+  }), "the linked file's row is in view");
+  await narrow.send("Emulation.clearDeviceMetricsOverride");
   await click("Close tools");
   // Drive show through the fake CLI, the real harness and the thread's own project.
   writeFileSync(join(project, "brief.md"), "# Forecast assumptions\n\nUse the **current** order value. <script></script>");
