@@ -2360,8 +2360,11 @@ pub fn pr_can_push(
     }
     let v: serde_json::Value =
         crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
-    let push = |k: &str| matches!(v[k].as_str(), Some("admin" | "maintain" | "write"));
-    Ok(push("permission") || push("role_name"))
+    match v["permission"].as_str() {
+        Some("admin" | "maintain" | "write") => Ok(true),
+        Some("read" | "triage" | "none") => Ok(false),
+        _ => Err("GitHub did not report an effective permission.".into()),
+    }
 }
 
 /// Merge only the hosted request the person reviewed. The server also checks the SHA,

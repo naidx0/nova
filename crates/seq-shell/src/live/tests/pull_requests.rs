@@ -510,7 +510,8 @@ async fn a_watch_hands_on_only_words_from_someone_who_can_push() {
         view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
         graphql_of(threads),
     );
-    w["perms"] = json!({ "rui": "write", "mal": "read", "helper-app": "admin" });
+    // A role label cannot confer push access when the effective permission is read.
+    w["perms"] = json!({ "rui": "write", "mal": {"permission":"read","role_name":"write"}, "helper-app": "admin" });
     gh.set(w.clone());
     live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
     let q = queued(&live, tid);

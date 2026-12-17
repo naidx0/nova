@@ -61,7 +61,8 @@ def main():
         if login not in perms:
             print("gh: Not Found (HTTP 404)", file=sys.stderr)
             return 1
-        print(json.dumps({"permission": perms[login], "role_name": perms[login], "user": {"login": login}}))
+        value = perms[login]
+        print(json.dumps(value if isinstance(value, dict) else {"permission": value, "role_name": value, "user": {"login": login}}))
         return 0
     if head == ["run", "view"] and "--job" in args:
         job = args[args.index("--job") + 1]
