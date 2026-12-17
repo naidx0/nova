@@ -68,7 +68,8 @@ test("every production Cargo package belongs to the tested workspace", () => {
 const screens = files.filter((f) => f.startsWith("desktop/"));
 const uncovered = (list, select) => list.filter(f => !select(f).selected["desktop tests"]);
 test("every desktop source reaches the real launch", () => {
-  for (const ext of [".tsx",".css",".cjs",".ttf",".ts",".mjs",".json"]) assert.ok(screens.some(f=>f.endsWith(ext)),ext);
+  // Changed expectation: the packaged faces ship as .woff2 (desktop/src/fonts), so that is the font type to cover.
+  for (const ext of [".tsx",".css",".cjs",".woff2",".ts",".mjs",".json"]) assert.ok(screens.some(f=>f.endsWith(ext)),ext);
   assert.deepEqual(uncovered(screens,f=>plan([f],ctx)),[]);
 });
 test("control: dropping a renderer dependency is visible", () => {
