@@ -583,8 +583,8 @@ pub fn owned_view(store: &Store, lead: i64, thread: i64) -> Result<TeamThread, S
 }
 
 /// The thread `lead`'s run may rename, settle or archive: its own (`None`), one of its side threads, or a thread the
-/// person named with `@thread:<id>` in a prompt of this chat (the lead's thread or the one it sits in). Any other thread
-/// stays the person's to change.
+/// person named with `@thread:<id>` in a prompt of this chat's top thread. Only the person's words there count: a side
+/// thread's prompts are its lead's (`delegate`, a thread message), an agent's. Any other thread stays the person's.
 pub fn editable(
     store: &Store,
     lead: i64,
@@ -598,13 +598,12 @@ pub fn editable(
     if id == lead || t.parent_id == Some(lead) {
         return Ok(t);
     }
-    let chat = store
-        .thread(lead)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("your thread {lead} no longer exists"))?;
-    for here in [Some(lead), chat.parent_id].into_iter().flatten() {
+    let top = crate::inbox::root_of(store, lead)
+        .and_then(|r| store.thread(r).ok().flatten())
+        .filter(|r| r.parent_id.is_none());
+    if let Some(top) = top {
         if store
-            .owner_mentions_thread(here, id)
+            .owner_mentions_thread(top.id, id)
             .map_err(|e| e.to_string())?
         {
             return Ok(t);
@@ -1577,6 +1576,7 @@ mod tests {
             let why = edit(s, lead, Some(other), &settle).unwrap_err();
             assert!(why.contains(&format!("@thread:{other}")), "{why}");
             assert!(set_archived(s, lead, other, true).is_err());
+            assert!(edit(s, side, Some(other), &settle).is_err());
             assert!(!settled(s, other));
         };
         refused(&s);
@@ -1590,6 +1590,9 @@ mod tests {
         )
         .unwrap();
         s.add_message(lead, "user", "text", &format!("see @thread:{other}0"))
+            .unwrap();
+        // A side thread's prompts are its lead's words, an agent's (delegate, thread message): they hand nothing over.
+        s.add_message(side, "user", "text", &format!("settle @thread:{other}"))
             .unwrap();
         refused(&s);
 

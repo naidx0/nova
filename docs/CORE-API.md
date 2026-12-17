@@ -1542,8 +1542,9 @@ by Codex". Three causes, three fixes:
   rename or settle a thread and return `{thread_id, title, settled, archived}` (the person's next message to a settled
   thread unsettles it, as before). With no `thread_id` the call acts on the caller's own thread. Rename, settle and archive reach the caller's own thread,
   its side threads, and a thread the person named with `@thread:<id>` (the composer's thread mention) in a prompt of the
-  caller's thread or of the chat it sits in (`team::editable`, `Store::owner_mentions_thread`; a guest's prompt and a
-  longer id that only starts the same do not count). Any other thread is refused: "thread N is in another chat. The person
+  chat's top thread (`team::editable`, `inbox::root_of`, `Store::owner_mentions_thread`). Only the owner's words there
+  count: a side thread's prompts are its lead's, a guest's prompt is not the owner's, and a longer id that only starts
+  the same is another thread. Any other thread is refused: "thread N is in another chat. The person
   can hand it to you by mentioning it here as @thread:N." A title gets the rules of a chat's own name
   (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
   `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`
