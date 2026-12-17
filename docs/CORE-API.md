@@ -5879,7 +5879,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `branch` reads the selected worktree or project and returns null for detached or missing HEAD.
   `turnChanges` groups edit targets by prompt message id. Counts come from steps. Missing counts for the latest
   turn can use the matching current Git diffstat, marked `source: "worktree"`. Unrelated dirty paths are excluded.
-  `artifacts` lists the latest outputs across threads or one thread's page. `artifact({id})` reopens the content.
+  `artifacts` lists the latest outputs across threads or one thread's page. Across threads it leaves out a source
+  file a turn wrote or edited (kind `code` with a path, not a picture): Files changed lists it, and the thread's
+  page still has it. `artifact({id})` reopens the content.
 - `terminal.open` takes a unique id, cols, rows and a stored project or thread. A thread's worktree wins.
   `terminal.write` takes id and UTF-8 data. `terminal.resize` takes id, cols and rows. Each dimension is 1 to 1000.
   The client subscribes before opening, processes VT control sequences and replies to cursor queries.

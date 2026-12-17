@@ -5760,13 +5760,20 @@ impl Store {
     }
 
     /// Every thread's artifacts for the library, each at its newest version, newest first, at most `limit`: who made it
-    /// (as [`Self::thread_outputs`] says), when, and the start of its text.
+    /// (as [`Self::thread_outputs`] says), when, and the start of its text. A source file a turn wrote or edited (kind
+    /// `code` with a path, not a picture) is a change, not something it showed, so it is left out here, before the
+    /// newest version is picked (a write never hides what was published under its key) and before the limit; the
+    /// thread's chips skip it the same way (`artifactsByTurn`, desktop/src/message.tsx).
     pub fn outputs(&self, limit: usize) -> Result<Vec<crate::artifacts::Output>> {
         const SQL: &str = concat!(
             "SELECT a.id,a.thread_id,t.title,a.key,a.title,a.kind,a.language,a.version,t.agent,a.created_at,substr(a.content,1,?2),",
             output_by!(),
             " FROM artifacts a JOIN threads t ON t.id=a.thread_id
-              WHERE a.id IN (SELECT MAX(id) FROM artifacts GROUP BY thread_id, key) ORDER BY a.id DESC LIMIT ?1"
+              WHERE a.id IN (SELECT MAX(id) FROM artifacts
+                WHERE kind<>'code' OR path='' OR path LIKE '%.svg' OR path LIKE '%.png' OR path LIKE '%.jpg'
+                   OR path LIKE '%.jpeg' OR path LIKE '%.gif' OR path LIKE '%.webp' OR path LIKE '%.avif'
+                GROUP BY thread_id, key)
+              ORDER BY a.id DESC LIMIT ?1"
         );
         self.conn
             .prepare_cached(SQL)?
@@ -8481,6 +8488,113 @@ mod tests {
         );
         assert!(all.iter().all(|o| o.at > 0 && !o.kind.is_empty()));
         assert_eq!(s.outputs(2).unwrap().len(), 2, "no more than asked");
+    }
+
+    /// The library is what a turn put in front of the person: a page, a document, a drawing, what it published. A
+    /// source file it wrote or edited is a change (Files changed lists it), so it stays out, rows already stored
+    /// included, and takes none of the library's places. The thread's Files tab still lists it.
+    #[test]
+    fn the_library_keeps_edited_source_files_out() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Hover policy", "claude", None, "chat", Some("C:/sim"))
+            .unwrap();
+        let write = |path: &str, content: &str| {
+            let ev = crate::artifacts::artifact_event(path, content);
+            s.record_event(t, "claude", "d1", &ev).unwrap();
+        };
+        write("C:/sim/report.html", "<h1>Run</h1>");
+        write("C:/sim/notes.md", "# Notes");
+        write("C:/sim/Flow.SVG", "<svg/>");
+        let table = crate::artifacts::publish(None, Some("Results"), "csv", "a,b\n1,2").unwrap();
+        s.record_event(t, "claude", "d1", &table.event()).unwrap();
+        for f in [
+            "ppo.py",
+            "env.py",
+            "src/main.rs",
+            "web/app.tsx",
+            "Cargo.toml",
+            "data.json",
+            "Cargo.lock",
+        ] {
+            write(&format!("C:/sim/{f}"), "x = 1");
+        }
+        for i in 0..250 {
+            write(&format!("C:/sim/parts/part{i}.py"), "x = 1");
+        }
+        let shown: Vec<String> = s
+            .outputs(200)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.title)
+            .collect();
+        assert_eq!(
+            shown,
+            ["Results", "Flow", "notes", "report"],
+            "newest first"
+        );
+        assert!(
+            s.thread_outputs(t)
+                .unwrap()
+                .here
+                .iter()
+                .any(|o| o.path == "C:/sim/ppo.py"),
+            "the thread's own Files tab keeps the edit"
+        );
+    }
+
+    /// An agent may publish under an id that a file it later writes also has as its key: the write is the key's newest
+    /// row, and still the library shows the published version, not nothing.
+    #[test]
+    fn a_written_file_never_hides_what_was_published_under_its_name() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Data", "claude", None, "chat", Some("C:/sim"))
+            .unwrap();
+        let data = crate::artifacts::publish(Some("data.json"), Some("Data"), "json", "{\"a\":1}")
+            .unwrap();
+        s.record_event(t, "claude", "d1", &data.event()).unwrap();
+        let edit = crate::artifacts::artifact_event("data.json", "{\"a\":2}");
+        s.record_event(t, "claude", "d1", &edit).unwrap();
+        let shown: Vec<(String, i64, String)> = s
+            .outputs(200)
+            .unwrap()
+            .into_iter()
+            .map(|o| (o.title, o.version, o.peek))
+            .collect();
+        assert_eq!(shown, [("Data".to_string(), 1, "{\"a\":1}".to_string())]);
+    }
+
+    /// A written picture is something to look at: every picture extension, in any case and with either slash, is in
+    /// the library. A name that only contains one (`image.png.ts`, `svg_tools.py`) is code.
+    #[test]
+    fn the_library_keeps_written_pictures_by_their_extension() {
+        let s = Store::memory_db().unwrap();
+        let t = s
+            .create_thread_as("Shots", "claude", None, "chat", Some("C:/sim"))
+            .unwrap();
+        let pictures = [
+            "C:/sim/a.svg",
+            "C:\\sim\\shots\\b.PNG",
+            "C:/sim/c.jpg",
+            "C:\\sim\\d.JpEg",
+            "C:/sim/e.gif",
+            "C:/sim/f.WEBP",
+            "C:/sim/g.avif",
+        ];
+        for p in pictures {
+            s.record_event(t, "claude", "d1", &crate::artifacts::artifact_event(p, "x"))
+                .unwrap();
+        }
+        for p in ["C:/sim/image.png.ts", "C:\\sim\\svg_tools.py", "C:/sim/png"] {
+            s.record_event(t, "claude", "d1", &crate::artifacts::artifact_event(p, "x"))
+                .unwrap();
+        }
+        let mut shown: Vec<String> = s.outputs(200).unwrap().into_iter().map(|o| o.key).collect();
+        shown.sort();
+        let mut want: Vec<String> = pictures.iter().map(|p| p.to_string()).collect();
+        want.sort();
+        assert_eq!(shown, want);
     }
 
     /// Outputs read "model-factory, Anthropic" when a Devin run on a thread started on Claude made it: an output is
