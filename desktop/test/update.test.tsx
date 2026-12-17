@@ -299,6 +299,49 @@ test("Windows: an app still running after the wait leaves the install untouched"
   }
 });
 
+test("Windows: the swap goes in when the app was started from its own folder, as its Start menu shortcut starts it", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old", ["stale.txt"]);
+  windowsInstall(staged, "new");
+  // The shortcut starts the app in its install folder, and the swap the app starts inherits that working folder.
+  const plan = updater.swap("win32", { pid: dead(), staged, root, wait: 2, hidden: true });
+  const run = spawnSync(plan.command, plan.args, { windowsHide: true, encoding: "utf8", cwd: root });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "version.txt")), "new", "the new install went in");
+  assert.match(run.stdout, /opened/);
+  assert.equal(existsSync(join(root, "stale.txt")), false);
+  assert.equal(existsSync(root + ".old"), false);
+});
+
+test("Windows: a hold on the install that ends within the wait is waited out", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old");
+  windowsInstall(staged, "new");
+  // Another program working in the install for a moment: its working folder keeps the folder from moving.
+  const held = spawn(process.execPath, ["-e", "setTimeout(() => {}, 3000)"], { cwd: root, windowsHide: true, stdio: "ignore" });
+  try {
+    const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 15, hidden: true }));
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(read(join(root, "version.txt")), "new");
+    assert.match(run.stdout, /opened/);
+    assert.equal(existsSync(root + ".old"), false);
+  } finally {
+    held.kill();
+  }
+});
+
+test("Windows: the installer's bin folder, seqd on the PATH, is kept across the swap", { skip: !onWindows && "PowerShell swap" }, () => {
+  const w = world(), root = join(w, "Example"), staged = join(w, "install");
+  windowsInstall(root, "old", ["bin/seqd.cmd", "stale.txt"]);
+  windowsInstall(staged, "new");
+  const run = runWindows(updater.swap("win32", { pid: dead(), staged, root, wait: 1, hidden: true }));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(read(join(root, "version.txt")), "new");
+  assert.equal(existsSync(join(root, "bin", "seqd.cmd")), true, "seqd stays on the PATH");
+  assert.equal(existsSync(join(root, "stale.txt")), false, "nothing else of the old install lingers");
+  assert.equal(existsSync(root + ".old"), false);
+});
+
 /** A Mac-shaped install: a bundle folder saying `tag`. */
 function bundle(root: string, tag: string) {
   put(root, ["Contents/MacOS/sequence"], tag);
