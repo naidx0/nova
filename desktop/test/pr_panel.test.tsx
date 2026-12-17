@@ -99,7 +99,7 @@ test("no request, an unreachable GitHub and a landed request say so and offer no
 });
 
 /** `PrView` drawn live in a DOM, so its effects run: `show` draws a new read, `click` presses a button by its text. */
-async function mount(first: PrPanelData) {
+async function mount(first: PrPanelData, refresh: (note?: string) => void = () => {}) {
   const { JSDOM } = createRequire(import.meta.url)("jsdom");
   const dom = new JSDOM("<main></main>", { pretendToBeVisual: true, url: "https://example.test" });
   const host = dom.window.document.querySelector("main")!;
@@ -109,7 +109,7 @@ async function mount(first: PrPanelData) {
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
-  const show = (data: PrPanelData) => React.act(async () => root.render(<PrView data={data} thread={4} refresh={() => {}} />));
+  const show = (data: PrPanelData) => React.act(async () => root.render(<PrView data={data} thread={4} refresh={refresh} />));
   const panel = (thread: string, hidden = false) =>
     React.act(async () => root.render(<PrPanel thread={thread} hidden={hidden} />));
   await show(first);
@@ -197,6 +197,20 @@ test("same-name jobs and new heads never share an open log", async () => {
     assert.equal(view.host.querySelector(".prLog")?.textContent, jobs[0].url);
     await view.show({ ...data, status: { ...data.status, head_sha: "other" } });
     assert.ok(!view.host.querySelector(".prLog"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("a successful merge command with an open request says Queued", async () => {
+  const data = { status: status(), detail, watch };
+  const notices: (string | undefined)[] = [];
+  const view = await mount(data, (note) => notices.push(note));
+  g.novaCall = async () => data.status;
+  try {
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    assert.deepEqual(notices, ["Queued"]);
   } finally {
     await view.done();
   }

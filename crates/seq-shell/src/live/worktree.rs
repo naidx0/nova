@@ -533,12 +533,14 @@ impl Live {
         .await
         .map_err(crate::e)??;
         let mut v = self.thread_pr_status(tid, path).await;
+        if v["state"] != "merged" {
+            return Ok(v);
+        }
         let working = self
             .store
             .guard()
             .thread(tid)
-            .ok()
-            .flatten()
+            .map_err(crate::e)?
             .and_then(|t| ThreadStatus::parse(&t.status))
             .is_some_and(ThreadStatus::is_working);
         if !working && self.worktree_of(tid).is_ok() {

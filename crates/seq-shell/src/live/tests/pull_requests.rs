@@ -848,3 +848,43 @@ async fn a_merge_is_refused_unless_github_says_it_is_ready() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_merge_queue_keeps_the_thread_and_worktree_open() {
+    let (dir, app, tid, gh) = pr_thread("pr-queued");
+    let live = app.live.clone();
+    let project = dir.join("project");
+    let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
+    live.store
+        .guard()
+        .set_thread_worktree(
+            tid,
+            Some((&wt.path.to_string_lossy(), &project.to_string_lossy())),
+        )
+        .unwrap();
+    let mut data = world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[]));
+    data["merge_queue"] = json!(true);
+    gh.set(data);
+    let result = live
+        .pr_merge(
+            tid,
+            URL.into(),
+            HEAD_A.into(),
+            "main".into(),
+            worktree::MergeMethod::Squash,
+            false,
+            gh.path.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["state"], "open");
+    assert!(
+        result.get("worktree").is_none() && wt.path.exists(),
+        "{result}"
+    );
+    assert_eq!(
+        live.store.guard().session_pr_state(tid).unwrap().as_deref(),
+        Some("open")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1721,7 +1721,7 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   `squash` or `rebase`; it refuses a request that is no longer ready or whose URL, base or head commit changed (re-read first, then
   `gh pr merge --match-head-commit <head>`, so GitHub refuses a push made in between too), and with `delete_branch` it
   deletes the branch on GitHub only (`--delete-branch --repo <host/owner/name>`: gh never touches the local checkout).
-  It answers the fresh `thread_pr_status` (the merged read settles the thread as above) plus `worktree: {removed, left?}`
+  It answers the fresh `thread_pr_status`. Only `merged` triggers cleanup (otherwise the panel says Queued) and adds `worktree: {removed, left?}`
   when the thread has a worktree and is not working: the worktree is wrapped up as a finished writer's is (removed with
   its branch only when clean and merged into the branch it was made from, else left with the reason). Local
   `worktree_merge` stays separate.

@@ -205,6 +205,7 @@ function Merge({ status, detail, thread, done }: {
         thread_id: thread, url: status.url, head: status.head_sha, base: status.base, method, delete_branch: drop,
       });
       ask(false);
+      if (r.state !== "merged") return done("Queued");
       const wt = r.worktree as Data | undefined;
       done(wt ? (wt.removed ? "Merged. Its worktree was removed." : `Merged. Its worktree stays: ${wt.left}`) : "Merged.");
     } catch (e) {
@@ -339,6 +340,7 @@ export function PrView({ data, thread, refresh, note }: {
   const [word, tone] = stateWord(s);
   const detail = data.detail && "threads" in data.detail ? data.detail : undefined;
   const live = s.state === "open" || s.state === "draft";
+  const queued = live && note === "Queued";
   return (
     <>
       <div className="prHead">
@@ -358,11 +360,11 @@ export function PrView({ data, thread, refresh, note }: {
         </div>
       </div>
       <div className="prState" data-tone={tone}>
-        <b>{word}</b>
-        <span>{stateNote(s)}</span>
+        <b>{queued ? "Queued" : word}</b>
+        <span>{queued ? "Waiting for GitHub to merge this request." : stateNote(s)}</span>
       </div>
-      {note && <p className="prQuiet" role="status">{note}</p>}
-      {live && <Merge key={s.url} status={s} detail={detail} thread={thread} done={refresh} />}
+      {note && note !== "Queued" && <p className="prQuiet" role="status">{note}</p>}
+      {live && !queued && <Merge key={s.url} status={s} detail={detail} thread={thread} done={refresh} />}
       <Checks key={s.head_sha} status={s} thread={thread} />
       <Reviews status={s} detail={data.detail} />
       {!!detail?.participants.length && (
