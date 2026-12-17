@@ -111,9 +111,10 @@ const ELECTRON_FACTS: &[&str] = &[
     "win.webContents.on(\"render-process-gone\", () => app.quit());",
     // request() refuses a closed socket: no answer travels after the loss.
     "if (socket.readyState !== WebSocket.OPEN) throw Error(\"Engine unavailable\");",
-    // The preview: its own session, no shell preload, nothing but web, blob and data URLs.
+    // The preview: its own session, no shell preload, nothing but web, blob and data URLs, and for a PDF only its own
+    // file and Chromium's viewer (preview.cjs `admits`). Only a PDF's view has plugins: the viewer is one.
     "next({ cancel: !safe });",
-    "webPreferences: { ...isolated, session: sandbox },",
+    "webPreferences: { ...isolated, session: sandbox, plugins: !!doc },",
     "if (teachPreload) sandbox.unregisterPreloadScript(teachPreload);",
 ];
 
