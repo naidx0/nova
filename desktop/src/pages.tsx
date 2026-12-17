@@ -1566,15 +1566,42 @@ export function GitHubSetup({ signedIn, code, credential, type }: {
     </>
   );
 }
+// One GitHub sign-in from its start. Stopping it (Cancel, closing the drawer, leaving the page) closes its code at
+// once, and nothing connects after.
+export type GitHubRun = { stopped: boolean; stop: () => void };
+export function githubRun(ask = rpc): GitHubRun {
+  const run = {
+    stopped: false,
+    stop() {
+      if (run.stopped) return;
+      run.stopped = true;
+      void ask("github_sign_in_cancel").catch(() => {});
+    },
+  };
+  return run;
+}
+// The drawer closes when idle, and while it waits on GitHub (closing stops that sign-in); not mid-call otherwise.
+export const canClose = (busy: boolean, waiting: boolean) => !busy || waiting;
 // A typed token connects as it is; otherwise sign in first when there is no GitHub sign-in yet, showing its code.
-export async function connectGitHub(token: string | undefined, show: (code: GitHubCode) => void, ask = rpc) {
+// `null` when the run was stopped: a code that came back after the stop is closed, never shown.
+export async function connectGitHub(
+  token: string | undefined,
+  show: (code: GitHubCode) => void,
+  run: GitHubRun,
+  ask = rpc,
+) {
   if (!token) {
     const code = await ask("github_sign_in_start");
+    if (code && run.stopped) {
+      await ask("github_sign_in_cancel").catch(() => false);
+      return null;
+    }
     if (code) {
       show(code);
       await ask("github_sign_in_wait");
     }
   }
+  if (run.stopped) return null;
   return ask("connect", { id: "github", token });
 }
 
@@ -1599,7 +1626,7 @@ export function Connectors({
   const [inspecting, inspect] = useState<{ id: string; name: string }>();
   const [code, show] = useState<GitHubCode>();
   const [typed, type] = useState(false);
-  const stopped = useRef(false);
+  const signIn = useRef<GitHubRun>(undefined);
   const credential = useRef<HTMLInputElement>(null);
   const known = row?.known;
   const via = ["gmail", "drive", "calendar", "slack"].includes(known?.id);
@@ -1644,21 +1671,29 @@ export function Connectors({
     type(false);
     report("");
   }
+  function close() {
+    if (!canClose(busy, !!code)) return;
+    signIn.current?.stop();
+    show(undefined);
+    select(undefined);
+  }
+  // Leaving the page ends a GitHub sign-in still waiting on GitHub.
+  useEffect(() => () => signIn.current?.stop(), []);
   useEffect(() => {
     if (!row) return;
-    const close = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) select(undefined);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
     };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
-  }, [row, busy]);
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [row, busy, code]);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
     const data = Object.fromEntries(new FormData(e.currentTarget));
     working(true);
     report("");
-    stopped.current = false;
+    let run: GitHubRun | undefined;
     try {
       if (!known) {
         let args: unknown = [];
@@ -1686,7 +1721,8 @@ export function Connectors({
         void window.nova.openExternal(url);
         return;
       } else if (github) {
-        await connectGitHub(credential.current?.value.trim() || undefined, show);
+        run = signIn.current = githubRun();
+        if (!(await connectGitHub(credential.current?.value.trim() || undefined, show, run))) return;
       } else if (row?.connector && known.auth !== "token" && !credential.current?.value) {
         sign(row.connector);
         await rpc("connector_sign_in", { id: row.connector });
@@ -1710,10 +1746,11 @@ export function Connectors({
           : via
             ? "Couldn’t save this provider."
             : github
-              ? stopped.current ? "" : "Couldn’t connect GitHub. " + reason(err)
+              ? run?.stopped ? "" : "Couldn’t connect GitHub. " + reason(err)
               : "Connection failed. Check your sign-in and try again.",
       );
     } finally {
+      if (signIn.current === run) signIn.current = undefined;
       show(undefined);
       sign("");
       if (credential.current) credential.current.value = "";
@@ -1875,7 +1912,7 @@ export function Connectors({
           className="mask"
           style={{ justifyItems: "end" }}
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setup();
+            if (e.target === e.currentTarget) close();
           }}
         >
           <form
@@ -1892,9 +1929,9 @@ export function Connectors({
               </span>
               <button
                 type="button"
-                disabled={busy}
+                disabled={!canClose(busy, !!code)}
                 title="Close setup"
-                onClick={() => setup()}
+                onClick={close}
               >
                 <X />
               </button>
@@ -1993,9 +2030,8 @@ export function Connectors({
                 <button
                   type="button"
                   onClick={() => {
-                    stopped.current = true;
+                    signIn.current?.stop();
                     show(undefined);
-                    void rpc("github_sign_in_cancel");
                   }}
                 >
                   Cancel sign-in

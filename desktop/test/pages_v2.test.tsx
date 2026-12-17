@@ -1101,7 +1101,7 @@ test("Connect on GitHub signs in only when it has to, then connects with no toke
       asked.push(params === undefined ? method : method + " " + JSON.stringify(params));
       return answers[method] ?? null;
     };
-    await pages.connectGitHub(token, (c) => shown.push(c.user_code), ask as any);
+    await pages.connectGitHub(token, (c) => shown.push(c.user_code), pages.githubRun(ask as any), ask as any);
     return { asked, shown };
   };
   assert.deepEqual(await run({}), {
@@ -1116,6 +1116,50 @@ test("Connect on GitHub signs in only when it has to, then connects with no toke
     asked: ["connect {\"id\":\"github\",\"token\":\"typed\"}"],
     shown: [],
   }, "a typed token skips the sign-in");
+});
+
+test("Cancel, closing the drawer or leaving the page stops the GitHub sign-in, and nothing connects after", async () => {
+  const code = { user_code: "ABCD-1234", verification_uri: "https://github.com/login/device" };
+  // `during` stops the run while that call is out, as a close or an unmount would.
+  const flow = async (during: string) => {
+    const asked: string[] = [];
+    const shown: string[] = [];
+    let run: ReturnType<typeof pages.githubRun>;
+    const ask = async (method: string) => {
+      asked.push(method);
+      if (method === during) run.stop();
+      if (method === "github_sign_in_cancel") throw new Error("the bridge has gone");
+      return method === "github_sign_in_start" ? code : null;
+    };
+    run = pages.githubRun(ask as any);
+    const connected = await pages.connectGitHub(undefined, (c) => shown.push(c.user_code), run, ask as any);
+    return { asked, shown, connected };
+  };
+  assert.deepEqual(await flow("github_sign_in_start"), {
+    asked: ["github_sign_in_start", "github_sign_in_cancel", "github_sign_in_cancel"],
+    shown: [],
+    connected: null,
+  }, "stopped while the code was asked for: the code that came back is closed and never shown");
+  assert.deepEqual(await flow("github_sign_in_wait"), {
+    asked: ["github_sign_in_start", "github_sign_in_wait", "github_sign_in_cancel"],
+    shown: ["ABCD-1234"],
+    connected: null,
+  }, "stopped while waiting on GitHub: no Connect after");
+  // Stopping twice asks the bridge once, and a refused cancel never escapes as an unhandled rejection.
+  const asked: string[] = [];
+  const run = pages.githubRun((async (method: string) => {
+    asked.push(method);
+    throw new Error("the bridge has gone");
+  }) as any);
+  run.stop();
+  run.stop();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(asked, ["github_sign_in_cancel"]);
+  assert.equal(run.stopped, true);
+  // The drawer closes while it waits on GitHub (the close stops the sign-in); any other busy moment keeps it open.
+  assert.equal(pages.canClose(false, false), true);
+  assert.equal(pages.canClose(true, true), true);
+  assert.equal(pages.canClose(true, false), false);
 });
 
 test("a document of blocks reaches the preview pane whole, for the pane to draw its blocks", () => {
