@@ -202,3 +202,85 @@ async fn each_field_keeps_its_own_answer_whatever_its_words() {
     );
     assert_eq!(asked.load(Ordering::SeqCst), 0, "no card for twin choices");
 }
+
+/// A form of one field `name`.
+fn one(name: &str, schema: Value) -> Value {
+    json!({"message": "Set up", "requestedSchema": {"type": "object", "properties": {name: schema}, "required": [name]}})
+}
+
+/// A form's own limits hold: a number past its bounds, a text too short, too long or not of its format, too many picks
+/// are each declined, never sent on as the person's answer. Within its limits an answer is accepted.
+#[tokio::test]
+async fn an_answer_outside_the_forms_limits_is_declined() {
+    let asked = AtomicUsize::new(0);
+    let port = one(
+        "port",
+        json!({"type": "integer", "title": "Port", "minimum": 1, "maximum": 65535}),
+    );
+    let code = one(
+        "code",
+        json!({"type": "string", "title": "Code", "minLength": 3, "maxLength": 5}),
+    );
+    let mail = one(
+        "mail",
+        json!({"type": "string", "title": "Email", "format": "email"}),
+    );
+    let day = one(
+        "day",
+        json!({"type": "string", "title": "Day", "format": "date"}),
+    );
+    let pages = one(
+        "pages",
+        json!({"type": "array", "title": "Pages", "maxItems": 1, "items": {"enum": ["Home", "Docs"]}}),
+    );
+    for (form, said, content) in [
+        (&port, json!("8080"), json!(8080)),
+        (&code, json!("abcd"), json!("abcd")),
+        (&mail, json!("ada@example.com"), json!("ada@example.com")),
+        (&day, json!("2026-03-01"), json!("2026-03-01")),
+        (&pages, json!(["Docs"]), json!(["Docs"])),
+    ] {
+        let got = answered(form, json!({"q0": said}), &asked).await;
+        assert_eq!(got["action"], "accept", "{form} {said}: {got}");
+        let key = form["requestedSchema"]["required"][0].as_str().unwrap();
+        assert_eq!(got["content"][key], content, "{got}");
+    }
+    for (form, said) in [
+        (&port, json!("70000")),
+        (&port, json!("0")),
+        (&code, json!("ab")),
+        (&code, json!("abcdef")),
+        (&mail, json!("not an address")),
+        (&day, json!("next week")),
+        (&pages, json!(["Home", "Docs"])),
+    ] {
+        assert_eq!(
+            answered(form, json!({"q0": said}), &asked).await,
+            json!({"action": "decline"}),
+            "{form} {said}"
+        );
+    }
+}
+
+/// A form the card cannot keep to is declined without a card: a list with nothing to pick from, a format or pattern it
+/// cannot check, and a field marked as a secret (a card never takes one).
+#[tokio::test]
+async fn a_form_the_card_cannot_keep_to_is_declined_unasked() {
+    for schema in [
+        json!({"type": "array", "title": "Tags", "items": {"type": "string"}}),
+        json!({"type": "string", "title": "Host", "format": "ipv4"}),
+        json!({"type": "string", "title": "Code", "pattern": "^[a-z]+$"}),
+        json!({"type": "string", "title": "Password", "format": "password"}),
+        json!({"type": "string", "title": "Token", "writeOnly": true}),
+        json!({"type": "string", "title": "Key", "isSecret": true}),
+    ] {
+        let asked = AtomicUsize::new(0);
+        let form = one("x", schema);
+        assert_eq!(
+            answered(&form, json!({"q0": "a"}), &asked).await,
+            json!({"action": "decline"}),
+            "{form}"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "no card for {form}");
+    }
+}
