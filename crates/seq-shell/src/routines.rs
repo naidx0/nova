@@ -1219,7 +1219,7 @@ pub fn start(live: Arc<Live>) {
         .store
         .lock()
         .expect("core locks do not poison")
-        .fail_unstarted_routine_runs()
+        .end_interrupted_routine_runs()
     {
         eprintln!("[routines] runs a stop cut short could not be closed: {error}");
     }

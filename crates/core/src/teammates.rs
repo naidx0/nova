@@ -111,6 +111,10 @@ pub fn may_resume(r: &Routine, run_started: i64) -> bool {
     r.enabled && r.rev.is_none_or(|rev| rev <= run_started)
 }
 
+/// What the row of a routine stored before [`Routine::access`] existed says once schema 58 made it only look.
+pub const ACCESS_NOTICE: &str =
+    "Now only looks. Choose Can make changes to give it its Pilot's access again.";
+
 /// Why a question that asks the person to pick or type an answer offers no Allow: a yes carries no answer.
 pub const ANSWER_IN_THREAD: &str = "It asks for an answer: give it in its thread.";
 
@@ -1785,7 +1789,7 @@ impl Store {
 
     /// Any of the teammate's routine runs has not ended, whatever was recorded after it: one claimed whose thread is not
     /// made yet, or one whose thread is queued, running or waiting on a question. A record left open by a crash does not
-    /// count (its thread is no longer running; [`Store::fail_unstarted_routine_runs`] ends one that never got a thread).
+    /// count (its thread is no longer running; [`Store::end_interrupted_routine_runs`] ends one that never got a thread).
     /// A failed read counts as running, so nothing starts twice.
     pub fn routine_running(&self, teammate: &str) -> bool {
         self.conn
@@ -1805,7 +1809,7 @@ impl Store {
     }
 
     /// End every open run that never got a thread: at startup none is being started, so each was cut short by a stop.
-    pub fn fail_unstarted_routine_runs(&self) -> Result<usize> {
+    pub fn end_interrupted_routine_runs(&self) -> Result<usize> {
         self.conn.execute(
             "UPDATE routine_runs SET status='failed', note='The app stopped before this run started.', ended_at=?1
              WHERE ended_at IS NULL AND status='running' AND thread_id IS NULL",
@@ -3903,8 +3907,10 @@ mod tests {
         );
     }
 
+    // Changed contract: schema 58 no longer grants such a routine its Pilot's access (no one chose it). It only looks
+    // from now on, and its row says so until the person saves it.
     #[test]
-    fn a_routine_stored_before_access_existed_keeps_its_pilots_access() {
+    fn a_routine_stored_before_access_existed_only_looks_and_says_so() {
         let dir = tempfile::TempDir::new().unwrap();
         let db = dir.path().join("sequence.db");
         let s = Store::open(&db).unwrap();
@@ -3923,8 +3929,99 @@ mod tests {
         drop(s);
         let s = Store::open(&db).unwrap();
         let access = |id: &str| s.teammate(id).unwrap().unwrap().routine.unwrap().access;
-        assert_eq!(access("legacy"), Some(Access::Work));
+        let notice = |id: &str| -> Option<String> {
+            s.conn
+                .query_row(
+                    "SELECT json_extract(profile,'$.routine.notice') FROM teammates WHERE id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(access("legacy"), Some(Access::Read));
+        assert_eq!(notice("legacy").as_deref(), Some(ACCESS_NOTICE));
         assert_eq!(access("looks"), Some(Access::Read));
+        assert_eq!(notice("looks"), None, "it chose to look");
+    }
+
+    #[test]
+    fn an_unknown_stored_time_zone_blocks_no_switch_off_or_rename() {
+        let stored = timed(At {
+            tz: Some("Mars/Olympus".into()),
+            since: Some(5),
+            ..at("08:00", &[])
+        });
+        let off = Routine {
+            enabled: false,
+            ..stored.clone()
+        };
+        assert!(check_routine_at(Some(&stored), &off, 10).is_ok());
+        let renamed = Routine {
+            name: Some("Brief".into()),
+            ..stored.clone()
+        };
+        assert!(check_routine_at(Some(&stored), &renamed, 10).is_ok());
+        assert!(check_routine_at(Some(&off), &stored, 10).is_ok(), "back on");
+        let moved = Routine {
+            at: Some(At {
+                time: "09:00".into(),
+                ..stored.at.clone().unwrap()
+            }),
+            ..stored.clone()
+        };
+        assert_eq!(
+            check_routine_at(Some(&stored), &moved, 10).unwrap_err(),
+            "Pick a time zone this computer knows.",
+            "a schedule that changes is checked"
+        );
+        assert!(check_routine_at(None, &stored, 10).is_err());
+    }
+
+    #[test]
+    fn a_run_the_app_stopped_ends_at_start_unless_a_question_waits_on_it() {
+        use crate::threadstatus::ThreadStatus;
+        let s = Store::memory_db().unwrap();
+        let attached = |mate: &str, status: ThreadStatus| {
+            let run = s.begin_routine_run(mate, "every", "running", "").unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.set_thread_status(thread, status, 1).unwrap();
+            thread
+        };
+        attached("juniper", ThreadStatus::Running);
+        let asked = attached("tide", ThreadStatus::Waiting);
+        s.put_held(
+            "a1",
+            "r1",
+            Some(asked),
+            "tide",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        s.begin_routine_run("miso", "every", "running", "").unwrap();
+        // What the app does at start: settle the runs the last close cut short, then their routines' records.
+        s.settle_orphans("This run ended when the app closed.")
+            .unwrap();
+        s.end_interrupted_routine_runs().unwrap();
+        let newest = |mate: &str| s.routine_runs(Some(mate), 1).unwrap().remove(0);
+        for mate in ["juniper", "miso"] {
+            let run = newest(mate);
+            assert_eq!(
+                (run.status.as_str(), run.ended_at.is_some()),
+                ("failed", true),
+                "{mate}"
+            );
+            assert!(!s.routine_running(mate));
+        }
+        let waits = newest("tide");
+        assert_eq!((waits.status.as_str(), waits.ended_at), ("running", None));
+        assert!(
+            s.routine_running("tide"),
+            "its question can still be answered"
+        );
     }
 
     #[test]
