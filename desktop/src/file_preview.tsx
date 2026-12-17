@@ -364,6 +364,7 @@ function NotebookCell({ cell, language }: { cell: Cell; language: string }) {
 export function NotebookView({ notebook }: { notebook: Notebook }) {
   return (
     <div className="notebook scroll">
+      {notebook.truncated && <p className="tableFoot muted" role="status">Preview truncated. Some cells or outputs are hidden.</p>}
       {notebook.cells.map((c, i) => <NotebookCell key={i} cell={c} language={notebook.language} />)}
     </div>
   );

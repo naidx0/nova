@@ -243,6 +243,38 @@ test("a notebook's cells and outputs are read, terminal colours dropped, and not
   assert.throws(() => parse.parseNotebook("not json"));
 });
 
+const notebook = (cells: unknown[]) => parse.parseNotebook(JSON.stringify({ cells }));
+const notebookPage = (nb: ReturnType<typeof parse.parseNotebook>) => renderToStaticMarkup(<view.NotebookView notebook={nb} />);
+
+test("a small notebook with 100,000 cells previews only the first 200", () => {
+  const nb = notebook(Array(100_000).fill({ cell_type: "code", source: "x" }));
+  assert.equal(nb.cells.length, 200);
+  const page = notebookPage(nb);
+  assert.equal((page.match(/class="nbCell"/g) ?? []).length, 200);
+  assert.match(page, /Preview truncated/);
+});
+
+test("a notebook only reads the first 16 outputs of each cell", () => {
+  const stream = { output_type: "stream", text: "line" };
+  const nb = notebook([{ outputs: Array(20_000).fill(stream) }, { outputs: [stream] }]);
+  assert.deepEqual(nb.cells.map((c) => c.outputs.length), [16, 1]);
+  assert.match(notebookPage(nb), /Preview truncated/);
+});
+
+test("a notebook has at most 64 HTML frames across cells and keeps later plain output", () => {
+  const html = { output_type: "display_data", data: { "text/html": "<b>result</b>" } };
+  const cells = Array(4).fill({ outputs: Array(16).fill(html) });
+  const exact = notebookPage(notebook([...cells, ...Array(196).fill({ cell_type: "raw" })]));
+  assert.equal((exact.match(/<iframe /g) ?? []).length, 64);
+  assert.doesNotMatch(exact, /Preview truncated/);
+  const nb = notebook([...cells, { outputs: [html, { output_type: "stream", text: "finished" }] }]);
+  assert.deepEqual(nb.cells.at(-1)?.outputs.map((o) => o.kind), ["text"]);
+  const page = notebookPage(nb);
+  assert.equal((page.match(/<iframe /g) ?? []).length, 64);
+  assert.match(page, /finished/);
+  assert.match(page, /Preview truncated/);
+});
+
 test("a drawing and a notebook's HTML never run their scripts or load anything", () => {
   // The drawing is a picture: an <img> of its text, never its markup in the page.
   const svg = renderToStaticMarkup(<view.Picture src={parse.svgSource(text("drawing.svg"))} name="drawing.svg" />);

@@ -32,6 +32,9 @@ env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
 env.NO_PROXY = "localhost,127.0.0.1";
 // The project: one file of each type, a picture that is really text, and a table past the 8 MB cap.
 cpSync(fixtures, project, { recursive: true });
+writeFileSync(join(project, "long.ipynb"), JSON.stringify({
+  cells: Array.from({ length: 201 }, (_, i) => ({ cell_type: "code", execution_count: i + 1, source: "print(" + i + ")" })),
+}));
 writeFileSync(join(project, "wide.csv"), "city,country" + ",".repeat(100_000) + "\nLyon,France\n");
 writeFileSync(join(project, "long.jsonl"), '{"ok":true}\n'.repeat(100_000));
 writeFileSync(join(project, "fake.png"), "<script>alert(1)</script>\n");
@@ -250,9 +253,10 @@ try {
   await files.locator(".tableRow").first().waitFor();
   assert.equal(await files.locator(".td").first().innerText(), "Lyon", "Preview reads the draft");
   await snap("files-cities-draft");
-  for (const name of ["wide.csv", "long.jsonl"]) {
+  for (const name of ["wide.csv", "long.jsonl", "long.ipynb"]) {
     await pick(name);
     await files.getByText(/Preview truncated/).waitFor();
+    if (name === "long.ipynb") assert.equal(await files.locator(".nbCell").count(), 200);
     await snap("files-" + name.replace(".", "-"));
   }
   // A picture whose bytes are text is never drawn; a table past the cap is not read and says its size.

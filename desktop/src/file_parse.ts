@@ -159,7 +159,10 @@ export type CellOutput =
   | { kind: "markdown"; text: string }
   | { kind: "error"; text: string };
 export type Cell = { kind: "markdown" | "code" | "raw"; source: string; count: number | null; outputs: CellOutput[] };
-export type Notebook = { language: string; cells: Cell[] };
+export type Notebook = { language: string; cells: Cell[]; truncated: boolean };
+const NOTEBOOK_CELLS = 200;
+const CELL_OUTPUTS = 16;
+const NOTEBOOK_FRAMES = 64;
 type Json = Record<string, unknown>;
 const joined = (s: unknown) => (Array.isArray(s) ? s.filter((x) => typeof x === "string").join("") : typeof s === "string" ? s : "");
 const BASE64 = /^[A-Za-z0-9+/=\s]+$/;
@@ -192,12 +195,33 @@ export function parseNotebook(text: string): Notebook {
   const info = (meta.language_info ?? {}) as Json;
   const spec = (meta.kernelspec ?? {}) as Json;
   const language = String(info.name ?? spec.language ?? "python").toLowerCase();
-  const cells = (nb.cells as Json[]).filter((c) => c && typeof c === "object").map((c): Cell => {
+  // Limit input slots before converting any cells or outputs. Frames share a budget across the notebook.
+  let truncated = nb.cells.length > NOTEBOOK_CELLS;
+  let frames = 0;
+  const cells: Cell[] = [];
+  for (const c of nb.cells.slice(0, NOTEBOOK_CELLS)) {
+    if (!c || typeof c !== "object") continue;
     const kind = c.cell_type === "markdown" || c.cell_type === "raw" ? c.cell_type : "code";
-    const outputs = kind === "code" && Array.isArray(c.outputs) ? (c.outputs as Json[]).map(output).filter((o) => o !== null) : [];
-    return { kind, source: joined(c.source), count: typeof c.execution_count === "number" ? c.execution_count : null, outputs };
-  });
-  return { language, cells };
+    const outputs: CellOutput[] = [];
+    if (kind === "code" && Array.isArray(c.outputs)) {
+      if (c.outputs.length > CELL_OUTPUTS) truncated = true;
+      for (const item of c.outputs.slice(0, CELL_OUTPUTS)) {
+        if (!item || typeof item !== "object") continue;
+        const out = output(item);
+        if (!out) continue;
+        if (out.kind === "html") {
+          if (frames === NOTEBOOK_FRAMES) {
+            truncated = true;
+            continue;
+          }
+          frames++;
+        }
+        outputs.push(out);
+      }
+    }
+    cells.push({ kind, source: joined(c.source), count: typeof c.execution_count === "number" ? c.execution_count : null, outputs });
+  }
+  return { language, cells, truncated };
 }
 
 // The document a notebook's HTML output is drawn as, inside a frame with `sandbox` and no allow-scripts: its own policy

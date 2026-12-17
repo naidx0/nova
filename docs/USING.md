@@ -50,8 +50,9 @@ search, films and sounds (MP4, WebM, MOV, MP3, WAV, Ogg, M4A) with their own con
 tree and JSON Lines a record a row, Markdown, and Jupyter notebooks with their outputs. **Preview** and **Source**
 switch a drawing, table, JSON, Markdown or notebook to its text. In Files, Preview shows your unsaved edits. Switch
 back to Source to keep editing or save. Tables show up to 100 columns, 100,000 data rows, 250,000 cells and 4,096
-characters per cell. JSON Lines shows up to 2,000 records within the first 524,288 characters. A notice tells you
-when the preview is truncated. Previews open files up to 8 MB. A larger file or one with no preview shows its size.
+characters per cell. JSON Lines shows up to 2,000 records within the first 524,288 characters. Notebook previews
+show up to 200 cells, 16 outputs per cell and 64 HTML frames in total. A notice tells you when the preview
+is truncated. Previews open files up to 8 MB. A larger file or one with no preview shows its size.
 Local files offer **Show in folder**. **Open with system app** is available only for recognized files that pass
 the type and permission checks. A drawing appears as a picture, notebook HTML runs in a frame with scripts
 disabled, and the PDF viewer blocks external links. A
