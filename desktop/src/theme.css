@@ -3476,8 +3476,8 @@ img.avatar {
   inset: 0;
   border-radius: 50%;
 }
-/* The halo: a disc under the dot that grows to 5px past its ring and fades in, on the compositor (a pulsing shadow
-   repainted the rail every frame). At rest it is the dot's own size, out of sight. */
+/* The halo: a disc under the dot that grows to 5px past the dot's edge and fades in, on the compositor (a pulsing
+   shadow repainted the rail every frame). At rest it is the dot's own size, out of sight. */
 .rail .updateRail .updateDot::before {
   inset: -5px;
   background: var(--planw);

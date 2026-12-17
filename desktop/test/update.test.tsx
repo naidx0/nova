@@ -519,7 +519,7 @@ test("the rail shows the cloud button only when an update waits, titled with its
 
 // The dot's halo pulsed as a box-shadow, which the compositor cannot run: the main thread repainted the rail every
 // frame for as long as an update waited. It is a disc under the dot that only scales and fades, with the same reach
-// (from the dot's edge to 5px past its ring) and the same --planw at its peak, on the same 2.4s glide.
+// (5px past the dot's edge) and the same --planw at its peak, on the same 2.4s glide.
 test("the waiting dot's halo pulses on the compositor: a disc that scales and fades, never a painted shadow", () => {
   const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   // The rule whose whole selector is `selector`, not the end of a list (the line before it does not end in a comma).
