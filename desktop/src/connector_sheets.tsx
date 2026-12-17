@@ -160,13 +160,17 @@ export function AddServer({ name = "", taken, close, added }: {
     report("");
   };
   const stdio = d.kind === "stdio";
+  const plain = !stdio && d.url.trim().startsWith("http://");
   async function check() {
     const mine = ++last.current;
     test(true);
     record(undefined);
     report("");
     const got = await testDraft(d, taken);
-    if (mine === last.current) record(got);
+    if (mine === last.current) {
+      if (plain && got.sign_in && !d.headers.length) set({ ...d, headers: [{ key: "", value: "" }] });
+      record(got);
+    }
     test(false);
   }
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -208,7 +212,7 @@ export function AddServer({ name = "", taken, close, added }: {
           Server URL
           <input name="url" type="url" className="mono" spellCheck={false} autoComplete="off" placeholder="https://"
             value={d.url} onChange={(e) => edit({ url: e.target.value })} />
-          <small className="muted">A server that signs in from the browser offers Sign in once it is added.</small>
+          {!plain && <small className="muted">A server that signs in from the browser offers Sign in once it is added.</small>}
         </label>
       )}
       {stdio ? (
@@ -217,7 +221,7 @@ export function AddServer({ name = "", taken, close, added }: {
         <Pairs title="Headers" noun="Header" rows={d.headers} set={(headers) => edit({ headers })} />
       )}
       <small className="muted">Values are kept in this computer's credential store, never in a file.</small>
-      <Result tried={tried} testing={testing} />
+      <Result plain={plain} tried={tried} testing={testing} />
       {problem && <p className="red" role="alert">{problem}</p>}
       <div className="connActions">
         <button type="button" className="sq" disabled={busy} onClick={check}>Test connection</button>
@@ -265,7 +269,7 @@ export function SetHeaders({ c, close, saved }: { c: Data; close: () => void; sa
   );
 }
 
-function Result({ tried, testing }: { tried?: Tried; testing: boolean }) {
+function Result({ tried, testing, plain }: { plain: boolean; tried?: Tried; testing: boolean }) {
   if (testing)
     return (
       <p className="connResult" role="status">
@@ -276,7 +280,9 @@ function Result({ tried, testing }: { tried?: Tried; testing: boolean }) {
   if (tried.sign_in)
     return (
       <p className="connResult NeedsYou" role="status">
-        This server asks you to sign in. Add it, then choose Sign in on its row.
+        {plain
+          ? "This server needs a header. Enter its name and value above, then test again."
+          : "This server asks you to sign in. Add it, then choose Sign in on its row."}
       </p>
     );
   if (tried.error) return <p className="connResult red" role="alert">{tried.error}</p>;

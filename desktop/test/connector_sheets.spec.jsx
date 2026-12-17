@@ -71,3 +71,23 @@ test("a server listed twice goes once, and the copy left out asks for nothing", 
   expect(imported).toHaveBeenCalledWith(["notes"]);
   expect(errors.mock.calls.flat().join(" ")).not.toContain("same key");
 });
+
+test("a plain HTTP 401 offers a header field and only HTTPS offers sign-in", async () => {
+  window.nova.call.mockResolvedValue({ sign_in: true, tools: [] });
+  await act(async () => root.render(<AddServer name="Docs" taken={[]} close={() => {}} added={() => {}} />));
+  await act(async () => button("URL").click());
+  const probe = async (url) => {
+    await act(async () => typeInto(host.querySelector("input[name=url]"), url));
+    await act(async () => button("Test connection").click());
+  };
+  await probe("https://docs.example.test/mcp");
+  expect(host.textContent).toContain("choose Sign in");
+  await probe("http://127.0.0.1:3000/mcp");
+  expect(host.textContent).toContain("This server needs a header.");
+  expect(host.textContent).not.toContain("Sign in");
+  const field = host.querySelector('[aria-label="Header name"]');
+  expect(field).toBeTruthy();
+  await act(async () => typeInto(field, "Authorization"));
+  await act(async () => button("Test connection").click());
+  expect(host.querySelectorAll('[aria-label="Header name"]')).toHaveLength(1);
+});
