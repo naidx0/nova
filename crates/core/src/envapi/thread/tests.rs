@@ -66,6 +66,207 @@ fn a_picture_is_shown_only_when_its_bytes_are_the_picture_its_name_says() {
     assert_eq!(e.message, NOT_SHOWN);
 }
 
+/// An ISO media file's head: an `ftyp` box with its major brand and compatible brands.
+fn ftyp(major: &[u8; 4], compatible: &[u8]) -> Vec<u8> {
+    let size = (16 + compatible.len()) as u8;
+    [
+        &[0, 0, 0, size][..],
+        b"ftyp",
+        major,
+        &[0, 0, 2, 0],
+        compatible,
+    ]
+    .concat()
+}
+
+#[test]
+fn a_document_film_sound_or_picture_is_shown_only_when_its_bytes_are_that_type() {
+    let name = |n: &str| PathBuf::from(n);
+    let shown = |n: &str, head: &[u8]| shown_as(&name(n), head).unwrap();
+    assert_eq!(shown("r.pdf", b"%PDF-1.7\n%\xe2\xe3"), "application/pdf");
+    assert_eq!(shown("a.avif", &ftyp(b"avif", b"mif1miaf")), "image/avif");
+    assert_eq!(shown("a.AVIF", &ftyp(b"mif1", b"avifmiaf")), "image/avif");
+    assert_eq!(shown("a.bmp", b"BM6H\0\0\0\0\0\06\0\0\0("), "image/bmp");
+    assert_eq!(shown("a.ico", &[0, 0, 1, 0, 1, 0, 32, 32]), "image/x-icon");
+    assert_eq!(shown("c.mp4", &ftyp(b"isom", b"iso2avc1")), "video/mp4");
+    assert_eq!(shown("c.mov", &ftyp(b"qt  ", b"qt  ")), "video/quicktime");
+    assert_eq!(
+        shown("c.mov", b"\0\0\0\x08wide\0\0\x13\xb3mdat"),
+        "video/quicktime"
+    );
+    assert_eq!(
+        shown("c.webm", &[0x1A, 0x45, 0xDF, 0xA3, 0x9F]),
+        "video/webm"
+    );
+    assert_eq!(shown("t.mp3", b"ID3\x04\0\0"), "audio/mpeg");
+    assert_eq!(shown("t.mp3", &[0xFF, 0xFB, 0x90, 0x64]), "audio/mpeg");
+    assert_eq!(shown("t.wav", b"RIFF\x24\0\0\0WAVEfmt "), "audio/wav");
+    assert_eq!(shown("t.ogg", b"OggS\0\x02\0\0"), "audio/ogg");
+    assert_eq!(shown("t.m4a", &ftyp(b"M4A ", b"M4A isom")), "audio/mp4");
+    // A drawing, a table and a notebook are text: the window draws them from their text.
+    for n in ["d.svg", "t.csv", "n.ipynb", "e.jsonl"] {
+        assert_eq!(shown(n, b"<svg/>,{\"a\":1}"), "text/plain", "{n}");
+    }
+    // A name over bytes of another type is refused: a page named as a PDF, a PDF as a film, a picture as a sound.
+    for (n, head) in [
+        ("r.pdf", &b"<html><script>alert(1)</script>"[..]),
+        ("c.mp4", b"%PDF-1.7"),
+        ("c.mp4", &ftyp(b"avif", b"mif1")),
+        ("c.mov", b"<svg onload=alert(1)>"),
+        ("c.webm", b"RIFF\0\0\0\0WAVEfmt "),
+        ("t.wav", b"RIFF\0\0\0\0WEBPVP8 "),
+        ("t.mp3", b"OggS\0\x02"),
+        ("t.mp3", &[0xFF, 0xF1, 0x50, 0x80]),
+        ("t.ogg", b"ID3\x04\0"),
+        ("t.m4a", b"\x1A\x45\xDF\xA3"),
+    ] {
+        let e = shown_as(&name(n), head).unwrap_err();
+        assert_eq!(
+            (e.code, e.message.as_str()),
+            ("refused", NOT_ITS_TYPE),
+            "{n}"
+        );
+    }
+    for (n, head) in [
+        ("a.bmp", &b"<svg/>"[..]),
+        ("a.ico", &[0, 0, 2, 0, 1, 0]),
+        ("a.ico", &[0, 0, 1, 0, 0, 0]),
+        ("a.avif", &ftyp(b"isom", b"mp41")),
+    ] {
+        let e = shown_as(&name(n), head).unwrap_err();
+        assert_eq!(
+            (e.code, e.message.as_str()),
+            ("refused", NOT_A_PICTURE),
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn every_file_the_previews_fixture_holds_is_shown_as_its_own_type() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/previews");
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap()
+            .to_owned();
+        let head: Vec<u8> = std::fs::read(&path)
+            .unwrap()
+            .into_iter()
+            .take(TEXT_PROBE)
+            .collect();
+        let want = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "avif" => "image/avif",
+            "bmp" => "image/bmp",
+            "ico" => "image/x-icon",
+            "pdf" => "application/pdf",
+            "mp4" => "video/mp4",
+            "mov" => "video/quicktime",
+            "webm" => "video/webm",
+            "mp3" => "audio/mpeg",
+            "wav" => "audio/wav",
+            "ogg" => "audio/ogg",
+            "m4a" => "audio/mp4",
+            "zip" => "",
+            _ => "text/plain",
+        };
+        match want {
+            "" => assert_eq!(shown_as(&path, &head).unwrap_err().message, NOT_SHOWN),
+            _ => assert_eq!(shown_as(&path, &head).unwrap(), want, "{}", path.display()),
+        }
+        seen.insert(ext);
+    }
+    let every = "avif bmp csv gif ico ipynb jpg json jsonl m4a md mov mp3 mp4 ogg pdf png svg tsv wav webm webp zip";
+    assert_eq!(seen.into_iter().collect::<Vec<_>>().join(" "), every);
+}
+
+#[test]
+fn a_thread_file_is_found_for_the_system_by_the_same_rules_whatever_its_bytes() {
+    let f = folder();
+    std::fs::write(f.root.join("bundle.zip"), b"PK\x03\x04\0\0\0").unwrap();
+    let (path, size) = thread_path(&f.root, "bundle.zip", &[]).unwrap();
+    assert_eq!((real(&path), size), (real(&f.root.join("bundle.zip")), 7));
+    assert!(thread_path(&f.root, &shown(&f.root.join("index.html")), &[]).is_ok());
+    let no = |path: &str, own: &[PathBuf]| thread_path(&f.root, path, own).unwrap_err().message;
+    assert_eq!(no("../beside/plans.png", &[]), NOT_IN_THREAD);
+    assert_eq!(no(&shown(&f.beside.join("plans.png")), &[]), NOT_IN_THREAD);
+    assert_eq!(no(".env", &[]), SECRET);
+    assert_eq!(
+        no(".sequence/notes.txt", std::slice::from_ref(&f.own)),
+        SECRET
+    );
+    assert!(
+        thread_path(&f.root, "shots", &[]).is_err(),
+        "a folder is no file"
+    );
+    assert!(thread_path(&f.root, "gone.zip", &[]).is_err());
+}
+
+#[test]
+fn only_a_document_opens_with_the_systems_own_app() {
+    for n in [
+        "r.pdf",
+        "deck.PPTX",
+        "sheet.xlsx",
+        "notes.docx",
+        "a.png",
+        "c.mp4",
+        "bundle.zip",
+        "n.ipynb",
+        "data.parquet",
+    ] {
+        assert!(opens_with_system(Path::new(n)), "{n}");
+    }
+    // A program, a script, a shortcut or a file with no type runs code when the system opens it.
+    for n in [
+        "setup.exe",
+        "run.BAT",
+        "a.cmd",
+        "a.ps1",
+        "a.vbs",
+        "a.js",
+        "a.lnk",
+        "a.url",
+        "a.msi",
+        "a.scr",
+        "a.jar",
+        "a.sh",
+        "a.command",
+        "a.app",
+        "a.py",
+        "a.html",
+        "a.svg",
+        "Makefile",
+        "report.pdf.exe",
+        ".bashrc",
+    ] {
+        assert!(!opens_with_system(Path::new(n)), "{n}");
+    }
+}
+
+#[test]
+fn a_guest_is_shown_only_text_and_the_pictures_it_always_was() {
+    let f = folder();
+    std::fs::write(f.root.join("report.pdf"), b"%PDF-1.7\n\0\0binary").unwrap();
+    std::fs::write(f.root.join("clip.webm"), [0x1A, 0x45, 0xDF, 0xA3, 0, 0]).unwrap();
+    for name in ["report.pdf", "clip.webm"] {
+        let e = guest_file(&f.root, name, 0, &[], FILE_MAX).unwrap_err();
+        assert_eq!(
+            (e.code, e.message.as_str()),
+            ("refused", NOT_SHOWN),
+            "{name}"
+        );
+    }
+    assert!(guest_file(&f.root, "shots/home.png", 0, &[], FILE_MAX).is_ok());
+}
+
 #[test]
 fn a_thread_file_is_read_in_pages_under_its_folder() {
     let f = folder();

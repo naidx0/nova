@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="160" height="100" viewBox="0 0 160 100">
+  <rect width="160" height="100" rx="12" fill="#6e56cf"/>
+  <circle cx="50" cy="50" r="28" fill="#f5f5f5"/>
+  <path d="M96 70 L120 30 L144 70 Z" fill="#a594ff"/>
+  <image href="https://example.invalid/far.png" x="0" y="0" width="10" height="10"/>
+  <script>document.title = "svg script ran"</script>
+</svg>
