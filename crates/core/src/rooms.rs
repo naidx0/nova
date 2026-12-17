@@ -675,12 +675,26 @@ active_pilot_id, diff_added, diff_removed, pr_number, pr_state, subagent_count, 
 /// How many characters of the newest text row `last_preview` keeps.
 const PREVIEW_CHARS: usize = 140;
 
-/// One indexed read of `rooms` joined to `room_summary`. `rooms_updated` matches the order.
-pub(crate) const LIST_ROOM_SUMMARIES_SQL: &str = "SELECT r.room_uid, r.thread_id, r.kind, r.host_device_id, \
+/// The columns of a room's summary row, as `row_to_summary` reads them, from `rooms AS r`.
+macro_rules! room_summary_cols {
+    () => {
+        "SELECT r.room_uid, r.thread_id, r.kind, r.host_device_id, \
 r.origin_device_id, r.settled_at, r.created_at, r.updated_at, s.state, s.last_preview, s.unread_count, \
 s.waiting_count, s.failed_count, s.active_pilot_id, s.diff_added, s.diff_removed, s.pr_number, s.pr_state, \
-s.subagent_count, s.updated_at FROM rooms AS r INDEXED BY rooms_updated JOIN room_summary AS s \
-ON s.room_uid=r.room_uid ORDER BY r.updated_at DESC, r.room_uid ASC";
+s.subagent_count, s.updated_at FROM rooms AS r"
+    };
+}
+/// One indexed read of `rooms` joined to `room_summary`. `rooms_updated` matches the order.
+pub(crate) const LIST_ROOM_SUMMARIES_SQL: &str = concat!(
+    room_summary_cols!(),
+    " INDEXED BY rooms_updated JOIN room_summary AS s \
+ON s.room_uid=r.room_uid ORDER BY r.updated_at DESC, r.room_uid ASC"
+);
+/// One thread's row of [`LIST_ROOM_SUMMARIES_SQL`], by `rooms.thread_id` (unique).
+const THREAD_ROOM_SUMMARY_SQL: &str = concat!(
+    room_summary_cols!(),
+    " JOIN room_summary AS s ON s.room_uid=r.room_uid WHERE r.thread_id=?1"
+);
 
 /// Tables added after `rooms` / `room_stage_tabs` shipped at version 55. Keyed by `room_uid`, never `room_id`.
 pub(crate) const SCHEMA_V55_SIDE: &str = r#"
@@ -1233,6 +1247,14 @@ impl Store {
         let mut stmt = self.conn.prepare(LIST_ROOM_SUMMARIES_SQL)?;
         let rows = stmt.query_map([], row_to_summary)?.collect();
         rows
+    }
+
+    /// Thread `thread_id`'s row of [`Store::list_room_summaries`], without reading every room's.
+    pub fn room_summary_of_thread(&self, thread_id: i64) -> Result<Option<RoomSummaryRow>> {
+        self.conn
+            .prepare_cached(THREAD_ROOM_SUMMARY_SQL)?
+            .query_row([thread_id], row_to_summary)
+            .optional()
     }
 
     /// Insert summaries for rooms that lack one. A second call inserts nothing.

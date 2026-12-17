@@ -447,6 +447,7 @@ impl Store {
         body: &str,
         author: Option<&str>,
     ) -> rusqlite::Result<i64> {
+        self.flush_text(thread_id)?;
         let t = now();
         self.conn.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at,author) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -719,6 +720,7 @@ impl Store {
             .is_some_and(|rs| rs.iter().any(|r| r.emoji == emoji && r.mine));
         let body = serde_json::json!({ "type": "reaction", "message": message_id, "emoji": emoji, "on": on }).to_string();
         // Not `add_message_by`: a reaction neither moves the thread up the sidebar nor notifies anyone.
+        self.flush_text(thread_id)?;
         self.conn.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at,author) VALUES(?1,'system','reaction',?2,?3,?4)",
             params![thread_id, body, now(), who],
@@ -885,6 +887,7 @@ impl Store {
     pub fn note_reply(&self, thread_id: i64, reply_to: i64, who: &str) -> rusqlite::Result<i64> {
         let body = serde_json::json!({ "type": "reply", "reply_to": reply_to }).to_string();
         // Like a reaction: neither moves the thread up the sidebar nor notifies anyone.
+        self.flush_text(thread_id)?;
         self.conn.execute(
             "INSERT INTO messages(thread_id,role,kind,body,created_at,author) VALUES(?1,'system','reply',?2,?3,?4)",
             params![thread_id, body, now(), who],

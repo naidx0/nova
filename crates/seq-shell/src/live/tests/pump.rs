@@ -57,9 +57,10 @@ async fn production_pump_associates_batched_text_and_artifact_with_the_run() {
         .unwrap()
         .run_proof_snapshot("run-a", thread)
         .unwrap();
+    // Changed with the per-window write: the two pieces queued together are stored as one row of the run.
     assert_eq!(
         snapshot.messages.iter().map(|m| m.id).collect::<Vec<_>>(),
-        vec![input, input + 1, input + 2]
+        vec![input, input + 1]
     );
     assert_eq!(snapshot.artifacts.len(), 1);
     assert_eq!(snapshot.artifacts[0].content, "<p>run output</p>");
@@ -91,11 +92,16 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
         .unwrap()
         .create_thread("stream", "claude", None)
         .unwrap();
+    // Changed with the per-window write: pieces are stored a window (or 16 KiB) at a time, so the stream is counted
+    // in its words, not its rows, and each piece is long enough that it takes many writes.
+    const WORDS: usize = 10_000 * 100;
     let (tx, rx) = mpsc::channel(10_001);
     for _ in 0..10_000 {
-        tx.send(AgentEvent::Text { delta: "x".into() })
-            .await
-            .unwrap();
+        tx.send(AgentEvent::Text {
+            delta: "x".repeat(100),
+        })
+        .await
+        .unwrap();
     }
     drop(tx);
 
@@ -141,14 +147,9 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
                     std::time::Instant::now() < by,
                     "the 10,000-event stream was not fully stored in 60 s ({reads} reads)"
                 );
-                let stored = store
-                    .lock()
-                    .unwrap()
-                    .messages(thread, 0, 10_001)
-                    .unwrap()
-                    .len();
+                let stored = stored_text(&store.lock().unwrap(), thread).len();
                 reads += 1;
-                if stored == 10_000 {
+                if stored == WORDS {
                     break;
                 }
                 if stored > 0 {
@@ -166,15 +167,7 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
         mid_stream > 0,
         "no chat read completed while 10,000 events were being stored ({reads} reads)"
     );
-    assert_eq!(
-        store
-            .lock()
-            .unwrap()
-            .messages(thread, 0, 10_001)
-            .unwrap()
-            .len(),
-        10_000
-    );
+    assert_eq!(stored_text(&store.lock().unwrap(), thread).len(), WORDS);
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -919,4 +912,405 @@ async fn failed_resume_record_write_overrides_an_earlier_done_event() {
     );
     drop(raw);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A run of `run-a` in a new thread of a memory store, pumped on this runtime: what it was shown, in order, and its
+/// handle. The shown events carry the thread's agent text as stored at the moment each non-text event was shown.
+#[allow(clippy::type_complexity)]
+fn streamed_run() -> (
+    Arc<Mutex<Store>>,
+    i64,
+    mpsc::Sender<AgentEvent>,
+    Arc<Mutex<Vec<(AgentEvent, Option<String>)>>>,
+    tokio::task::JoinHandle<Result<(), String>>,
+) {
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = {
+        let s = store.lock().unwrap();
+        let t = s.create_thread("stream", "claude", None).unwrap();
+        s.add_run_message("run-a", t, "user", "text", "write it")
+            .unwrap();
+        t
+    };
+    let shown = Arc::new(Mutex::new(Vec::new()));
+    let (tx, rx) = mpsc::channel(64);
+    let (seen, kept) = (shown.clone(), store.clone());
+    let pump = tokio::spawn(pump_events_hiding_for_run(
+        "run-a".into(),
+        seq_usage::RunClass::ChatTurn,
+        store.clone(),
+        None,
+        thread,
+        "claude".into(),
+        "account".into(),
+        |_| "account".into(),
+        rx,
+        move |ev| {
+            let stored = (!matches!(ev, AgentEvent::Text { .. }))
+                .then(|| stored_text(&kept.lock().unwrap(), thread));
+            seen.lock().unwrap().push((ev, stored));
+            true
+        },
+        crate::peers::sanitize::Hide::default(),
+        None,
+        None,
+    ));
+    (store, thread, tx, shown, pump)
+}
+
+/// The words of `thread`'s agent text rows, oldest first.
+fn stored_text(s: &Store, thread: i64) -> String {
+    text_rows(s, thread).concat()
+}
+
+/// Each of `thread`'s agent text rows, as its words.
+fn text_rows(s: &Store, thread: i64) -> Vec<String> {
+    s.messages(thread, 0, 100_000)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .filter_map(|m| match serde_json::from_str(&m.body) {
+            Ok(AgentEvent::Text { delta }) => Some(delta),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A reply streamed a piece at a time is shown a piece at a time, as each arrives, but stored a window at a time: 50
+/// pieces 10 ms apart are a handful of rows while they stream, not 50 writes (each a commit, a run log line and, at the
+/// reply's end, a row the fold deletes). The reply reads the same, and once it ends it is one row as before.
+#[tokio::test(start_paused = true)]
+async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let pieces: Vec<String> = (0..50).map(|i| format!("w{i} ")).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        tx.send(AgentEvent::Text {
+            delta: piece.clone(),
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert_eq!(shown.lock().unwrap().len(), i + 1, "shown as it arrives");
+    }
+    let rows = text_rows(&store.lock().unwrap(), thread).len();
+    assert!(
+        (4..=6).contains(&rows),
+        "50 pieces over 500 ms are stored in {rows} rows, not one per piece"
+    );
+    tx.send(AgentEvent::Done {
+        summary: String::new(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let whole = pieces.concat();
+    let s = store.lock().unwrap();
+    assert_eq!(
+        text_rows(&s, thread),
+        vec![whole.clone()],
+        "one row at the end"
+    );
+    let shown = shown.lock().unwrap();
+    let words: String = shown
+        .iter()
+        .filter_map(|(ev, _)| match ev {
+            AgentEvent::Text { delta } => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(words, whole, "every piece shown, in order");
+    assert_eq!(shown.len(), 51);
+}
+
+/// The child finishes after the window showed the second piece but before the pump's timer can save it.
+#[tokio::test(start_paused = true)]
+async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let TestApp { live, .. } = live_app(dir.path(), vec![]);
+    let (lead, child) = {
+        let s = live.store.guard();
+        let lead = s.create_thread("lead", "claude", None).unwrap();
+        let child = s.create_thread("side", "codex", Some(lead)).unwrap();
+        (lead, child)
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let into = seen.clone();
+    let _tap = live
+        .taps
+        .watch(lead, Arc::new(move |e| into.guard().push(e.clone())));
+    let (shown, mut view) = mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::channel(8);
+    let pump = tokio::spawn(pump_events_hiding_for_run(
+        "lead-run".into(),
+        seq_usage::RunClass::ChatTurn,
+        live.store.clone(),
+        None,
+        lead,
+        "claude".into(),
+        "account".into(),
+        |_| "account".into(),
+        rx,
+        move |ev| shown.send(ev).is_ok(),
+        crate::peers::sanitize::Hide::default(),
+        Some(live.taps.clone()),
+        None,
+    ));
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    for piece in ["Before ", "the report."] {
+        tx.send(text(piece)).await.unwrap();
+        assert_eq!(view.recv().await.unwrap(), text(piece));
+    }
+    assert_eq!(stored_text(&live.store.guard(), lead), "Before ");
+    let (task, _rx) = watch::channel(TaskResult::new("t", TaskStatus::Running, ""));
+    live.finish_child(
+        child,
+        lead,
+        "codex",
+        "side",
+        "Ready.",
+        None,
+        TaskStatus::Done,
+        ThreadStatus::Done,
+        None,
+        "t",
+        &task,
+        None,
+    );
+    tx.send(text("After.")).await.unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let s = live.store.guard();
+    let rows = s.messages(lead, 0, 10).unwrap();
+    assert_eq!(
+        rows.iter().map(|m| m.kind.as_str()).collect::<Vec<_>>(),
+        ["text", "report", "text"]
+    );
+    assert_eq!(text_rows(&s, lead), ["Before the report.", "After."]);
+    let seen = seen.guard();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].uid.is_some());
+    assert_eq!(seen[0].uid, s.reply_uid_of(rows[0].id).unwrap());
+    assert_eq!(seen[1].uid, seen[0].uid);
+    assert_ne!(seen[2].uid, seen[0].uid);
+    assert_eq!(seen[2].uid, s.reply_uid_of(rows[2].id).unwrap());
+}
+
+/// The second piece has reached the window but its timer has not fired when the other writer arrives.
+async fn assert_write_follows_shown_text(kind: &str, write: impl FnOnce(&Store, i64, i64)) {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    for piece in ["Before ", "the write."] {
+        tx.send(text(piece)).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    assert_eq!(shown.guard().len(), 2);
+    let uid = {
+        let s = store.guard();
+        assert_eq!(stored_text(&s, thread), "Before ");
+        let rows = s.messages(thread, 0, 10).unwrap();
+        let uid = s.reply_uid_of(rows[1].id).unwrap();
+        assert!(uid.is_some());
+        write(&s, thread, rows[0].id);
+        assert_eq!(stored_text(&s, thread), "Before the write.");
+        let rows = s.messages(thread, 0, 10).unwrap();
+        assert_eq!(rows.last().unwrap().kind, kind);
+        assert_eq!(s.reply_uid_of(rows[rows.len() - 2].id).unwrap(), uid);
+        uid
+    };
+    tx.send(text("After.")).await.unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let s = store.guard();
+    assert_eq!(stored_text(&s, thread), "Before the write.After.");
+    let last = s.messages(thread, 0, 1).unwrap().pop().unwrap();
+    assert_ne!(s.reply_uid_of(last.id).unwrap(), uid);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reaction_cannot_overtake_shown_text() {
+    assert_write_follows_shown_text("reaction", |s, thread, prompt| {
+        assert!(s.toggle_reaction(thread, prompt, "me", "like").unwrap());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_note_cannot_overtake_shown_text() {
+    assert_write_follows_shown_text("reply", |s, thread, prompt| {
+        s.note_reply(thread, prompt, "me").unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_synced_message_cannot_overtake_shown_text() {
+    assert_write_follows_shown_text("text", |s, thread, _| {
+        let peer = Store::memory_db().unwrap();
+        let other = peer.create_thread("unrelated", "codex", None).unwrap();
+        peer.add_message(other, "user", "text", "elsewhere")
+            .unwrap();
+        let device = peer.mem_device().unwrap();
+        let unrelated = peer.mem_ops_since(&device, 0).unwrap();
+        assert!(s.mem_apply(&unrelated).unwrap() > 0);
+        assert_eq!(
+            stored_text(s, thread),
+            "Before ",
+            "unrelated batch stays buffered"
+        );
+
+        let local = s.mem_device().unwrap();
+        peer.mem_apply(&s.mem_ops_since(&local, 0).unwrap())
+            .unwrap();
+        let uid = s.thread_uid(thread).unwrap().unwrap();
+        let mapped = peer.thread_with_uid(&uid).unwrap().unwrap();
+        assert_ne!(mapped, thread);
+        peer.add_message(mapped, "user", "text", "from peer")
+            .unwrap();
+        let after = s.mem_vector().unwrap()[&device];
+        assert!(
+            s.mem_apply(&peer.mem_ops_since(&device, after).unwrap())
+                .unwrap()
+                > 0
+        );
+        assert_eq!(s.messages(thread, 0, 1).unwrap()[0].body, "from peer");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_synced_dm_cannot_overtake_shown_text_on_first_contact() {
+    assert_write_follows_shown_text("text", |s, thread, _| {
+        let peer = Store::memory_db().unwrap();
+        let pilot = serde_json::from_value(serde_json::json!({
+            "id": "builder", "name": "Builder", "agent": "codex"
+        }))
+        .unwrap();
+        for store in [s, &peer] {
+            store.put_teammate(&pilot).unwrap();
+        }
+        s.set_kv("teammate.builder.dm", &thread.to_string())
+            .unwrap();
+        s.set_kv(&sequence_core::teammates::dm_thread_key(thread), "builder")
+            .unwrap();
+        let dm = crate::dm::open(&peer, &pilot, None).unwrap();
+        peer.add_message(dm, "user", "text", "first DM").unwrap();
+        let uid = peer.thread_uid(dm).unwrap().unwrap();
+        assert_eq!(s.thread_with_uid(&uid).unwrap(), None);
+        let ops = peer.mem_ops_since(&peer.mem_device().unwrap(), 0).unwrap();
+        assert!(s.mem_apply(&ops).unwrap() > 0);
+        assert_eq!(s.messages(thread, 0, 1).unwrap()[0].body, "first DM");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_pieces_count_toward_the_write_limit() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    tx.send(text("first")).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    tx.send(text("second")).await.unwrap();
+    for _ in 0..254 {
+        tx.send(text("")).await.unwrap();
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    assert_eq!(shown.guard().len(), 256);
+    assert_eq!(text_rows(&store.guard(), thread), ["first"]);
+    tx.send(text("")).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    assert_eq!(shown.guard().len(), 257);
+    assert_eq!(text_rows(&store.guard(), thread), ["first", "second"]);
+    drop(tx);
+    pump.await.unwrap().unwrap();
+}
+
+/// Everything streamed before another event is stored before that event is: a step, a question, a failure, a stop.
+/// The run's words never trail what follows them, and a stopped run keeps every word it said.
+#[tokio::test(start_paused = true)]
+async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
+        "label": "Read", "target": "src/a.rs", "status": "done", "id": "toolu_1"}))
+    .unwrap();
+    let approval: AgentEvent = serde_json::from_value(json!({"type": "approval", "id": "ask-1",
+        "tool": "Bash", "label": "Run tests", "input": {"command": "cargo test"}}))
+    .unwrap();
+    let error = AgentEvent::Error {
+        message: "the agent hit a wall".into(),
+    };
+    let stopped = AgentEvent::Exit {
+        code: None,
+        duration_ms: 5,
+        stderr_tail: String::new(),
+        termination: Some(sequence_core::ExitTermination::Stopped),
+    };
+    // Sent back to back: no window ends between them, so only the events between pieces can store them.
+    for ev in [
+        text("Reading "),
+        text("it. "),
+        step,
+        text("Running "),
+        approval,
+        text("Failed. "),
+        error,
+        text("Stopping."),
+        stopped,
+        text(" Late words."),
+    ] {
+        tx.send(ev).await.unwrap();
+    }
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let shown = shown.lock().unwrap();
+    let mut said = String::new();
+    for (ev, stored) in shown.iter() {
+        match ev {
+            AgentEvent::Text { delta } => said.push_str(delta),
+            other => assert_eq!(
+                stored.as_deref(),
+                Some(said.as_str()),
+                "every word before {other:?} is stored when it is shown"
+            ),
+        }
+    }
+    assert_eq!(
+        stored_text(&store.lock().unwrap(), thread),
+        "Reading it. Running Failed. Stopping. Late words.",
+        "the words after the end are stored when the run's events end"
+    );
+}
+
+/// A pump that dies mid-reply (the app killed, its task dropped) loses at most the words of the window it held: what
+/// it stored is the reply's start, in order, and no more than one window of pieces is missing.
+#[tokio::test(start_paused = true)]
+async fn a_pump_that_dies_mid_reply_loses_at_most_one_window() {
+    let (store, thread, tx, _shown, pump) = streamed_run();
+    let pieces: Vec<String> = (0..25).map(|i| format!("w{i} ")).collect();
+    for piece in &pieces {
+        tx.send(AgentEvent::Text {
+            delta: piece.clone(),
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    pump.abort();
+    assert!(pump.await.unwrap_err().is_cancelled());
+    let stored = stored_text(&store.lock().unwrap(), thread);
+    let sent = pieces.concat();
+    assert!(sent.starts_with(&stored), "{stored:?}");
+    let kept = pieces
+        .iter()
+        .scan(String::new(), |at, p| {
+            at.push_str(p);
+            Some(at.len())
+        })
+        .position(|n| n == stored.len())
+        .map_or(0, |i| i + 1);
+    assert!(
+        kept >= 15,
+        "only {kept} of 25 pieces stored: more than one window lost"
+    );
 }
