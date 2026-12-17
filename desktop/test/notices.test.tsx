@@ -1,5 +1,7 @@
 // Notices: the toaster's cards, which wear the update sheet's glass, and the OS notifications the window raises for
 // what moved while the person was away (notice.ts, notices.cjs).
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -142,7 +144,7 @@ test("an OS notification goes only while the window is away, one per thread, and
 });
 
 test("the toaster gives every notice a close button and an icon for its kind", async () => {
-  const { toaster } = await import("../src/message");
+  const { toaster } = await import("../src/toaster");
   assert.equal(toaster.closeButton, true);
   assert.equal(toaster.toastOptions.closeButtonAriaLabel, "Dismiss");
   for (const kind of ["success", "info", "warning", "error", "loading", "close"] as const)
@@ -152,6 +154,13 @@ test("the toaster gives every notice a close button and an icon for its kind", a
   assert.match(names.closeButton, /\bghost\b/);
   assert.match(names.actionButton, /\bsq\b/, "an action is a washed action");
   assert.match(names.actionButton, /\brow\b/);
+  // One glyph, one meaning: the chat bubble with dots is Needs you alone, so an error, a limit and a plain notice
+  // each wear their own.
+  const { AlertCircle } = await import("../src/icons");
+  const needs = renderToStaticMarkup(<AlertCircle />);
+  const drawn = (["success", "info", "warning", "error"] as const).map((k) => renderToStaticMarkup(toaster.icons[k]));
+  assert.ok(drawn.every((d) => d !== needs), "no kind borrows the Needs you glyph");
+  assert.equal(new Set(drawn).size, 4, "each kind has its own glyph");
 });
 
 test("a notice wears the update sheet's glass, its title the sheet's eyebrow over its note", () => {
