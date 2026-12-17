@@ -66,6 +66,9 @@ before(async () => {
       if (op === "branch") return "main";
       if (op === "access") return null;
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
+      // A list, as the engine answers it: the Workspace page's Starter Team maps it, and an empty object crashed the
+      // page whenever it arrived before a test moved on.
+      if (op === "team_packs") return [];
       return {};
     });
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
