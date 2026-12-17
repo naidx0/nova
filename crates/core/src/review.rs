@@ -153,7 +153,8 @@ pub fn parse_reply(text: &str, earlier: &[&str]) -> Result<Reply, String> {
             return Err(bad(format!("finding {} is not a JSON object.", i + 1)));
         }
     }
-    let mut reply: Reply = serde_json::from_value(value)
+    // Read the original block again because Value keeps only the last occurrence of a key.
+    let mut reply: Reply = serde_json::from_str(body)
         .map_err(|e| bad(format!("it does not match the findings schema ({e}).")))?;
     if reply.findings.len() > MAX_FINDINGS {
         return Err(bad(format!(

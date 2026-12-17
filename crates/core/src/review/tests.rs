@@ -360,6 +360,24 @@ fn a_review_is_kept_with_its_thread_and_a_run_thread_is_marked() {
     assert!(!read_only(&s, t), "the reviewed thread itself still writes");
 }
 
+#[test]
+fn a_reply_with_a_key_twice_is_refused() {
+    for (key, text) in [
+        (
+            "findings",
+            ONE.replace(r#""resolved""#, r#""findings":[],"resolved""#),
+        ),
+        (
+            "severity",
+            ONE.replace(r#""P1""#, r#""P1","severity":"P3""#),
+        ),
+    ] {
+        let why = parse_reply(&fenced(&text), &[]).unwrap_err();
+        assert!(why.contains("does not match the findings schema"), "{why}");
+        assert!(why.contains(&format!("duplicate field `{key}`")), "{why}");
+    }
+}
+
 /// The schema is objects, not positions: a reply or a finding written as an array is refused, never read as a clean
 /// review. Nothing may follow the block: a reply that goes on after it is refused whole.
 #[test]

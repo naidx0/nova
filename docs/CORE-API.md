@@ -3820,7 +3820,7 @@ The reviewer is told to answer with one fenced json block of this shape (`sequen
 ```
 
 `parse_reply` reads it strictly: one fenced json block with nothing after it (or a reply that is one JSON object), the
-reply and each finding a JSON object (an array is never read by position), no unknown field, severity
+reply and each finding a JSON object (an array is never read by position), no unknown field, no key twice, severity
 `P1` (a bug, a security hole or data loss: must fix), `P2` (should fix) or `P3` (a nit or a test gap), a non-empty title
 of at most 120 characters and why of one line, a path from the repository root (not absolute, no `..`),
 `1 <= start <= end`, at most 50 findings, and `resolved` naming only earlier findings, each once. Anything else fails
