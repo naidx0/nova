@@ -1775,6 +1775,8 @@ pub struct PrStatus {
     pub check_rows: Vec<PrCheck>,
     /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` as GitHub reports it.
     pub mergeable: String,
+    /// GitHub's `mergeStateStatus` (`CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`, `UNSTABLE`, ...); empty from `pr list`.
+    pub merge_state: String,
     /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` or empty.
     pub review: String,
     /// Each reviewer's latest review, in `gh`'s order.
@@ -1783,7 +1785,7 @@ pub struct PrStatus {
     pub created_at: String,
     /// The request's body, unchecked length (the UI caps it).
     pub body: String,
-    /// Who opened it (`pr list` only; empty from `pr view`).
+    /// Who opened it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub author: String,
     /// When it last changed, ISO 8601 (`pr list` only; empty from `pr view`).
@@ -1809,7 +1811,7 @@ pub fn pr_status(
         out if out.success() => {}
         _ => return Err("gh is not signed in".into()),
     }
-    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,additions,deletions,createdAt,headRefName,headRefOid,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body";
+    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,mergeStateStatus,additions,deletions,createdAt,author,headRefName,headRefOid,baseRefName,reviewDecision,latestReviews,statusCheckRollup,body";
     let mut args = vec!["pr", "view"];
     if let Some(u) = url {
         args.push(u);
@@ -1943,6 +1945,7 @@ fn pr_of_json(v: &serde_json::Value) -> PrStatus {
         checks,
         check_rows,
         mergeable: str_at("mergeable"),
+        merge_state: str_at("mergeStateStatus"),
         review: str_at("reviewDecision"),
         reviews,
         created_at: str_at("createdAt"),
@@ -1952,13 +1955,256 @@ fn pr_of_json(v: &serde_json::Value) -> PrStatus {
     }
 }
 
+/// The one word a pull request's panel draws for whether it can merge now ([`PrStatus::mergeability`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mergeability {
+    Merged,
+    Closed,
+    Draft,
+    Conflicts,
+    ChecksFailing,
+    /// A check is still running, or GitHub has not worked out whether it can merge.
+    Waiting,
+    /// A review is required or asked for changes, or branch protection holds it (`BLOCKED`, `BEHIND`).
+    Blocked,
+    Ready,
+}
+
+impl PrStatus {
+    /// Whether it can merge now, the first that holds: merged, closed, draft, conflicts, a failed check, something
+    /// still pending, a review or branch protection in the way, else ready.
+    pub fn mergeability(&self) -> Mergeability {
+        match self.state.as_str() {
+            "merged" => Mergeability::Merged,
+            "closed" => Mergeability::Closed,
+            "draft" => Mergeability::Draft,
+            _ if self.mergeable == "CONFLICTING" => Mergeability::Conflicts,
+            _ if self.checks.1 > 0 => Mergeability::ChecksFailing,
+            _ if self.checks.2 > 0 || self.mergeable != "MERGEABLE" => Mergeability::Waiting,
+            _ if matches!(
+                self.review.as_str(),
+                "CHANGES_REQUESTED" | "REVIEW_REQUIRED"
+            ) || matches!(self.merge_state.as_str(), "BLOCKED" | "BEHIND") =>
+            {
+                Mergeability::Blocked
+            }
+            _ => Mergeability::Ready,
+        }
+    }
+}
+
+/// How a hosted pull request is merged: `gh pr merge --merge`, `--squash` or `--rebase`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMethod {
+    #[default]
+    Merge,
+    Squash,
+    Rebase,
+}
+
+impl MergeMethod {
+    fn flag(self) -> &'static str {
+        match self {
+            MergeMethod::Merge => "--merge",
+            MergeMethod::Squash => "--squash",
+            MergeMethod::Rebase => "--rebase",
+        }
+    }
+}
+
+/// A pull request's page, `https://<host>/<owner>/<name>/pull/<number>`, as `(host, owner, name, number)`.
+pub fn pr_url_parts(url: &str) -> Option<(&str, &str, &str, u64)> {
+    let rest = url.strip_prefix("https://")?;
+    let mut parts = rest.split('/');
+    let (host, owner, name, pull, number) = (
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+    );
+    let number = number.split(['?', '#']).next()?.parse().ok()?;
+    let plain = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    (pull == "pull" && plain(host) && plain(owner) && plain(name))
+        .then_some((host, owner, name, number))
+}
+
+/// One comment on a pull request: in a review thread, or a review's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrComment {
+    /// GitHub's id for it, the same on every read: what a watch remembers it sent.
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub url: String,
+    /// A review's `CHANGES_REQUESTED` or `COMMENTED`; empty for a comment in a thread.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// The author's tie to the repository as GitHub says it: `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`...
+    pub association: String,
+}
+
+impl PrComment {
+    /// Written by someone who can push to the repository: the only words a watch hands an agent.
+    pub fn from_writer(&self) -> bool {
+        matches!(
+            self.association.as_str(),
+            "OWNER" | "MEMBER" | "COLLABORATOR"
+        )
+    }
+}
+
+/// One unresolved review thread: where it points and what was said, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrThread {
+    pub path: String,
+    /// The line it is on now; `None` once the code it pointed at changed (`outdated`).
+    pub line: Option<u64>,
+    pub outdated: bool,
+    pub comments: Vec<PrComment>,
+}
+
+/// What a pull request's panel reads beyond `gh pr view`: its unresolved review threads, reviews with words, who took
+/// part, and how its repository lets it merge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrDetail {
+    pub threads: Vec<PrThread>,
+    pub reviews: Vec<PrComment>,
+    pub participants: Vec<String>,
+    /// The merge methods the repository allows, in GitHub's order.
+    pub methods: Vec<MergeMethod>,
+    pub default_method: MergeMethod,
+    /// The repository deletes a branch once its request merges.
+    pub delete_branch: bool,
+}
+
+/// One line, so a `.cmd` shim can pass it on Windows.
+const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){participants(first:30){nodes{login}} reviews(last:30,states:[CHANGES_REQUESTED,COMMENTED]){nodes{databaseId state body url authorAssociation author{login}}} reviewThreads(first:100){nodes{isResolved isOutdated path line comments(last:20){nodes{databaseId body url authorAssociation author{login}}}}}}}}";
+
+/// [`PrDetail`] from `gh api graphql`'s answer to [`DETAIL_QUERY`]: resolved threads and reviews without words are left
+/// out. `gh`'s answer is data, not instructions.
+pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
+    let repo = &v["data"]["repository"];
+    let pr = &repo["pullRequest"];
+    let nodes = |x: &serde_json::Value| x["nodes"].as_array().cloned().unwrap_or_default();
+    let comment = |c: &serde_json::Value, kind: &str| PrComment {
+        id: format!("{kind}{}", c["databaseId"].as_u64().unwrap_or_default()),
+        author: c["author"]["login"].as_str().unwrap_or_default().into(),
+        body: c["body"].as_str().unwrap_or_default().into(),
+        url: c["url"].as_str().unwrap_or_default().into(),
+        state: if kind == "review:" {
+            c["state"].as_str().unwrap_or_default().into()
+        } else {
+            String::new()
+        },
+        association: c["authorAssociation"].as_str().unwrap_or_default().into(),
+    };
+    let threads = nodes(&pr["reviewThreads"])
+        .iter()
+        .filter(|t| t["isResolved"] != true)
+        .map(|t| PrThread {
+            path: t["path"].as_str().unwrap_or_default().into(),
+            line: t["line"].as_u64(),
+            outdated: t["isOutdated"] == true,
+            comments: nodes(&t["comments"])
+                .iter()
+                .map(|c| comment(c, "comment:"))
+                .collect(),
+        })
+        .collect();
+    let reviews = nodes(&pr["reviews"])
+        .iter()
+        .filter(|r| !r["body"].as_str().unwrap_or_default().trim().is_empty())
+        .map(|r| comment(r, "review:"))
+        .collect();
+    let mut participants: Vec<String> = nodes(&pr["participants"])
+        .iter()
+        .filter_map(|p| p["login"].as_str().map(String::from))
+        .collect();
+    participants.dedup();
+    let methods: Vec<MergeMethod> = [
+        ("mergeCommitAllowed", MergeMethod::Merge),
+        ("squashMergeAllowed", MergeMethod::Squash),
+        ("rebaseMergeAllowed", MergeMethod::Rebase),
+    ]
+    .into_iter()
+    .filter(|(k, _)| repo[*k] == true)
+    .map(|(_, m)| m)
+    .collect();
+    let default_method = match repo["viewerDefaultMergeMethod"].as_str() {
+        Some("SQUASH") => MergeMethod::Squash,
+        Some("REBASE") => MergeMethod::Rebase,
+        Some("MERGE") => MergeMethod::Merge,
+        _ => methods.first().copied().unwrap_or_default(),
+    };
+    PrDetail {
+        threads,
+        reviews,
+        participants,
+        methods,
+        default_method,
+        delete_branch: repo["deleteBranchOnMerge"] == true,
+    }
+}
+
+/// Read the review threads, reviews, people and merge settings of the pull request at `url` with one `gh api graphql`
+/// call in `repo`. Errors in plain words, as `pr_status` says them.
+pub fn pr_detail(
+    repo: &Path,
+    url: &str,
+    path: &std::ffi::OsStr,
+    gh_off: &[String],
+) -> Result<PrDetail, String> {
+    if let Some(why) = gh_off_for(repo, gh_off) {
+        return Err(why);
+    }
+    let (host, owner, name, number) =
+        pr_url_parts(url).ok_or("This pull request's link is not one gh can read.")?;
+    let bin = gh_bin(path).ok_or("gh is not installed")?;
+    let query = format!("query={DETAIL_QUERY}");
+    let (owner, name, number) = (
+        format!("owner={owner}"),
+        format!("name={name}"),
+        format!("number={number}"),
+    );
+    let mut args = vec!["api", "graphql"];
+    if host != "github.com" {
+        args.extend(["--hostname", host]);
+    }
+    args.extend(["-f", &query, "-F", &owner, "-F", &name, "-F", &number]);
+    let out = gh_at(&bin, repo, path, &args)?;
+    if !out.success() {
+        return Err(format!(
+            "gh could not read the review comments: {}",
+            said(&out)
+        ));
+    }
+    let v: serde_json::Value =
+        crate::json_from_slice(&out.stdout).map_err(|e| format!("gh answered unreadably: {e}"))?;
+    if v["data"]["repository"]["pullRequest"].is_null() {
+        return Err("gh could not read the review comments.".into());
+    }
+    Ok(pr_detail_of_json(&v))
+}
+
 /// Merge only the hosted request the person reviewed. The server also checks the SHA,
 /// so a push between the status read and the merge cannot land unreviewed changes.
+///
+/// `delete_branch` deletes the branch on GitHub only: `--repo` keeps gh away from the local checkout.
+#[allow(clippy::too_many_arguments)]
 pub fn pr_merge(
     repo: &Path,
     url: &str,
     head: &str,
     base: &str,
+    method: MergeMethod,
+    delete_branch: bool,
     path: &std::ffi::OsStr,
     gh_off: &[String],
 ) -> Result<(), String> {
@@ -1974,12 +2220,22 @@ pub fn pr_merge(
         return Err("The pull request changed. Refresh and review it again.".into());
     }
     let bin = gh_bin(path).ok_or("gh is not installed")?;
-    let out = gh_at(
-        &bin,
-        repo,
-        path,
-        &["pr", "merge", url, "--merge", "--match-head-commit", head],
-    )?;
+    let mut args = vec![
+        "pr",
+        "merge",
+        url,
+        method.flag(),
+        "--match-head-commit",
+        head,
+    ];
+    let named;
+    if delete_branch {
+        let (host, owner, name, _) =
+            pr_url_parts(url).ok_or("This pull request's link is not one gh can read.")?;
+        named = format!("{host}/{owner}/{name}");
+        args.extend(["--delete-branch", "--repo", &named]);
+    }
+    let out = gh_at(&bin, repo, path, &args)?;
     if out.success() {
         Ok(())
     } else {

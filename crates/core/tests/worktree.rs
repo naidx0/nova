@@ -1580,9 +1580,29 @@ fn hosted_merge_checks_the_reviewed_target_and_leaves_local_git_alone() {
         (url, sha, "other"),
         ("https://example.test/o/r/pull/10", sha, "main"),
     ] {
-        assert!(worktree::pr_merge(&work, target, head, base, &path, &[]).is_err());
+        assert!(worktree::pr_merge(
+            &work,
+            target,
+            head,
+            base,
+            worktree::MergeMethod::Merge,
+            false,
+            &path,
+            &[]
+        )
+        .is_err());
     }
-    worktree::pr_merge(&work, url, sha, "main", &path, &[]).unwrap();
+    worktree::pr_merge(
+        &work,
+        url,
+        sha,
+        "main",
+        worktree::MergeMethod::Merge,
+        false,
+        &path,
+        &[],
+    )
+    .unwrap();
     let argv = std::fs::read_to_string(log).unwrap();
     let merges: Vec<_> = argv.lines().filter(|l| l.starts_with("pr merge")).collect();
     assert_eq!(
@@ -2106,4 +2126,169 @@ fn remote_preparation_only_checks_out_the_requested_commit() {
     std::fs::write(wt.path.join("README.md"), "edits").unwrap();
     assert!(!worktree::verify_revision(&wt, &rev));
     main_clean(&work);
+}
+
+/// A pull request with `state`, `mergeable`, checks as (all, failed, pending), its review decision and merge state.
+fn pr_in(
+    state: &str,
+    mergeable: &str,
+    checks: (usize, usize, usize),
+    review: &str,
+    merge_state: &str,
+) -> worktree::PrStatus {
+    worktree::PrStatus {
+        state: state.into(),
+        number: 9,
+        title: "Add the form".into(),
+        url: "https://example.test/o/r/pull/9".into(),
+        head: "seq/4".into(),
+        head_sha: "a".repeat(40),
+        base: "main".into(),
+        additions: Some(3),
+        deletions: Some(1),
+        checks,
+        check_rows: vec![],
+        mergeable: mergeable.into(),
+        merge_state: merge_state.into(),
+        review: review.into(),
+        reviews: vec![],
+        created_at: String::new(),
+        body: String::new(),
+        author: "ana".into(),
+        updated_at: String::new(),
+    }
+}
+
+/// The panel's one word for whether a request can merge: the first that holds, in the order the panel says them.
+#[test]
+fn a_pull_requests_mergeability_is_the_first_reason_that_holds() {
+    use worktree::Mergeability::*;
+    let cases = [
+        (pr_in("merged", "UNKNOWN", (2, 1, 0), "", ""), Merged),
+        (pr_in("closed", "MERGEABLE", (0, 0, 0), "", ""), Closed),
+        (pr_in("draft", "CONFLICTING", (2, 1, 0), "", ""), Draft),
+        (
+            pr_in("open", "CONFLICTING", (2, 1, 1), "", "DIRTY"),
+            Conflicts,
+        ),
+        (
+            pr_in("open", "MERGEABLE", (3, 1, 1), "", "UNSTABLE"),
+            ChecksFailing,
+        ),
+        (
+            pr_in("open", "MERGEABLE", (3, 0, 1), "APPROVED", "BLOCKED"),
+            Waiting,
+        ),
+        (pr_in("open", "UNKNOWN", (3, 0, 0), "", ""), Waiting),
+        (
+            pr_in("open", "MERGEABLE", (3, 0, 0), "REVIEW_REQUIRED", "BLOCKED"),
+            Blocked,
+        ),
+        (
+            pr_in("open", "MERGEABLE", (3, 0, 0), "CHANGES_REQUESTED", "CLEAN"),
+            Blocked,
+        ),
+        (
+            pr_in("open", "MERGEABLE", (3, 0, 0), "APPROVED", "BEHIND"),
+            Blocked,
+        ),
+        (
+            pr_in("open", "MERGEABLE", (3, 0, 0), "APPROVED", "CLEAN"),
+            Ready,
+        ),
+        (pr_in("open", "MERGEABLE", (0, 0, 0), "", "CLEAN"), Ready),
+    ];
+    for (pr, want) in cases {
+        assert_eq!(pr.mergeability(), want, "{pr:?}");
+    }
+    let wire = serde_json::json!(Ready);
+    assert_eq!(wire, "ready");
+    assert_eq!(serde_json::json!(ChecksFailing), "checks_failing");
+}
+
+/// A request's page names its host, owner, repository and number; anything else is not a request gh can read.
+#[test]
+fn a_pull_requests_url_names_its_repository() {
+    assert_eq!(
+        worktree::pr_url_parts("https://github.com/acme/web-app/pull/12"),
+        Some(("github.com", "acme", "web-app", 12))
+    );
+    assert_eq!(
+        worktree::pr_url_parts("https://git.example.test/o/r/pull/9#discussion"),
+        Some(("git.example.test", "o", "r", 9))
+    );
+    for bad in [
+        "http://github.com/acme/web/pull/1",
+        "https://github.com/acme/web/issues/1",
+        "https://github.com/acme/web/pull/x",
+        "https://github.com/acme/web",
+        "https://github.com/ac me/web/pull/1",
+    ] {
+        assert_eq!(worktree::pr_url_parts(bad), None, "{bad}");
+    }
+}
+
+/// gh's GraphQL answer reads as the unresolved threads (where each points, outdated ones without a line), reviews
+/// that said something, the people, and what the repository allows.
+#[test]
+fn a_pull_requests_detail_keeps_what_is_still_open() {
+    let v = serde_json::json!({"data": {"repository": {
+        "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+        "deleteBranchOnMerge": true, "viewerDefaultMergeMethod": "REBASE",
+        "pullRequest": {
+            "participants": {"nodes": [{"login": "ana"}, {"login": "rui"}]},
+            "reviews": {"nodes": [
+                {"databaseId": 7, "state": "CHANGES_REQUESTED", "body": "Rename the helper.", "url": "u7", "author": {"login": "rui"}},
+                {"databaseId": 8, "state": "COMMENTED", "body": "  ", "url": "u8", "author": {"login": "rui"}}
+            ]},
+            "reviewThreads": {"nodes": [
+                {"isResolved": false, "isOutdated": false, "path": "src/form.ts", "line": 12,
+                 "comments": {"nodes": [
+                    {"databaseId": 101, "body": "Off by one here.", "url": "u101", "authorAssociation": "MEMBER", "author": {"login": "rui"}},
+                    {"databaseId": 102, "body": "Agreed.", "url": "u102", "author": {"login": "ana"}}
+                 ]}},
+                {"isResolved": true, "isOutdated": false, "path": "src/done.ts", "line": 3,
+                 "comments": {"nodes": [{"databaseId": 103, "body": "Fixed.", "url": "u103", "author": {"login": "rui"}}]}},
+                {"isResolved": false, "isOutdated": true, "path": "src/old.ts", "line": null,
+                 "comments": {"nodes": [{"databaseId": 104, "body": "Stale?", "url": "u104", "author": {"login": "rui"}}]}}
+            ]}
+        }
+    }}});
+    let d = worktree::pr_detail_of_json(&v);
+    assert_eq!(d.threads.len(), 2, "the resolved thread is left out");
+    assert_eq!(
+        (
+            d.threads[0].path.as_str(),
+            d.threads[0].line,
+            d.threads[0].outdated
+        ),
+        ("src/form.ts", Some(12), false)
+    );
+    assert_eq!(
+        d.threads[0]
+            .comments
+            .iter()
+            .map(|c| (c.id.as_str(), c.author.as_str()))
+            .collect::<Vec<_>>(),
+        [("comment:101", "rui"), ("comment:102", "ana")]
+    );
+    assert!(d.threads[0].comments[0].from_writer());
+    assert!(
+        !d.threads[0].comments[1].from_writer(),
+        "no association read is no write access"
+    );
+    assert_eq!((d.threads[1].line, d.threads[1].outdated), (None, true));
+    assert_eq!(d.reviews.len(), 1, "a review without words is left out");
+    assert_eq!(
+        (d.reviews[0].id.as_str(), d.reviews[0].state.as_str()),
+        ("review:7", "CHANGES_REQUESTED")
+    );
+    assert_eq!(d.participants, ["ana", "rui"]);
+    use worktree::MergeMethod::*;
+    assert_eq!(d.methods, [Squash, Rebase]);
+    assert_eq!(d.default_method, Rebase);
+    assert!(d.delete_branch);
+    let wire = serde_json::json!(d);
+    assert_eq!(wire["methods"], serde_json::json!(["squash", "rebase"]));
+    assert_eq!(wire["threads"][1]["line"], serde_json::Value::Null);
 }

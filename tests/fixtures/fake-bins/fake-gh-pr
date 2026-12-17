@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Fake `gh` for one pull request: the PR panel, its merge and its watch (seq-shell tests, the desktop's PR capture).
+
+    fake-gh-pr <world.json> <gh arguments...>
+
+The caller puts a shim named `gh` (`gh.cmd` on Windows) on PATH that passes a world file first. The world is JSON the
+caller may rewrite between calls:
+
+    {"auth": true,                 false: `auth status` fails, as a signed-out or unreachable gh does
+     "view": {...},                `gh pr view --json` answer; null: no pull request for this branch
+     "graphql": {...},             `gh api graphql` answer; null: the call fails
+     "logs": {"<job id>": "..."},  `gh run view --job <id> --log-failed` answers
+     "merge": null}                a string: `gh pr merge` refuses with it; else the view turns MERGED
+
+Every call appends its arguments, space separated, as one line to `<world.json>.log`. No network, no token.
+"""
+import json
+import sys
+
+
+def main():
+    world_path, args = sys.argv[1], sys.argv[2:]
+    with open(world_path + ".log", "a", encoding="utf-8") as log:
+        log.write(" ".join(args) + "\n")
+    with open(world_path, encoding="utf-8") as f:
+        world = json.load(f)
+    head = args[:2]
+    if head == ["auth", "status"]:
+        if world.get("auth", True):
+            print("github.com\n  Logged in to github.com account octocat (keyring)")
+            return 0
+        print("error connecting to api.github.com", file=sys.stderr)
+        return 1
+    if head == ["pr", "view"]:
+        view = world.get("view")
+        if view is None:
+            print("no pull requests found for branch \"seq/1\"", file=sys.stderr)
+            return 1
+        print(json.dumps(view))
+        return 0
+    if head == ["api", "graphql"]:
+        answer = world.get("graphql")
+        if answer is None:
+            print("HTTP 502: Bad Gateway", file=sys.stderr)
+            return 1
+        print(json.dumps(answer))
+        return 0
+    if head == ["run", "view"] and "--job" in args:
+        job = args[args.index("--job") + 1]
+        print(world.get("logs", {}).get(job, ""))
+        return 0
+    if head == ["pr", "merge"]:
+        refusal = world.get("merge")
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
+        world["view"]["state"] = "MERGED"
+        with open(world_path, "w", encoding="utf-8") as f:
+            json.dump(world, f)
+        return 0
+    print("fake gh: unsupported " + " ".join(args), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
