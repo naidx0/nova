@@ -69,7 +69,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
+import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -82,12 +82,14 @@ import {
   tools,
   olderModels,
   effortLabel,
+  removedProvider,
   visibleProviders,
   said,
   label,
   via,
   type Home,
   type Last,
+  type ConnectAuth,
   type Data,
   type Prefs,
   type Panel,
@@ -98,7 +100,7 @@ import {
   type Subagent,
   type DesktopRpc,
 } from "./api";
-import { Bot, ChannelTile, PilotModel, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+import { Bot, ChannelTile, PilotModel, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -799,15 +801,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const place = useRef({ key: "", visit: 0 });
   const here = page + "/" + thread;
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  const provider =
-    providers.find((p) => p.id === defaults?.provider) ||
-    providers.find((p) => p.id === "claude") ||
-    providers[0];
-  const model =
-    provider?.models.find((m) => m.id === defaults?.model) ||
-    provider?.models[0];
-  const modelName = (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
-  const effort = model?.efforts.includes(defaults?.effort)
+  // An existing thread keeps its assignment. New chats can only start on a model the picker offers.
+  const choices = useMemo(
+    () => lands === "thread" ? providers : visibleProviders(providers, prefs.hidden).filter((p) => p.models.length),
+    [lands, providers, prefs.hidden],
+  );
+  const preferred = choices.find((p) => p.id === defaults?.provider);
+  const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
+  const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
+  const model = preferredModel || provider?.models[0];
+  const allHidden = !provider && providers.some((p) => p.models.length);
+  const modelName = allHidden ? "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
+  const effort = preferredModel?.efforts.includes(defaults?.effort)
     ? defaults.effort
     : model?.recommended || model?.efforts[0] || "";
   const sub = (id?: string) =>
@@ -819,6 +824,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const fleet = useQuery("machines");
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs");
   const link = useConnect();
+  // The profile menu offers GitHub's sign-in only where the account server set it up.
+  const signIns = useQuery<ConnectAuth>(popup === "Profile" && !link.status?.signed_in ? "connect.auth" : "");
   useEffect(() => {
     if (link.offered) go("Machines");
   }, [link.offered]);
@@ -954,7 +961,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
   const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
-  const pilotProvider = pilot && providers.find((p) => p.id === pilot.agent);
+  const pilotProvider = pilot && assignedProvider(providers, pilot.agent, prefs.hidden);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
   const sidebar = work || coding;
@@ -1313,7 +1320,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
-  const unoffered = offerNote(providers, provider?.id, chosen?.providers, chosen?.name);
+  const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
   const canSend = (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
@@ -1946,13 +1953,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </span>
                   </div>
                   <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
-                  {!me.signedIn && !link.error && (
-                    <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
+                  {!me.signedIn && !link.error && {
+                    github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
                       onClick={() => {
                         link.ask("github");
                         go("Machines");
-                      }} />
-                  )}
+                      }} />,
+                    open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={() => go("Machines")} />,
+                    setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={() => go("Machines")} />,
+                  }[menuSignIn(signIns.error ? null : signIns.data?.auth)]}
                 </>
               );
             })()}
@@ -2274,8 +2283,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     className="mark"
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
-                  <h1>What should we build?</h1>
-                  <p>Pick a repo and computer, or just describe the change.</p>
+                  <h1>{allHidden ? "All models are hidden" : "What should we build?"}</h1>
+                  {allHidden ? (
+                    <p>{providers.some((p) => prefs.hidden.includes(removedProvider(p.id)))
+                      ? "Go to Settings > Providers > Add provider and choose Restore."
+                      : "Turn on a provider or model in Settings > Providers."}</p>
+                  ) : (
+                    <p>Pick a repo and computer, or just describe the change.</p>
+                  )}
                 </div>
               ) : (
                 <>
@@ -2384,7 +2399,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                             computer(m.key);
                             // A model that computer does not offer moves to one it does, before the send can fail.
                             const there = offered(providers, m.providers);
-                            if (there[0] && !there.includes(provider)) choose({ provider: there[0].id });
+                            const next = choices.find((p) => there.some((other) => other.id === p.id));
+                            if (next && !there.some((p) => p.id === provider?.id)) choose({ provider: next.id });
                             menu("");
                           }}
                         />
@@ -2608,10 +2624,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {coding && (
                       <button
                         className="model"
-                        disabled={!provider || !model}
+                        disabled={!allHidden && !model}
                         data-trigger
-                        aria-expanded={popup === "Models"}
+                        aria-expanded={allHidden ? undefined : popup === "Models"}
                         onClick={() => {
+                          if (allHidden) return openSettings("Providers");
                           showModes(false);
                           menu(popup ? "" : "Models");
                         }}

@@ -2,6 +2,8 @@
 mod actions;
 mod boot;
 mod connect;
+#[cfg(test)]
+mod device_tests;
 mod engine;
 mod files;
 mod preview;

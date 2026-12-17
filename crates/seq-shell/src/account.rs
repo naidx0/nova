@@ -235,6 +235,21 @@ fn base(store: &Store) -> R<String> {
     Ok(u.trim_end_matches('/').to_string())
 }
 
+/// The sign-ins the app knows, in the order it offers them.
+const AUTH: [&str; 3] = ["github", "google", "email"];
+
+/// The sign-ins the registry in effect set up, as its `GET /health` names them in `auth` (no session is sent). `None`
+/// when it names none: no server set, one that does not answer, or one from before `auth`, which offers every sign-in.
+pub fn auth_methods(store: &Store, http: &dyn IdHttp) -> Option<Vec<String>> {
+    let b = base(store).ok()?;
+    let Reply::Ok(v) = call(http, "GET", &format!("{b}/health"), None, None) else {
+        return None;
+    };
+    let named = v["auth"].as_array()?;
+    let has = |m: &&str| named.iter().any(|n| n.as_str() == Some(*m));
+    Some(AUTH.into_iter().filter(has).map(String::from).collect())
+}
+
 /// Settings' registry URL changed (or cleared): the old registry's session token goes first ([`leave_registry`]), so
 /// the next server is never sent it, and a session read from the old one grants nothing more.
 pub fn switch_registry(
@@ -968,6 +983,11 @@ impl Api {
         )
     }
 
+    /// Connect's sign-in buttons: the sign-ins the account server set up ([`auth_methods`]). Run it off the UI thread.
+    pub fn account_auth(&self) -> R<Option<Vec<String>>> {
+        self.registry_read(|store| Ok(auth_methods(store, &CurlId)))
+    }
+
     /// The account section's state, read by the same rule as Connect's ([`refresh`]).
     pub fn account_status(&self) -> R<AccountStatus> {
         refresh(self)
@@ -1457,7 +1477,8 @@ pub(crate) mod tests {
             token: Option<&str>,
             body: Option<&serde_json::Value>,
         ) -> Result<(u16, String), String> {
-            let path = &url[url.find("/v1").ok_or("not a registry URL")?..];
+            let at = url.find("/v1").or_else(|| url.find("/health"));
+            let path = &url[at.ok_or("not a registry URL")?..];
             let mut c = TcpStream::connect(("127.0.0.1", self.0)).map_err(|e| e.to_string())?;
             let auth = token
                 .map(|t| format!("authorization: Bearer {t}\r\n"))
@@ -2633,6 +2654,57 @@ pub(crate) mod tests {
             );
             assert!(!watching(&x.peers2), "{gone} gone: nothing left to watch");
         }
+    }
+
+    /// Sign in offers what the registry's `/health` names; a registry from before `auth`, or one that does not answer,
+    /// names nothing (`None`) and every sign-in stays offered.
+    #[test]
+    fn the_sign_ins_offered_are_the_ones_the_registry_names() {
+        let (port, _) = boot();
+        let local = Store::memory_db().unwrap();
+        set_url(&local, &format!("http://127.0.0.1:{port}/")).unwrap();
+        assert_eq!(
+            auth_methods(&local, &TcpId(port)),
+            Some(vec!["email".to_string()])
+        );
+        struct Says(Result<(u16, &'static str), &'static str>);
+        impl IdHttp for Says {
+            fn call(
+                &self,
+                method: &str,
+                url: &str,
+                token: Option<&str>,
+                body: Option<&serde_json::Value>,
+            ) -> Result<(u16, String), String> {
+                assert_eq!((method, url), ("GET", "https://id.example/health"));
+                assert!(token.is_none() && body.is_none(), "no session is sent");
+                self.0
+                    .map(|(c, b)| (c, b.to_string()))
+                    .map_err(String::from)
+            }
+        }
+        let store = Store::memory_db().unwrap();
+        set_url(&store, "https://id.example").unwrap();
+        let says = |r| auth_methods(&store, &Says(r));
+        assert_eq!(
+            says(Ok((200, r#"{"ok":true,"auth":["github","sms",3]}"#))),
+            Some(vec!["github".to_string()]),
+            "only the sign-ins the app knows"
+        );
+        assert_eq!(says(Ok((200, r#"{"ok":true,"auth":[]}"#))), Some(vec![]));
+        assert_eq!(
+            says(Ok((200, r#"{"ok":true,"service":"nova-connect"}"#))),
+            None,
+            "a Worker from before auth"
+        );
+        assert_eq!(
+            says(Ok((404, r#"{"error":"no such call"}"#))),
+            None,
+            "a seq-idd from before /health"
+        );
+        assert_eq!(says(Err("the account server did not answer")), None);
+        let unset = Store::memory_db().unwrap();
+        assert_eq!(auth_methods(&unset, &Says(Err("asked"))), None);
     }
 
     /// A computer that starts offline with a kept session watches it from the first read, admitting nobody, and is

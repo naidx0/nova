@@ -431,7 +431,12 @@ fn host_call(
     if h.state() != &seq_peer::HostState::Active {
         return Err(CLOSED.into());
     }
-    let people = h.roster().people.clone();
+    let mut people = h.roster().people.clone();
+    for a in &mut people {
+        a.name = m
+            .current_name(&a.key)
+            .unwrap_or(std::mem::take(&mut a.name));
+    }
     let member = |k| people.iter().find(|a| a.key == k).ok_or(CLOSED);
     member(key)?;
     let tid = api

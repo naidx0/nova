@@ -1002,6 +1002,19 @@ impl Machine {
         Ok(profile)
     }
 
+    /// The person's name alone (Settings, Profile): status, activity and picture stay as they are.
+    pub fn set_name(&mut self, name: &str, now: i64) -> R<()> {
+        if self.me.name == name.trim() {
+            return Ok(());
+        }
+        let p = self.social.profile().clone();
+        let status = json!(p.status);
+        let status = status.as_str().ok_or("not a status")?;
+        let picture = self.picture.clone();
+        self.set_profile(name, status, p.activity.as_deref(), picture, now)
+            .map(drop)
+    }
+
     pub fn set_status(&mut self, status: &str, activity: Option<&str>, now: i64) -> R<Value> {
         self.social
             .set_presence(
@@ -2652,6 +2665,22 @@ mod tests {
         t.b.acknowledge(T0).unwrap();
         t.friends();
         t
+    }
+
+    /// The name a key goes by now (a room's roster keeps the one it joined with): this person's own after a rename,
+    /// and a friend's latest profile; a key this computer has no profile of has none.
+    #[test]
+    fn current_names_are_the_latest_profile_names() {
+        let mut t = two();
+        t.b.set_name("Bo Lin", t.now).unwrap();
+        let bo = t.b.key();
+        t.until("Alex hears Bo's new name", |t| {
+            t.a.current_name(&bo).as_deref() == Some("Bo Lin")
+        });
+        t.a.set_name("Alex Kim", t.now).unwrap();
+        assert_eq!(t.a.current_name(&t.a.key()).as_deref(), Some("Alex Kim"));
+        let stranger = seq_peer::id::Identity::from_seed(&[9; 32]).key();
+        assert_eq!(t.a.current_name(&stranger), None);
     }
 
     /// A chat deletes from its row. A member's delete leaves the chat (the host's roster loses them) and forgets it here; the host's delete

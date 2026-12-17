@@ -921,6 +921,18 @@ pub fn parse_ssh_config_hosts(text: &str) -> Vec<String> {
     out
 }
 
+/// A device code, made on the host when there is one (the other computer's ask waits there; `true`), else here. A
+/// computer still reaching its relay is asked again for a few seconds, as for a room link.
+fn device_code(p: &super::commands::Peers) -> R<(String, PairCode, bool)> {
+    super::commands::wait_for_relay(|| match super::host::device_code(p, None) {
+        Some(made) => made.map(|(id, pair)| (id, pair, true)),
+        None => p.with(|m| {
+            m.host_refusal()?;
+            (m.device_code_with_id(now_ms())).map(|(id, pair)| (id, pair, false))
+        }),
+    })
+}
+
 /// The SSH host argument is passed as an argument, never through a local shell. It is still a boundary value copied
 /// into a remote command invocation, so option injection, whitespace/control characters and shell metacharacters are
 /// refused here before any process starts.
@@ -1138,14 +1150,7 @@ impl Api {
     /// 617 Add device: a code on the host (this computer when it is the host, or there is none) that lives 10 minutes
     /// and always waits for this person's yes.
     pub fn devices_pair(&self) -> R<PairCode> {
-        let p = self.peers()?;
-        if let Some(made) = super::host::device_code(&p, None) {
-            return made.map(|(_, code)| code);
-        }
-        p.with(|m| {
-            m.host_refusal()?;
-            m.device_code(now_ms())
-        })
+        device_code(&self.peers()?).map(|(_, pair, _)| pair)
     }
 
     /// Whether another computer is the host, so a device or friend code is a round trip to it: a window asks for one
@@ -1211,14 +1216,10 @@ impl Api {
     ) -> R<()> {
         validate_ssh_host(&host)?;
         let peers = self.peers()?;
-        // A code made on the host: the server's ask waits there, and only that ask's number is answered here.
-        let (book_id, pair, on_host) = match super::host::device_code(&peers, None) {
-            Some(made) => made.map(|(id, pair)| (id, pair, true))?,
-            None => peers.with(|m| {
-                m.host_refusal()?;
-                (m.device_code_with_id(now_ms())).map(|(id, pair)| (id, pair, false))
-            })?,
-        };
+        let p = peers.clone();
+        let (book_id, pair, on_host) = crate::rt::spawn_blocking(move || device_code(&p))
+            .await
+            .map_err(crate::e)??;
         let command = ssh_server_line(&node_base(), &pair.code);
         crate::rt::spawn_blocking(move || {
             let mut held = None;
@@ -12271,6 +12272,21 @@ mod tests {
             home.device_code(T0).is_ok(),
             "relays off: the network itself"
         );
+    }
+
+    /// A computer named past the 80 bytes a card carries (27 CJK characters) still makes a device code, named with the
+    /// most of that name that fits.
+    #[test]
+    fn a_device_code_names_a_computer_of_wide_characters() {
+        let net = MemNetwork::new();
+        let mut home = machine(&net, "Rae");
+        home.acknowledge(T0).unwrap();
+        let wide = char::from_u32(0x4e2d).unwrap();
+        let into = json!({ "into": "device", "name": wide.to_string().repeat(27) });
+        let made = home
+            .create_invite("invitation", Some(into), false, None, T0)
+            .unwrap();
+        assert_eq!(made["into"]["name"], wide.to_string().repeat(26));
     }
 
     /// 538, rewritten (a yes once failed with "Choose a work folder first" and the other computer showed

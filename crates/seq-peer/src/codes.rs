@@ -109,6 +109,14 @@ impl CodeSpec {
     }
 
     pub fn invitation(target: Target) -> CodeSpec {
+        // A computer's name goes on cards: the most of it a card carries.
+        let target = match target {
+            Target::Device { name, kind } => Target::Device {
+                name: card_name(&name),
+                kind,
+            },
+            other => other,
+        };
         CodeSpec {
             kind: CodeKind::Invitation,
             target: Some(target),
@@ -133,7 +141,7 @@ impl CodeSpec {
         CodeSpec {
             kind: CodeKind::Invitation,
             target: Some(Target::Device {
-                name: name.trim().into(),
+                name: card_name(name),
                 kind,
             }),
             auto_accept: false,
@@ -285,6 +293,17 @@ fn valid_id(id: &str) -> bool {
 fn valid_name(name: &str) -> bool {
     let t = name.trim();
     !t.is_empty() && t.len() <= 80 && !t.chars().any(char::is_control)
+}
+
+/// A name as a card carries it: trimmed, and cut on a character boundary to the 80 bytes [`Card::open`] takes, since
+/// a profile name may be longer in bytes (64 characters of a script whose characters take three bytes each).
+pub fn card_name(name: &str) -> String {
+    let t = name.trim();
+    let mut end = t.len().min(80);
+    while !t.is_char_boundary(end) {
+        end -= 1;
+    }
+    t[..end].trim_end().into()
 }
 
 /// One step from the joiner.
@@ -470,7 +489,7 @@ impl CodeBook {
         CodeBook {
             id,
             person_id: person_id.into(),
-            name: name.trim().into(),
+            name: card_name(name),
             addr: None,
             codes: vec![],
             secrets: vec![],
@@ -492,7 +511,7 @@ impl CodeBook {
     /// The person renamed themselves: the cards shown from now on carry the new name.
     pub fn set_name(&mut self, person_id: &str, name: &str) {
         self.person_id = person_id.into();
-        self.name = name.trim().into();
+        self.name = card_name(name);
     }
 
     pub fn key(&self) -> KeyId {
@@ -1124,7 +1143,7 @@ pub fn joiner_card(
     Card {
         code: code.rendezvous_key(),
         person_id: person_id.into(),
-        name: name.into(),
+        name: card_name(name),
         addr,
         at: now,
         enroll,
@@ -1534,6 +1553,40 @@ mod tests {
             b.redeem(&open.id, id(2).key(), &join(&code, 2, T), T),
             RedeemReply::Accepted { .. }
         ));
+    }
+
+    #[test]
+    fn a_name_of_wide_characters_past_80_bytes_still_makes_cards_that_open() {
+        // 27 CJK characters: 81 bytes, under the 64 characters Settings takes. Every card carries the most that fits.
+        let wide = char::from_u32(0x4e2d).unwrap();
+        let long = wide.to_string().repeat(27);
+        let fits = wide.to_string().repeat(26);
+        let mut b = CodeBook::new(id(1), "alex", &long);
+        let (code, open) = b.create(CodeSpec::device(&long), 0, T).unwrap();
+        let peek = b.redeem(&open.id, id(2).key(), &RedeemStep::peek(&code), T);
+        let RedeemReply::Offer { maker, target, .. } = &peek else {
+            panic!("{peek:?}")
+        };
+        assert_eq!(open_maker(&code, maker).unwrap().1.name, fits);
+        assert!(matches!(target, Some(Target::Device { name, .. }) if *name == fits));
+        let card = joiner_card(&id(2), &code, "bo", &long, None, None, T);
+        let r = b.redeem(&open.id, id(2).key(), &RedeemStep::join(&code, card), T);
+        assert!(matches!(r, RedeemReply::Pending { .. }), "{r:?}");
+        // A computer's name as an invitation names it: the same cut.
+        let named = Target::Device {
+            name: long.clone(),
+            kind: DeviceKind::Computer,
+        };
+        let (_, open) = b.create(CodeSpec::invitation(named), 0, T).unwrap();
+        assert!(matches!(open.target, Some(Target::Device { ref name, .. }) if *name == fits));
+        b.set_name("alex", &format!("a{long}"));
+        let (code, open) = b.create(CodeSpec::friend(), 0, T).unwrap();
+        let peek = b.redeem(&open.id, id(3).key(), &RedeemStep::peek(&code), T);
+        let RedeemReply::Offer { maker, .. } = &peek else {
+            panic!("{peek:?}")
+        };
+        assert_eq!(open_maker(&code, maker).unwrap().1.name, format!("a{fits}"));
+        assert_eq!(card_name("  Ada  "), "Ada");
     }
 
     #[test]

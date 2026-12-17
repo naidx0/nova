@@ -653,6 +653,15 @@ function bearer(req) {
 
 const setting = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+// The sign-ins this Worker's variables set up, for /health: the app offers only these. Never email (no mailer).
+export const authMethods = (env) =>
+  [
+    ["github", env.GITHUB_CLIENT_ID],
+    ["google", env.GOOGLE_CLIENT_ID],
+  ]
+    .filter(([, id]) => setting(id))
+    .map(([name]) => name);
+
 async function ensureSchema(db) {
   if (!schemaReady.has(db)) {
     const ready = db.batch(SCHEMA.map((s) => db.prepare(s)));

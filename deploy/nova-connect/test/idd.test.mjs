@@ -131,7 +131,7 @@ test("the Worker answers /health, routes /v1 to the registry and upgrades to the
     RELAY_ROOM: { idFromName: (n) => n, get: (id) => ({ fetch: async () => (upgraded.push(id), new Response("relay")) }) },
   };
   const health = await worker.fetch(new Request("https://connect.test/health"), env);
-  assert.deepEqual(await health.json(), { ok: true, service: "nova-connect" });
+  assert.deepEqual(await health.json(), { ok: true, service: "nova-connect", auth: [] });
   const v1 = await worker.fetch(new Request("https://connect.test/v1/session"), env);
   assert.deepEqual([v1.status, await v1.json()], [401, { error: "sign in first" }]);
   assert.equal((await worker.fetch(new Request("https://connect.test/nope"), env)).status, 404);
@@ -242,6 +242,17 @@ test("GitHub refusals and odd answers become the registry's messages", async () 
   assert.deepEqual((await reg.call("POST", "/v1/signin/github/poll", { body: { device_code: "d" } })).body, {
     error: "GitHub did not verify a primary email",
   });
+});
+
+// The app offers only the sign-ins /health names: a fresh deploy names none, and email never (a Worker has no mailer).
+test("/health names the sign-ins the Worker's variables set up", async () => {
+  const auth = async (vars) =>
+    (await (await worker.fetch(new Request("https://connect.test/health"), { DB: new FakeD1(), ...vars })).json()).auth;
+  assert.deepEqual(await auth({}), []);
+  assert.deepEqual(await auth({ GITHUB_CLIENT_ID: " " }), [], "a blank variable is not set up");
+  assert.deepEqual(await auth({ GITHUB_CLIENT_ID: GITHUB_ID }), ["github"]);
+  assert.deepEqual(await auth({ GOOGLE_CLIENT_ID: GOOGLE_ID }), ["google"]);
+  assert.deepEqual(await auth({ GITHUB_CLIENT_ID: GITHUB_ID, GOOGLE_CLIENT_ID: GOOGLE_ID }), ["github", "google"]);
 });
 
 test("a provider that is not set up, and email codes, say so", async () => {

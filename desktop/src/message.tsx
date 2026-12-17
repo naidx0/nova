@@ -655,7 +655,8 @@ export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, 
 
 // One chip per page or doc a turn made: a file it wrote again is its newest version, in the place of its first. A
 // code file it edited makes none: Files changed lists it. A published SVG, CSV or JSON (a page of blocks) is stored
-// as code with no path, and a drawn .svg file as code with its path: each still makes one.
+// as code with no path, and a drawn .svg file as code with its path: each still makes one. The Artifacts library
+// leaves out the same files (`Store::outputs`, crates/core/src/store.rs): keep the two lists alike.
 const PICTURE = /\.(svg|png|jpe?g|gif|webp|avif)$/i;
 const editedCode = (a: TurnArtifact) => a.kind === "code" && !!a.path && !PICTURE.test(a.path);
 const artifactKey = (a: TurnArtifact) => (a.path || a.title).trim().toLowerCase();

@@ -848,7 +848,8 @@ impl TeamLog {
         consent.check(&joiner.key()).map_err(TeamError::Consent)?;
         let op = TeamOp::Enroll {
             id: id.into(),
-            name: name.into(),
+            // The name the joiner's card carries, which the maker checks this against.
+            name: crate::codes::card_name(name),
             code: code.into(),
         };
         Ok(TeamLog::request(joiner, team_id, op, now))
