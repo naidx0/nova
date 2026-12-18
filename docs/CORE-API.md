@@ -1700,7 +1700,22 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
   sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a GitHub PR link in a thread
   with no stored request reads that exact number only if the github.com repository matches its origin. It links the PR only when
-  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. `thread_pr_status {thread_id}` reads it back through
+  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. Each thread has
+  one reader (`crate::pr_read`) for its request: every read (the poll, the panel, the watch, `pr_watch_set`, that link
+  after a turn) asks it and waits for a read that began after the ask. The reader applies each answer (the stored
+  state, the watch and its follow-ups, the events) before it begins the next, so two of its reads never overlap and
+  an older read never lands over a newer one. Status and panel asks made while a read is out join the next such read
+  (with the review threads when a panel asked), and each caller gets that read's answer, never a later one's. A link
+  after a turn is never joined: each is a read of its own, one candidate and its turn's window, in the order asked.
+  Writes are checked and set under the store's lock. A link that GitHub confirms is stored only when the thread has
+  no request; when it has the same one (URL case and a trailing slash aside) the link answers its status, when it has
+  another the link answers `none` and writes nothing, and a link GitHub does not confirm writes nothing and answers
+  `none`. A read of the stored request (or the branch's, when none is stored) writes only while the stored request is
+  still the one it began with; else (`worktree_ship` stores the one it opened outside the reader) it writes nothing
+  and reads the stored one, as it does when the branch has no request but one was stored meanwhile. A read reads at
+  most three times; a request that changes under every one answers `{state:"unknown"}` and writes nothing. A store
+  that cannot say which request is stored writes nothing and answers `{state:"unknown"}` (fail closed). A reader that stops before it answers (a panic, a cancel, a task that never ran) clears
+  its slot and then answers its waiting callers `{state:"unknown"}`, so an ask made after that starts a fresh reader. `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
@@ -1773,8 +1788,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. Everything a
   follow-up needs is read before it is sent, the review threads, who can push and the failing check's log: when any of
   them cannot be read, that read sends nothing, records nothing and uses none of the head's follow-ups, and the log says
-  which could not be read. The queue insert and follow-up count commit together. An idle turn starts only after a successful write; one watch step
-  runs per thread at a time. `log` keeps the
+  which could not be read. The queue insert and follow-up count commit together. An idle turn starts only after a successful write; the watch
+  steps inside its thread's reader, one read at a time. A `merged` or `closed` read ends the watch and retracts its
+  queued follow-ups in that step, and an `open` read after it does not start it again. `log` keeps the
   last ten things the watch did, newest last (`at` in ms). Watch rows live in `kv` (`thread.pr_watch.<id>`).
 
 ## Browser for every agent
