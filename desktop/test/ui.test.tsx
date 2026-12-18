@@ -1755,7 +1755,7 @@ test("a send that moves a thread to another agent hands it over at once, and a t
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
   assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return sayInComposer\(blocked\);/);
+  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 

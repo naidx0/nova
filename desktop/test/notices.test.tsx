@@ -224,9 +224,12 @@ test("an error out of its place is the background notice, and the composer's own
   assert.match(main, /notice\.background\("fail", fail, \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\)\);/);
   assert.match(main, /if \(!fail\) return withdraw\("fail"\);/);
   assert.match(main, /\{composerError && <p className="composerAlert" role="alert">\{composerError\}<\/p>\}/);
-  // The composer's six: a picture it cannot take, local pictures to another computer, a switch it cannot make, a send
-  // that failed, and a paste that failed at launch or after.
-  assert.equal([...main.matchAll(/sayInComposer\((?!"")/g)].length, 6);
+  // The composer's six: a picture it cannot take and a paste that failed at launch or after, said at once; and local
+  // pictures to another computer, a switch it cannot make and a send that failed, said by the send only while the
+  // visit that sent is in front.
+  assert.equal([...main.matchAll(/sayInComposer\((?!""|what\))/g)].length, 3);
+  assert.match(main, /const say = \(what: string\) => void \(place\.current\.visit === visit && sayInComposer\(what\)\);/);
+  assert.equal([...main.matchAll(/\bsay\((?!what)/g)].length, 3);
   assert.match(main, /function editDraft\(\) \{[^}]*sayInComposer\(""\);/, "cleared on the next edit");
   const alert = sets('[role="alert"]');
   assert.equal(alert.position, undefined, "an inline error is not pulled out of its place");

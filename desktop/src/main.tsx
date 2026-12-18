@@ -1374,6 +1374,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     const version = draftVersion.current;
     const visit = place.current.visit;
+    // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
+    const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
     working(true);
     try {
       let path: string | undefined = scope.project;
@@ -1384,14 +1386,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
       if (pictures.length && location && location !== "local") {
-        sayInComposer("Choose this computer to send local images.");
+        say("Choose this computer to send local images.");
         return;
       }
       const away = lands === "thread" && coding && location && location !== "local"
         ? (current as Data)?.machine_name || "Another computer"
         : undefined;
       const blocked = away && switchNote(seat?.agent, provider.id, away);
-      if (blocked) return sayInComposer(blocked);
+      if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
@@ -1452,7 +1454,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
       refreshThread(tid);
     } catch (err) {
-      sayInComposer(reason(err));
+      say(reason(err));
     } finally {
       if (draftVersion.current === version) setCaret(undefined);
       working(false);
