@@ -48,7 +48,10 @@ pub struct Seen {
     pub ready: bool,
     pub merged: bool,
     pub fork: bool,
-    pub method: MergeMethod,
+    /// The repository's method for this person (`PrDetail::method`); `None` when GitHub said none.
+    pub method: Option<MergeMethod>,
+    /// Every method the repository allows, as GitHub reported them.
+    pub methods: Vec<MergeMethod>,
     /// The repository deletes a branch once its request merges.
     pub delete_branch: bool,
     /// GitHub reports a merge queue entry or an auto-merge request for it.
@@ -210,7 +213,14 @@ impl Book {
             Some((_, s)) if s.fork => Some("A pull request from a fork merges on GitHub."),
             Some((_, s)) if s.merged || s.queued => Some("GitHub is already merging it."),
             Some((_, s)) if !s.ready => Some("The pull request is not ready to merge."),
-            Some((_, s)) if s.method != ask.method => {
+            // Fail closed: no method is guessed, and none the repository does not allow is sent.
+            Some((_, s)) if s.method.is_none() || s.methods.is_empty() => {
+                Some("GitHub did not say how this repository merges. Merge it on GitHub.")
+            }
+            Some((_, s)) if !s.methods.contains(&ask.method) => {
+                Some("The repository does not allow this merge method.")
+            }
+            Some((_, s)) if s.method != Some(ask.method) => {
                 Some("The merge method changed. Confirm the merge again.")
             }
             Some((_, s)) if s.delete_branch != ask.delete_branch_default => {
@@ -234,7 +244,7 @@ impl Book {
         match (why, &pr.seen) {
             (None, Some((_, s))) => Ok(Started {
                 attempt: ticket,
-                method: s.method,
+                method: ask.method,
                 delete_branch: ask.delete_branch && !s.delete_branch && !s.merge_queue,
             }),
             _ => Err(NotStarted::Refused),
@@ -297,13 +307,19 @@ impl Book {
         let can = phase == Phase::Idle
             && !entry.is_some_and(|e| e.alive)
             && sha(head)
-            && fresh.is_some_and(|s| s.ready && !s.fork && !s.merged && !s.queued);
+            && fresh.is_some_and(|s| {
+                s.ready
+                    && !s.fork
+                    && !s.merged
+                    && !s.queued
+                    && s.method.is_some_and(|m| s.methods.contains(&m))
+            });
         let mut v = json!({
             "state": phase.word(),
             "url": url,
             "head": head,
             "can_merge": can,
-            "method": seen.map_or(MergeMethod::default(), |(_, s)| s.method),
+            "method": seen.and_then(|(_, s)| s.method),
             "delete_branch": seen.is_some_and(|(_, s)| s.delete_branch),
             "merge_queue": seen.is_some_and(|(_, s)| s.merge_queue),
         });
@@ -329,11 +345,47 @@ mod tests {
             ready: true,
             merged: false,
             fork: false,
-            method: MergeMethod::Squash,
+            method: Some(MergeMethod::Squash),
+            methods: vec![MergeMethod::Squash],
             delete_branch: false,
             queued: false,
             merge_queue: false,
         }
+    }
+
+    /// GitHub did not say how the repository merges, or does not allow the method asked: nothing is merged, and the
+    /// panel is offered no merge and no method.
+    #[test]
+    fn a_merge_by_a_method_the_repository_does_not_allow_never_starts() {
+        let mut b = Book::default();
+        let unknown = Seen {
+            method: None,
+            methods: vec![],
+            ..seen(A)
+        };
+        read(&mut b, Some(unknown));
+        let v = b.view(URL, Some(A));
+        assert_eq!(
+            (v["can_merge"].clone(), v["method"].clone()),
+            (json!(false), Value::Null)
+        );
+        assert_eq!(b.start(URL, &ask(A)), Err(NotStarted::Refused));
+        assert!(b.view(URL, Some(A))["reason"]
+            .as_str()
+            .unwrap()
+            .contains("did not say"));
+        let mut b = Book::default();
+        let merges_only = Seen {
+            method: Some(MergeMethod::Merge),
+            methods: vec![MergeMethod::Merge],
+            ..seen(A)
+        };
+        read(&mut b, Some(merges_only));
+        assert_eq!(b.start(URL, &ask(A)), Err(NotStarted::Refused));
+        assert!(b.view(URL, Some(A))["reason"]
+            .as_str()
+            .unwrap()
+            .contains("does not allow"));
     }
 
     fn ask(head: &str) -> Ask {

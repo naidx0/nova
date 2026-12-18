@@ -1744,8 +1744,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   a failed status), else `{error}` when gh cannot answer, else a paged `gh api graphql` read `{threads: [{path, line,
   outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
   reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
-  [login], method: "merge"|"squash"|"rebase" (the person's default merge method on the repository, else the first it
-  allows), delete_branch (the repository deletes merged branches), queued (GitHub reports a merge queue entry or an
+  [login], method: "merge"|"squash"|"rebase"|null (the person's default merge method on the repository when it allows it,
+  else the first it allows; `null` when GitHub reported no allowed method or no settings, so nothing is merged on a
+  guessed method), methods: ["merge"|"squash"|"rebase"] (every method the repository allows, as GitHub reported them), delete_branch (the repository deletes merged branches), queued (GitHub reports a merge queue entry or an
   auto-merge request), merge_queue (the base branch requires a merge queue, `isMergeQueueEnabled`)}`. The threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
   GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
   when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
@@ -1760,11 +1761,13 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   asks GitHub and lands only when no newer read did, so a slow read for an old head changes nothing; a status and
   detail that both came back are a good read, anything else a failed one. `can_merge` holds only when the state is `idle`, the newest
   read was good and named this head, and it said the request is ready (`mergeability` `ready`), open, not queued and
-  not from a fork, with a full head commit. `pr_merge {thread_id, url, head, base, method, delete_branch,
+  not from a fork, with a full head commit, and named a method the repository allows (`method` is null when GitHub did
+  not say, so nothing is offered). `pr_merge {thread_id, url, head, base, method, delete_branch,
   delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation named. `url` must be the thread's stored request (else an error). For a
   head that is `merging`, `queued`, `merged`, `unknown`, or `refused` since its last good read, or whose gh process is
   still running, it answers that state again and asks GitHub nothing: a retry after a refusal needs a new good read of
-  that head first. It is `refused` when `can_merge` does not hold for this exact `head` and `base`, when `method`
+  that head first. It is `refused` when `can_merge` does not hold for this exact `head` and `base`, when GitHub
+  reported no allowed method or the repository does not allow `method`, when `method`
   differs from the newest read's (another thread's read counts: the book is per request; "confirm the merge again"), or
   `delete_branch_default` (the repository default the person's branch choice was seeded from) differs from the newest
   read's `delete_branch`. Else it answers `merging` at once and runs `gh pr merge <url> --<method> --match-head-commit

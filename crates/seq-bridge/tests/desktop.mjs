@@ -749,7 +749,7 @@ test("PR panel, job log and one engine-held merge round trip through desktop IPC
   assert.equal(panel.status.mergeability, "ready");
   assert.deepEqual(panel.status.check_rows, [{ name: "build", state: "pass", url: job }]);
   assert.deepEqual(panel.detail, {
-    threads: [], reviews: [], participants: [], method: "squash", delete_branch: false, queued: false, merge_queue: false,
+    threads: [], reviews: [], participants: [], method: "squash", methods: ["squash"], delete_branch: false, queued: false, merge_queue: false,
   });
   assert.equal(panel.watch.watching, false);
   assert.deepEqual(panel.merge, {

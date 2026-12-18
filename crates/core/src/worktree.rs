@@ -2066,11 +2066,11 @@ impl PrStatus {
     }
 }
 
-/// How a hosted pull request is merged: `gh pr merge --merge`, `--squash` or `--rebase`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
+/// How a hosted pull request is merged: `gh pr merge --merge`, `--squash` or `--rebase`. There is no default: a method
+/// is the one the repository allows, never a guess.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeMethod {
-    #[default]
     Merge,
     Squash,
     Rebase,
@@ -2176,8 +2176,11 @@ pub struct PrDetail {
     pub threads: Vec<PrThread>,
     pub reviews: Vec<PrComment>,
     pub participants: Vec<String>,
-    /// The person's default merge method on the repository, or the first it allows.
-    pub method: MergeMethod,
+    /// The person's default merge method on the repository when it allows it, else the first it allows; `None` when
+    /// GitHub reported none allowed or no settings at all (fail closed: nothing is merged on a guess).
+    pub method: Option<MergeMethod>,
+    /// Every method the repository allows, exactly as GitHub reported them (merge, squash, rebase order).
+    pub methods: Vec<MergeMethod>,
     /// The repository deletes a branch once its request merges.
     pub delete_branch: bool,
     /// GitHub reports a merge queue entry or an auto-merge request for it.
@@ -2284,13 +2287,13 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
     };
     let method = preferred
         .filter(|m| allowed.contains(m))
-        .or(allowed.first().copied())
-        .unwrap_or_default();
+        .or(allowed.first().copied());
     PrDetail {
         threads,
         reviews,
         participants,
         method,
+        methods: allowed,
         delete_branch: repo["deleteBranchOnMerge"] == true,
         queued: pr["mergeQueueEntry"].is_object() || pr["autoMergeRequest"].is_object(),
         merge_queue: pr["isMergeQueueEnabled"] == true,
