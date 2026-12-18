@@ -194,9 +194,9 @@ test("the desktop scene count includes both the file menus and the PR panel in b
   const pr = fs.readFileSync(path.join(REPO, "desktop", "test", "pr_capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src, pr), [
     ...desktopScenes(src),
-    // Confirmation and queue management now happen on GitHub.
-    "blocked", "conflicts", "failing", "fork", "long-checks", "long-reviews-bottom",
-    "merged", "none", "ready", "unreachable", "waiting", "watching",
+    // The engine holds each merge: confirming, merging, queued and refused are drawn from it.
+    "blocked", "confirming", "confirming-policy", "conflicts", "details-error", "failing", "fork", "long-checks", "long-reviews-bottom",
+    "merged", "merging", "methods", "none", "queued", "ready", "refused", "unconfirmed", "unreachable", "waiting", "watching",
   ].sort());
   assert.throws(() => desktopScenes(src, pr.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src, pr.replace("ready-", "none-")), /duplicate scene/);

@@ -350,6 +350,31 @@ export type PrDetail = {
   threads: { path: string; line: number | null; outdated: boolean; comments: PrComment[] }[];
   reviews: PrComment[];
   participants: string[];
+  /** The repository's method, or null when GitHub did not report one: nothing is merged on a guess. */
+  method: MergeMethod | null;
+  /** Every method the repository allows, as GitHub reported them. */
+  methods: MergeMethod[];
+  delete_branch: boolean;
+  queued: boolean;
+  merge_queue: boolean;
+};
+/** The engine's merge of the shown head (`crate::pr_merge`): the panel only draws it. */
+export type PrMerge = {
+  state: "idle" | "merging" | "queued" | "merged" | "refused" | "unknown";
+  reason?: string;
+  url: string;
+  head: string;
+  can_merge: boolean;
+  /** The repository default; null when GitHub did not say how it merges, and then no merge is offered. */
+  method: MergeMethod | null;
+  /** Every method the repository allows, as GitHub reported them: the person may confirm any of them. */
+  methods: MergeMethod[];
+  /** The book's revision, rising with every change: the panel keeps the highest it has seen. */
+  rev: number;
+  /** The repository deletes merged branches itself. */
+  delete_branch: boolean;
+  /** The base requires a merge queue: gh is never asked to delete the branch. */
+  merge_queue: boolean;
 };
 /** The engine's merge of the shown head (`crate::pr_merge`): the panel only draws it. */
 export type PrMerge = {
