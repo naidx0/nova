@@ -1327,6 +1327,9 @@ button.connectCopy {
   flex: 1;
   min-width: 0;
 }
+.serverAddress {
+  font-family: var(--mono);
+}
 /* A server's state on its Connectors row (pages.tsx serverStatus): its tone's colour, a dot before it. */
 .serverStatus {
   display: inline-flex;

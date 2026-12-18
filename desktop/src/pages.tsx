@@ -1799,10 +1799,10 @@ export function Connectors({
       <div className="line">
         <h1>Connectors</h1>
         <span className="flex gap-2">
-          <button className="pill" onClick={() => openSheet({ import: true })}>
+          <button className="sq row" onClick={() => openSheet({ import: true })}>
             Import
           </button>
-          <button className="pill" onClick={() => setup({})}>
+          <button className="sq row" onClick={() => setup({})}>
             <Plus />
             Add server
           </button>
@@ -1831,7 +1831,7 @@ export function Connectors({
                   <b>{c.name}</b>
                   {status ? (
                     <>
-                      <p className="mono truncate" title={where}>{where}</p>
+                      <p className="serverAddress truncate" title={where}>{where}</p>
                       <p>
                         {checking === c.id ? (
                           <span className="serverStatus" data-tone="busy"><Ring /> Checking</span>

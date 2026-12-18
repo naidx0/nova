@@ -6,6 +6,9 @@
   max-height: 100%;
   border-radius: 0;
 }
+.connSheet .mono {
+  font-family: var(--mono);
+}
 .connSheet small {
   display: block;
   font-size: var(--f12);
@@ -89,6 +92,7 @@ div.connResult {
   align-items: center;
   gap: var(--space-8);
   margin: 0;
+  accent-color: var(--t1);
 }
 .dialog label.connEnter {
   gap: var(--space-4);
