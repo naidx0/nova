@@ -9,7 +9,7 @@ use sequence_core::detect::DetectedCli;
 use sequence_core::store::Message;
 use sequence_core::sync::Mutex;
 use sequence_core::threadstatus::ThreadStatus;
-use sequence_core::Store;
+use sequence_core::{AgentEvent, Store};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -143,37 +143,99 @@ pub(crate) async fn send(
     model: Option<&str>,
     text: &str,
 ) -> Result<(), String> {
-    let sent = api
-        .run_agent(
-            t,
-            text.into(),
-            agent.into(),
-            Mode::Skip,
-            model.map(String::from),
-            None,
-            Some(project(dir)),
-            None,
-            None,
-            None,
-            Arc::new(|_| false),
-        )
-        .await;
-    // Checked every millisecond, so the next send goes the moment the thread reads as idle, as a script's or a routine's
-    // does: what the ended turn has not written yet shows, not hidden in a later gap.
-    for _ in 0..30_000 {
-        let working = api
-            .store
+    let sent = start(api, dir, t, agent, model, text, Arc::new(|_| false)).await;
+    ended(api, t).await;
+    sent
+}
+
+/// One send from the composer, its run's events shown to `emit`.
+async fn start(
+    api: &seq_shell::Api,
+    dir: &Path,
+    t: i64,
+    agent: &str,
+    model: Option<&str>,
+    text: &str,
+    emit: seq_shell::Emit,
+) -> Result<(), String> {
+    api.run_agent(
+        t,
+        text.into(),
+        agent.into(),
+        Mode::Skip,
+        model.map(String::from),
+        None,
+        Some(project(dir)),
+        None,
+        None,
+        None,
+        emit,
+    )
+    .await
+}
+
+async fn ended(api: &seq_shell::Api, t: i64) {
+    wait_for("the turn to end", || {
+        !api.store
             .lock()
             .unwrap()
             .thread(t)
             .unwrap()
-            .is_some_and(|t| ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working));
-        if !working {
-            return sent;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            .is_some_and(|t| ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working))
+    })
+    .await;
+}
+
+/// A barrier the test owns over one run: its emit stops at the first event [`Hold::at`] picks until
+/// [`Hold::release`], and the run's task waits behind it. Held at the run's exit, which the pump stores before showing
+/// it, the thread reads as ended while the turn has not yet written what it does after its exit.
+#[derive(Default)]
+struct Hold {
+    /// (reached, released)
+    state: Mutex<(bool, bool)>,
+    open: sequence_core::sync::Condvar,
+}
+
+impl Hold {
+    fn at(self: &Arc<Self>, stop: fn(&AgentEvent) -> bool) -> seq_shell::Emit {
+        let hold = self.clone();
+        Arc::new(move |ev| {
+            if stop(&ev) {
+                // The pump's own worker waits; the runtime's other tasks move to another thread meanwhile.
+                tokio::task::block_in_place(|| {
+                    let mut s = hold.state.lock().unwrap();
+                    s.0 = true;
+                    while !s.1 {
+                        s = hold.open.wait(s).unwrap();
+                    }
+                });
+            }
+            true
+        })
     }
-    panic!("timed out waiting for the turn to end");
+
+    fn reached(&self) -> bool {
+        self.state.lock().unwrap().0
+    }
+
+    fn release(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.open.notify_all();
+    }
+}
+
+fn is_exit(ev: &AgentEvent) -> bool {
+    matches!(ev, AgentEvent::Exit { .. })
+}
+
+/// Give a send held behind [`Hold`] up to a second to show `seen`, which it does only when it went on without waiting.
+async fn unless_seen_within_a_second(mut seen: impl FnMut() -> bool) {
+    for _ in 0..20 {
+        if seen() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
 }
 
 fn prompts(dir: &Path, kind: &str) -> Vec<String> {
@@ -504,19 +566,31 @@ async fn an_error_on_the_other_agent_forgets_only_its_session_and_claude_resumes
     let dir = scratch("seq-handoff-error");
     let (_live, api) = boot(&dir);
     let t = thread(&api, &dir);
-    send(
+    // Claude's turn is held at its exit: the thread reads as ended before the turn parks its session.
+    let held = Arc::new(Hold::default());
+    start(
         &api,
         &dir,
         t,
         "claude",
         Some("opus"),
         "fix the failing alpha test",
+        held.at(is_exit),
     )
     .await
     .unwrap();
-    // Gemini answers, then its API fails the turn.
+    wait_for("Claude's exit", || held.reached()).await;
+    ended(&api, t).await;
+    // Gemini answers, then its API fails the turn. It is sent while Claude's turn is held, which lets go once Gemini
+    // has started or a second has passed.
     env_for(&dir, "gemini", "export FAKE_ACP_ERROR=1\n");
-    let _ = send(&api, &dir, t, "gemini", None, "explain bravo settings?").await;
+    let (_, ()) = tokio::join!(
+        send(&api, &dir, t, "gemini", None, "explain bravo settings?"),
+        async {
+            unless_seen_within_a_second(|| !spawns(&dir, "gemini").is_empty()).await;
+            held.release();
+        }
+    );
     std::fs::remove_file(dir.join("gemini.env")).unwrap();
     send(
         &api,
@@ -600,11 +674,23 @@ async fn a_handed_turn_that_fails_over_leaves_the_thread_with_the_agent_that_fin
     )
     .await
     .unwrap();
-    // Gemini takes the handed prompt, then its daily quota ends the turn there and Codex finishes it.
+    // Gemini takes the handed prompt, then its daily quota ends the turn there and Codex finishes it. The turn is held
+    // at its exit: the thread reads as ended before the turn writes that Codex holds it now.
     env_for(&dir, "gemini", "export FAKE_ACP_LIMIT=1\n");
-    send(&api, &dir, t, "gemini", None, "explain bravo settings?")
-        .await
-        .unwrap();
+    let held = Arc::new(Hold::default());
+    start(
+        &api,
+        &dir,
+        t,
+        "gemini",
+        None,
+        "explain bravo settings?",
+        held.at(is_exit),
+    )
+    .await
+    .unwrap();
+    wait_for("the turn's exit", || held.reached()).await;
+    ended(&api, t).await;
     std::fs::remove_file(dir.join("gemini.env")).unwrap();
     assert_eq!(prompts(&dir, "codex").len(), 1, "Codex finished the turn");
     let handed = records(&api, t);
@@ -615,16 +701,22 @@ async fn a_handed_turn_that_fails_over_leaves_the_thread_with_the_agent_that_fin
         "Gemini took the handed prompt"
     );
 
-    send(
-        &api,
-        &dir,
-        t,
-        "claude",
-        Some("opus"),
-        "review charlie changes",
-    )
-    .await
-    .unwrap();
+    // Sent while that turn is held, which lets go once the send has planned its handoff or a second has passed.
+    let (sent, ()) = tokio::join!(
+        send(
+            &api,
+            &dir,
+            t,
+            "claude",
+            Some("opus"),
+            "review charlie changes",
+        ),
+        async {
+            unless_seen_within_a_second(|| records(&api, t).len() == 2).await;
+            held.release();
+        }
+    );
+    sent.unwrap();
     let handed = records(&api, t);
     assert_eq!(handed.len(), 2, "{handed:?}");
     assert_eq!(
