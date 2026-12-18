@@ -3526,7 +3526,8 @@ mod private_config_tests {
             token(&b, "seqc_files").as_deref(),
             Some("connector-token-run-b")
         );
-        assert_eq!(a["mcpServers"]["seqc_files"]["args"][8], "run-a");
+        // The wrapper's line names the save after the socket (`--rev`), then the run.
+        assert_eq!(a["mcpServers"]["seqc_files"]["args"][10], "run-a");
         assert_eq!(
             token(&a, "lookalike"),
             None,

@@ -755,9 +755,6 @@ pub struct Store {
     /// Where connector launch specs are kept ([`crate::connectors::Spec`]): `None` is this process's credential store
     /// ([`crate::connectors::use_keychain`]); an in-memory store has a map of its own.
     pub(crate) specs: Option<std::sync::Arc<dyn crate::connectors::Secrets + Send + Sync>>,
-    /// The specs read back, by connector id with the revision its row names, so a list does not ask the store again.
-    pub(crate) spec_cache:
-        std::cell::RefCell<std::collections::HashMap<String, (String, crate::connectors::Spec)>>,
 }
 
 /// Who made artifact `a` (a row of `artifacts a`), as two columns: the member that posted last before it was made (a
@@ -2754,7 +2751,6 @@ impl Store {
             pending_text: Default::default(),
             workers: Default::default(),
             specs: None,
-            spec_cache: Default::default(),
         };
         // Linking a device must not copy every local thread into the op log. Persist the flag before any
         // import so a rebuild on this connection sees the same answer as `mem_ops_since`.
@@ -2791,7 +2787,6 @@ impl Store {
             pending_text: Default::default(),
             workers: Default::default(),
             specs: None,
-            spec_cache: Default::default(),
         })
     }
     pub fn memory_db() -> Result<Self> {
@@ -2807,7 +2802,6 @@ impl Store {
             pending_text: Default::default(),
             workers: Default::default(),
             specs: Some(std::sync::Arc::new(crate::connectors::MemSecrets::default())),
-            spec_cache: Default::default(),
         };
         s.set_auto_thread_backfill(false);
         Ok(s)

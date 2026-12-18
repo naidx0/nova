@@ -2,9 +2,10 @@
   {"id": "c-pg", "name": "Pg", "server": "seqc_pg", "kind": "stdio", "command": "/opt/homebrew/bin/npx",
    "args": ["-y", "pg-mcp", "--dsn", "host=db password=planted-pass-7"], "url": "", "secrets": [],
    "providers": {"claude": true}, "teammates": {}, "subagents": false, "created_at": 1, "tool_count": 3,
-   "tools": ["query", "schema", "tables"], "grants": ["read"]},
+   "tools": ["query", "schema", "tables"], "grants": ["read"],
+   "last_error": "Pg did not start: /opt/homebrew/bin/npx pg-mcp exited"},
   {"id": "c-docs", "name": "Docs", "server": "seqc_docs", "kind": "http", "command": "", "args": [],
    "url": "https://planted-user:planted-pass-8@docs.example.test/mcp?key=planted-token-9",
-   "secrets": [{"key": "X-Team", "place": "header"}], "providers": {}, "teammates": {}, "all_agents": true,
+   "secrets": [{"key": "X-Team", "place": "header"}, {"key": "launch", "place": "header"}], "providers": {}, "teammates": {}, "all_agents": true,
    "subagents": false, "created_at": 2, "grants": ["read", "draft"], "instance": "0f0f"}
 ]

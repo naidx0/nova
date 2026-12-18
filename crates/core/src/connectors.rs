@@ -87,8 +87,9 @@ pub struct SecretKey {
     pub place: Place,
 }
 
-/// The credential store item that holds a connector's launch spec ([`Spec`]), beside its secrets.
-pub const LAUNCH_KEY: &str = "launch";
+/// The credential store item that holds a connector's launch spec ([`Spec`]), beside its secrets. `@` is in no variable
+/// or header name ([`valid_key`]), so no secret can ever be kept under it or sent as it.
+pub const LAUNCH_KEY: &str = "@spec";
 /// The longest launch spec kept, as JSON: the credential store's limit for one item (Windows' generic credential).
 pub const MAX_LAUNCH: usize = 2560;
 /// Why a row an older build wrote does not start until its launch spec is in the credential store.
@@ -106,15 +107,120 @@ pub struct Spec {
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub url: String,
+    /// Which save wrote it: the row's `launch_rev`, so an item another save wrote is never taken for this row's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rev: String,
 }
+
+/// What a row keeps of why its server last failed: one of these, never what a server or a program said (that could
+/// repeat an argument or a part of the address).
+pub const NOT_STARTED: &str = "Could not start.";
+pub const SERVER_ERROR: &str = "The server answered with an error.";
+pub const UNREACHABLE: &str = "Could not reach the server.";
+pub const NO_SPEC: &str = "Needs the keychain.";
+/// A request to sign in, which the app acts on: an HTTP 401 no refresh answered.
+pub const SIGN_IN_WANTED: &str = "the server wants a sign-in (HTTP 401)";
+/// GitHub's row with Nova's GitHub sign-in gone.
+pub const GITHUB_SIGN_IN: &str = "Sign in with GitHub in Settings > Profile to connect it.";
+/// Every stored error ([`fault`]).
+pub const FAULTS: [&str; 6] = [
+    NOT_STARTED,
+    SERVER_ERROR,
+    UNREACHABLE,
+    NO_SPEC,
+    SIGN_IN_WANTED,
+    GITHUB_SIGN_IN,
+];
 
 impl Spec {
     pub fn is_empty(&self) -> bool {
         self.command.is_empty() && self.args.is_empty() && self.url.is_empty()
     }
+    /// The same command line or address, whichever save wrote it.
+    pub fn same(&self, other: &Spec) -> bool {
+        (&self.command, &self.args, &self.url) == (&other.command, &other.args, &other.url)
+    }
+    /// Every value a server could repeat back from it, for [`scrub`]: the command, each argument, the whole address
+    /// and each part of it (its user and password, each path segment, each query and fragment value), as written and
+    /// decoded.
+    pub fn values(&self) -> Vec<String> {
+        let mut out: Vec<String> = [&self.command, &self.url]
+            .into_iter()
+            .chain(&self.args)
+            .cloned()
+            .collect();
+        if let Some((_, rest)) = self.url.split_once("://") {
+            let (auth, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+            if let Some((user, _)) = auth.rsplit_once('@') {
+                out.extend(user.split(':').map(String::from));
+            }
+            let (path, query) = tail.split_at(tail.find(['?', '#']).unwrap_or(tail.len()));
+            out.extend(path.split('/').map(String::from));
+            for pair in query
+                .trim_start_matches(['?', '#'])
+                .split(['&', ';', '#', '?'])
+            {
+                out.push(pair.split_once('=').map_or(pair, |(_, v)| v).to_string());
+            }
+        }
+        let decoded: Vec<String> = out.iter().filter_map(|v| percent_decoded(v)).collect();
+        out.extend(decoded);
+        out.retain(|v| !v.is_empty());
+        out.sort();
+        out.dedup();
+        out
+    }
     /// The item's text.
     pub fn text(&self) -> String {
         crate::json_to_string(self).unwrap_or_default()
+    }
+}
+
+/// `%41` as `A` (and `+` as a space), when `v` has any: `None` when it reads the same.
+fn percent_decoded(v: &str) -> Option<String> {
+    let b = v.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match b[i] {
+            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    out.push((h * 16 + l) as u8);
+                    i += 3;
+                    continue;
+                }
+                _ => out.push(b'%'),
+            },
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    let d = String::from_utf8(out).ok()?;
+    (d != v).then_some(d)
+}
+
+/// What a row keeps of why its server failed ([`FAULTS`]), from what the app's own code said: never the words
+/// themselves, which can repeat what a server or a program was given.
+pub fn fault(kind: Kind, why: &str) -> &'static str {
+    if why == GITHUB_SIGN_IN {
+        GITHUB_SIGN_IN
+    } else if why.starts_with(SIGN_IN_WANTED) {
+        SIGN_IN_WANTED
+    } else if why.contains("Needs the keychain") {
+        NO_SPEC
+    } else if why.starts_with("The server refused")
+        || why.starts_with("The server did not list")
+        || why.starts_with("The server did not answer")
+        || why.starts_with("the server")
+        || why.contains("had a problem on its side")
+    {
+        SERVER_ERROR
+    } else if kind == Kind::Http {
+        UNREACHABLE
+    } else {
+        NOT_STARTED
     }
 }
 
@@ -383,6 +489,7 @@ pub fn validate(
         command: d.command.trim().into(),
         args: d.args.clone(),
         url: d.url.trim().into(),
+        rev: String::new(),
     };
     if spec.text().len() > MAX_LAUNCH {
         return Err(format!(
@@ -397,13 +504,6 @@ pub fn validate(
         if !valid_key(&s.key) {
             return Err(format!(
                 "\"{}\" is not a variable or header name (letters, digits, - and _).",
-                s.key
-            ));
-        }
-        // The launch spec's own item: a secret under that name would replace how the server starts.
-        if s.key.eq_ignore_ascii_case(LAUNCH_KEY) {
-            return Err(format!(
-                "\"{}\" is where Nova keeps how the server starts; give the secret another name.",
                 s.key
             ));
         }
@@ -1193,12 +1293,31 @@ pub fn method_refusal(c: &Connector, id: &Value, method: &str, scope: Scope) -> 
     (!c.grants.contains(&scope)).then(|| error_line(id, -32000, &m))
 }
 
+/// Connector `id`'s launch spec from credential store `k`, read now: the one save `rev` wrote, or why not.
+pub fn read_spec(k: &dyn Secrets, id: &str, rev: &str) -> Result<Spec, String> {
+    let again = "Remove it and add it again.";
+    match k.get(id, LAUNCH_KEY) {
+        Ok(Some(text)) => match crate::json_from_str::<Spec>(&text) {
+            Ok(spec) if !rev.is_empty() && spec.rev == rev => Ok(spec),
+            Ok(_) => Err(format!(
+                "Needs the keychain: what it keeps for this server is from another save. {again}"
+            )),
+            Err(_) => Err(format!(
+                "Needs the keychain: what it keeps for this server is not a launch spec. {again}"
+            )),
+        },
+        Ok(None) => Err(format!(
+            "Needs the keychain: how this server starts is not there. {again}"
+        )),
+        Err(e) => Err(format!("Needs the keychain: {e}")),
+    }
+}
+
 impl Store {
     /// Keep this store's launch specs in `k` instead of this process's credential store (tests; a store opened from a
     /// file uses the process's, [`use_keychain`]).
     pub fn set_connector_specs(&mut self, k: std::sync::Arc<dyn Secrets + Send + Sync>) {
         self.specs = Some(k);
-        self.spec_cache.borrow_mut().clear();
     }
 
     fn spec_store(&self) -> std::sync::Arc<dyn Secrets + Send + Sync> {
@@ -1208,9 +1327,10 @@ impl Store {
             .unwrap_or_else(|| std::sync::Arc::new(NoKeychain))
     }
 
-    /// A row as stored, with its launch spec read back from the credential store. One it cannot be read from keeps no
-    /// command and no address, and says why in `keychain`: nothing can start it. A row an older build wrote is the same
-    /// until [`move_launch_specs`] moves it: what the row itself says is never started.
+    /// A row as stored, with its launch spec read back from the credential store on every read (nothing keeps it
+    /// between reads). One it cannot be read from, or one another save wrote, keeps no command and no address and says
+    /// why in `keychain`: nothing can start it. A row an older build wrote is the same until [`move_launch_specs`]
+    /// moves it: what the row itself says is never started.
     fn with_spec(&self, mut c: Connector) -> Connector {
         if c.launch_rev.is_empty() {
             if c.program.is_empty() && c.kind == Kind::Stdio {
@@ -1223,34 +1343,19 @@ impl Store {
             c.keychain = Some(NEEDS_KEYCHAIN.into());
             return c;
         }
-        let cached = self
-            .spec_cache
-            .borrow()
-            .get(&c.id)
-            .filter(|(rev, _)| *rev == c.launch_rev)
-            .map(|(_, spec)| spec.clone());
-        let spec = match cached {
-            Some(spec) => Ok(spec),
-            None => match self.spec_store().get(&c.id, LAUNCH_KEY) {
-                Ok(Some(text)) => crate::json_from_str::<Spec>(&text)
-                    .map_err(|_| "Needs the keychain: what it keeps for this server is not a launch spec. Remove it and add it again.".to_string()),
-                Ok(None) => Err("Needs the keychain: how this server starts is not there. Remove it and add it again.".into()),
-                Err(e) => Err(format!("Needs the keychain: {e}")),
-            },
-        };
-        match spec {
-            Ok(spec) => {
-                self.spec_cache
-                    .borrow_mut()
-                    .insert(c.id.clone(), (c.launch_rev.clone(), spec.clone()));
-                (c.command, c.args, c.url) = (spec.command, spec.args, spec.url);
-            }
+        match self.launch_spec(&c.id, &c.launch_rev) {
+            Ok(spec) => (c.command, c.args, c.url) = (spec.command, spec.args, spec.url),
             Err(why) => {
                 (c.command, c.args, c.url) = Default::default();
                 c.keychain = Some(why);
             }
         }
         c
+    }
+
+    /// Connector `id`'s launch spec, read from the credential store now: the one save `rev` wrote, or why not.
+    pub fn launch_spec(&self, id: &str, rev: &str) -> Result<Spec, String> {
+        read_spec(&*self.spec_store(), id, rev)
     }
 
     pub fn connectors(&self) -> rusqlite::Result<Vec<Connector>> {
@@ -1276,10 +1381,10 @@ impl Store {
             .map(|c| self.with_spec(c)))
     }
 
-    /// Write a connector's row: its launch spec into the credential store first (when it is not there already), then
-    /// the row, which keeps only its file name and host ([`Spec`]). A spec the store does not keep writes nothing. A row
-    /// with no spec in memory keeps the one it has; one an older build wrote, whose spec is still only in the row,
-    /// is refused rather than written without it.
+    /// Write a connector's row: its launch spec into the credential store first (when the store does not hold this
+    /// very one, under a new revision), then the row, which keeps only its file name and host ([`Spec`]) and that
+    /// revision. A spec the store does not keep writes nothing. A row with no spec in memory keeps the one it has; one an
+    /// older build wrote keeps its command line in the row until it moves ([`move_launch_specs`]).
     pub fn put_connector(&self, c: &Connector) -> rusqlite::Result<()> {
         let refuse = |why: String| rusqlite::Error::ToSqlConversionFailure(why.into());
         let mut row = c.clone();
@@ -1288,6 +1393,7 @@ impl Store {
             command: c.command.clone(),
             args: c.args.clone(),
             url: c.url.clone(),
+            rev: String::new(),
         };
         let mut older = None;
         let mut before: Option<Option<String>> = None;
@@ -1323,10 +1429,8 @@ impl Store {
                 .optional()?
                 .flatten();
             let kept = stored_rev.filter(|rev| {
-                self.spec_cache
-                    .borrow()
-                    .get(&c.id)
-                    .is_some_and(|(r, s)| r == rev && *s == spec)
+                self.launch_spec(&c.id, rev)
+                    .is_ok_and(|held| held.same(&spec))
             });
             row.launch_rev = match kept {
                 Some(rev) => rev,
@@ -1334,16 +1438,17 @@ impl Store {
                     let keychain = self.spec_store();
                     // What to put back if the row is not written: the row and the store must name the same spec.
                     before = Some(keychain.get(&c.id, LAUNCH_KEY).ok().flatten());
+                    let rev = crate::ids::new_id().compact_hex();
+                    let spec = Spec {
+                        rev: rev.clone(),
+                        ..spec
+                    };
                     keychain.put(&c.id, LAUNCH_KEY, &spec.text()).map_err(|e| {
                         refuse(format!(
                             "The keychain did not keep how {} starts: {e}",
                             c.name
                         ))
                     })?;
-                    let rev = crate::ids::new_id().compact_hex();
-                    self.spec_cache
-                        .borrow_mut()
-                        .insert(c.id.clone(), (rev.clone(), spec));
                     rev
                 }
             };
@@ -1363,7 +1468,6 @@ impl Store {
             params![c.id, profile, c.created_at, now()],
         );
         if let (Err(_), Some(before)) = (&wrote, before) {
-            self.spec_cache.borrow_mut().remove(&c.id);
             let keychain = self.spec_store();
             let _ = match before {
                 Some(text) => keychain.put(&c.id, LAUNCH_KEY, &text),
@@ -1375,7 +1479,6 @@ impl Store {
 
     /// Delete connector `id`'s launch spec from the credential store.
     pub fn forget_launch(&self, id: &str) -> Result<(), String> {
-        self.spec_cache.borrow_mut().remove(id);
         self.spec_store().delete(id, LAUNCH_KEY)
     }
 
@@ -1408,9 +1511,11 @@ pub fn move_launch_specs(store: &Store) -> Result<(usize, usize), String> {
     };
     let (mut moved, mut left) = (0, 0);
     for p in rows {
-        let Ok(c) = crate::json_from_str::<Connector>(&p) else {
+        let Ok(mut c) = crate::json_from_str::<Connector>(&p) else {
             continue;
         };
+        // An older build kept what the server or the program said, which could repeat the command line.
+        c.last_error = None;
         match store.put_connector(&c) {
             Ok(()) => moved += 1,
             Err(_) => left += 1,
@@ -1558,7 +1663,7 @@ pub fn remove_reporting(
         left.push("sign-in".to_string());
     }
     if store.forget_launch(id).is_err() {
-        left.push(LAUNCH_KEY.to_string());
+        left.push("how it starts".to_string());
     }
     store.delete_connector(id).map_err(|e| e.to_string())?;
     Ok(Some(left))
@@ -1650,10 +1755,19 @@ pub fn record_tools(
         .map_err(|e| e.to_string())?
         .ok_or("That connector is gone.")?;
     c.checked_at = Some(now());
+    let said = Spec {
+        command: c.command.clone(),
+        args: c.args.clone(),
+        url: c.url.clone(),
+        rev: String::new(),
+    }
+    .values();
     match got {
         Ok(p) => {
             let allow = allowlist(&c);
             let mut p = p.clone();
+            // A server can repeat what it was started with in a tool's name: none of it is kept.
+            p.tools.iter_mut().for_each(|t| t.0 = scrub(&t.0, &said));
             if allow.is_some() {
                 p.tools.retain(|(n, _)| !off_list(allow, n));
                 p.schema_bytes = None;
@@ -1676,7 +1790,7 @@ pub fn record_tools(
             c.tools_tokens = sent.map(|b| b.div_ceil(4));
             c.last_error = None;
         }
-        Err(e) => c.last_error = Some(e.clone()),
+        Err(e) => c.last_error = Some(fault(c.kind, e).into()),
     }
     store.put_connector(&c).map_err(|e| e.to_string())?;
     Ok(c)
@@ -1829,6 +1943,10 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         c.name.clone(),
         "--socket".into(),
         socket.into(),
+        // The save its launch spec came from: the app authorizes the wrapper only while the row still names it, and
+        // the wrapper starts only the spec that save wrote (a connector removed and added again is another).
+        "--rev".into(),
+        c.launch_rev.clone(),
     ];
     if let Some(r) = run {
         args.extend(["--run".into(), r.into()]);
@@ -1853,6 +1971,16 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         args,
         env: vec![],
     }
+}
+
+/// The value after `flag` in a wrapper's command line (before any `--`).
+pub fn wrapper_opt<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    args[..end]
+        .iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 /// Claude's `--mcp-config` JSON with the connectors added next to what `base` has (Nova's `seq`).
@@ -3583,14 +3711,17 @@ mod tests {
         // Every planted value is in the credential store, under its connector's launch item.
         let kept = keep.0.lock().unwrap().clone();
         assert_eq!(kept.len(), 5);
-        assert!(kept.keys().all(|k| k.ends_with("/launch")), "{kept:?}");
+        assert!(
+            kept.keys().all(|k| k.ends_with(&format!("/{LAUNCH_KEY}"))),
+            "{kept:?}"
+        );
         let kept: String = kept.into_values().collect();
         for n in 1..=6 {
             assert!(kept.contains(&format!("-{n}")), "planted value {n} kept");
         }
-        // A secret is never named after the launch item.
-        let taken = validate(&draft("Other"), &[secret("LAUNCH", "x")], &[]).unwrap_err();
-        assert!(taken.contains("how the server starts"), "{taken}");
+        // The launch item's name is no variable or header name, so no secret can take it; "launch" is an ordinary one.
+        assert!(validate(&draft("Other"), &[secret(LAUNCH_KEY, "x")], &[]).is_err());
+        assert!(validate(&draft("Other"), &[secret("launch", "x")], &[]).is_ok());
     }
 
     /// Nothing decides which argument is a secret any more, so the official servers' own file flags are taken as written.
@@ -3664,6 +3795,9 @@ mod tests {
         ))
         .unwrap();
         let mut s = Store::memory_db().unwrap();
+        // Docs sends a header its person named "launch": its value is an ordinary secret, kept where it was.
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        keep.put("c-docs", "launch", "header-value-10").unwrap();
         for row in &fixture {
             s.conn
                 .execute(
@@ -3694,7 +3828,6 @@ mod tests {
         s.set_connector_specs(std::sync::Arc::new(Down));
         assert_eq!(move_launch_specs(&s).unwrap(), (0, 2));
         assert_eq!(raw(&s).matches("planted").count(), 4, "kept as it was");
-        let keep = std::sync::Arc::new(MemSecrets::default());
         s.set_connector_specs(keep.clone());
         assert_eq!(move_launch_specs(&s).unwrap(), (2, 0));
         assert_eq!(move_launch_specs(&s).unwrap(), (0, 0), "once");
@@ -3717,9 +3850,93 @@ mod tests {
                 )
             );
             assert_eq!(c.keychain, None);
+            // An older build's error could hold the whole command line: it is not carried over.
+            assert_eq!(c.last_error, None);
         }
         assert_eq!(after[0].providers.get("codex"), Some(&true));
-        assert_eq!(keep.0.lock().unwrap().len(), 2);
+        assert_eq!(keep.0.lock().unwrap().len(), 3);
+        assert_eq!(
+            keep.get("c-docs", "launch").unwrap().as_deref(),
+            Some("header-value-10")
+        );
+    }
+
+    /// Nothing keeps a launch spec between reads: each one asks the credential store again, so an item removed (or
+    /// locked) after a read starts nothing, and an item another save wrote is not this row's.
+    #[test]
+    fn every_read_asks_the_credential_store_again() {
+        let mut s = Store::memory_db().unwrap();
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        s.set_connector_specs(keep.clone());
+        let v = MemSecrets::default();
+        let c = add(&s, &v, &planted()[1], &[]).unwrap();
+        assert_eq!(s.connector(&c.id).unwrap().unwrap().args, planted()[1].args);
+        let text = keep.get(&c.id, LAUNCH_KEY).unwrap().unwrap();
+        keep.delete(&c.id, LAUNCH_KEY).unwrap();
+        let gone = s.connector(&c.id).unwrap().unwrap();
+        assert!(gone.args.is_empty() && gone.keychain.is_some(), "{gone:?}");
+        assert!(s.connectors().unwrap()[0].keychain.is_some());
+        let cfg = json!({"connector": c.id, "tool": "query"}).to_string();
+        let mut rows = s.connectors().unwrap();
+        rows[0].tool_scopes.insert("query".into(), Scope::Read);
+        let corpus =
+            crate::corpus::adapters::connector::ConnectorSource::for_config(&cfg, &rows, &*keep);
+        assert!(corpus.is_err_and(|e| e.contains("keychain")));
+        // The same command line under another save's revision.
+        let mut other: Spec = crate::json_from_str(&text).unwrap();
+        other.rev = "another-save".into();
+        keep.put(&c.id, LAUNCH_KEY, &other.text()).unwrap();
+        let foreign = s.connector(&c.id).unwrap().unwrap();
+        assert!(
+            foreign.args.is_empty() && foreign.keychain.is_some(),
+            "{foreign:?}"
+        );
+        keep.put(&c.id, LAUNCH_KEY, &text).unwrap();
+        assert_eq!(s.connector(&c.id).unwrap().unwrap().keychain, None);
+    }
+
+    /// What a server says is never a way back into the database for a launch value: a stored error is one of a few
+    /// fixed words, and a tool name that repeats an argument or a part of the address has it removed.
+    #[test]
+    fn what_a_server_says_never_puts_a_launch_value_in_the_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path().join("sequence.db")).unwrap();
+        s.set_connector_specs(std::sync::Arc::new(MemSecrets::default()));
+        let v = MemSecrets::default();
+        let pg = add(&s, &v, &planted()[1], &[]).unwrap();
+        let hosted = add(&s, &v, &planted()[4], &[]).unwrap();
+        let said =
+            Err("The server refused: cannot open host=h password=planted-pass-2".to_string());
+        let r = record_tools(&s, &pg.id, &said).unwrap();
+        assert_eq!(r.last_error.as_deref(), Some(SERVER_ERROR));
+        let probe = Probe {
+            tools: vec![
+                ("q_planted-token-6".into(), true),
+                ("/planted-path".into(), false),
+                ("as planted-user".into(), false),
+                ("query".into(), false),
+            ],
+            schema_bytes: None,
+            deferred: false,
+        };
+        let r = record_tools(&s, &hosted.id, &Ok(probe)).unwrap();
+        assert!(r.tools.contains(&"query".to_string()), "{:?}", r.tools);
+        let mut shown = crate::json_to_string(&r).unwrap();
+        shown += &crate::json_to_string(&s.connectors().unwrap()).unwrap();
+        assert!(!shown.contains("planted"), "{shown}");
+        for why in [
+            "Pg did not start: /opt/tools/pg host=h password=planted-pass-2",
+            "The server did not start: No such file or directory (os error 2)",
+            "Needs the keychain: the keychain is locked",
+            "The server did not list its tools within 15 seconds.",
+            "anything at all",
+        ] {
+            let r = record_tools(&s, &pg.id, &Err(why.into())).unwrap();
+            let kept = r.last_error.unwrap();
+            assert!(FAULTS.contains(&kept.as_str()), "{why} -> {kept}");
+        }
+        drop(s);
+        assert!(!on_disk(dir.path()).contains("planted"));
     }
 
     #[test]
@@ -3896,9 +4113,10 @@ mod tests {
         .unwrap();
         assert_eq!(rec.tool_count, Some(2));
         let rec = record_tools(&s, "c-github", &Err("down".into())).unwrap();
+        // Changed contract: the row keeps fixed words for why, never what was said.
         assert_eq!(
             (rec.tool_count, rec.last_error.as_deref()),
-            (Some(2), Some("down"))
+            (Some(2), Some(NOT_STARTED))
         );
         assert_eq!(s.connector("c-github").unwrap().unwrap(), rec);
         // Removing deletes its secrets too.
@@ -4155,6 +4373,8 @@ mod tests {
                 "GitHub",
                 "--socket",
                 "S",
+                "--rev",
+                "",
                 "--run",
                 "R",
                 "--env",
@@ -4187,6 +4407,8 @@ mod tests {
                 "Docs",
                 "--socket",
                 "S",
+                "--rev",
+                "",
                 "--header",
                 "X-Key"
             ]

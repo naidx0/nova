@@ -33,6 +33,61 @@ fn only_an_agent_that_does_not_search_on_its_own_gets_the_wrappers_tool_search()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A run's wrapper is bound to the save its row was launched from: removed and added again under the same id, the old
+/// run's registered command line is refused, as is one whose `--rev` was changed to the new save's.
+#[tokio::test]
+async fn an_old_runs_wrapper_cannot_start_a_connector_added_again() {
+    use seq_mcp::Harness;
+    use sequence_core::connectors as cx;
+    let dir = scratch("conn-rev");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let put = || {
+        let c: cx::Connector = serde_json::from_value(json!({"id": "c-mail", "name": "Mail",
+            "server": "seqc_mail", "kind": "stdio", "command": "npx", "args": ["mail"], "created_at": 0}))
+        .unwrap();
+        live.store.lock().unwrap().put_connector(&c).unwrap();
+        live.store
+            .lock()
+            .unwrap()
+            .connector("c-mail")
+            .unwrap()
+            .unwrap()
+    };
+    let first = put();
+    let launch = cx::launch(&first, "seqd", "S", Some("run-rev"));
+    live.register_connector_launches("run-rev", std::slice::from_ref(&launch));
+    let h = AppHarness(live.clone());
+    let caller = seq_mcp::Caller {
+        run_id: "run-rev".into(),
+        depth: 0,
+    };
+    let argv = launch.args[1..].to_vec();
+    assert!(h
+        .connector_run_authorize(&caller, "c-mail", &argv)
+        .await
+        .unwrap());
+    live.store
+        .lock()
+        .unwrap()
+        .delete_connector("c-mail")
+        .unwrap();
+    let again = put();
+    assert_ne!(again.launch_rev, first.launch_rev);
+    assert!(!h
+        .connector_run_authorize(&caller, "c-mail", &argv)
+        .await
+        .unwrap());
+    let mut forged = argv.clone();
+    let at = forged.iter().position(|a| a == "--rev").unwrap();
+    forged[at + 1] = again.launch_rev.clone();
+    assert!(!h
+        .connector_run_authorize(&caller, "c-mail", &forged)
+        .await
+        .unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// #1221: through the real socket server and `AppHarness`, a run's connector wrappers talk to the app as the run,
 /// with the secret the run's private MCP config gives them (what `SocketHarness` sends from its environment): the
 /// stdio wrapper's `approve` and `connector_denied` and the HTTP wrapper's `connector_http` are answered, not "unknown

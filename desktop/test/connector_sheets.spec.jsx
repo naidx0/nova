@@ -167,4 +167,9 @@ test("Show command asks for the whole line only when pressed, and shows it", asy
   await act(async () => button("Show command").click());
   expect(asked).toEqual([{ source: "claude", name: "pg", digest: "d1" }]);
   expect(host.textContent).toContain("npx -y pg-mcp --dsn host=h password=planted-pass");
+  // Hide puts it away again: the line leaves the page, and Show command asks again.
+  await act(async () => button("Hide").click());
+  expect(host.textContent).not.toContain("planted-pass");
+  await act(async () => button("Show command").click());
+  expect(asked).toHaveLength(2);
 });

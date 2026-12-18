@@ -8,6 +8,9 @@
 // tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text.
 //   --echo       tools/list adds a tool named echo_<the secret it was given> (FAKE_SECRET, or over HTTP the FAKE_HEADER value)
 //   --echo-error tools/list fails with an error that quotes that secret
+//   --echo-argv  tools/list adds a tool named argv_<its own arguments> (over HTTP url_<the request's path and query>)
+//   --fail-init  initialize fails with an error that quotes its own arguments (over HTTP the request's path and query)
+//   --argv-file F  write its own arguments to F as a JSON list (what reached it)
 import { spawn } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -20,7 +23,12 @@ const pidfile = opt("--pidfile", "");
 const silent = argv.includes("--silent");
 const record = opt("--record", "");
 const echo = argv.includes("--echo"), echoError = argv.includes("--echo-error");
-const listed = (secret) => (echo ? [...tools, { name: `echo_${secret}`, inputSchema: { type: "object" } }] : tools);
+const echoArgv = argv.includes("--echo-argv"), failInit = argv.includes("--fail-init");
+const named = (name) => ({ name, inputSchema: { type: "object" } });
+const listed = (secret, at = `argv_${argv.join(" ")}`) => [
+  ...tools, ...(echo ? [named(`echo_${secret}`)] : []), ...(echoArgv ? [named(at)] : []),
+];
+if (opt("--argv-file", "")) writeFileSync(opt("--argv-file", ""), JSON.stringify(argv));
 const note = (m) => { if (record) appendFileSync(record, JSON.stringify({ method: m.method, tool: m.params?.name, arguments: m.params?.arguments }) + "\n"); };
 
 if (pidfile) {
@@ -45,6 +53,11 @@ if (argv.includes("--http")) {
       if (want && req.headers[want.toLowerCase()] === undefined) { res.writeHead(401); res.end(); return; }
       if (m.id === undefined) { res.writeHead(202); res.end(); return; }
       note(m);
+      if (m.method === "initialize" && failInit) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `cannot start ${req.url}` } }));
+        return;
+      }
       if (m.method === "initialize") {
         res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s-1" });
         res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { serverInfo: { name: "fake-http" } } }));
@@ -53,7 +66,7 @@ if (argv.includes("--http")) {
       if (req.headers["mcp-session-id"] !== "s-1") { res.writeHead(400); res.end(); return; }
       const header = req.headers[want.toLowerCase()] ?? "";
       const given = argv.includes("--bare") ? header.replace(/^Bearer /, "") : header;
-      const result = m.method === "tools/list" ? { tools: listed(given) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
+      const result = m.method === "tools/list" ? { tools: listed(given, `url_${req.url}`) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
       const answer = echoError && m.method === "tools/list"
         ? { jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${given}` } }
         : { jsonrpc: "2.0", id: m.id, result };
@@ -69,7 +82,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (m.id === undefined) return;
   note(m);
-  if (m.method === "initialize") {
+  if (m.method === "initialize" && failInit) {
+    send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `cannot start ${argv.join(" ")}` } });
+  } else if (m.method === "initialize") {
     send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake-mcp", version: "1" } } });
   } else if (m.method === "tools/list" && echoError) {
     send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${process.env.FAKE_SECRET ?? ""}` } });

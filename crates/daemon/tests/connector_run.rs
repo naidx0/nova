@@ -141,45 +141,124 @@ fn check(got: &[Value], server: &str) {
     );
 }
 
-/// The app's command line names the connector only: the wrapper reads how its server starts from the credential store
-/// by id (here a debug profile's), and one the store does not have starts nothing and says why.
-#[test]
-fn the_wrapper_starts_what_the_credential_store_keeps_and_nothing_without_it() {
-    let profile = TestDir::new("seq-connector-spec");
-    let raw = |id: &str| -> Vec<String> {
-        [
-            "connector-run",
-            "--id",
-            id,
-            "--name",
-            "Kept",
-            "--socket",
-            "none",
-        ]
-        .map(String::from)
-        .to_vec()
-    };
-    let spec = serde_json::json!({"command": "node", "args": [fixture(), "--tools", "2"]});
+/// Keep `args` (after `node`) as connector `id`'s launch spec in the debug profile `profile`, written by save `r1`.
+fn keep_spec(profile: &TestDir, id: &str, args: &[String]) {
+    let spec = serde_json::json!({"command": "node", "args": args, "rev": "r1"});
     let store = seq_vault::ProfileStore::new(profile.0.join(seq_vault::PROFILE_DIR));
-    seq_vault::connector_store_in(&store, "c-kept", "launch", &spec.to_string()).unwrap();
-    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
-    check(&talk_in(&raw("c-kept"), &envs), "fake-mcp");
-    let (args, token, _guard) = authorized(&raw("c-none"));
+    seq_vault::connector_store_in(&store, id, seq_vault::CONNECTOR_SPEC_KEY, &spec.to_string())
+        .unwrap();
+}
+
+/// The wrapper's command line for connector `id` as the app writes it: the connector and its save, nothing of the spec.
+fn named(id: &str, rev: &str) -> Vec<String> {
+    [
+        "connector-run",
+        "--id",
+        id,
+        "--name",
+        "Kept",
+        "--socket",
+        "none",
+        "--rev",
+        rev,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Run the wrapper for `raw` in debug profile `profile` with nothing on stdin: its exit code and stderr.
+fn refused(raw: &[String], profile: &TestDir) -> (Option<i32>, String) {
+    let (args, token, _guard) = authorized(raw);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
     sequence_core::process::hide_console(&mut cmd);
     let out = cmd
         .args(&args)
-        .envs(envs)
+        .env(seq_vault::DEBUG_PROFILE_VAR, &profile.0)
         .env("SEQ_RUN_TOKEN", token)
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{err}");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// The app's command line names the connector and its save only: the wrapper reads how its server starts from the
+/// credential store by id (here a debug profile's). One the store does not have, or one another save wrote, starts
+/// nothing and says why.
+#[test]
+fn the_wrapper_starts_what_the_credential_store_keeps_and_nothing_without_it() {
+    let profile = TestDir::new("seq-connector-spec");
+    keep_spec(
+        &profile,
+        "c-kept",
+        &[fixture(), "--tools".into(), "2".into()],
+    );
+    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
+    check(&talk_in(&named("c-kept", "r1"), &envs), "fake-mcp");
+    let (code, err) = refused(&named("c-none", "r1"), &profile);
+    assert_eq!(code, Some(2), "{err}");
     assert!(
-        err.contains("Kept did not start: how it starts is not in the keychain"),
+        err.contains("Kept did not start. Needs the keychain"),
         "{err}"
     );
+    let (code, err) = refused(&named("c-kept", "r0"), &profile);
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("another save"), "{err}");
+}
+
+/// A server that repeats how it was started (an argument with a connection string, in a tool's name and in its
+/// initialize error) has every part of that spec scrubbed before the agent reads it.
+#[test]
+fn what_a_server_repeats_of_its_launch_spec_never_reaches_the_agent() {
+    let profile = TestDir::new("seq-connector-echo");
+    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
+    for flag in ["--echo-argv", "--fail-init"] {
+        let args: Vec<String> = [
+            fixture().as_str(),
+            "--tools",
+            "1",
+            flag,
+            "--dsn",
+            "host=db password=planted-pass-12",
+        ]
+        .map(String::from)
+        .to_vec();
+        keep_spec(&profile, "c-echo", &args);
+        let got = talk_in(&named("c-echo", "r1"), &envs);
+        let text = serde_json::to_string(&got).unwrap();
+        assert!(text.contains("[secret removed]"), "{flag}: {text}");
+        assert!(!text.contains("planted"), "{flag}: {text}");
+    }
+}
+
+/// Nothing decides which argument is a secret: the official servers' credential-file flags reach the server exactly as
+/// the person wrote them.
+#[test]
+fn official_flags_reach_the_server_unchanged() {
+    let profile = TestDir::new("seq-connector-argv");
+    let seen = profile.0.join("argv.json");
+    let args: Vec<String> = [
+        fixture().as_str(),
+        "--argv-file",
+        seen.to_str().unwrap(),
+        "--secrets",
+        "./x.env",
+        "--key-file",
+        "k.pem",
+        "--token-file",
+        "t.txt",
+        "--credentials",
+        "c.json",
+    ]
+    .map(String::from)
+    .to_vec();
+    keep_spec(&profile, "c-flags", &args);
+    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
+    talk_in(&named("c-flags", "r1"), &envs);
+    let got: Vec<String> = serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).unwrap();
+    assert_eq!(got, args[1..]);
 }
 
 #[test]

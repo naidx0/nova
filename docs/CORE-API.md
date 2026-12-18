@@ -3169,17 +3169,32 @@ Manager target `Sequence connector/<id>/<key>`, macOS Keychain service `Sequence
 Service with the same attributes); the profile keeps their names.
 
 **Launch specs.** How a connector's server starts, its whole command line (`command`, `args`) or its whole address (`url`,
-with any user, path and query), is one credential store item per connector, key `launch` (`connectors::LAUNCH_KEY`,
-`connectors::Spec` as JSON, at most 2,560 bytes), so nothing decides which part of it is a secret. The profile keeps the
-command's file name (`program`), the address's scheme and host (`host`), the transport (`kind`), the key names and
-`launch_rev`, which moves whenever the spec does; `command`, `args` and `url` are never written to the database, an event,
-the UI or an agent's config (`seqd connector-run --id <id>` reads the item itself), and never cross machines. A store opened
-from a file reads specs from this process's credential store (`connectors::use_keychain`, set by the app and by `seqd` at
-start). A spec the store does not give leaves the row with no command or address and `keychain` saying why
-(`Needs the keychain: ...`): nothing starts it, and its row reads that as its state. A row an older build wrote moves its
-command line or address into the credential store at start (`connectors::move_launch_specs`), the row rewritten without it
-in the same statement; one the store does not keep stays as it was, reads `keychain`, and moves at a later start. Remove
-deletes the item with the row's secrets.
+with any user, path and query), is one credential store item per connector, key `@spec` (`connectors::LAUNCH_KEY`,
+`seq_vault::CONNECTOR_SPEC_KEY`; `@` is in no variable or header name, so no secret is ever kept under it or sent as it),
+`connectors::Spec` as JSON with the `rev` of the save that wrote it, at most 2,560 bytes, so nothing decides which part
+of it is a secret. The profile keeps the command's file name (`program`), the address's scheme and host (`host`), the
+transport (`kind`), the key names and `launch_rev`, a random id each save of a changed spec rotates; `command`, `args`
+and `url` are never written to the database, an event, the UI or an agent's config, and never cross machines. Nothing
+keeps a spec between reads: each read of a row, Show command, a count, a corpus sync and the wrapper ask the credential
+store again (`Store::launch_spec`, `connectors::read_spec`). A spec the store does not give, or one whose `rev` is not the
+row's `launch_rev` (another save wrote it), leaves the row with no command or address and `keychain` saying why
+(`Needs the keychain: ...`): nothing starts it, and its row reads that as its state. A store opened from a file reads
+specs from this process's credential store (`connectors::use_keychain`, set by the app and by `seqd` at start). The
+wrapper's command line names the save, `seqd connector-run --id <id> --rev <launch_rev>`: the app authorizes it only
+while the row still has that `launch_rev`, and the wrapper starts only a spec with that `rev`, so a run launched before a
+connector was removed and added again (or changed) starts nothing. A row an older build wrote moves its command line or
+address into the credential store at start (`connectors::move_launch_specs`), the row rewritten without it and without
+its `last_error` in the same statement; one the store does not keep stays as it was, reads `keychain`, and moves at a
+later start. Remove deletes the item with the row's secrets. Each secret stays its own item beside it (one item cannot
+hold them: Windows caps an item at 2,560 bytes, and a sign-in renews its own items).
+
+**What a server says.** A row's `last_error` is one of fixed words (`connectors::FAULTS`: "Could not start.", "The server
+answered with an error.", "Could not reach the server.", "Needs the keychain.", the 401 sign-in request, GitHub's
+sign-in request), never a server's or a program's own text. Tool names, a corpus sync's error and every message the
+wrapper relays have every value of the connector's spec scrubbed out (`connectors::Spec::values`: the command, each
+argument, the address and its user, password, path segments and query values, as written and decoded; values of 4 bytes
+or more), as its secrets are. What Test (`connector_try`, `connector_test`) shows in the moment is scrubbed the same way.
+The HTTP bridge names an address by scheme and host only, without port, on stderr and in its errors.
 
 ```jsonc
 // Connector (connectors_list, connector_add, connector_set)
@@ -3194,7 +3209,7 @@ deletes the item with the row's secrets.
 // ConnectorsView (connectors_list)
 { "connectors": [Connector], "totals": [{ "provider": "claude", "tools": 40, "est_tokens": 2031, "connectors": 1,
   "uncounted": 0, "warn": true }], "strict": false, "warn_at": 30, "harness_tools": 14,
-  "states": { "c-github": { "answer": "broken", "error": "GitHub did not start: ..." } } }  // answer: ok | needs_sign_in | broken | not_asked
+  "states": { "c-github": { "answer": "broken", "error": "Could not start." } } }  // answer: ok | needs_sign_in | broken | not_asked
 ```
 
 | App command | args | returns |
@@ -3206,7 +3221,7 @@ deletes the item with the row's secrets.
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
-| `connector_launch` | `{ id }` | `{ command?, args?, url? }`: Show command, its launch spec read from the credential store now and kept nowhere; an error says why when the store does not give it |
+| `connector_launch` | `{ id }` | `{ command?, args?, url? }`: Show command (Hide puts it away), its launch spec read from the credential store now and kept nowhere; an error says why when the store does not give it |
 | `connector_headers` | `{ id, launch_rev, instance, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers replaced only if its `launch_rev` (its address) and creation ID still match the opened sheet. New HTTP connectors carry a unique `instance` string. Send null for older rows (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |

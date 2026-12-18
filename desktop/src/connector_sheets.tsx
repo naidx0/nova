@@ -237,7 +237,14 @@ export function AddServer({ name = "", taken, close, added }: {
 export function ShowCommand({ ask, lineClass = "mono muted" }: { ask: () => Promise<Spec>; lineClass?: string }) {
   const [line, setLine] = useState<string | null>(null);
   const [problem, report] = useState("");
-  if (line !== null) return <span className={lineClass + " connLine"}>{line}</span>;
+  if (line !== null) {
+    return (
+      <span className="connShown">
+        <span className={lineClass + " connLine"}>{line}</span>
+        <button type="button" className="link connShow" onClick={() => setLine(null)}>Hide</button>
+      </span>
+    );
+  }
   return (
     <span>
       <button type="button" className="link connShow" onClick={() =>

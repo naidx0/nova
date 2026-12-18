@@ -165,7 +165,7 @@ try {
     await field("url").fill(url);
   });
   const row = (name) => page.locator("section.group").filter({ has: page.locator("b", { hasText: new RegExp("^" + name + "$") }) });
-  await row("Broken").getByText("did not start", { exact: false }).waitFor();
+  await row("Broken").getByText("Could not start.", { exact: false }).waitFor();
   await row("Locked").getByText("Needs a header").waitFor();
   await row("Docs").getByText("Off for every agent").waitFor();
   assert.equal(await font(row("Broken").getByText("no-such-server-cmd", { exact: true })), "Geist Mono");
@@ -179,7 +179,7 @@ try {
   await row("Docs").locator(".accessBody").getByRole("switch").first().click();
   await row("Docs").getByText("Connected, 2 tools").waitFor();
   await row("Broken").getByRole("button", { name: "Retry" }).click();
-  await row("Broken").getByText("did not start", { exact: false }).waitFor();
+  await row("Broken").getByText("Could not start.", { exact: false }).waitFor();
   await row("Locked").getByRole("button", { name: "Add header" }).click();
   const headers = page.getByRole("dialog", { name: "Headers for Locked" });
   await headers.getByLabel("Header name").fill("X-Api-Key");
@@ -196,6 +196,10 @@ try {
   await row("Locked").getByRole("button", { name: "Show command" }).click();
   await row("Locked").getByText(url, { exact: true }).waitFor();
   await both("rows-shown");
+  // Hide puts it away again.
+  await row("Locked").getByRole("button", { name: "Hide" }).click();
+  await row("Locked").getByRole("button", { name: "Show command" }).waitFor();
+  assert.equal(await row("Locked").getByText(url, { exact: true }).count(), 0);
 
   // Import: what each app's file lists by file name or host, a token copied unseen, a duplicate across files marked.
   await head.getByRole("button", { name: "Import" }).click();

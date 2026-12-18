@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
 
 /// What GitHub's row and its server say while Nova's GitHub sign-in is not kept.
-pub const GITHUB_SIGN_IN: &str = "Sign in with GitHub in Settings > Profile to connect it.";
+pub const GITHUB_SIGN_IN: &str = cx::GITHUB_SIGN_IN;
 
 /// The env flag that lets the accounts' init-line records mark catalogue rows "Through Claude" (#568):
 /// off for everyone until the owner has done one real sign-in through Claude Code, which a fake CLI
@@ -192,6 +192,7 @@ impl Api {
             command: c.command,
             args: c.args,
             url: c.url,
+            rev: String::new(),
         })
     }
 
@@ -1388,6 +1389,14 @@ impl Api {
             .map(|s| (s.key.clone(), s.value.clone()))
             .collect();
         let mut values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
+        // A server can repeat what it was started with too: every part of the draft's command line or address.
+        let said = cx::Spec {
+            command: c.command.clone(),
+            args: c.args.clone(),
+            url: c.url.clone(),
+            rev: String::new(),
+        }
+        .values();
         let got: Result<Vec<String>, String> = if c.kind == cx::Kind::Http {
             match Bridge::new(&c.url, &pairs, cx::PROBE_TIMEOUT) {
                 Ok(b) => {
@@ -1402,6 +1411,7 @@ impl Api {
                 .await
                 .map(|p| p.tools.into_iter().map(|(n, _)| n).collect())
         };
+        values.extend(said);
         Ok(match got {
             Ok(tools) => TryResult {
                 tools: tools.iter().map(|t| cx::scrub(t, &values)).collect(),
@@ -2254,7 +2264,7 @@ pub(crate) fn kept_401(c: &Connector) -> Option<Challenge> {
 }
 
 /// What a 401 that no refresh answered says.
-const SIGN_IN_WANTED: &str = "the server wants a sign-in (HTTP 401)";
+const SIGN_IN_WANTED: &str = cx::SIGN_IN_WANTED;
 
 /// How long a sign-in waits for the browser to come back.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
@@ -2626,7 +2636,18 @@ where
         .connector(id)
         .map_err(e)?
         .ok_or("That connector is gone.")?;
-    let got = if c.kind == cx::Kind::Http {
+    // Every part of how it starts, which a server can repeat: none of it is returned or kept.
+    let said = cx::Spec {
+        command: c.command.clone(),
+        args: c.args.clone(),
+        url: c.url.clone(),
+        rev: String::new(),
+    }
+    .values();
+    let got = if let Some(why) = &c.keychain {
+        // Its launch spec is not in the credential store: nothing is started or asked.
+        Err(why.clone())
+    } else if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
         let h = headers(&c);
         let mut sent: Vec<String> = h.iter().flatten().map(|(_, v)| v.clone()).collect();
@@ -2671,7 +2692,9 @@ where
     let kept = cx::record_tools(&app.store.lock().unwrap(), id, &got)?;
     changed(app);
     // What was recorded: a row with a list counts only the tools on it.
-    Ok(got.map(|_| kept.tools))
+    Ok(got
+        .map(|_| kept.tools)
+        .map_err(|why| cx::scrub(&why, &said)))
 }
 
 /// [`http_call`] with no Denied card, for the tests that are not about one.
@@ -5012,9 +5035,8 @@ mod sign_in_tests {
         let (state, why) = row("linear");
         assert_eq!(state, ToolState::Broken, "{why:?}");
         let why = why.expect("a broken row says why");
-        // Contract change (coordinator, after #85): the reason is plain words naming the address, not the HTTP
-        // library's "did not answer: error sending request for url (...)".
-        assert_eq!(why, format!("nothing answered at 127.0.0.1:{port}"));
+        // Changed contract (#453): a row keeps fixed words for why, never a message naming the address.
+        assert_eq!(why, cx::UNREACHABLE);
         assert!(!why.contains("tok-fake-r6"), "{why}");
         // Up again at the same address: the next probe brings it back.
         let _again = FakeHttp::start(port);

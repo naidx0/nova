@@ -99,6 +99,9 @@ div.connResult {
   margin: var(--space-4) 0 0;
   font-weight: 400;
 }
+.connShown {
+  display: block;
+}
 .connLine {
   display: block;
   overflow-wrap: anywhere;

@@ -200,7 +200,6 @@ impl ProofReader {
                 pending_text: Default::default(),
                 workers: Default::default(),
                 specs: None,
-                spec_cache: Default::default(),
             },
         })
     }
