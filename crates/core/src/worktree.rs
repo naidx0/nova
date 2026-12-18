@@ -159,6 +159,20 @@ pub(crate) fn git_with_input(
     env: &[(&str, &Path)],
     max_out: usize,
 ) -> Result<BoundedOutput, String> {
+    let c = git_command(dir, args, env);
+    let out = run_bounded_input(c, input, timeout, max_out)
+        .map_err(|e| format!("git is not available: {e}"))?;
+    if out.timed_out {
+        return Err(format!(
+            "git {} took longer than {} seconds and was stopped",
+            args.first().copied().unwrap_or_default(),
+            timeout.as_secs()
+        ));
+    }
+    Ok(out)
+}
+
+fn git_command(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command {
     let mut c = Command::new("git");
     hide_console(&mut c);
     // The repository is the folder named here, never one an inherited variable points at.
@@ -184,16 +198,7 @@ pub(crate) fn git_with_input(
         .arg(dir)
         .args(["-c", "core.longpaths=true", "-c", "core.quotepath=false"])
         .args(args);
-    let out = run_bounded_input(c, input, timeout, max_out)
-        .map_err(|e| format!("git is not available: {e}"))?;
-    if out.timed_out {
-        return Err(format!(
-            "git {} took longer than {} seconds and was stopped",
-            args.first().copied().unwrap_or_default(),
-            timeout.as_secs()
-        ));
-    }
-    Ok(out)
+    c
 }
 
 fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<BoundedOutput, String> {
@@ -1197,20 +1202,28 @@ fn changes_since(dir: &Path, base: &str, patch_max: usize) -> Result<Changes, St
     let (patch, patch_truncated) = if patch_max == 0 {
         (String::new(), false)
     } else {
-        let out = git_with(
-            dir,
-            &["diff", "-M", "--no-relative", base, "--", "."],
+        let command = git_command(dir, &["diff", "-M", "--no-relative", base, "--", "."], &env);
+        // Keep one extra byte to distinguish a cut patch from an exact fit. Git must still finish successfully.
+        let mut out = crate::process::run_with_stdout_prefix(
+            command,
             SLOW,
-            &env,
-            patch_max,
-        )?;
+            patch_max.saturating_add(1),
+            OUT_MAX,
+        )
+        .map_err(|e| format!("git is not available: {e}"))?;
+        if out.timed_out {
+            return Err(format!(
+                "git diff took longer than {} seconds and was stopped",
+                SLOW.as_secs()
+            ));
+        }
         if !out.success() {
+            out.stdout.clear();
             return Err(format!("git diff failed: {}", said(&out)));
         }
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            out.truncated,
-        )
+        let cut = out.stdout.len() > patch_max;
+        out.stdout.truncate(patch_max);
+        (String::from_utf8_lossy(&out.stdout).into_owned(), cut)
     };
     let added: u64 = files.iter().filter_map(|f| f.added).sum();
     let removed: u64 = files.iter().filter_map(|f| f.removed).sum();

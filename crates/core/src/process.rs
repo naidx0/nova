@@ -159,7 +159,7 @@ pub fn run_bounded_input(
     timeout: std::time::Duration,
     max_out: usize,
 ) -> std::io::Result<BoundedOutput> {
-    run(command, input, timeout, max_out, None)
+    run(command, input, timeout, max_out, None, None)
 }
 
 /// [`run_bounded`], stopped with everything it started once `stop` is set, as at its deadline: a read whose asker is
@@ -170,7 +170,18 @@ pub fn run_bounded_until(
     max_out: usize,
     stop: &std::sync::atomic::AtomicBool,
 ) -> std::io::Result<BoundedOutput> {
-    run(command, None, timeout, max_out, Some(stop))
+    run(command, None, timeout, max_out, Some(stop), None)
+}
+
+/// Keep only the start of stdout but drain the rest to learn the command's exit status.
+/// Stderr and the deadline still stop the command as in [`run_bounded`].
+pub(crate) fn run_with_stdout_prefix(
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    prefix: usize,
+    max_err: usize,
+) -> std::io::Result<BoundedOutput> {
+    run(command, None, timeout, max_err, None, Some(prefix))
 }
 
 fn run(
@@ -179,6 +190,7 @@ fn run(
     timeout: std::time::Duration,
     max_out: usize,
     stop: Option<&std::sync::atomic::AtomicBool>,
+    stdout_prefix: Option<usize>,
 ) -> std::io::Result<BoundedOutput> {
     use crate::sync::Mutex;
     use process_wrap::std::CommandWrap;
@@ -219,7 +231,7 @@ fn run(
         child.stdout().take().map(|p| Box::new(p) as _),
         child.stderr().take().map(|p| Box::new(p) as _),
     ];
-    for pipe in pipes {
+    for (pipe, prefix) in pipes.into_iter().zip([stdout_prefix, None]) {
         let sink = Arc::new(Mutex::new(Vec::new()));
         sinks.push(sink.clone());
         let tx = tx.clone();
@@ -229,9 +241,9 @@ fn run(
                 let mut chunk = [0u8; 16 * 1024];
                 while let Ok(n @ 1..) = p.read(&mut chunk) {
                     let mut s = sink.lock().unwrap_or_else(|e| e.into_inner());
-                    let room = max_out.saturating_sub(s.len());
+                    let room = prefix.unwrap_or(max_out).saturating_sub(s.len());
                     s.extend_from_slice(&chunk[..n.min(room)]);
-                    if n > room {
+                    if n > room && prefix.is_none() {
                         over = true;
                         break;
                     }

@@ -2117,8 +2117,10 @@ fn a_failed_patch_cannot_be_reviewed_as_a_partial_diff() {
         let dir = Path::new(&work);
         let stats = worktree::folder_diff(dir, 0).unwrap();
         assert_eq!(stats.files[0].path, "README.md");
-        let why = worktree::folder_diff(dir, 4096).unwrap_err();
-        assert!(why.contains("patch refused"), "{why}");
+        for limit in [4096, 40] {
+            let why = worktree::folder_diff(dir, limit).unwrap_err();
+            assert!(why.contains("patch refused"), "{why}");
+        }
         return;
     }
 
@@ -2131,7 +2133,12 @@ fn a_failed_patch_cannot_be_reviewed_as_a_partial_diff() {
         &fake,
         r#"#!/bin/sh
 case " $* " in
-  *" diff -M "*) echo "partial patch"; echo "patch refused" >&2; exit 17 ;;
+  *" diff -M "*)
+    echo "partial patch"
+    echo "more output after the display limit"
+    sleep 0.2
+    echo "patch refused" >&2
+    exit 17 ;;
 esac
 PATH="$SEQ_REAL_PATH" exec git "$@"
 "#,
