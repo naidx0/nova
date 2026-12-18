@@ -1204,6 +1204,9 @@ fn changes_since(dir: &Path, base: &str, patch_max: usize) -> Result<Changes, St
             &env,
             patch_max,
         )?;
+        if !out.success() {
+            return Err(format!("git diff failed: {}", said(&out)));
+        }
         (
             String::from_utf8_lossy(&out.stdout).into_owned(),
             out.truncated,

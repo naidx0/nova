@@ -3860,6 +3860,7 @@ cannot hold (`review::seat`): Run here refuses to pin one there, and every ask o
 Pilot placed there, a delegate to one) refuses one before anything is made or sent. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
 uncommitted and new files; a thread without a worktree, only changes inside its folder against `HEAD`, including new files),
 cut at 48 KB with the first 100 changed files named and a count of the rest, and the files the diff touches.
+If Git fails while producing the patch, the review refuses to start even if Git returned partial output.
 Only a thread that runs on this computer is reviewed (`review::runs_here`, before any diff): a copy of another computer's thread or a shared guest's
 (`thread_files::local_folder`), a side thread sent to a linked computer (its receipt, or the destination kept after it is
 pruned: `sessions::check_local_resume`) and a thread pinned to run on one are refused, even when this disk has the same

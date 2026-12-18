@@ -2108,6 +2108,51 @@ fn remote_preparation_only_checks_out_the_requested_commit() {
     main_clean(&work);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_patch_cannot_be_reviewed_as_a_partial_diff() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Some(work) = std::env::var_os("SEQ_PATCH_TEST_DIR") {
+        let dir = Path::new(&work);
+        let stats = worktree::folder_diff(dir, 0).unwrap();
+        assert_eq!(stats.files[0].path, "README.md");
+        let why = worktree::folder_diff(dir, 4096).unwrap_err();
+        assert!(why.contains("patch refused"), "{why}");
+        return;
+    }
+
+    // Only this child process sees the fake git. All commands except the patch still use git.
+    let t = Tmp::new("bad-patch");
+    let work = repo(&t);
+    std::fs::write(work.join("README.md"), "changed").unwrap();
+    let fake = t.0.join("git");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+case " $* " in
+  *" diff -M "*) echo "partial patch"; echo "patch refused" >&2; exit 17 ;;
+esac
+PATH="$SEQ_REAL_PATH" exec git "$@"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .arg("a_failed_patch_cannot_be_reviewed_as_a_partial_diff")
+        .env("SEQ_PATCH_TEST_DIR", work)
+        .env("SEQ_REAL_PATH", std::env::var_os("PATH").unwrap())
+        .env("PATH", path_with(&t.0))
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && log.contains("1 passed"),
+        "{log} {}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 /// A thread that works in its project folder, with no worktree: what it changed against `HEAD`, the edited file and a
 /// new one alike, and the patch cut at the size asked for. The folder's index and files are left as they were.
 #[test]
