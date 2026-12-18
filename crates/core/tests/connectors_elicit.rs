@@ -807,5 +807,6 @@ async fn a_question_without_an_id_is_dropped() {
         got.iter().all(|m| m["method"] != "elicitation/create"),
         "the agent got the question: {got:?}"
     );
-    assert_eq!(text(&got, 2), "asked without an id");
+    // The tool's own answer still arrives (fenced as connector data, as every tool result is).
+    assert!(text(&got, 2).contains("\nasked without an id\n"), "{got:?}");
 }
