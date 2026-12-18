@@ -477,12 +477,14 @@ Never recolour it with an accent, stretch it or add effects.
   The bar still drags the window; only the notice takes the pointer. It has no swipe. A narrow bar (720 px or less)
   shows its labelled buttons as glyphs alone, each keeping its name as its tooltip, so the title keeps room.
 - A title's box under 160 px (a 760 px window with the sidebar open, or 940 px beside a 440 px sidebar) shows the
-  notice as its kind's glyph alone, 28 px at most and focusable, violet only for Needs you. Undo's glyph shows only
-  there. The line stays in the live region, out of sight.
+  notice as its glyph alone, 28 px at most and focusable, violet only for Needs you. A notice with an action is that
+  action in its shape (Undo's arrow, Needs you's bubble), the same button as with room, its word its name and tooltip;
+  one without wears its kind's glyph. One measure decides it, not a width rule. The line stays in the live region, out
+  of sight.
 - A line cut short ends in an ellipsis. Its whole text opens in a small sheet just below the bar while the notice has
-  focus (Tab) or the pointer, or on a click; as a glyph the sheet also holds its action (Undo, Open). The sheet
-  reaches no further than the chat pane, never over the tools pane. Esc closes it wherever focus is; screen readers
-  read the whole line from the live region.
+  focus (Tab) or the pointer, or on a click. The sheet holds words only: the action stays in the notice, in one place
+  and in focus at every width. The sheet reaches no further than the chat pane, never over the tools pane. Esc closes
+  it wherever focus is; screen readers read the whole line from the live region.
 - Undo is the plain line. A person needed wears the Needs you glyph in violet, the only violet notice; what went wrong
   wears Failed in `--bad`. An action (Undo, Open) is a washed row action at the line's end, and the kit's ghost close
   button follows it.
@@ -507,7 +509,8 @@ Never recolour it with an accent, stretch it or add effects.
 | The title's box, its place | `.noticeSlot` | `position: relative`, `align-self: stretch`, `min-width: 0` |
 | In place of the title | `.noticeSlot [data-sonner-toaster][data-sonner-theme]` | `position: absolute`, `left: 0`, `bottom: calc(50% - var(--front-toast-height) / 2)`, `width: min(360px, 100%)` |
 | The whole line, on request | `.toastFull` | `top: calc(100% + var(--space-10) + var(--space-4))`, `max-width: min(480px, var(--sheet-room, 480px) - var(--space-8))`, `background: var(--pop)`, `box-shadow: var(--pop-shadow)` |
-| Undo's glyph, with room | `.toast.undo .toastIcon` | `display: none` |
+| The notice as its glyph | `.noticeSlot [data-sonner-toast][data-glyph]` | `width: min(28px, 100cqw)`, `padding: 0` |
+| Its line, as a glyph | `.noticeSlot [data-sonner-toast][data-glyph] .toastBody` | `clip-path: inset(50%)` |
 | An inline error | `[role="alert"]` | `color: var(--del-text)` |
 
 ### Anti-patterns

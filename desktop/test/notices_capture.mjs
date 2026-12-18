@@ -130,15 +130,18 @@ try {
     };
   };
   // With no room for its line, the notice is its glyph: in the title's box, 28 px at most, its line still read whole
-  // by the live region, and focus opens the whole text (with the action, if it has one) below the bar.
+  // by the live region, and focus opens the whole text below the bar. A notice with an action is that action, in its
+  // shape; one without wears its kind's glyph.
   const glyphOf = async (pill, text, where) => {
     await pill.waitFor();
     await clear(pill, where);
-    const look = await pill.evaluate((el) => ({
-      width: el.getBoundingClientRect().width, line: el.querySelector(".toastTitle")?.textContent,
-      icon: getComputedStyle(el.querySelector(".toastIcon")).display,
-    }));
-    if (look.width > 28.5 || look.line !== text || look.icon === "none") throw Error("not a glyph (" + where + "): " + JSON.stringify(look));
+    const look = await pill.evaluate((el) => {
+      const shown = (n) => n && getComputedStyle(n).display !== "none" && n.getBoundingClientRect().width > 0;
+      const act = el.querySelector(":scope > button.toastAction");
+      return { width: el.getBoundingClientRect().width, line: el.querySelector(".toastTitle")?.textContent,
+        mark: act ? shown(act) && !!act.querySelector("svg") && act.textContent === "" : shown(el.querySelector(".toastIcon svg")) };
+    });
+    if (look.width > 28.5 || look.line !== text || !look.mark) throw Error("not a glyph (" + where + "): " + JSON.stringify(look));
     await disclose(pill, text, where);
   };
   // Where the composer and the sidebar's list are, to the hundredth of a pixel: a notice must move neither.
@@ -216,8 +219,8 @@ try {
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     await page.waitForTimeout(450);
     await shot("archive-" + theme);
-    // The narrow window, with the same notice: no room for its line in the title's box, so it is its glyph, and focus
-    // opens its whole text with Undo below the bar.
+    // The narrow window, with the same notice: no room for its line in the title's box, so it is Undo in its shape,
+    // and focus opens its whole text below the bar.
     await page.setViewportSize(narrow);
     await page.waitForTimeout(450);
     const archived = toasts.filter({ hasText: "Archived" }).first();
@@ -225,31 +228,30 @@ try {
     await shot("narrow-" + theme);
     // The pointer on the glyph holds the notice (sonner pauses its time under the pointer) for the steps below.
     await archived.hover();
-    // One Undo, in reach, at every width: in the sheet as a glyph, in the line with room, in the sheet again.
-    const undos = () => page.evaluate(() => [...document.querySelectorAll("[data-sonner-toast] button")]
-      .filter((b) => b.textContent === "Undo" && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== "hidden")
-      .map((b) => (b.closest(".toastFull") ? "sheet" : "line")));
-    for (const [size, want] of [[narrow, "sheet"], [wide, "line"], [narrow, "sheet"]]) {
+    // One Undo, the same button, in focus and in reach at every width: its shape narrow, its word wide.
+    const undo = archived.getByRole("button", { name: "Undo", exact: true });
+    await undo.evaluate((b) => void (b.dataset.probe = "undo"));
+    await undo.focus();
+    for (const [size, word] of [[narrow, ""], [wide, "Undo"], [narrow, ""]]) {
       await page.setViewportSize(size);
       await page.waitForTimeout(350);
-      const got = await undos();
-      if (got.join() !== want) throw Error("Undo at " + size.width + " px is " + JSON.stringify(got) + ", not one in the " + want);
+      const got = await page.evaluate(() => [...document.querySelectorAll("[data-sonner-toast] button")]
+        .filter((b) => b.getAttribute("aria-label") === "Undo" && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== "hidden")
+        .map((b) => {
+          const r = b.getBoundingClientRect();
+          return { probe: b.dataset.probe, focused: b === document.activeElement, sheet: !!b.closest(".toastFull"),
+            word: b.textContent, hit: b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+        }));
+      const want = [{ probe: "undo", focused: true, sheet: false, word, hit: true }];
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        throw Error("Undo at " + size.width + " px is " + JSON.stringify(got) + ", not " + JSON.stringify(want));
     }
-    // Esc from inside the sheet gives focus back to the glyph.
-    await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).focus();
+    // Esc closes the sheet focus opened, and focus stays on Undo.
+    await archived.locator(".toastFull").waitFor();
     await page.keyboard.press("Escape");
     await archived.locator(".toastFull").waitFor({ state: "detached" });
-    if (!(await archived.evaluate((el) => el === document.activeElement))) throw Error("Esc in the sheet lost focus");
-    // The pointer opens it, and crosses the gap from the glyph to Undo without closing it.
-    await page.locator("textarea").focus();
-    const glyphAt = await archived.boundingBox();
-    await page.mouse.move(glyphAt.x + glyphAt.width / 2, glyphAt.y + glyphAt.height + 40);
-    await page.mouse.move(glyphAt.x + glyphAt.width / 2, glyphAt.y + glyphAt.height / 2, { steps: 4 });
-    const undoAt = await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).boundingBox();
-    await page.mouse.move(undoAt.x + undoAt.width / 2, undoAt.y + undoAt.height / 2, { steps: 12 });
-    if (!(await archived.locator(".toastFull").isVisible())) throw Error("the sheet closed as the pointer crossed to Undo");
-    await page.mouse.down();
-    await page.mouse.up();
+    if (!(await undo.evaluate((b) => b === document.activeElement))) throw Error("Esc lost Undo's focus");
+    await undo.click();
     await row.waitFor();
     await page.setViewportSize(wide);
     await clearToasts();
