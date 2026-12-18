@@ -714,7 +714,7 @@ test("research catalog, install, toggle and verification cross the desktop bridg
   await assert.rejects(call("witness_verify", brief.probe));
 });
 
-test("PR panel, job log and reviewed merge round trip through desktop IPC", async (t) => {
+test("PR panel and job log round trip through desktop IPC without a hosted merge command", async (t) => {
   const { call, env, project } = await session(t);
   const root = env.SEQUENCE_DEBUG_PROFILE;
   const world = join(root, "pr.json");
@@ -751,13 +751,9 @@ test("PR panel, job log and reviewed merge round trip through desktop IPC", asyn
   assert.deepEqual(panel.detail.methods, ["squash"]);
   assert.equal(panel.watch.watching, false);
   assert.deepEqual(await call("pr_check_log", { thread_id, url: job }), { log: "build complete" });
-  const merge = { thread_id, url, head, base: "main", method: "squash", delete_branch: true };
-  await assert.rejects(call("pr_merge", { ...merge, head: "b".repeat(40) }), /changed/);
-  const result = await call("pr_merge", merge);
-  assert.equal(result.state, "merged");
-  assert.equal(result.mergeability, "merged");
-  assert.deepEqual(readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge")),
-    [`pr merge ${url} --squash --match-head-commit ${head} --delete-branch --repo github.com/acme/shop`]);
+  // Even an older client with a complete request cannot merge through the bridge.
+  await assert.rejects(call("pr_merge", { thread_id, url, head, base: "main", method: "squash" }), /Unknown method/i);
+  assert.deepEqual(readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge")), []);
 });
 
 test("every desktop IPC method has a TypeScript contract and a Rust handler", () => {

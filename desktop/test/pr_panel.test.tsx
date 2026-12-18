@@ -656,3 +656,30 @@ test("a late refusal for A cannot replace B's refusal", async () => {
     await view.done();
   }
 });
+
+test("Merge on GitHub opens the displayed request once with no merge RPC or local confirmation", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  const urls: string[] = [];
+  const calls: string[] = [];
+  const open = g.nova.openExternal;
+  g.nova.openExternal = async (url: string) => { urls.push(url); };
+  g.novaCall = async (method: string) => { calls.push(method); };
+  try {
+    for (const url of [data.status.url, "https://github.com/acme/shop/pull/22"]) {
+      await view.show({ ...data, status: status({ url }) });
+      assert.ok(view.button("Merge on GitHub")?.matches(".sq.solid:enabled"));
+      await view.click("Merge on GitHub");
+      assert.ok(!view.host.querySelector('.prConfirm, [aria-label="Merge method"], [aria-label="Delete the branch on GitHub"]'));
+    }
+    assert.deepEqual(urls, [data.status.url, "https://github.com/acme/shop/pull/22"]);
+    assert.deepEqual(calls, []);
+    for (const state of ["merged", "closed"] as const) {
+      await view.show({ ...data, status: status({ state, mergeability: state }) });
+      assert.ok(!view.button("Merge on GitHub"));
+    }
+  } finally {
+    g.nova.openExternal = open;
+    await view.done();
+  }
+});
