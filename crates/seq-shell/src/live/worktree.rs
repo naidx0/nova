@@ -360,41 +360,63 @@ impl Live {
     /// good read lands in `threads.pr_state` (and back-fills `pr` when gh names a URL we had not stored) so the
     /// session row stays truthful between reads.
     pub async fn thread_pr_status(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        self.read_pr(tid, path, None, None).await
+        self.pr_read(tid, crate::pr_read::Ask::Status, path)
+            .await
+            .status
     }
 
-    async fn read_pr(
+    /// One read of thread `tid`'s request and everything it changes; only the thread's reader runs it
+    /// (`crate::pr_read`). With `link`, it reads the request a turn's reply named instead of the stored or branch's
+    /// one. Writes are checked and set under the store's lock: a link is stored only when no request is (the same
+    /// request answers its status, another answers none), and a read of the stored or branch's request writes only
+    /// while the stored request is still the one it read, else it reads again, three reads at most, then answers
+    /// unknown. A store that cannot say which request is stored writes nothing and answers unknown.
+    pub(crate) async fn read_pr(
+        &self,
+        tid: i64,
+        path: std::ffi::OsString,
+        mut panel: Option<&mut Value>,
+        link: Option<crate::pr_read::Candidate>,
+    ) -> Value {
+        for _ in 0..3 {
+            let read = self.read_pr_once(tid, path.clone(), panel.as_deref_mut(), link.clone());
+            if let Some(v) = read.await {
+                return v;
+            }
+        }
+        json!({ "state": "unknown", "why": "The pull request changed while Nova read it. Try again." })
+    }
+
+    /// One attempt of [`Self::read_pr`]: `None` when the stored request changed under it and it wrote nothing.
+    async fn read_pr_once(
         &self,
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
-        reply: Option<(String, std::ops::RangeInclusive<i64>)>,
-    ) -> Value {
+        link: Option<crate::pr_read::Candidate>,
+    ) -> Option<Value> {
         let (dir, url) = {
             let s = self.store.guard();
-            let Some(t) = s.thread(tid).ok().flatten() else {
-                return json!({ "state": "none" });
-            };
-            let dir = s
-                .thread_worktree(tid)
-                .ok()
-                .flatten()
-                .map(|(w, _)| w)
-                .filter(|w| std::path::Path::new(w).is_dir())
-                .or(t.project);
-            let Some(dir) = dir else {
-                return json!({ "state": "none" });
-            };
-            (
-                std::path::PathBuf::from(dir),
-                s.session_pr(tid).ok().flatten(),
-            )
+            let target = read_target(
+                s.thread(tid)
+                    .map(|t| t.map(|t| t.project))
+                    .map_err(crate::e),
+                s.thread_worktree(tid)
+                    .map(|w| w.map(|(w, _)| w))
+                    .map_err(crate::e),
+                s.session_pr(tid).map_err(crate::e),
+            );
+            match target {
+                Ok(Some((dir, url))) => (std::path::PathBuf::from(dir), url),
+                Ok(None) => return Some(json!({ "state": "none" })),
+                Err(why) => return Some(json!({ "state": "unknown", "why": why })),
+            }
         };
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
-        let discovering = reply.is_some();
+        let (discovering, read_url) = (link.is_some(), url.clone());
         let read = crate::rt::spawn_blocking(move || {
-            if let Some((reply, turn)) = reply {
+            if let Some((reply, turn)) = link {
                 let (target, number) =
                     worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
                 let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
@@ -412,20 +434,21 @@ impl Live {
                 }
                 return Ok(st);
             }
-            worktree::pr_status(&dir, url.as_deref(), &path, &off)
+            worktree::pr_status(&dir, read_url.as_deref(), &path, &off)
         })
         .await;
-        match read {
+        Some(match read {
             Ok(Ok(st)) => {
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
-                let (changed, was_eligible) = {
+                let kept = 'store: {
                     let s = self.store.guard();
-                    if discovering && !matches!(s.session_pr(tid), Ok(None)) {
-                        return json!({"state":"none"});
-                    }
+                    let stored = match may_write(discovering, &url, s.session_pr(tid), &st.url) {
+                        Ok(Some(now)) => now.unwrap_or_default(),
+                        Ok(None) => break 'store Ok(None),
+                        Err(e) => break 'store Err(e),
+                    };
                     let was = s.session_pr_state(tid).ok().flatten();
-                    let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
                     if !st.url.is_empty() {
                         let _ = s.set_session_pr(tid, &st.url);
@@ -433,10 +456,18 @@ impl Live {
                     let eligible = |pr: &str, state: Option<&str>| {
                         !pr.is_empty() && !matches!(state, Some("merged" | "closed"))
                     };
-                    (
+                    Ok(Some((
                         was.as_deref() != Some(st.state.as_str()),
                         eligible(&stored, was.as_deref()),
-                    )
+                    )))
+                };
+                // Another request is stored now (`worktree_ship`): a link is not stored over it, and a read of the
+                // old one writes nothing and reads again. A store that cannot say writes nothing (fail closed).
+                let (changed, was_eligible) = match kept {
+                    Ok(Some(kept)) => kept,
+                    Ok(None) if discovering => return Some(json!({ "state": "none" })),
+                    Ok(None) => return None,
+                    Err(e) => return Some(json!({ "state": "unknown", "why": e })),
                 };
                 // Wake the poll only when this read made the thread newly eligible for it: this read runs
                 // inside the poll's own pass, so a notify on every open request would spin the loop.
@@ -481,7 +512,17 @@ impl Live {
                 v["mergeability"] = json!(st.mergeability());
                 v
             }
-            Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
+            Ok(Err(e)) if e == "no pull request" => {
+                // No request for the branch, but one was shipped meanwhile: read that one.
+                if !discovering {
+                    match self.store.guard().session_pr(tid) {
+                        Err(e) => return Some(json!({ "state": "unknown", "why": crate::e(e) })),
+                        Ok(now) if now != url => return None,
+                        Ok(_) => {}
+                    }
+                }
+                json!({ "state": "none" })
+            }
             Ok(Err(e)) => {
                 self.pr_watch_unread(tid);
                 json!({ "state": "unknown", "why": e })
@@ -490,15 +531,14 @@ impl Live {
                 self.pr_watch_unread(tid);
                 json!({ "state": "unknown", "why": e.to_string() })
             }
-        }
+        })
     }
 
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
     /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
     pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        let mut detail = Value::Null;
-        let status = self.read_pr(tid, path, Some(&mut detail), None).await;
-        json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid) })
+        let read = self.pr_read(tid, crate::pr_read::Ask::Panel, path).await;
+        json!({ "status": read.status, "detail": read.detail, "watch": self.pr_watch_state(tid) })
     }
 
     /// Only discover the named request, and only for this checkout's GitHub origin.
@@ -510,8 +550,12 @@ impl Live {
         path: std::ffi::OsString,
     ) {
         if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
-            self.read_pr(tid, path, None, Some((reply.into(), turn)))
-                .await;
+            self.pr_read(
+                tid,
+                crate::pr_read::Ask::Discover((reply.into(), turn)),
+                path,
+            )
+            .await;
         }
     }
 
@@ -1199,4 +1243,47 @@ impl Live {
         .map_err(|e| e.to_string())?;
         Ok(out)
     }
+}
+
+/// Whether a read may write the request GitHub answered, `read`, while the thread stores `now`: a turn's link (`link`)
+/// only over no request or the same one, a read of the stored or branch's request only while what it `began` with is
+/// still stored. `Some` with the URL it checked when the read may write, so the write never looks the store up again;
+/// `None` when the read lost to another request; an error when the store cannot say what is stored: nothing is written
+/// (fail closed).
+pub(super) fn may_write<E: std::fmt::Display>(
+    link: bool,
+    began: &Option<String>,
+    now: Result<Option<String>, E>,
+    read: &str,
+) -> Result<Option<Option<String>>, String> {
+    let now = now.map_err(crate::e)?;
+    let ours = match &now {
+        Some(now) if link => same_pr(now, read),
+        now => link || now == began,
+    };
+    Ok(ours.then_some(now))
+}
+
+/// Where a read runs and the request stored for it: `Ok(None)` when the thread is gone or has no folder (the answer is
+/// none), an error when the store cannot say any of the three, checked before anything else (the answer is unknown:
+/// fail closed). A worktree no longer on disk falls back to the project folder.
+pub(super) fn read_target(
+    project: Result<Option<Option<String>>, String>,
+    worktree: Result<Option<String>, String>,
+    pr: Result<Option<String>, String>,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let (project, worktree, pr) = (project?, worktree?, pr?);
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    let dir = worktree
+        .filter(|w| std::path::Path::new(w).is_dir())
+        .or(project);
+    Ok(dir.map(|dir| (dir, pr)))
+}
+
+/// Whether two request links name the same request: case and a trailing slash aside.
+fn same_pr(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/')
+        .eq_ignore_ascii_case(b.trim_end_matches('/'))
 }

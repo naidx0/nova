@@ -32,15 +32,6 @@ fn watch_in(s: &sequence_core::Store, tid: i64) -> Option<Watch> {
         .filter(|w| !w.stopped)
 }
 
-/// Thread `.1`'s watch step is running; dropping it lets the next one run.
-struct Stepping<'a>(&'a Live, i64);
-
-impl Drop for Stepping<'_> {
-    fn drop(&mut self) {
-        self.0.pr_steps.guard().remove(&self.1);
-    }
-}
-
 /// `merged`, `closed`, `conflict`, `red` (a check failed), `pending` (checks running, or GitHub still working out
 /// whether it can merge) or `green` (every check passed and it can merge).
 pub fn verdict(st: &PrStatus) -> &'static str {
@@ -488,8 +479,8 @@ impl Live {
     /// One good read of a watched thread's request, `st`, from `dir` (called by every good `gh pr view` read). Everything
     /// the follow-up needs is read first, its review threads, who can push and the failing check's log: when any of them
     /// cannot be read nothing is sent and nothing is recorded, so the next read decides again with all its follow-ups
-    /// left. [`plan`] decides under the store's lock, and one step per thread runs at a time, so two reads never send
-    /// the same follow-up twice. A verdict that changed is told in the chat once and emitted as `thread://pr_watch`; a
+    /// left. [`plan`] decides under the store's lock, and the thread's reader runs one read at a time
+    /// (`crate::pr_read`), so two reads never send the same follow-up twice. A verdict that changed is told in the chat once and emitted as `thread://pr_watch`; a
     /// follow-up is recorded once it went; landed ends the watch. An unwatched thread is left alone.
     pub(crate) async fn pr_watch_step(
         &self,
@@ -499,10 +490,9 @@ impl Live {
         path: &std::ffi::OsStr,
         panel: Option<crate::R<PrDetail>>,
     ) {
-        if self.watch_row(tid).is_none() || !self.pr_steps.guard().insert(tid) {
+        if self.watch_row(tid).is_none() {
             return;
         }
-        let _stepping = Stepping(self, tid);
         let open = matches!(st.state.as_str(), "open" | "draft");
         if open && st.head_sha.trim().is_empty() {
             self.pr_watch_note(tid, "Could not read the head commit. Nothing sent.");

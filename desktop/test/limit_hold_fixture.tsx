@@ -25,6 +25,8 @@ void import("../src/limit_card").then(({ ThreadActions }) => {
   const limitTest: LimitTest = {
     show(thread: string, hold?: LimitHold) {
       flushSync(() => root.render(<ThreadActions thread={thread} hold={hold} refresh={refresh} report={report} />));
+      // Lay out here, outside the test's 3 s step budget, so a cold window's first locator does not pay for it.
+      void document.body.getBoundingClientRect();
     },
     submitted() {
       return pending.map(({ method, params }) => ({ method, params }));

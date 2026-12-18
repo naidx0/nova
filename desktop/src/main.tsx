@@ -121,9 +121,8 @@ import {
   type ProjectFileList,
   Host,
   OfflineBanner,
-  notify,
-  toastTime,
-  errorTime,
+  notice,
+  withdraw,
   Toasts,
   loadToasts,
 } from "./message_base";
@@ -703,6 +702,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   function editDraft() {
     draftVersion.current++;
     queued.current = undefined;
+    sayInComposer("");
   }
   function type(next: React.SetStateAction<string>) {
     editDraft();
@@ -755,6 +755,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [pick, choose] = useState<Data>(),
     [rev, bump] = useState(0),
     [error, report] = useState("");
+  // What the composer could not do with the draft: a line under it, in place, until the next edit.
+  const [composerError, sayInComposer] = useState("");
   // The transcript's module loads as the window opens. One that cannot load says so, not an empty thread forever.
   const [, viewIn] = useState(!!view);
   useEffect(() => {
@@ -807,12 +809,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     return () => { active = false; };
   }, [!!snapshots.data]);
   const offerHistory = useRef(() => {});
+  // The import whose Undo the notice holds: undoing another one from Settings leaves it be.
+  const importNoticed = useRef("");
   function undoImport(batch: string) {
     void rpc("history.undo", { batch }).then(({ threads }) => {
       if (threads.includes(opened.current || "")) now.current.go("New thread");
       for (const id of threads) queries.forget(id);
       queries.refresh(["history.batches", "home", "activity", "archived_threads"]);
-      notify(toast => toast.dismiss(batch));
+      if (importNoticed.current === batch) withdraw("import-undo");
     }, e => report(reason(e)));
   }
   const [spaceId, selectSpace] = useState<string>();
@@ -1003,6 +1007,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
   const sidebar = work || coding;
+  const notices = <Toasts theme={theme === "dark" ? "dark" : "light"} />;
   // The width the sidebar opens at, read only when it appears: a default that moved under a drag would re-snap it.
   const sideStart = useMemo(() => sideWidth.current, [sidebar]);
   const beside = coding && current && overview && !panel && roomy;
@@ -1040,14 +1045,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         const key = [a.provider, a.account_id, w.label, w.resets_at].join("/");
         if (!(w.used_pct >= 100) || announced.current.has(key)) continue;
         announced.current.add(key);
-        const said = "Limit reached";
-        const note = (providers.find((p) => p.id === a.provider)?.name || a.provider) + " " +
-          String(w.label).toLowerCase() + " limit" + (w.resets_at ? ", resets " + resets(w.resets_at) : "");
-        notify((toast) => toast.warning(said, {
-          description: note,
-          duration: toastTime(said, note),
-          action: { label: "Usage", onClick: () => go("Usage") },
-        }));
+        notice.background("fail", (providers.find((p) => p.id === a.provider)?.name || a.provider) + " " +
+          String(w.label).toLowerCase() + " limit reached" + (w.resets_at ? ", resets " + resets(w.resets_at) : ""));
       }
   }, [limits]);
   const section = center.includes(page)
@@ -1149,7 +1148,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (!files.length) return;
     if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
       queued.current = undefined;
-      report("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
+      sayInComposer("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
       return;
     }
     updatePictures((prev) => [...prev, ...files]);
@@ -1212,11 +1211,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (topic === "room-link") return void restored.then(takeLink);
       if (topic === "connect-link") return void restored.then(takeConnect);
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {
-        notify((toast) => toast.info("Someone wants to join " + payload.target.title, {
-          action: { label: "Review", onClick: () => form("Join room") },
-        }));
+        const said = "Someone wants to join " + payload.target.title;
+        notice.needsYou("join-request", said, () => form("Join room"));
+        // Away from the window it is an OS notification, whose click opens the same review.
+        window.nova.notify?.({ title: "Join request", body: said, page: "Join room", thread: "join:" + String(payload.request ?? payload.name ?? "") })
+          .catch(() => {});
       }
       // A click on an OS notification (notices.cjs): the window came forward, now open what it is about.
+      if (topic === "notice" && payload?.page === "Join room") return form("Join room");
       if (topic === "notice" && typeof payload?.thread === "string")
         return now.current.go(payload.page === "Pilots" ? "Pilots" : "Thread", payload.thread);
       // A new worktree's project asks for its setup: the actions chunk loads to ask the person.
@@ -1394,6 +1396,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     if (!canSend || !model) return;
     queued.current = undefined;
+    sayInComposer("");
     if (!selected.length && !pictures.length && localSlash(text.trim())) {
       type("");
       setCaret(undefined);
@@ -1401,6 +1404,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     const version = draftVersion.current;
     const visit = place.current.visit;
+    // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
+    const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
     working(true);
     try {
       let path: string | undefined = scope.project;
@@ -1411,14 +1416,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
       if (pictures.length && location && location !== "local") {
-        report("Choose this computer to send local images.");
+        say("Choose this computer to send local images.");
         return;
       }
       const away = lands === "thread" && coding && location && location !== "local"
         ? (current as Data)?.machine_name || "Another computer"
         : undefined;
       const blocked = away && switchNote(seat?.agent, provider.id, away);
-      if (blocked) return report(blocked);
+      if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
@@ -1479,7 +1484,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
       refreshThread(tid);
     } catch (err) {
-      report(reason(err));
+      say(reason(err));
     } finally {
       if (draftVersion.current === version) setCaret(undefined);
       working(false);
@@ -1493,17 +1498,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       queries.refresh(action === "Settle" || action === "Unsettle"
         ? ["home", "detail", "changes", "usage"] : ["home", "archived_threads"], t.id);
       if (action !== "Settle" && action !== "Archive") return;
-      const said = action === "Settle" ? "Settled" : "Archived";
-      notify((toast) => toast.success(said, {
-        description: t.title,
-        duration: toastTime(said, t.title),
-        action: {
-          label: "Undo",
-          onClick: () => void (action === "Settle"
-            ? call("action", { thread: t.id, action: "Unsettle" })
-            : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)),
-        },
-      }));
+      notice.undo("thread-undo", action === "Settle" ? "Settled" : "Archived", () => void (action === "Settle"
+        ? call("action", { thread: t.id, action: "Unsettle" })
+        : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)));
     });
   }
   function shelf(s: string, i: number) {
@@ -1852,7 +1849,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             if (result.status === "fulfilled") attach(result.value);
             else {
               queued.current = undefined;
-              report(reason(result.reason));
+              sayInComposer(reason(result.reason));
             }
           }
           countPastes(n => n - 1);
@@ -1873,17 +1870,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     detail.error ||
     usage.error ||
     fleet.error;
-  // An error is the toaster's error notice, under the eyebrow Error: held twice a notice's time and under the pointer,
-  // and gone once dismissed or when the person moves on (go clears it). A read that keeps failing says so once.
+  // An error out of its place is the background notice: one line, held an error's time, and gone once dismissed or when
+  // the person moves on (go clears it). A read that keeps failing says so once. The composer's own errors stay in it.
   useEffect(() => {
-    if (!fail) return notify((toast) => toast.dismiss("fail"));
-    notify((toast) => toast.error("Error", {
-      id: "fail",
-      description: fail,
-      duration: errorTime(fail),
-      onDismiss: () => report((cur) => (cur === fail ? "" : cur)),
-      onAutoClose: () => report((cur) => (cur === fail ? "" : cur)),
-    }));
+    if (!fail) return withdraw("fail");
+    notice.background("fail", fail, () => report((cur) => (cur === fail ? "" : cur)));
   }, [fail]);
   return (
     <ConnectContext.Provider value={link}>
@@ -2231,9 +2222,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </button>
           </div>
           {channel && <ChannelTile />}
-          <b className="truncate">
-            {pilot?.name || channel?.title || current?.title || section}
-          </b>
+          {/* The notice's one place: it stands in for the title's text while it shows (theme.css .noticeSlot). */}
+          <div className="grow noticeSlot">
+            <b className="truncate">
+              {pilot?.name || channel?.title || current?.title || section}
+            </b>
+            {notices}
+          </div>
           {coding && current && (
             <button
               title={current.settled ? "Unsettle thread" : "Settle thread"}
@@ -2242,7 +2237,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <Archive />
             </button>
           )}
-          <div className="grow" />
           {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("first")}>
             Import your Claude Code and Codex threads
           </button>}
@@ -2260,7 +2254,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
           {coding && current && !current.imported && !detail.data?.imported && targets.length > 0 && (
-            <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
+            <button className="tb" title="Continue on…" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
               <Monitor />Continue on…
             </button>
@@ -2306,6 +2300,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           {starter && (
             <button
               className="tb"
+              title="Tools"
               aria-pressed={!!panel}
               onClick={() => open(panel ? undefined : { tool: "Tools" })}
             >
@@ -2615,7 +2610,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         countPastes(n => n + 1);
                         void result.then(attach).catch(err => {
                           queued.current = undefined;
-                          report(reason(err));
+                          sayInComposer(reason(err));
                         }).finally(() => countPastes(n => n - 1));
                       }
                     }}
@@ -2750,6 +2745,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     )}
                   </div>
                 </div>
+                {composerError && <p className="composerAlert" role="alert">{composerError}</p>}
                 {coding && !beside && (
                   <Suspense fallback={null}><Footer
                     covered={!!drawn && !!drawer}
@@ -2825,15 +2821,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             begin={() => {
               menu("");
               transfer(true);
-              notify((toast) => toast.loading("Copying thread to " + m.name + "…", { id: "handoff" }));
             }}
-            done={(message) => {
-              transfer(false);
-              notify((toast) => toast.success(message, { id: "handoff", duration: toastTime(message) }));
-            }}
+            done={() => transfer(false)}
             fail={(message) => {
               transfer(false);
-              notify((toast) => toast.dismiss("handoff"));
               report(message);
             }} />)}
         </Menu>
@@ -2856,7 +2847,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           </Menu>
         );
       })()}
-      {portal(<Toasts theme={theme === "dark" ? "dark" : "light"} />, hosts.center)}
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
           <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
@@ -2887,9 +2877,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               refreshThread(id || undefined);
               queries.refresh(["history.batches"]);
               if (id) now.current.go("Thread", id);
-              notify(toast => toast.info(note, batch ? {
-                id: batch, action: { label: "Undo", onClick: () => undoImport(batch) },
-              } : {}));
+              // The imported threads show on their rows; the notice is only for the Undo.
+              if (batch) {
+                importNoticed.current = batch;
+                notice.undo("import-undo", note, () => undoImport(batch));
+              }
             }} />
         </Suspense>
       )}

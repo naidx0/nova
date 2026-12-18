@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { reason, rpc, type OutputAction, type OutputApp, type OutputRef } from "./api";
 import { ArrowLeft, ChevronRight, Ellipsis } from "./icons";
 import { Item, Menu, pointOf, under, type Point } from "./menu";
-import { errorTime, notify } from "./message_base";
+import { notice } from "./message_base";
 
 // Keep the trigger beside the card's primary button. Both it and the card's context menu use the same identity.
 export function OutputCard({ file, name, preview, className, as: Tag = "div", children }: {
@@ -73,8 +73,7 @@ function Actions({ file, at, close, preview, label }: {
     } catch (error) {
       if (action === "apps" && request !== pending.current) return;
       close();
-      const message = reason(error);
-      notify((toast) => toast.error(message, { duration: errorTime(message) }));
+      notice.background("fail", reason(error));
     }
   }
   const item = (action: OutputAction, title: string) =>
