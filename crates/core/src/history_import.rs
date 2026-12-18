@@ -270,7 +270,10 @@ pub fn read_selected(path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
     }
     let root = path.ancestors().last().ok_or("unreadable")?;
     let never = credential_ids(root);
+    #[cfg(not(windows))]
     let f = open_listed(root, path, &never, max)?;
+    #[cfg(windows)]
+    let f = open_checked(path, &never, max)?;
     #[cfg(windows)]
     {
         // Check the opened handle too. A parent can become a junction between lookup and open.
@@ -384,12 +387,55 @@ fn open_listed(
 
 #[cfg(not(unix))]
 fn open_listed(
-    _: &Path,
+    root: &Path,
     path: &Path,
     never: &[(u64, u64)],
     max: u64,
 ) -> Result<std::fs::File, &'static str> {
-    open_checked(path, never, max)
+    // Resolve only the CLI home. Resolving any child would bless a junction in the transcript tree.
+    let rel = path.strip_prefix(root).map_err(|_| "link")?;
+    if !rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("link");
+    }
+    let expected = crate::envapi::real(root).ok_or("unreadable")?.join(rel);
+    let file = open_checked(path, never, max)?;
+    check_transcript_target(
+        cfg!(windows),
+        &expected,
+        crate::envapi::opened_path(&file).as_deref(),
+    )?;
+    Ok(file)
+}
+
+#[cfg(any(not(unix), test))]
+fn check_transcript_target(
+    windows: bool,
+    expected: &Path,
+    actual: Option<&Path>,
+) -> Result<(), &'static str> {
+    if !windows {
+        return Ok(());
+    }
+    fn local(path: &Path) -> Result<String, &'static str> {
+        let s = path.to_str().ok_or("unreadable")?;
+        let mut name = s.strip_prefix(r"\\?\").unwrap_or(s).replace('/', r"\");
+        if !matches!(
+            name.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
+        ) {
+            return Err("link");
+        }
+        // Only the drive letter is always case insensitive.
+        name[..1].make_ascii_uppercase();
+        Ok(name)
+    }
+    if local(expected)? != local(actual.ok_or("unreadable")?)? {
+        return Err("link");
+    }
+    Ok(())
 }
 
 /// The opened file is the session's own: a regular file of at most `max` bytes with one name only (a hard link is
@@ -490,15 +536,16 @@ impl Never {
             }
             _ => false,
         };
-        if !valid
-            || path
-                .ancestors()
-                .take_while(|p| *p != root)
-                .any(Path::is_symlink)
-        {
+        if !valid {
             return Err("not a transcript");
         }
-        let file = open_listed(root, path, &self.0, FILE_MAX)?;
+        let file = open_listed(root, path, &self.0, FILE_MAX).map_err(|why| {
+            if why == "link" {
+                "not a transcript"
+            } else {
+                why
+            }
+        })?;
         parse(source, path, file, preview, observe)
     }
 }
@@ -849,5 +896,32 @@ mod hardlink_tests {
         std::fs::hard_link(&outside, &linked).unwrap();
         assert_eq!(read_whole(dir.path(), &linked, FILE_MAX), Err("link"));
         assert_eq!(read_whole(dir.path(), &outside, FILE_MAX), Err("link"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn project_history_windows_final_path_refuses_parent_junctions() {
+    let expected = Path::new(r"C:\Users\demo\.codex\sessions\2026\12\09\rollout-1.jsonl");
+    let check = |windows, actual: Option<&str>| {
+        check_transcript_target(windows, expected, actual.map(Path::new))
+    };
+    assert!(
+        check(false, None).is_ok(),
+        "openat already walked the Unix components"
+    );
+    assert!(check(
+        true,
+        Some(r"\\?\c:\Users\demo\.codex\sessions\2026\12\09\rollout-1.jsonl")
+    )
+    .is_ok());
+    for actual in [
+        None,
+        Some(r"C:\Users\demo\.codex\sessions-other\2026\12\09\rollout-1.jsonl"),
+        Some(r"C:\Users\demo\.codex\sessions\other\rollout-1.jsonl"),
+        Some(r"D:\Users\demo\.codex\sessions\2026\12\09\rollout-1.jsonl"),
+        Some(r"\\server\share\rollout-1.jsonl"),
+    ] {
+        assert!(check(true, actual).is_err(), "{actual:?}");
     }
 }
