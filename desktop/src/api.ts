@@ -12,7 +12,7 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
-export type HistoryItem = { key: string; file: string; path: string; at: number };
+export type HistoryItem = { key: string; file: string; path: string; at: number; sensitive?: boolean };
 export type Imported = { provider: string; model: string };
 export type Thread = {
   id: string;
@@ -890,10 +890,12 @@ export interface DesktopRpc {
   "actions.output": [{ run: number }, { run: ActionRun; at: number; end: number; data: string }];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
-  "history.list": [{ seen?: string[] }, { items: HistoryItem[]; more: boolean }];
+  "history.list": [{ seen?: string[] }, { items: HistoryItem[]; more: boolean; oversized: number }];
+  "history.batches": [NoArgs, { batch: string; count: number; at: number }[]];
+  "history.undo": [{ batch: string }, { removed: number; threads: string[] }];
   "history.import": [
     { items: HistoryItem[] },
-    { added: number; skipped: number; failed: number; thread: string | null },
+    { added: number; skipped: number; failed: number; thread: string | null; batch: string | null },
   ];
   home: [NoArgs, Home];
   models: [

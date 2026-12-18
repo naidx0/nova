@@ -743,7 +743,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     .map((name) => read("../src/" + name + ".rs"))
     .concat(actions)
     .join("\n");
-  for (const name of ["history.list", "history.import"]) assert.ok(handlers(rust).has(name), name);
+  for (const name of ["history.list", "history.import", "history.batches", "history.undo"]) assert.ok(handlers(rust).has(name), name);
   assert.deepEqual(contracts(rpc), handlers(rust));
 });
 
@@ -946,4 +946,96 @@ test("project history pages by vendor, seals selected messages and ignores stale
   assert.equal(again.projects.filter(p => p.path === project).length, 1);
   const second = again.workbench.threads.find(r => r.title === "Search empty states");
   assert.deepEqual((await call("detail", { thread:second.id })).imported, {provider:"claude",model:"claude-sonnet-4-5"});
+});
+
+function logs(env) {
+  const claude = join(env.HOME, ".claude", "projects", "import");
+  const codex = join(env.HOME, ".codex", "sessions", "2026", "12", "09");
+  for (const dir of [claude, codex]) mkdirSync(dir, { recursive: true });
+  return (vendor, folder, id, n, transform = text => text) => {
+    const file = vendor === "claude"
+      ? join(claude, String(n).padStart(8,"0") + "-5566-7788-9900-aabbccddeeff.jsonl")
+      : join(codex, "rollout-" + n + ".jsonl");
+    const text = readFileSync(resolve("tests/fixtures/sessions/bring-" + vendor + ".jsonl"), "utf8")
+      .replace('"FOLDER"', JSON.stringify(folder)).replace(/[ab]1223344-5566-7788-9900-aabbccddeeff/, id);
+    writeFileSync(file, transform(text));
+    return file;
+  };
+}
+
+test("project history excludes Nova sessions and its worktrees even on a stale selection", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  put("claude", project, "claude-s1", 1);
+  put("codex", project, "thr_1", 2);
+  put("codex", project, "other", 3);
+  const stale = (await call("history.list")).items.filter(i => !i.key.endsWith(":other"));
+  assert.equal(stale.length, 2);
+  for (const provider of ["claude","codex"]) {
+    const model = (await call("models")).providers.find(p => p.id === provider).models[0];
+    const thread = await call("send", { project, provider, model: model.id,
+      effort: model.recommended || model.efforts[0] || "", text: "Check project" });
+    const replied = async () => (await call("detail", {thread})).messages.some(m => m.role === "agent");
+    for (let i = 0; i < 150 && !await replied(); i++) await delay(100);
+    assert.ok(await replied(), provider);
+  }
+  const tree = join(env.SEQUENCE_DATA,"worktrees","repo","feature");
+  mkdirSync(tree,{recursive:true});
+  put("claude",tree,"unrecorded",4);
+  assert.deepEqual((await call("history.list")).items.map(i => i.key), ["codex:other"]);
+  assert.equal((await call("history.import", {items: stale})).added, 0);
+});
+
+test("project history rejects unsafe metadata, pins the first rollout identity and skips seen files", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  for (const [i, path] of ["relative", "//remote/share", "\\\\server\\x", project + "\n"].entries())
+    put("codex",path,"unsafe" + i,i);
+  for (const [i, id] of ["x".repeat(129),"bad/part",""].entries()) put("codex",project,id,10+i);
+  const file = put("codex",project,"a".repeat(128),20, text => text + JSON.stringify({
+    type:"session_meta",payload:{id:"later",cwd:env.HOME}
+  })+"\n");
+  const {items} = await call("history.list");
+  assert.deepEqual(items.map(i => i.key), ["codex:"+"a".repeat(128)]);
+  assert.equal((await call("history.import",{items:[items[0], items[0]]})).added,1);
+  assert.equal((await call("home")).workbench.threads[0].folder,project);
+  writeFileSync(file, "gone");
+  put("codex",project,"new",21);
+  assert.deepEqual((await call("history.list",{seen:["codex:rollout-21"]})).items,[]);
+});
+
+test("project history marks sensitive roots and counts only oversized transcripts", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  const roots = [(await import("node:path")).parse(project).root,env.HOME,join(env.HOME,".claude"),join(env.HOME,".codex")];
+  roots.forEach((path,i) => put("codex",path,"special"+i,i));
+  put("codex",project,"normal",7);
+  const {truncateSync} = await import("node:fs");
+  truncateSync(put("codex",project,"large",8),32*1024*1024+1);
+  const page = await call("history.list");
+  assert.equal(page.oversized,1);
+  assert.deepEqual(page.items.filter(i => i.sensitive).map(i=>i.path).sort(),roots.sort());
+  assert.equal(page.items.length,5);
+});
+
+test("project history undo removes one batch and only its new project, then permits reimport", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  const other = join(env.HOME, "Atlas");
+  mkdirSync(other);
+  put("codex",other,"one",1);
+  put("claude",project,"two",2);
+  const {items} = await call("history.list");
+  const result = await call("history.import",{items:[...items,...items]});
+  assert.deepEqual([result.added,result.failed,result.skipped],[2,0,0]);
+  put("codex",project,"three",3);
+  const second = await call("history.import",{items:(await call("history.list")).items});
+  assert.deepEqual((await call("history.batches")).map(b=>b.count),[1,2]);
+  assert.equal((await call("history.undo",{batch:result.batch})).removed,2);
+  assert.equal((await call("history.undo",{batch:result.batch})).removed,0);
+  const home = await call("home");
+  assert.deepEqual(home.projects.map(p=>p.path),[project]);
+  assert.deepEqual(home.workbench.threads.map(t=>t.id),[second.thread]);
+  assert.equal((await call("history.list")).items.length,2);
+  assert.equal((await call("history.import",{items})).added,2);
 });

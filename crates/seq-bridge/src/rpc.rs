@@ -216,6 +216,8 @@ pub fn dispatch(
             crate::connect::invite(api, &connect, method, &p)?
         }
         "history.list" => crate::project_history::list(api, p)?,
+        "history.batches" => json!(api.reads(|db| db.import_batches().map_err(e))?),
+        "history.undo" => crate::project_history::undo(api, &s("batch")?)?,
         "history.import" => {
             crate::project_history::import(api, from_value(p["items"].clone()).map_err(e)?)?
         }

@@ -23,32 +23,80 @@ pub struct Item {
     file: String,
     path: String,
     at: u64,
+    #[serde(default)]
+    sensitive: bool,
 }
 
-fn roots(api: &Api) -> R<[(Source, LogRoot); 2]> {
-    let home = &api.live.get().ok_or("No local home")?.home;
+struct Catalog {
+    roots: [(Source, LogRoot); 2],
+    sensitive: HashSet<PathBuf>,
+    worktrees: PathBuf,
+    seen: HashSet<String>,
+}
+
+fn catalog(api: &Api) -> R<Catalog> {
+    let live = api.live.get().ok_or("No local home")?;
+    let home = &live.home;
     let root = |source| {
         let custom = std::env::var_os(home_var(source))
             .map(PathBuf::from)
             .filter(|p| p.is_absolute() && (!cfg!(debug_assertions) || p.starts_with(home)));
         source_root(source, home, custom.as_deref())
     };
-    Ok([
+    let roots = [
         (Source::Claude, LogRoot::claude("", &root(Source::Claude))),
         (Source::Codex, LogRoot::codex("", &root(Source::Codex))),
-    ])
+    ];
+    let mut sensitive = HashSet::new();
+    for folder in [
+        home.clone(),
+        source_root(Source::Claude, home, None),
+        source_root(Source::Codex, home, None),
+        root(Source::Claude),
+        root(Source::Codex),
+    ] {
+        if let Ok(dir) = folder.canonicalize() {
+            sensitive.insert(dir);
+        }
+    }
+    let worktrees = live.data.join(sequence_core::worktree::FOLDER);
+    let mut seen = api.reads(|db| db.imported_keys().map_err(e))?;
+    // Runs made before the session registry are still identified in Nova's usage ledger.
+    let usage = live.data.join("usage.db");
+    if usage.try_exists().map_err(e)? {
+        let db = seq_usage::Usage::open_read_only(usage, jiff::tz::TimeZone::UTC).map_err(e)?;
+        seen.extend(db.nova_sessions().map_err(e)?);
+    }
+    Ok(Catalog {
+        roots,
+        sensitive,
+        worktrees: worktrees.canonicalize().unwrap_or(worktrees),
+        seen,
+    })
 }
 
 fn read(
+    catalog: &Catalog,
+    never: &history_import::Never,
     source: Source,
     logs: &LogRoot,
     path: &Path,
     preview: bool,
+    oversized: &mut usize,
 ) -> Option<(Item, history_import::Session, String)> {
     let mut meta = SessionMeta::default();
-    let session =
-        history_import::read_project_session(source, logs.dir.parent()?, path, preview, |row| {
+    let session = never
+        .read_project_session(source, logs.dir.parent()?, path, preview, |row| {
             meta.observe(&logs.provider, row)
+        })
+        .inspect_err(|why| {
+            if *why == "not_a_file_or_too_large"
+                && path
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > history_import::FILE_MAX)
+            {
+                *oversized += 1;
+            }
         })
         .ok()??;
     let folder = Path::new(&meta.cwd);
@@ -60,6 +108,11 @@ fn read(
     {
         return None;
     }
+    let canonical = folder.canonicalize().ok()?;
+    if canonical.starts_with(&catalog.worktrees) {
+        return None;
+    }
+    let sensitive = canonical.parent().is_none() || catalog.sensitive.contains(&canonical);
     let file = path.file_stem()?.to_str()?.to_owned();
     let id = if source == Source::Claude && meta.session.is_empty() {
         &file
@@ -86,33 +139,39 @@ fn read(
         key: format!("{}:{id}", logs.provider),
         file,
         path: meta.cwd,
+        sensitive,
         at,
     };
     Some((item, session, meta.model))
 }
 
 pub fn list(api: &Api, p: Value) -> R<Value> {
-    let mut seen: HashSet<String> = match p.get("seen") {
+    let mut catalog = catalog(api)?;
+    let previous: Vec<String> = match p.get("seen") {
         Some(keys) => serde_json::from_value(keys.clone()).map_err(e)?,
-        None => HashSet::new(),
+        None => Vec::new(),
     };
-    seen.extend(api.reads(|db| db.imported_keys().map_err(e))?);
+    catalog.seen.extend(previous);
+    let mut oversized = 0;
     let mut items = Vec::new();
     let mut more = false;
-    for (source, logs) in roots(api)? {
+    for (source, logs) in &catalog.roots {
+        let never = history_import::Never::under(logs.dir.parent().ok_or("Missing CLI home")?);
         let mut count = 0;
         for path in logs.transcripts() {
             if path
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .is_some_and(|file| seen.contains(&format!("{}:{file}", logs.provider)))
+                .is_some_and(|file| catalog.seen.contains(&format!("{}:{file}", logs.provider)))
             {
                 continue;
             }
-            let Some((item, _, _)) = read(source, &logs, &path, true) else {
+            let Some((item, _, _)) =
+                read(&catalog, &never, *source, logs, &path, true, &mut oversized)
+            else {
                 continue;
             };
-            if !seen.insert(item.key.clone()) {
+            if !catalog.seen.insert(item.key.clone()) {
                 continue;
             }
             if count == PAGE {
@@ -124,12 +183,15 @@ pub fn list(api: &Api, p: Value) -> R<Value> {
         }
     }
     items.sort_by_key(|i| std::cmp::Reverse(i.at));
-    Ok(json!({"items":items,"more":more}))
+    Ok(json!({"items":items,"more":more,"oversized":oversized}))
 }
 
 pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
-    let total = items.len();
+    let _permit = exclusive()?;
+    let catalog = catalog(api)?;
+    let batch = sequence_core::ids::new_id().to_string();
     let mut selected: HashSet<_> = items.into_iter().map(|i| (i.key, i.file, i.path)).collect();
+    let total = selected.len();
     let names: HashSet<_> = selected.iter().map(|(_, file, _)| file.clone()).collect();
     let (mut added, mut skipped, mut newest) = (0, 0, None);
     let progress = |done: usize| {
@@ -137,7 +199,8 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
             .emit("history://progress", json!({"done":done,"total":total}))
     };
     progress(0);
-    for (source, logs) in roots(api)? {
+    for (source, logs) in &catalog.roots {
+        let never = history_import::Never::under(logs.dir.parent().ok_or("Missing CLI home")?);
         for path in logs.transcripts() {
             if !path
                 .file_stem()
@@ -146,18 +209,32 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
             {
                 continue;
             }
-            let Some((item, mut session, model)) = read(source, &logs, &path, false) else {
+            let Some((item, mut session, model)) =
+                read(&catalog, &never, *source, logs, &path, false, &mut 0)
+            else {
                 continue;
             };
             if !selected.remove(&(item.key.clone(), item.file, item.path.clone())) {
                 continue;
             }
             let file_key = std::mem::replace(&mut session.key, item.key);
+            if catalog.seen.contains(&session.key) || catalog.seen.contains(&file_key) {
+                skipped += 1;
+                progress(added + skipped);
+                continue;
+            }
             let id = api
                 .store
                 .lock()
                 .map_err(e)?
-                .import_project_session(&logs.provider, &session, &file_key, &item.path, &model)
+                .import_project_session(
+                    &logs.provider,
+                    &session,
+                    &file_key,
+                    &item.path,
+                    &model,
+                    Some(&batch),
+                )
                 .map_err(e)?;
             if let Some(id) = id {
                 added += 1;
@@ -173,6 +250,20 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
         progress(total);
     }
     Ok(
-        json!({"added":added,"skipped":skipped,"failed":failed,"thread":newest.map(|(_,id)| id.to_string())}),
+        json!({"batch":(added>0).then_some(batch),"added":added,"skipped":skipped,"failed":failed,"thread":newest.map(|(_,id)| id.to_string())}),
     )
+}
+
+// An undo cannot split an import that is still writing receipts.
+fn exclusive() -> R<std::sync::MutexGuard<'static, ()>> {
+    static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    IMPORT
+        .try_lock()
+        .map_err(|_| "An import is already in progress".into())
+}
+
+pub fn undo(api: &Api, batch: &str) -> R<Value> {
+    let _permit = exclusive()?;
+    let threads = api.store.lock().map_err(e)?.undo_import(batch).map_err(e)?;
+    Ok(json!({"removed":threads.len(),"threads":threads}))
 }

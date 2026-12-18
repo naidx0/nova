@@ -5873,14 +5873,21 @@ use a string `thread` while shell operations take numeric `thread_id`.
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
   so one invalid key writes nothing, and answers with the settings as stored.
 - `history.list({seen?: string[]})` discovers up to 200 more readable sessions per provider, newest transcript
-  writes first. It returns `{items: {key, file, path, at}[], more: boolean}`. The key is provider and vendor session
+  writes first. It returns `{items: {key, file, path, at, sensitive}[], more: boolean, oversized: number}`. The key is provider and vendor session
   id, file is the transcript stem, path the existing project folder, and at the last write in epoch milliseconds.
-  Pass the keys already shown as seen. Discovery omits previous imports and never returns message content.
+  Pass both session keys and provider-prefixed file stems as seen. Sensitive folders (the volume root, home
+  and CLI homes) start unchecked. Oversized counts transcripts over 32 MiB skipped while finding this page.
+  Discovery omits previous imports, Nova sessions and Nova worktrees. It returns no message content.
+  All `history.*` calls are local to the desktop, unavailable through Connect or shared sessions.
 - `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
   session and folder, and writes each thread once. It emits `history://progress {done, total}` and returns
-  `{added, skipped, failed, thread: string | null}` with the newest new thread. An imported thread's `detail`
+  `{added, skipped, failed, thread: string | null, batch: string | null}` with the newest new thread and an undo
+  handle when any were added. Duplicate selections count once. An imported thread's `detail`
   includes `imported: {provider, model}`. Its messages are inert text. External sessions lack Nova's account and
   configuration fingerprint, so continuing prepares a short, editable draft in a new thread without sending it.
+- `history.batches()` lists undoable imports newest first as `{batch: string, count: number, at: number}[]` (epoch ms).
+- `history.undo({batch})` returns `{removed: number, threads: string[]}`. Remove only this batch's imported threads,
+  their import keys and newly added projects still unused. An unknown batch removes nothing. No folder is deleted.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
