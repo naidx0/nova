@@ -215,3 +215,27 @@ test("a successful merge command with an open request says Queued", async () => 
     await view.done();
   }
 });
+
+test("a running fork watch can be switched off", () => {
+  const html = draw({ status: status({ cross_repo: true }), detail, watch: { ...watch, watching: true } });
+  assert.match(html, /<button(?![^>]*disabled)[^>]*aria-label="Watch this PR and fix"/);
+});
+
+test("an unavailable repository setting never opts into branch deletion", () => {
+  const html = draw({ status: status(), detail: { error: "offline" }, watch });
+  assert.match(html, /aria-checked="false" aria-label="Delete the branch on GitHub"/);
+});
+
+test("GitHub errors end in a single period", () => {
+  const html = draw({ status: { state: "unknown", why: "Offline." }, detail: null, watch });
+  assert.ok(html.includes("Offline. Nothing merges"));
+});
+
+test("polling sees a new entry even when the watch log is full", async () => {
+  const { print } = await import("../src/pr_panel");
+  const read = (start: number) => print({
+    status: status(), detail,
+    watch: { ...watch, log: Array.from({ length: 10 }, (_, i) => ({ at: start + i, text: "event" })) },
+  });
+  assert.notEqual(read(1), read(2));
+});

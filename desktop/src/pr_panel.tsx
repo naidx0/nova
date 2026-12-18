@@ -33,7 +33,7 @@ export function print(d: PrPanelData) {
   const detail = d.detail && "threads" in d.detail ? d.detail : undefined;
   return JSON.stringify([
     s.state, s.head_sha, s.mergeability, s.review, s.check_rows?.map((c) => c.state),
-    detail?.threads.map((t) => t.comments.length), detail?.reviews.length, d.watch.watching, d.watch.log.length,
+    detail?.threads.map((t) => t.comments.length), detail?.reviews.length, d.watch.watching, d.watch.log.at(-1),
   ]);
 }
 
@@ -187,7 +187,7 @@ function Merge({ status, detail, thread, done }: {
 }) {
   const methods = detail?.methods.length ? detail.methods : (["merge"] as MergeMethod[]);
   const [method, pick] = useState<MergeMethod>(detail?.default_method ?? methods[0]);
-  const [drop, setDrop] = useState(detail?.delete_branch ?? true);
+  const [drop, setDrop] = useState(detail?.delete_branch ?? false);
   const [asking, ask] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -282,7 +282,7 @@ function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; 
           </span>
         </span>
         <button type="button" role="switch" aria-checked={watch.watching} aria-label="Watch this PR and fix"
-          disabled={busy || fork} onClick={() => void flip()}>
+          disabled={busy || (fork && !watch.watching)} onClick={() => void flip()}>
           <i />
         </button>
       </label>
@@ -328,7 +328,7 @@ export function PrView({ data, thread, refresh, note }: {
         <div className="prEmpty">
           <AlertCircle />
           <b>GitHub could not be read</b>
-          <p>{s.why}. Nothing merges and the watch sends nothing until it can.</p>
+          <p>{s.why.replace(/\.+$/, "")}. Nothing merges and the watch sends nothing until it can.</p>
           <button type="button" className="sq row" onClick={() => refresh()}>
             <RefreshCw />
             Try again
