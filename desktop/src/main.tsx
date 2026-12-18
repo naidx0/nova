@@ -2253,7 +2253,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
           {coding && current && !current.imported && !detail.data?.imported && targets.length > 0 && (
-            <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
+            <button className="tb" title="Continue on…" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
               <Monitor />Continue on…
             </button>
@@ -2299,6 +2299,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           {starter && (
             <button
               className="tb"
+              title="Tools"
               aria-pressed={!!panel}
               onClick={() => open(panel ? undefined : { tool: "Tools" })}
             >

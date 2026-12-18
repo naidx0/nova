@@ -1104,12 +1104,13 @@ const stateIcon: Record<string, React.ComponentType> = {
 export function SideThreads({ agents, pending, open }: { agents: Data[]; pending: Data[]; open: (p: Panel) => void }) {
   const [at, aim] = useState<Point>();
   if (!agents.length) return null;
+  const label = agents.length + " side " + (agents.length === 1 ? "thread" : "threads");
   return (
     <>
-      <button className="tb" data-trigger aria-expanded={!!at}
+      <button className="tb" title={label} data-trigger aria-expanded={!!at}
         onClick={(e) => aim(at ? undefined : under(e.currentTarget))}>
         <MessageSquare />
-        {agents.length} side {agents.length === 1 ? "thread" : "threads"}
+        {label}
       </button>
       {at && (
         <Menu label="Side threads" at={at} close={() => aim(undefined)}>

@@ -1150,12 +1150,12 @@ header .tb svg {
   height: 15px;
 }
 /* A narrow top bar keeps every control and room for the thread's title, where a notice shows: a labelled button with a
-   glyph shows the glyph alone, and its label stays its name (and its title, where it has one). */
+   glyph (or the running spinner) shows it alone; its label stays its name, and its title is the tooltip. */
 main > header {
   container: bar / inline-size;
 }
 @container bar (max-width: 720px) {
-  main > header .tb:has(> svg) {
+  main > header .tb:has(> svg, > .spin) {
     gap: 0;
     padding: 0 var(--space-6);
     font-size: 0;
@@ -5999,6 +5999,10 @@ header .tb.actionsButton[data-state="failed"] > svg {
   width: 14px;
   height: 14px;
 }
+/* Undo is the plain line: its glyph shows only where the notice is its glyph alone (below). */
+.toast.undo .toastIcon {
+  display: none;
+}
 .toast.needsYou .toastIcon {
   color: var(--plan);
 }
@@ -6076,24 +6080,47 @@ header .tb.actionsButton[data-state="failed"] > svg {
   left: 0;
   width: min(360px, 100%);
 }
-/* A title's box too narrow for a notice (a 760 px window with the sidebar open has none) draws none: it never spills
-   over a control. */
+/* A title's box too narrow for the line (a 760 px window with the sidebar open, or 940 px beside a 440 px sidebar)
+   shows the notice as its glyph alone, 28 px at most, focusable: focus, the pointer or a click opens its whole text
+   and its action below the bar (toaster.tsx Line). The line stays in the live region, out of sight. */
 @container (max-width: 159px) {
   .noticeSlot [data-sonner-toast][data-y-position] {
-    visibility: hidden;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    width: min(28px, 100cqw);
+    padding: 0;
+  }
+  .noticeSlot [data-sonner-toast][data-y-position] .toastIcon {
+    display: flex;
+  }
+  .noticeSlot [data-sonner-toast][data-y-position] .toastBody {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .noticeSlot [data-sonner-toast][data-y-position] > :is(button.toastAction, button.toastClose) {
+    display: none;
   }
 }
 /* The bar drags the window; the notice alone takes the pointer, so it holds under it and opens its whole text. */
 .noticeSlot [data-sonner-toast] {
   -webkit-app-region: no-drag;
 }
-/* A line cut short, whole, just under the bar while the notice has focus or the pointer (toaster.tsx Line). */
+/* A line cut short, or a glyph alone, whole, just under the bar while the notice has focus, the pointer or a click
+   (toaster.tsx Line); as a glyph, with its action. It reaches no further than the chat pane (--sheet-room, from the
+   notice's start to the pane's right edge), so it never lies over the tools pane. */
 .toastFull {
   position: absolute;
   top: calc(100% + var(--space-10) + var(--space-4));
   left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
   width: max-content;
-  max-width: min(480px, 100vw - 2 * var(--space-16));
+  max-width: min(480px, var(--sheet-room, 480px) - var(--space-8));
   padding: var(--space-6) var(--space-8);
   border-radius: var(--r-xs);
   border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent);
