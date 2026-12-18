@@ -166,9 +166,8 @@ test("the toaster holds one notice at a time, with a close button, and a glyph o
   // One glyph, one meaning: the chat bubble with dots is Needs you alone. Undo is the plain line.
   const { AlertCircle } = await import("../src/icons");
   const needs = renderToStaticMarkup(<AlertCircle />);
-  // Undo is the plain line: its own glyph, not the Needs you one, shows only where the notice is its glyph alone.
-  assert.notEqual(renderToStaticMarkup(looks.undo), needs);
-  assert.equal(sets(".toast.undo .toastIcon").display, "none");
+  // Undo is the plain line: no glyph of its kind. Its action wears the undo shape where the notice is its glyph.
+  assert.equal(looks.undo, undefined);
   assert.equal(renderToStaticMarkup(looks.needsYou), needs);
   assert.notEqual(renderToStaticMarkup(looks.background), needs, "what went wrong does not borrow the Needs you glyph");
 });
@@ -258,12 +257,14 @@ test("a notice stands in for the thread's title in the top bar, never a control,
   assert.deepEqual(places.filter((h) => h && !/^\.noticeSlot$/.test(h) && !/^\}?$/.test(h)), [], "only the slot places it");
   assert.deepEqual([...css.matchAll(/([^{}]*\[data-sonner-toast\][^{}]*)\{[^}]*visibility: hidden/g)].map(([, h]) => h.trim()),
     ['.noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > b']);
-  // A title's box too narrow for the line shows the notice as its glyph, never nothing, and keeps the line read.
-  const narrow = css.match(/@container \(max-width: 159px\) \{([\s\S]*?)\n\}/)?.[1] ?? "";
-  assert.match(narrow, /\[data-sonner-toast\]\[data-y-position\] \{[^}]*width: min\(28px, 100cqw\);/, "a glyph, 28 px at most");
-  assert.match(narrow, /\.toastIcon \{\s*display: flex;/, "every kind's glyph shows, Undo's too");
-  assert.match(narrow, /\.toastBody \{[^}]*clip-path: inset\(50%\);/, "the line is out of sight, not out of the live region");
-  assert.doesNotMatch(narrow, /visibility: hidden|display: none;\s*\}\s*\.noticeSlot \[data-sonner-toast\]\[data-y-position\] \.toastBody/);
+  // A title's box too narrow for the line shows the notice as its glyph, never nothing, and keeps the line read. Only
+  // the script decides when (toaster.tsx measure, data-glyph): no width rule here can disagree with it.
+  assert.doesNotMatch(css, /@container \(max-width: 1[0-9]{2}px\)/, "no container threshold for the notice");
+  assert.equal(sets(".noticeSlot [data-sonner-toast][data-glyph]").width, "min(28px, 100cqw)", "a glyph, 28 px at most");
+  assert.equal(sets(".noticeSlot [data-sonner-toast][data-glyph] .toastBody")["clip-path"], "inset(50%)",
+    "the line is out of sight, not out of the live region");
+  assert.equal(sets(".noticeSlot [data-sonner-toast][data-glyph] .toastClose").display, "none");
+  assert.equal(sets(".noticeSlot [data-sonner-toast][data-glyph] button.toastAction").display, undefined, "the action never hides");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.equal(main.match(/\{notices\}/g)?.length, 1, "one toaster");
   assert.match(main, /<header>[\s\S]*<div className="grow noticeSlot">\s*<b className="truncate">\s*\{pilot\?\.name[^}]*\}\s*<\/b>\s*\{notices\}\s*<\/div>\s*\{coding && current && \(\s*<button\s+title=\{current\.settled[\s\S]*<\/header>/,
@@ -442,6 +443,12 @@ async function inToaster(run: (w: {
   const saved = { window: g.window, document: g.document, matchMedia: g.matchMedia, requestAnimationFrame: g.requestAnimationFrame,
     ...Object.fromEntries(constructors.map((name) => [name, g[name]])) };
   for (const name of constructors) g[name] = dom.window[name];
+  // jsdom lays nothing out: the toaster is as wide as a wide window's title box gives it, so a notice reads as its
+  // line. A test that narrows it stubs its own.
+  const box = dom.window.HTMLElement.prototype.getBoundingClientRect;
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
+    return this.matches("[data-sonner-toaster]") ? { ...box.call(this), width: 360 } : box.call(this);
+  };
   let focused = true;
   dom.window.document.hasFocus = () => focused;
   g.window = dom.window;
@@ -559,10 +566,10 @@ test("a line cut short opens its whole text below the bar on focus or hover, and
   const proto = dom.window.HTMLElement.prototype;
   Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return cut && this.classList.contains("toastTitle") ? 400 : 0; } });
   Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return 0; } });
-  // A notice with room: wider than a glyph.
+  // A notice with room: its dock is wider than a glyph needs.
   const box = proto.getBoundingClientRect;
   proto.getBoundingClientRect = function () {
-    return this.matches("[data-sonner-toast]") ? { ...box.call(this), width: 300 } : box.call(this);
+    return this.matches("[data-sonner-toaster]") ? { ...box.call(this), width: 300 } : box.call(this);
   };
   const text = "Could not open the page: the preview server on port 4321 refused the connection twice.";
   notice.background("fail", text, () => {});
@@ -604,18 +611,16 @@ test("a line cut short opens its whole text below the bar on focus or hover, and
   assert.equal(pill.querySelector(".toastTitle")?.textContent, text, "the line itself holds the whole text");
 }));
 
-test("with no room the notice is its glyph: a click opens the whole text with its action, and the line stays read", () => inToaster(async ({ host, settle, dom }) => {
+test("one Undo, in one place, kept in focus, at every width: the line's below 160 px of room is its glyph", () => inToaster(async ({ host, settle, dom }) => {
   const { notice } = await import("../src/message_base");
-  // jsdom lays nothing out: the notice is as wide as its title's box allows, here 20 px, and the chat pane ends at 600.
+  // jsdom lays nothing out: the notice's dock is as wide as the title's box allows, set here; the chat pane ends at 600.
   const proto = dom.window.HTMLElement.prototype;
   const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 10, bottom: 38, height: 28, x: left, y: 10 });
-  let paneRight = 600, pillWidth = 20;
-  // The line is longer than any room it gets, so the sheet stays open as the notice changes form.
-  Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return this.classList.contains("toastTitle") ? 400 : 0; } });
-  Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return 0; } });
+  let dock = 300;
   proto.getBoundingClientRect = function () {
-    if (this.matches("[data-sonner-toast]")) return rect(481, pillWidth);
-    if (this.matches(".pane.center")) return rect(357, paneRight - 357);
+    if (this.matches("[data-sonner-toaster]")) return rect(481, dock);
+    if (this.matches("[data-sonner-toast]")) return rect(481, Math.min(dock, 28));
+    if (this.matches(".pane.center")) return rect(357, 243);
     return rect(0, 0);
   };
   const pane = dom.window.document.createElement("div");
@@ -625,49 +630,38 @@ test("with no room the notice is its glyph: a click opens the whole text with it
   notice.undo("thread-undo", "Archived", () => undone++);
   await settle();
   const pill = host.querySelector("[data-sonner-toast]") as HTMLElement;
-  assert.equal(pill.querySelector(".toastTitle")?.textContent, "Archived", "the live region keeps the whole line");
-  assert.ok(pill.querySelector(".toastIcon svg"), "Undo wears its glyph, shown only when the notice is a glyph");
-  await React.act(async () => void pill.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
-  const sheet = host.querySelector(".toastFull") as HTMLElement;
-  assert.equal(sheet?.querySelector("span")?.textContent, "Archived", "a click on the glyph opens the whole text");
-  assert.equal(sheet.style.getPropertyValue("--sheet-room"), "119px", "no wider than the chat pane from where it starts");
-  // The window narrows while it is open: the sheet is measured again and still ends at the chat pane.
-  paneRight = 560;
-  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
-  assert.equal((host.querySelector(".toastFull") as HTMLElement).style.getPropertyValue("--sheet-room"), "79px");
-  let undo = sheet.querySelector("button") as HTMLButtonElement;
-  assert.equal(undo?.textContent, "Undo", "with the notice's action");
-  // The window widens with the sheet open: the notice is its line again, with Undo in it, so the sheet holds none.
-  // Narrowed again, the sheet holds Undo again. One Undo in one place at every width.
-  const undos = () => [...host.querySelectorAll("[data-sonner-toast] button")].filter((b) => b.textContent === "Undo")
-    .map((b) => (b.closest(".toastFull") ? "sheet" : "line"));
-  pillWidth = 300;
-  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
-  assert.ok(host.querySelector(".toastFull"), "still open");
-  assert.deepEqual(undos(), ["line"], "glyph to line: Undo is the line's alone");
-  pillWidth = 20;
-  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
-  assert.deepEqual(undos(), ["line", "sheet"], "line to glyph: the sheet holds Undo again (the line's is out of sight)");
-  // A line that reads whole closes the sheet as the window widens; held by focus, it opens again as it narrows.
-  Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return 0; } });
-  await React.act(async () => void pill.focus());
-  pillWidth = 300;
-  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
-  assert.equal(host.querySelector(".toastFull"), null, "the line reads whole: no sheet");
-  assert.deepEqual(undos(), ["line"]);
-  pillWidth = 20;
-  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
-  assert.deepEqual(undos(), ["line", "sheet"], "focus kept it in reach");
-  undo = host.querySelector(".toastFull button") as HTMLButtonElement;
-  // Esc with focus inside the sheet closes it and gives focus back to the notice, without opening it again.
+  const undos = () => [...host.querySelectorAll("[data-sonner-toast] button")].filter((b) => b.getAttribute("aria-label") === "Undo");
+  const [undo] = undos() as HTMLButtonElement[];
+  assert.equal(undos().length, 1);
   await React.act(async () => void undo.focus());
-  await React.act(async () => void undo.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-  assert.equal(host.querySelector(".toastFull"), null, "Esc closes it");
-  assert.equal(dom.window.document.activeElement, pill, "focus goes back to the notice, not the page's body");
-  await React.act(async () => void pill.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
-  undo = host.querySelector(".toastFull button") as HTMLButtonElement;
+  for (const width of [159.5, 160, 300, 159.5, 20, 300]) {
+    dock = width;
+    await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+    const glyph = width < 160, at = width + " px";
+    assert.deepEqual(undos(), [undo], "one Undo, the same one, at " + at);
+    assert.equal(dom.window.document.activeElement, undo, "still in focus at " + at);
+    assert.equal(pill.hasAttribute("data-glyph"), glyph, "a glyph below 160 px, at " + at);
+    assert.equal(undo.textContent, glyph ? "" : "Undo", "its word with room, its shape without, at " + at);
+    assert.ok(!undo.closest(".toastFull"), "never in the sheet");
+    const sheet = host.querySelector(".toastFull");
+    // Held by focus, the glyph's whole line opens in the sheet: words only.
+    assert.equal(sheet?.textContent ?? null, glyph ? "Archived" : null, "the sheet at " + at);
+    assert.equal(sheet?.querySelector("button") ?? null, null);
+  }
+  assert.equal(pill.querySelector(".toastTitle")?.textContent, "Archived", "the live region keeps the whole line");
   await React.act(async () => void undo.click());
   await settle();
   assert.equal(undone, 1);
   assert.equal(host.querySelectorAll("[data-sonner-toast]:not([data-removed=true])").length, 0, "acting on it closes the notice");
+}));
+
+test("a notice shown again under its id names its new words", () => inToaster(async ({ host, settle }) => {
+  const { show } = await import("../src/toaster");
+  show("undo", "thread-undo/probe", "Archived", 6000, { label: "Undo", onClick: () => {} });
+  await settle();
+  show("undo", "thread-undo/probe", "Settled", 6000, { label: "Undo", onClick: () => {} });
+  await settle();
+  const pill = host.querySelector("[data-sonner-toast]:not([data-removed=true])") as HTMLElement;
+  assert.equal(pill.querySelector(".toastTitle")?.textContent, "Settled");
+  assert.equal(pill.getAttribute("aria-label"), "Settled", "its name follows its words");
 }));
