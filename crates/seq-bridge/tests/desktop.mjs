@@ -754,8 +754,9 @@ test("PR panel, job log and one engine-held merge round trip through desktop IPC
   assert.equal(panel.watch.watching, false);
   assert.deepEqual(panel.merge, {
     state: "idle", url, head, can_merge: true, method: "squash", methods: ["squash"], delete_branch: false, merge_queue: false,
-    rev: panel.merge.rev,
+    boot_id: panel.merge.boot_id, rev: panel.merge.rev,
   });
+  assert.match(panel.merge.boot_id, /^.+$/);
   assert.ok(Number.isInteger(panel.merge.rev) && panel.merge.rev > 0, "the merge view carries the book's revision");
   assert.deepEqual(await call("pr_check_log", { thread_id, url: job }), { log: "build complete" });
   const merges = () => readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge"));
@@ -763,13 +764,18 @@ test("PR panel, job log and one engine-held merge round trip through desktop IPC
   await assert.rejects(call("pr_merge", { thread_id, url, head, base: "main", method: "squash" }));
   assert.deepEqual(merges(), []);
   const ask = { thread_id, url, head, base: "main", method: "squash", delete_branch: false, delete_branch_default: false };
-  assert.equal((await call("pr_merge", ask)).state, "merging");
+  const started = await call("pr_merge", ask);
+  assert.equal(started.state, "merging");
+  assert.equal(started.boot_id, panel.merge.boot_id);
+  assert.ok(started.rev > panel.merge.rev);
   let merge;
   for (let i = 0; i < 100 && merge?.state !== "merged"; i++) {
     await new Promise((r) => setTimeout(r, 100));
     merge = (await call("thread_pr_panel", { thread_id })).merge;
   }
   assert.equal(merge.state, "merged");
+  assert.equal(merge.boot_id, started.boot_id);
+  assert.ok(merge.rev > started.rev);
   assert.equal((await call("pr_merge", ask)).state, "merged", "a second ask answers the same state");
   assert.deepEqual(merges(), [`pr merge ${url} --squash --match-head-commit ${head}`]);
 });
