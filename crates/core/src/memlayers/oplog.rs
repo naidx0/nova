@@ -1328,9 +1328,9 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     {
         // A reply another row ended goes as the one message its watcher saw.
         crate::store::fold_ended_replies(c)?;
-        "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL AND t.kind!='review'"
+        crate::store::PENDING_MESSAGES
     } else {
-        "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')"
+        crate::store::LEGACY_PENDING_MESSAGES
     };
     // A reply still streaming (its thread's trailing reply: every row after the piece is a piece that continues it)
     // waits for the fold that joins it into one row ([`crate::store::Store`]'s `coalesce_reply`, run before the event

@@ -243,6 +243,12 @@ CREATE TABLE IF NOT EXISTS bot_actions(proposal_id INTEGER PRIMARY KEY, thread_i
 CREATE TABLE IF NOT EXISTS bot_outward(proposal_id INTEGER PRIMARY KEY, plan TEXT NOT NULL, updated_at INTEGER NOT NULL);
 "#;
 
+/// The sync sweep never publishes an imported thread or a private reviewer. Before
+/// the imported column existed there were no reviews, either.
+pub(crate) const PENDING_MESSAGES: &str = "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL AND t.kind!='review'";
+pub(crate) const LEGACY_PENDING_MESSAGES: &str =
+    "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')";
+
 const THREAD_COLS: &str = "id,title,agent,status,parent_id,updated_at,kind,project,topic,archived,pinned,(SELECT substr(m.body,1,200) FROM messages m WHERE m.thread_id=threads.id AND m.role='agent' AND m.kind='text' ORDER BY m.id DESC LIMIT 1),worktree,CASE WHEN worktree<>'' THEN (SELECT p.bot||char(31)||p.id FROM bot_actions a JOIN bot_proposals p ON p.id=a.proposal_id WHERE a.thread_id=threads.id) END";
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
     Ok(Thread {
@@ -5554,6 +5560,15 @@ impl Store {
         self.conn.query_row(&format!("SELECT {THREAD_COLS} FROM threads WHERE parent_id=?1 AND kind='review' AND id<0 ORDER BY updated_at DESC LIMIT 1"),[parent],thread_row).optional()
     }
 
+    pub(crate) fn pilot_session_ids(&self, pilot: Option<&str>) -> Result<Vec<i64>> {
+        let mut stmt=self.conn.prepare_cached(
+            "SELECT DISTINCT m.thread_id FROM messages m JOIN threads t ON t.id=m.thread_id
+             WHERE t.kind!='review' AND m.kind='teammate' AND (?1 IS NULL OR json_extract(m.body,'$.id')=?1)
+             ORDER BY m.thread_id")?;
+        let rows = stmt.query_map([pilot], |r| r.get(0))?;
+        rows.collect()
+    }
+
     pub(crate) fn review_record(&self, id: i64) -> Result<Option<String>> {
         self.conn
             .query_row(
@@ -7176,6 +7191,28 @@ mod tests {
         assert!(s.set_thread_settled(a, false, 3_000).unwrap());
         assert!(s.set_thread_color(b, None).unwrap());
         assert!(s.thread_marks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_live_review_never_enters_the_oplog_or_transcript() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("Writer", "claude", None).unwrap();
+        let run = s
+            .create_thread_as("Review", "claude", Some(t), "chat", None)
+            .unwrap();
+        s.add_message(t, "user", "text", "public control").unwrap();
+        // The pending row predates the privacy change. An offer still must not export it.
+        s.conn.execute("INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'user','text','private patch',1)",[run]).unwrap();
+        s.set_thread_kind(run, "review").unwrap();
+        let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+        assert!(ops.iter().any(|o| o.body.contains("public control")));
+        assert!(!ops.iter().any(|o| o.body.contains("private patch")));
+        assert!(s.transcript(run, 10).unwrap().is_empty());
+        assert!(s.messages(run, 0, 10).unwrap().is_empty());
+        assert!(s.messages_before(run, i64::MAX, 10).unwrap().is_empty());
+        assert!(s.text_messages(run, 10).unwrap().is_empty());
+        assert!(s.child_threads(t).unwrap().is_empty());
+        assert!(!s.has_child_threads(t).unwrap());
     }
 
     #[test]
