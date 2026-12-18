@@ -3556,6 +3556,17 @@ impl Store {
             .execute("UPDATE threads SET worktree=NULL WHERE id=?1", params![id])?
             > 0)
     }
+    /// Folders that can hold agent output. Read just the stored names, without opening any worktree.
+    pub fn project_folders(&self) -> Result<Vec<String>> {
+        let mut query = self.conn.prepare_cached(
+            "SELECT path FROM projects UNION SELECT project FROM threads WHERE project IS NOT NULL
+             UNION SELECT worktree FROM threads WHERE worktree IS NOT NULL
+             UNION SELECT worktree_repo FROM threads WHERE worktree_repo IS NOT NULL",
+        )?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// The projects the person added, oldest first.
     pub fn projects(&self) -> Result<Vec<ProjectRow>> {
         let mut s = self.conn.prepare_cached(

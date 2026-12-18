@@ -6,6 +6,7 @@ const {
   ipcMain,
   dialog,
   Menu,
+  ShareMenu,
   nativeTheme,
   Notification,
   session,
@@ -25,7 +26,7 @@ const WebSocket = require("ws");
 const { googleLogin } = require("./google.cjs");
 const {
   fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
-  admits, writeDocument, systemOpen,
+  admits, writeDocument, systemOpen, outputAction,
 } = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
 const updater = require("./updater.cjs");
@@ -617,6 +618,12 @@ else app
       return documentUrl;
     });
     // A thread's file opened by the system's own app, or shown in its folder: the engine names it (preview.cjs).
+    handle("outputAction", (ref, action, id) => outputAction(ref, action, id, request, {
+      ...require("./output.cjs").native(process.platform),
+      roots: async () => [...await request("output_handler_roots", {}), app.getPath("userData"), app.getAppPath()],
+      platform: process.platform, win, shell, clipboard,
+      share: (path) => new ShareMenu({ filePaths: [path] }).popup({ window: win }),
+    }));
     handle("openFile", (spec) => systemOpen(spec, false, request, shell));
     handle("showFile", (spec) => systemOpen(spec, true, request, shell));
     // Previews run one at a time: a page is only shown once the last one's session is wiped.
