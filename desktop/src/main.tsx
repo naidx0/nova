@@ -1290,7 +1290,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       !selected.some(c => c.thread_uid === t.thread_uid)), typed, (t) => [t.title, t.workspace])
       .slice(0, 12)
       .map((t) => ({
-        label: t.title, hint: "#" + t.id + "  " + t.workspace, icon: MessageSquare,
+        label: t.title, hint: "Thread " + t.id + (t.workspace ? " in " + t.workspace : ""), icon: MessageSquare,
         ...(coding && !guest && (thread ? current?.machine_transport : machine) === "local"
           ? { chip: { id: t.id, title: t.title, thread_uid: t.thread_uid! } }
           : { insert: "thread:" + t.id + " " + JSON.stringify(t.title) }),
