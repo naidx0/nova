@@ -271,6 +271,12 @@ pub fn dispatch(
         ))?),
         "thread" => json!({"row":api.store.lock().map_err(e)?.thread(id()?).map_err(e)?}),
         "detail" => {
+            let run = id()?;
+            if run < 0 {
+                return Ok(
+                    json!({"checkpoint":null,"pilot":null,"members":[],"detail":api.v2_thread_detail(run.to_string())?,"messages":api.review_messages(run)?,"artifacts":[],"host":null}),
+                );
+            }
             let pilot = {
                 let db = api.store.lock().map_err(e)?;
                 seq_shell::dm::teammate_of(&db, id()?)

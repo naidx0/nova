@@ -556,10 +556,13 @@ fn build_thread_detail(
     usage_pct: Option<u8>,
     plan_limits: &[crate::accounts::AccountPlanLimit],
 ) -> R<V2ThreadDetail> {
-    let thread = s
-        .thread(tid)
-        .map_err(crate::e)?
-        .ok_or_else(|| format!("thread {tid} not found"))?;
+    let thread = if tid < 0 {
+        s.review_thread(tid)
+    } else {
+        s.thread(tid)
+    }
+    .map_err(crate::e)?
+    .ok_or_else(|| format!("thread {tid} not found"))?;
     let now = now_ms();
 
     let pilots: Vec<Teammate> = s
@@ -585,6 +588,24 @@ fn build_thread_detail(
     let named = s.threads_among(&named).unwrap_or_default();
     let thread_by_id: HashMap<i64, &Thread> = named.iter().map(|t| (t.id, t)).collect();
     let mut subagents = Vec::with_capacity(session_rows.len());
+    // Watch is a desktop-only projection. Ordinary session lists cannot see the private child.
+    if let Some(run) = s.review_child(tid).map_err(crate::e)? {
+        subagents.push(V2SubagentRow {
+            id: run.id.to_string(),
+            title: run.title,
+            model: run.agent,
+            machine_name: None,
+            effort: String::new(),
+            worktree: String::new(),
+            elapsed_secs: elapsed_secs_since(now, run.updated_at),
+            started_at_ms: Some(run.updated_at),
+            running: true,
+            done: false,
+            stopped: false,
+            failed: false,
+            parent_folder: false,
+        });
+    }
     for row in &session_rows {
         let child = thread_by_id.get(&row.id).copied();
         let running = ThreadStatus::parse(&row.status).is_some_and(ThreadStatus::is_working);

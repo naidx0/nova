@@ -3561,6 +3561,28 @@ fn a_recall_fingerprint_is_stable_while_only_text_loading_changes() {
     );
 }
 
+#[test]
+fn a_live_review_never_enters_the_oplog_or_transcript() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("Writer", "claude", None).unwrap();
+    let run = s
+        .create_thread_as("Review", "claude", Some(t), "chat", None)
+        .unwrap();
+    s.add_message(t, "user", "text", "public control").unwrap();
+    // Seed a stale row directly, even if the regular writer refuses it.
+    s.conn.execute("INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'user','text','private patch',1)",[run]).unwrap();
+    s.set_thread_kind(run, "review").unwrap();
+    let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+    assert!(ops.iter().any(|o| o.body.contains("public control")));
+    assert!(!ops.iter().any(|o| o.body.contains("private patch")));
+    assert!(s.transcript(run, 10).unwrap().is_empty());
+    assert!(s.messages(run, 0, 10).unwrap().is_empty());
+    assert!(s.messages_before(run, i64::MAX, 10).unwrap().is_empty());
+    assert!(s.text_messages(run, 10).unwrap().is_empty());
+    assert!(s.child_threads(t).unwrap().is_empty());
+    assert!(!s.has_child_threads(t).unwrap());
+}
+
 /// A message written on one computer reaches another through the log: the offer sweep logs it (S10's append-only
 /// union), the fold materializes its thread from the body the op carried, and a second pass adds nothing.
 #[test]

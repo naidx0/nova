@@ -251,11 +251,8 @@ fn atomic<T>(store: &Store, f: impl FnOnce() -> R<T>) -> R<T> {
 pub fn root_of(store: &Store, thread: i64) -> Option<i64> {
     let mut cur = store.thread(thread).ok()??;
     for _ in 0..32 {
-        if cur.kind == "review" {
-            return None;
-        }
-        match cur.parent_id.and_then(|p| store.thread(p).ok().flatten()) {
-            Some(p) => cur = p,
+        match cur.parent_id {
+            Some(p) => cur = store.thread(p).ok()??,
             None => return Some(cur.id),
         }
     }

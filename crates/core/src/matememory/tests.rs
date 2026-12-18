@@ -525,9 +525,10 @@ fn a_pilot_searches_all_its_own_sessions_and_another_s_only_when_shared() {
     mark(b, "scout");
     mark(c, "atlas");
     let review = s
-        .create_thread_as("Review", "claude", Some(a), "review", None)
+        .create_thread_as("Review", "claude", Some(a), "chat", None)
         .unwrap();
     mark(review, "scout");
+    s.set_thread_kind(review, "review").unwrap();
     let log = crate::runlog::RunLog::open(&root).unwrap();
     for (t, text) in [
         (a, "the free tier is capped at three seats"),

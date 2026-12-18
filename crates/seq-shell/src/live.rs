@@ -294,6 +294,8 @@ pub struct Live {
     /// Threads whose code review this app is running now (`review::Live::review_start`): one kept as running that is
     /// not here stopped with an earlier run of the app.
     pub(crate) reviews: Mutex<std::collections::HashSet<i64>>,
+    /// The desktop Watch view reads this buffer only while the private session is alive.
+    pub(crate) review_text: Mutex<HashMap<i64, String>>,
     /// Stop handles of delegated threads, so stopping a lead thread stops what it started.
     pub children: sequence_core::runs::ChildStops,
     /// How many sub-threads each turn started, against its cap.
@@ -879,6 +881,7 @@ impl Live {
             thread_starts: Mutex::default(),
             plan_turns: Mutex::default(),
             reviews: Mutex::default(),
+            review_text: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
             limits: broadcast::channel(16).0,
@@ -971,8 +974,8 @@ impl Live {
         if !self.hub.has_policy(run_id) {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
-        // A code review's side thread, and every thread under it, reads only, whoever sends it a message and across a
-        // restart (`review::mark_run`), on this computer and an agent Nova holds to reads (`review::seat`).
+        // A code review's side thread, and every thread under it, reads only, on this computer with an agent
+        // Nova holds to reads (`review::seat`).
         let reviewing = crate::review::seat(&self.store.guard(), thread_id, agent, true)?;
         let (chat, mate, pilot) = match how {
             Opening::Chat(pilot) => (true, None, pilot),
@@ -1012,6 +1015,7 @@ impl Live {
             ));
         }
         let mut spec = SessionSpec::new(program, account);
+        spec.ephemeral = reviewing;
         if agent == "claude" {
             let settings = sequence_core::router::load(&self.data.join("agent-settings.json"));
             spec.account
@@ -1116,7 +1120,7 @@ impl Live {
         }
         let resume = shaped
             .clone()
-            .filter(|_| mate.is_none() && self.native_resume_on());
+            .filter(|_| !reviewing && mate.is_none() && self.native_resume_on());
         // A warm session runs in the mode it was started in, so another mode opens a new one; the resume key leaves the
         // mode out, so the new one resumes the same conversation.
         let key = shaped.filter(|_| chat).map(|s| crate::sessions::Key {

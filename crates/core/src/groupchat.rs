@@ -519,6 +519,9 @@ impl Store {
 
     /// The newest `limit` text messages of a thread with their authors, oldest first.
     pub fn transcript(&self, thread_id: i64, limit: i64) -> rusqlite::Result<Vec<Said>> {
+        if self.is_review_thread(thread_id)? {
+            return Ok(Vec::new());
+        }
         // A message sent again reads once, as the send that carried it: its copies are asked for on top and dropped.
         let resent = self.resent_messages(thread_id)?;
         let more = i64::try_from(resent.len()).unwrap_or(0);

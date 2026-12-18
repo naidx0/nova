@@ -454,6 +454,14 @@ for line in turns:
         assert "--tools=" not in a and "--mcp-config" in a
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
     elif _review:
+        probe = os.environ.get("FAKE_REVIEW_PROBE")
+        if probe:
+            assert "--no-session-persistence" in a
+            with open(probe, "w", encoding="utf-8") as trace:
+                trace.write(os.path.realpath(os.getcwd()) + "\n" + text)
+            deadline = time.monotonic() + 15
+            while os.path.exists(probe + ".hold") and time.monotonic() < deadline:
+                time.sleep(0.05)
         # A code review (seq-shell review.rs). FAKE_REVIEW_FILE: the whole reply, as written there. Else one finding of
         # each severity on the first file the diff names, or, asked again about earlier findings, every earlier P1 and
         # P2 resolved and nothing new: the P3 is what is left.
@@ -753,6 +761,9 @@ for line in turns:
         _off = set(a[a.index("--disallowedTools") + 1].split(",")) if "--disallowedTools" in a[:-1] else set()
         for k, (tool, inp) in enumerate(asks):
             if tool in _off:
+                if _review and probe:
+                    with open(probe, "a", encoding="utf-8") as trace:
+                        trace.write(f"\ncall {k} {tool}: deny")
                 out({"type": "assistant", "message": {"id": f"msg_{n}c{k}", "content": [{"type": "text", "text": f" call {k} {tool}: deny"}]}})
                 out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "text", "text": f" told {k}: {tool} is not available"}]}})
                 continue

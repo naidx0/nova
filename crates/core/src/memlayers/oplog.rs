@@ -1328,7 +1328,7 @@ pub(crate) fn msg_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     {
         // A reply another row ended goes as the one message its watcher saw.
         crate::store::fold_ended_replies(c)?;
-        "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL"
+        "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL AND t.kind!='review'"
     } else {
         "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')"
     };

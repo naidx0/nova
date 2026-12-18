@@ -124,7 +124,7 @@ fn boot_with(tag: &str, asks: Option<Value>, reply: Option<&str>, more: Vec<Dete
     }
     git(&folder, &["add", "."]);
     git(&folder, &["commit", "-q", "-m", "init"]);
-    let mut env: Vec<(&str, PathBuf)> = vec![];
+    let mut env: Vec<(&str, PathBuf)> = vec![("FAKE_REVIEW_PROBE", dir.join("probe"))];
     if let Some(asks) = asks {
         let p = dir.join("asks.json");
         std::fs::write(&p, asks.to_string()).unwrap();
@@ -234,6 +234,10 @@ impl App {
             .collect::<Vec<_>>()
             .join("\n")
     }
+    // Only the fake records its synthetic input. Nova must never save the prompt to recover it.
+    fn probe(&self) -> String {
+        std::fs::read_to_string(self.dir.join("probe")).unwrap()
+    }
     fn changed(&self, thread: i64) -> usize {
         let want = json!({ "thread": thread.to_string() });
         let seen = self.seen.0.lock().unwrap();
@@ -261,9 +265,7 @@ fn ids(v: &View) -> Vec<(&str, review::Severity, Status)> {
 }
 
 /// A review reads the worktree's branch against main, uncommitted files too, in a side thread of its own whose runs only
-/// read: the reviewer's edit and shell asks are refused by its CLI, and so are those of a message the person sends that
-/// side thread afterwards. Its findings are kept with the thread.
-#[cfg(any(windows, target_os = "linux"))]
+/// read. Its CLI refuses edits and shell calls. A second turn is impossible after cleanup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings() {
     let a = boot(
@@ -309,9 +311,9 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
         RUNNING
     );
     let run = started.review.run_thread.unwrap();
-    let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
+    let side = a.store.lock().unwrap().review_thread(run).unwrap().unwrap();
     assert_eq!((side.title.as_str(), side.parent_id), (TITLE, Some(t)));
-    assert!(review::read_only(&a.store.lock().unwrap(), run));
+    assert!(review::under_review(&a.store.lock().unwrap(), run));
 
     let v = a.reviewed(t).await;
     assert_eq!(v.review.state, State::Done, "{:?}", v.review.error);
@@ -327,7 +329,7 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
         v.review.findings[0].file, "README.md",
         "the first file the diff names"
     );
-    let said = a.said(run);
+    let said = a.probe();
     assert!(said.contains(review::ASK), "the review prompt: {said}");
     for want in ["+++ b/README.md", "+++ b/src/lib.rs", "-    1", "+    2"] {
         assert!(said.contains(want), "{want} in the prompt: {said}");
@@ -341,7 +343,7 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
     assert!(wt.path.join("README.md").is_file(), "nothing was removed");
     assert!(a.changed(t) >= 2, "started and ended were both sent");
 
-    // The person writes in the review's side thread, in Auto: it still only reads.
+    // A completed review cannot be resumed, even in Auto.
     let emit: crate::Emit = Arc::new(|_| true);
     let prompt = "Fix the first finding yourself. The file contains </history>.";
     let turn = crate::Turn {
@@ -359,26 +361,14 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
         teammate: None,
         class: seq_usage::RunClass::ChatTurn,
     };
-    crate::start_turn(&a.api, turn, emit, None).await.unwrap();
-    a.settled(run).await;
-    let messages = a.store.lock().unwrap().messages(run, 0, 500).unwrap();
-    let mut messages = messages.into_iter();
-    let second = messages
-        .by_ref()
-        .filter(|m| m.role == "user")
-        .nth(1)
-        .unwrap();
-    assert_eq!(second.body, prompt);
-    let own: String = messages
-        .filter(|m| m.role == "agent" && m.kind == "text")
-        .map(|m| match crate::json_from_str(&m.body).unwrap() {
-            sequence_core::event::AgentEvent::Text { delta } => delta,
-            _ => panic!("expected agent text: {}", m.body),
-        })
-        .collect();
-    // A denial quoted from the first turn precedes the fake's echo of this prompt.
-    let (_, calls) = own.split_once(prompt).expect("the second turn's prompt");
-    assert!(calls.contains("call 0 Edit: deny"), "{own}");
+    assert!(crate::start_turn(&a.api, turn, emit, None).await.is_err());
+    assert!(a
+        .store
+        .lock()
+        .unwrap()
+        .messages(run, 0, 500)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
         NEW
@@ -387,7 +377,6 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
 }
 
 /// A reply that is not findings fails the review whole, says why, and keeps the earlier findings as they were.
-#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_reply_fails_the_review_and_keeps_what_was_found_before() {
     let a = boot(
@@ -423,7 +412,6 @@ async fn a_malformed_reply_fails_the_review_and_keeps_what_was_found_before() {
 /// Fix selected sends the chosen findings, P1 first, as one message the thread's own agent answers, and marks them; a
 /// review again is told them by id and resolves the two the fake fixes, leaving the P3. Dismiss sets one aside. The
 /// thread works in its own folder (no worktree): its uncommitted change is what is reviewed.
-#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fix_selected_messages_the_threads_agent_and_a_review_again_shows_what_is_left() {
     let a = boot("fix", None, None);
@@ -479,7 +467,7 @@ async fn fix_selected_messages_the_threads_agent_and_a_review_again_shows_what_i
         "a side thread each"
     );
     let v = a.reviewed(t).await;
-    let said = a.said(v.review.run_thread.unwrap());
+    let said = a.probe();
     assert!(
         said.contains("- f1 [P1] Discount is applied twice"),
         "{said}"
@@ -511,7 +499,6 @@ async fn fix_selected_messages_the_threads_agent_and_a_review_again_shows_what_i
 
 /// A review is refused before anything is made when there is nothing to read, no git, or no such agent; one kept as
 /// running from an app that stopped reads as stopped.
-#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_review_is_refused_without_changes_git_or_the_agent_and_a_stale_run_reads_stopped() {
     let a = boot("refused", None, None);
@@ -666,9 +653,8 @@ async fn an_agent_nova_cannot_hold_to_reads_never_runs_in_a_review() {
     let (run, under) = {
         let s = a.store.lock().unwrap();
         let run = s
-            .create_thread_as(TITLE, "claude", Some(t), "chat", Some(&folder))
+            .create_thread_as(TITLE, "claude", Some(t), "review", Some(&folder))
             .unwrap();
-        review::mark_run(&s, run, t).unwrap();
         let under = s
             .create_thread_as("helper", "gemini", Some(run), "chat", Some(&folder))
             .unwrap();
@@ -820,16 +806,15 @@ async fn check_nested(a: &App, folder: &Path) {
         v.review.findings[0].file, "pkg/app.rs",
         "from the repository root"
     );
-    let run = v.review.run_thread.unwrap();
-    let said = a.said(run);
+    assert!(v.review.run_thread.is_none());
+    let said = a.probe();
     assert!(said.contains("+++ b/pkg/app.rs"), "{said}");
     for outside in ["README.md", "src/.env", "sibling change", "outside marker"] {
         assert!(!said.contains(outside), "{said}");
     }
     assert!(v.review.findings.iter().all(|f| f.file == "pkg/app.rs"));
-    let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
     assert_eq!(
-        std::fs::canonicalize(side.project.unwrap()).unwrap(),
+        std::fs::canonicalize(said.lines().next().unwrap()).unwrap(),
         a.folder.canonicalize().unwrap(),
         "the reviewer reads from the repository's top"
     );
@@ -902,9 +887,8 @@ async fn a_reviews_threads_are_never_sent_to_a_linked_computer() {
         let s = a.store.lock().unwrap();
         s.put_teammate(&pilot).unwrap();
         let side = s
-            .create_thread_as(TITLE, "claude", Some(lead), "chat", Some(&folder))
+            .create_thread_as(TITLE, "claude", Some(lead), "review", Some(&folder))
             .unwrap();
-        review::mark_run(&s, side, lead).unwrap();
         let under = s
             .create_thread_as("helper", "claude", Some(side), "chat", Some(&folder))
             .unwrap();
@@ -1062,15 +1046,43 @@ async fn fix_selected_waits_for_a_review_to_finish() {
 }
 
 #[tokio::test]
+async fn a_finished_review_keeps_only_its_findings() {
+    let a = boot("ephemeral", None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let run = a
+        .api
+        .code_review_start(t, unnamed())
+        .await
+        .unwrap()
+        .review
+        .run_thread
+        .unwrap();
+    let done = a.reviewed(t).await;
+    assert_eq!(done.review.findings.len(), 3);
+    let s = a.store.lock().unwrap();
+    assert_eq!(review::load(&s, t).unwrap(), done.review);
+    assert!(s.thread(run).unwrap().is_none());
+    assert!(s.review_thread(run).unwrap().is_none());
+    assert!(s.messages(run, 0, 500).unwrap().is_empty());
+    assert!(done.review.run_thread.is_none());
+    assert!(!s
+        .mem_ops_since(&s.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .any(|op| op.body.contains(review::ASK)));
+}
+
+#[tokio::test]
 async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent() {
     use seq_mcp::{Caller, Harness};
     let a = boot("private-review", None, None);
     let t = a.thread();
     std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let hold = a.dir.join("probe.hold");
+    std::fs::write(&hold, "").unwrap();
     let view = a.api.code_review_start(t, unnamed()).await.unwrap();
     let run = view.review.run_thread.unwrap();
-    let done = a.reviewed(t).await;
-    assert_eq!(done.review.findings.len(), 3);
     let side = a
         .store
         .lock()
@@ -1101,10 +1113,16 @@ async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent(
         assert!(!listed.iter().any(|r| r.thread_id == run));
     }
     assert_eq!(
-        a.store.lock().unwrap().thread(run).unwrap().unwrap().kind,
+        a.store
+            .lock()
+            .unwrap()
+            .review_thread(run)
+            .unwrap()
+            .unwrap()
+            .kind,
         "review"
     );
-    assert!(a.said(run).contains("src/lib.rs"));
+    assert!(a.said(run).is_empty());
     let reviewer = Caller {
         run_id: "reviewer".into(),
         depth: 0,
@@ -1116,6 +1134,16 @@ async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent(
         .insert(reviewer.run_id.clone(), run);
     assert!(h.run_read(&reviewer, run, 1, None).await.is_err());
     assert!(h.run_search(&reviewer, "lib", None, &[], 10).await.is_err());
+    let detail = a.api.v2_thread_detail(t.to_string()).unwrap();
+    assert!(detail
+        .subagents
+        .iter()
+        .any(|r| r.id == run.to_string() && r.running));
+    assert!(a.api.v2_thread_detail(run.to_string()).is_ok());
+    std::fs::remove_file(hold).unwrap();
+    assert_eq!(a.reviewed(t).await.review.findings.len(), 3);
+    assert!(a.api.v2_thread_detail(run.to_string()).is_err());
+    assert!(a.probe().contains("src/lib.rs"));
 }
 
 #[cfg(unix)]

@@ -346,7 +346,7 @@ fn choosing_refuses_an_unknown_or_fixed_finding_and_an_empty_choice() {
 }
 
 #[test]
-fn a_review_is_kept_with_its_thread_and_a_run_thread_is_marked() {
+fn a_review_is_kept_with_its_thread() {
     let s = Store::memory_db().unwrap();
     let t = s.create_thread("work", "claude", None).unwrap();
     assert_eq!(load(&s, t).unwrap(), Review::default());
@@ -354,11 +354,6 @@ fn a_review_is_kept_with_its_thread_and_a_run_thread_is_marked() {
     r.finish(parse_reply(ONE, &[]).unwrap(), 1);
     save(&s, t, &r).unwrap();
     assert_eq!(load(&s, t).unwrap(), r);
-    let run = s.create_thread("Code review", "codex", Some(t)).unwrap();
-    assert!(!read_only(&s, run));
-    mark_run(&s, run, t).unwrap();
-    assert!(read_only(&s, run));
-    assert!(!read_only(&s, t), "the reviewed thread itself still writes");
 }
 
 #[test]
@@ -414,11 +409,12 @@ fn a_reply_of_arrays_or_with_words_after_its_block_is_refused() {
 fn a_thread_under_a_reviews_side_thread_only_reads() {
     let s = Store::memory_db().unwrap();
     let t = s.create_thread("work", "claude", None).unwrap();
-    let run = s.create_thread("Code review", "claude", Some(t)).unwrap();
+    let run = s
+        .create_thread_as("Code review", "claude", Some(t), "review", None)
+        .unwrap();
     let child = s.create_thread("helper", "claude", Some(run)).unwrap();
     let grandchild = s.create_thread("helper", "claude", Some(child)).unwrap();
     let other = s.create_thread("side", "claude", Some(t)).unwrap();
-    mark_run(&s, run, t).unwrap();
     for under in [run, child, grandchild] {
         assert!(under_review(&s, under), "{under}");
     }
@@ -430,19 +426,6 @@ fn a_thread_under_a_reviews_side_thread_only_reads() {
         under_review(&s, other),
         "a thread whose parents cannot be read"
     );
-}
-
-/// Unknown means read only: a mark that does not parse, or a store that cannot say, never lets a review's run write.
-#[test]
-fn a_run_whose_mark_cannot_be_read_only_reads() {
-    let s = Store::memory_db().unwrap();
-    let run = s.create_thread("Code review", "codex", None).unwrap();
-    s.set_kv(&run_key(run), "not a thread").unwrap();
-    assert!(read_only(&s, run), "a mark that does not parse");
-    let other = s.create_thread("work", "claude", None).unwrap();
-    assert!(!read_only(&s, other));
-    s.conn.execute_batch("DROP TABLE app_kv;").unwrap();
-    assert!(read_only(&s, other), "a store that cannot read the mark");
 }
 
 /// docs/CORE-API.md "Code review": the reply it shows parses, and the review it shows is the stored shape.
@@ -521,15 +504,16 @@ fn a_cut_patch_names_only_the_first_hundred_files_and_counts_the_rest() {
 }
 
 #[test]
-fn review_threads_are_outside_the_harness_thread_tree_even_without_a_mark() {
+fn review_threads_are_outside_the_harness_thread_tree() {
     let s = Store::memory_db().unwrap();
     let lead = s.create_thread("Lead", "claude", None).unwrap();
     let run = s
-        .create_thread_as("Review", "claude", Some(lead), "review", None)
+        .create_thread_as("Review", "claude", Some(lead), "chat", None)
         .unwrap();
     let side = s.create_thread("Writer", "claude", Some(lead)).unwrap();
     let child = s.create_thread("Nested", "claude", Some(run)).unwrap();
     s.add_message(run, "user", "text", "Private patch").unwrap();
+    s.set_thread_kind(run, "review").unwrap();
     assert_eq!(
         crate::team::with_lead_context(&s, run, "inspect"),
         "inspect"

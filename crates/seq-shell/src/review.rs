@@ -103,7 +103,16 @@ pub(crate) fn seat(
     if !here {
         return Err(STAYS_HERE.into());
     }
-    runs_here(s, thread)?;
+    if s.is_review_thread(thread).map_err(crate::e)? {
+        if s.kv(&crate::peers::devices::run_on_key(thread))
+            .map_err(crate::e)?
+            .is_some_and(|k| !k.trim().is_empty())
+        {
+            return Err(STAYS_HERE.into());
+        }
+    } else {
+        runs_here(s, thread)?;
+    }
     if !holds_reads(agent) {
         return Err(not_held(agent));
     }
@@ -317,7 +326,7 @@ impl Live {
                     Some(&change.folder),
                 )
                 .map_err(|e| e.to_string())?;
-            review::mark_run(&s, run, thread)?;
+
             r.within = change.within.clone();
             r.begin(
                 reviewer.clone(),
@@ -325,86 +334,101 @@ impl Live {
                 change.summary,
                 crate::routines::now_ms(),
             );
-            review::save(&s, thread, &r)?;
+            if let Err(why) = review::save(&s, thread, &r) {
+                let _ = s.discard_thread(run);
+                return Err(why);
+            }
             (run, prompt, earlier)
         };
         self.emit_review(thread);
-        self.spawn_review(thread, run, reviewer, change.folder, prompt, earlier);
+        let live = self.clone();
+        crate::rt::spawn(async move {
+            let reply = live
+                .review_reply(run, reviewer, change.folder, prompt)
+                .await
+                .and_then(|text| {
+                    let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
+                    review::parse_reply(&text, &earlier)
+                });
+            live.end_review(thread, run, reply);
+        });
         Ok(())
     }
 
-    /// The reviewer's turn in side thread `run`, unattended; its end keeps what it found ([`end_review`]).
-    fn spawn_review(
+    /// A single provider session, outside the chat event pump, history, run log and share tap.
+    async fn review_reply(
         self: &Arc<Self>,
-        thread: i64,
         run: i64,
         reviewer: Reviewer,
         folder: String,
         prompt: String,
-        earlier: Vec<String>,
-    ) {
-        let live = self.clone();
-        crate::rt::spawn(async move {
-            let Some(app) = live.api() else {
-                live.end_review(thread, Err(STOPPED.into()));
-                return;
-            };
-            let events = live.events.clone();
-            let emit: crate::Emit = Arc::new(move |event| {
-                let _ = events.send(
-                    "thread://event",
-                    json!({ "thread_id": run, "event": event }),
-                );
-                true
-            });
-            let turn = crate::Turn {
-                thread_id: run,
-                prompt,
-                agent: reviewer.provider,
-                mode: Mode::Ask,
-                model: reviewer.model,
-                effort: reviewer.effort,
-                project: Some(folder),
-                unattended: true,
-                role: None,
-                peer: false,
-                device: false,
-                teammate: None,
-                class: seq_usage::RunClass::Child,
-            };
-            let ended = live.clone();
-            let on_end: Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send> =
-                Box::new(move |outcome| {
-                    let finished =
-                        matches!(outcome, Some(seq_providers::failover::Outcome::Finished));
-                    crate::rt::spawn_blocking(move || {
-                        let reply = if finished {
-                            let text = crate::leave::last_reply(&ended.store.guard(), run);
-                            let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
-                            review::parse_reply(&text, &earlier)
-                        } else {
-                            Err(NOT_FINISHED.into())
-                        };
-                        ended.end_review(thread, reply);
-                    });
-                });
-            if let Err(e) = crate::start_turn(&app, turn, emit, Some(on_end)).await {
-                live.end_review(thread, Err(format!("The review could not start: {e}")));
+    ) -> R<String> {
+        use seq_providers::AgentEvent;
+        let app = self.api().ok_or(STOPPED)?;
+        let agent = &reviewer.provider;
+        let program = self.program_for(agent).ok_or(NO_REVIEWER)?;
+        let extra = match (
+            sequence_core::providers::registry().provider(agent),
+            reviewer.model.as_deref(),
+        ) {
+            (Some(p), Some(m)) => p.args(m, reviewer.effort.as_deref()),
+            _ => vec![],
+        };
+        let id = app.runs.run_id(run, agent);
+        let mut start = app.runs.reserve_start(run)?;
+        let mut stop = start.watch(&id);
+        self.hub.set_run_mode(&id, Mode::Ask);
+        let guard = self.run_guard(&id);
+        let mut session = self
+            .open_in(agent, program, run, &id, 0, extra, Some(folder.into()))
+            .await
+            .map_err(|_| NOT_FINISHED)?;
+        let read = async {
+            session.prompt(&prompt).await.map_err(|_| NOT_FINISHED)?;
+            while let Some(event) = session.events().recv().await {
+                match event {
+                    AgentEvent::Text { delta } => {
+                        let mut runs = self.review_text.guard();
+                        let text = runs.entry(run).or_default();
+                        if text.len() + delta.len() > 1024 * 1024 {
+                            return Err(NOT_FINISHED);
+                        }
+                        text.push_str(&delta);
+                    }
+                    AgentEvent::Done { .. } => return Ok(()),
+                    AgentEvent::Approval { id, .. } => session
+                        .respond(&id, seq_providers::Decision::Deny)
+                        .await
+                        .map_err(|_| NOT_FINISHED)?,
+                    AgentEvent::Error { .. } | AgentEvent::Exit { .. } => return Err(NOT_FINISHED),
+                    _ => {}
+                }
             }
-        });
+            Err(NOT_FINISHED)
+        };
+        let result = tokio::select! {
+            _ = &mut stop => Err(STOPPED),
+            done = tokio::time::timeout(std::time::Duration::from_secs(600), read) => done.unwrap_or(Err(NOT_FINISHED)),
+        };
+        session.close().await;
+        guard.finish().await;
+        let text = self.review_text.guard().remove(&run).unwrap_or_default();
+        result?;
+        Ok(text)
     }
 
-    /// Keep what a review of `thread` gave: its findings, or why it gave none.
-    fn end_review(&self, thread: i64, reply: Result<review::Reply, String>) {
+    fn end_review(&self, thread: i64, run: i64, reply: Result<review::Reply, String>) {
         {
             let s = self.store.guard();
             if let Ok(mut r) = review::load(&s, thread) {
                 let now = crate::routines::now_ms();
                 match reply {
                     Ok(reply) => r.finish(reply, now),
-                    Err(why) => r.fail(why, now),
+                    Err(why) => r.fail(why.chars().take(300).collect(), now),
                 }
-                let _ = review::save(&s, thread, &r);
+                if let Err(err) = s.review_end(thread, run, &r) {
+                    eprintln!("Could not finish review: {err}");
+                }
             }
         }
         self.reviews.guard().remove(&thread);
@@ -425,6 +449,26 @@ impl Live {
 }
 
 impl Api {
+    /// Watch can read the current reply. The prompt and patch are never part of the page.
+    pub fn review_messages(&self, run: i64) -> R<Vec<sequence_core::store::Message>> {
+        let live = crate::live_of(self)?;
+        let Some(thread) = live.store.guard().review_thread(run).map_err(crate::e)? else {
+            return Ok(vec![]);
+        };
+        let Some(body) = live.review_text.guard().get(&run).cloned() else {
+            return Ok(vec![]);
+        };
+        Ok(vec![sequence_core::store::Message {
+            id: 1,
+            thread_id: run,
+            role: "agent".into(),
+            kind: "text".into(),
+            body: json!({"type":"text","delta":body}).to_string(),
+            created_at: thread.updated_at,
+            run_id: None,
+        }])
+    }
+
     /// `code_review`: the thread's review.
     pub fn code_review(&self, thread: i64) -> R<View> {
         crate::live_of(self)?.review_view(thread)

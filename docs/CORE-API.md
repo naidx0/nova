@@ -3865,13 +3865,13 @@ card's Build it is the only control; replying in the chat changes the plan first
 ## Code review (`sequence_core::review`, `crates/seq-shell/src/review.rs`)
 A second pair of eyes on a coding thread's changes before they are merged. A review runs on the agent and model the
 person picks (by default another agent than the one that wrote the code, else another of its models) in a side thread
-of its own, "Code review", with kind `review`. Schema 59 moves earlier `chat` rows with an `app_kv` mark
-`review.run.<side thread>` to this kind. Harness thread reads, listings, chat search, workspace reads, run logs,
-Pilot session search and handoff routes exclude review transcripts. The desktop can still read them. Every run there is held
-read only (`ApprovalHub::set_run_pilot`: the CLI starts without its shell and edit tools, and the hub refuses each ask
-that is not a read), whoever sends it a message and across a restart. It fails closed (`review::read_only`): a mark
-that does not parse, or a store that cannot read it, holds the run read only too. So does every thread under the side
-thread (what a review run delegates: `review::under_review`). Only an agent Nova itself holds to reads reviews or runs
+of its own, "Code review", with kind `review`. Only the owner's desktop starts a review. Watch reads the
+live reply in memory through `review_messages`. The reviewer uses an ephemeral provider session outside the
+chat event pump. Nova never saves the prompt, patch or raw reply to a chat, run log or device operation.
+The store hides review children from normal thread reads, messages, listings and transcripts and refuses message
+inserts. The oplog excludes review rows. The reviewer has no shared room or sync identity. Each run is read only
+(`ApprovalHub::set_run_pilot`), including descendants (`review::under_review`).
+Only an agent Nova itself holds to reads reviews or runs
 there: Claude and Codex. An ACP agent keeps its own settings and MCP servers, and Pi asks nothing, so a session of either
 never opens in or under a review's side thread. Nor is any of those threads sent to a linked computer, whose agent Nova
 cannot hold (`review::seat`): Run here refuses to pin one there, and every ask of a linked computer (a pinned turn, a
@@ -3906,10 +3906,12 @@ of at most 120 characters and why of one line, a path of at most 1024 characters
 the review whole with `BAD_REPLY` and the reason in the review's `error`: none of its findings is kept, and earlier
 findings stand.
 
-A thread's review is kept in `app_kv` `thread.review.<id>` (`sequence_core::review::Review`):
+When the session ends, one transaction removes the child and its messages and saves the result.
+`run_thread` names the transient child only while the review runs. A thread's review is kept in
+`code_reviews` by thread ID (`sequence_core::review::Review`):
 
 ```json
-{"state":"done","reviewer":{"provider":"codex","model":"gpt-5.5"},"run_thread":42,"scope":"1 file changed, +3 -1 against main","round":1,"next":1,"findings":[{"id":"f1","severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing","status":"open","round":1}],"at_ms":1766000000000}
+{"state":"done","reviewer":{"provider":"codex","model":"gpt-5.5"},"run_thread":null,"scope":"1 file changed, +3 -1 against main","round":1,"next":1,"findings":[{"id":"f1","severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing","status":"open","round":1}],"at_ms":1766000000000}
 ```
 
 `state` is `idle` (never reviewed), `running`, `done` or `failed` (with `error`). A finding's `status` is `open`,

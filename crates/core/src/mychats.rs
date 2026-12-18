@@ -245,10 +245,11 @@ mod tests {
     fn a_review_thread_never_appears_in_chat_search_or_direct_reads() {
         let (s, here, lead, side) = world();
         let run = s
-            .create_thread_as("Private", "claude", Some(lead), "review", None)
+            .create_thread_as("Private", "claude", Some(lead), "chat", None)
             .unwrap();
         s.add_message(run, "agent", "text", "Launch privatepatch")
             .unwrap();
+        s.set_thread_kind(run, "review").unwrap();
         let results = call(
             &s,
             Some(here),

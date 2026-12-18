@@ -1078,6 +1078,10 @@ async fn start_checked_turn(
     let listed = {
         let s = app.store.lock().unwrap();
         let thread = s.thread(thread_id).map_err(e)?;
+        if thread.is_none() && (thread_id < 0 || s.is_review_thread(thread_id).map_err(e)?) {
+            crate::review::seat(&s, thread_id, &agent, true)?;
+            return Err("A review cannot be resumed as a chat.".into());
+        }
         if let Some(t) = &thread {
             sequence_core::sessions::check_local_resume(&s, t).map_err(|e| e.message)?;
         }
