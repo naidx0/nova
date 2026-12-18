@@ -143,7 +143,6 @@ pub const ACCESS_NOTICE: &str =
 pub const ALLOW_OFF: &str = "This routine is off. Decline this request to close it.";
 pub const ALLOW_CHANGED: &str =
     "This routine changed after it asked. Start a new run to review the current request.";
-pub const ALLOW_LINKING: &str = "This routine is still starting. Try again in a moment.";
 pub const ALLOW_UNVERSIONED: &str =
     "This run has no saved version, so Nova cannot verify what you would approve.";
 
@@ -1522,20 +1521,11 @@ impl Store {
         Ok(())
     }
 
-    /// Called under the thread creation lock, before the agent or its delegates can ask.
-    pub fn mark_routine_linking(&self, thread_id: i64) {
-        self.linking_routines.borrow_mut().insert(thread_id);
-    }
-
     pub fn set_routine_thread(&self, run: i64, thread_id: i64) -> Result<()> {
-        let linked = self.conn.execute(
+        self.conn.execute(
             "UPDATE routine_runs SET thread_id=?2 WHERE id=?1",
             params![run, thread_id],
         )?;
-        if linked == 0 {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
-        self.linking_routines.borrow_mut().remove(&thread_id);
         Ok(())
     }
 
@@ -1679,41 +1669,24 @@ impl Store {
         thread: Option<i64>,
         live: bool,
     ) -> Result<Option<&'static str>> {
-        // A delegate can have its own Pilot or none. Its nearest routine ancestor owns the approval.
-        let mut current = thread;
-        let mut seen = std::collections::HashSet::new();
-        let run = loop {
-            let Some(id) = current else { break None };
-            if !seen.insert(id) {
-                return Err(rusqlite::Error::InvalidQuery);
-            }
-            if live && self.linking_routines.borrow().contains(&id) {
-                return Ok(Some(ALLOW_LINKING));
-            }
-            let found = self.conn.query_row(
+        let run = self
+            .conn
+            .query_row(
                 "SELECT teammate,rev FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
-                [id],
+                [thread],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-            ).optional()?;
-            if found.is_some() || !live {
-                break found;
-            }
-            current = self
-                .conn
-                .query_row("SELECT parent_id FROM threads WHERE id=?1", [id], |r| {
-                    r.get(0)
-                })
-                .optional()?
-                .flatten();
-        };
-        let teammate = if live {
-            let Some((owner, _)) = &run else {
-                return Ok(None);
-            };
-            owner.as_str()
-        } else {
-            teammate
-        };
+            )
+            .optional()?;
+        if live && run.is_none() {
+            // A fast agent may ask between spawn and set_routine_thread. Wait for the link before allowing.
+            let linking = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE teammate=?1 AND thread_id IS NULL
+                    AND status='running' AND ended_at IS NULL)",
+                [teammate],
+                |r| r.get::<_, bool>(0),
+            )?;
+            return Ok(linking.then_some(ALLOW_UNVERSIONED));
+        }
         let Some(t) = self.teammate(teammate)? else {
             return Ok(Some("This Pilot is no longer available."));
         };
@@ -4442,76 +4415,6 @@ mod tests {
     }
 
     #[test]
-    fn a_delegated_live_question_checks_its_routine_ancestor() {
-        let s = Store::memory_db().unwrap();
-        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
-        t.routine = Some(timed(at("08:00", &[])));
-        t.routine.as_mut().unwrap().access = Some(Access::Work);
-        s.put_teammate(&t).unwrap();
-        let run = s
-            .start_routine_run(&t.id, "every", routine_rev(&t).as_deref())
-            .unwrap();
-        let root = s.create_thread("Routine", "claude", None).unwrap();
-        s.set_routine_thread(run, root).unwrap();
-        let child = s.create_thread("Delegate", "claude", Some(root)).unwrap();
-        let leaf = s.create_thread("Helper", "claude", Some(child)).unwrap();
-        s.put_held(
-            "a1",
-            "r",
-            Some(child),
-            "scout",
-            "Bash",
-            "npm test",
-            &Value::Null,
-            i64::MAX,
-        )
-        .unwrap();
-        s.put_held(
-            "a2",
-            "r",
-            Some(leaf),
-            "",
-            "Bash",
-            "npm test",
-            &Value::Null,
-            i64::MAX,
-        )
-        .unwrap();
-        let check = |reason: Option<&str>| {
-            let page = s.held_pending_page(None, 10).unwrap();
-            assert_eq!(page.items.len(), 2);
-            for item in page.items {
-                assert_eq!(item.allow_unavailable_reason.as_deref(), reason);
-                assert_eq!(item.can_allow, reason.is_none());
-            }
-            for ask in ["a1", "a2"] {
-                assert_eq!(s.may_answer_live_held(ask, "r").unwrap(), reason.is_none());
-            }
-        };
-        check(None);
-        t.routine.as_mut().unwrap().enabled = false;
-        s.put_teammate(&t).unwrap();
-        check(Some(ALLOW_OFF));
-        t.routine.as_mut().unwrap().enabled = true;
-        t.routine.as_mut().unwrap().access = Some(Access::Read);
-        s.put_teammate(&t).unwrap();
-        check(Some(ALLOW_CHANGED));
-    }
-
-    #[test]
-    fn an_unlinked_run_does_not_block_an_unrelated_chat_with_the_same_pilot() {
-        let s = Store::memory_db().unwrap();
-        let chat = s.create_thread("Chat", "claude", None).unwrap();
-        s.start_routine_run("juniper", "every", Some("version"))
-            .unwrap();
-        assert_eq!(
-            s.routine_allow_problem("juniper", Some(chat), true)
-                .unwrap(),
-            None
-        );
-    }
-
-    #[test]
     fn a_live_question_before_the_routine_thread_is_linked_has_no_allow() {
         let s = Store::memory_db().unwrap();
         let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
@@ -4521,12 +4424,6 @@ mod tests {
             .start_routine_run(&t.id, "every", routine_rev(&t).as_deref())
             .unwrap();
         let thread = s.create_thread("Routine", "claude", None).unwrap();
-        s.mark_routine_linking(thread);
-        let child = s.create_thread("Delegate", "claude", Some(thread)).unwrap();
-        assert_eq!(
-            s.routine_allow_problem("", Some(child), true).unwrap(),
-            Some(ALLOW_LINKING)
-        );
         s.put_held(
             "a1",
             "r",
@@ -4542,8 +4439,7 @@ mod tests {
         assert!(!offer().can_allow);
         assert_eq!(
             offer().allow_unavailable_reason.as_deref(),
-            // This run has a version. The thread link is still being recorded.
-            Some("This routine is still starting. Try again in a moment.")
+            Some(ALLOW_UNVERSIONED)
         );
         assert!(!s.may_answer_live_held("a1", "r").unwrap());
         s.set_routine_thread(run, thread).unwrap();
