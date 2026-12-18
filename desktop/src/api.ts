@@ -12,7 +12,10 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
+export type ThreadMention = { thread_uid: string };
 export type Thread = {
+  thread_uid?: string;
+  machine_transport?: string;
   id: string;
   title: string;
   /** The project it is filed under: its repository's name on every computer, else its folder's. */
@@ -45,6 +48,8 @@ export type Subagent = {
   elapsed_secs: number;
   /** Omitted when the sub-thread runs here. */
   machine_name?: string;
+  /** It works in its lead's folder on this computer: only then do its file links open the lead's Files. */
+  parent_folder?: boolean;
 };
 export type Model = {
   id: string;
@@ -907,6 +912,7 @@ export interface DesktopRpc {
       machine?: string;
       worktree?: boolean;
       permission_mode?: string;
+      mentions?: ThreadMention[];
       text: string;
     },
     string,
@@ -1088,7 +1094,6 @@ export interface DesktopRpc {
   update_unpack: [{ path: string; version: string }, string];
   handoff_send: [{ thread_id: number; text: string }, Data];
   ticket_follow_up: [{ id: number; text: string; project?: string }, number];
-  start_pilot_task: [ProjectScope & { pilot: string; draft: string }, number];
   pilot_set: [{ id: string; pilot: Data }, Pilot];
   pilot_pause: [{ id: string; paused: boolean }, Data];
   send_held: [{ thread_id: number; text: string }, string | null];
@@ -1638,6 +1643,7 @@ export interface EventPayload {
   "terminal://exit": { id: string };
   "thread://event": { thread_id: number; author?: string; event: Data };
   "thread://renamed": { thread_id: number; title: string };
+  "thread://settled": { thread_id: number; settled: boolean };
   "chats://members": { chat_id: string };
   "chats://invites": { chat_id: string };
   "accounts://connect": Progress;

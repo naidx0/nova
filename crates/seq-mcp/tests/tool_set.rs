@@ -388,6 +388,7 @@ async fn a_standalone_thread_server_lists_reads_only_when_the_scope_is_read_only
         .collect();
     // Contract change (agents' settings tools): settings_change is a write, settings_read a read.
     for n in [
+        "agent_spawn",
         "thread_post",
         "thread_child",
         "approval_ask",

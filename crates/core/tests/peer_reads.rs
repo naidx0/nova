@@ -79,6 +79,14 @@ async fn a_peer_runs_thread_write_asks_the_owner_in_every_mode_naming_the_thread
                 json!({"action": "merge", "thread_id": 4, "title": "Fix login"}),
                 "Merge thread \"Fix login\"",
             ),
+            (
+                json!({"action": "rename", "thread_id": 4, "title": "Fix login", "prompt": "Fix the login redirect"}),
+                "Rename thread \"Fix login\": Fix the login redirect",
+            ),
+            (
+                json!({"action": "settle", "thread_id": 4, "title": "Fix login"}),
+                "Settle thread \"Fix login\"",
+            ),
         ] {
             assert_eq!(
                 decided(&hub, "thread", input).await,
@@ -108,6 +116,14 @@ async fn the_cli_check_of_a_write_the_harness_asks_about_lets_only_a_peer_run_th
         (
             "mcp__seq__thread",
             json!({"action": "archive", "thread_id": 4}),
+        ),
+        (
+            "mcp__seq__thread",
+            json!({"action": "rename", "title": "Drone RL benchmark"}),
+        ),
+        (
+            "mcp__seq__thread",
+            json!({"action": "settle", "thread_id": 4}),
         ),
         (
             "mcp__seq__thread_message",

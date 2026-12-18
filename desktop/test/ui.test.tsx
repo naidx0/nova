@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { register } from "node:module";
 import { brotliDecompressSync } from "node:zlib";
-import type { Data } from "../src/api";
+import type { Data, Subagent } from "../src/api";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectMark, patterns, tones, toneName, Ring, Wave, Dots, Ping, Shimmer, reels } from "../src/icons";
 import {
@@ -1728,11 +1728,20 @@ test("an open thread's composer shows the agent and model it runs on, never the 
   assert.match(source, /lands === "thread" \? threadPick\(seat, kept\?\.thread === thread \? kept\?\.pick : undefined, models\.data\?\.defaults\.default\) : pick/);
 });
 
+// Dogfooding: a Pilot decides on its own when a message becomes a task (delegate, agent_spawn), so its chat and a
+// channel no longer carry a Task switch that started a separate coding thread from the composer.
+test("a Pilot's chat and a channel have no Task switch: every send goes to the chat", () => {
+  assert.doesNotMatch(source, /Start task|start_pilot_task|setTask|className="task"/);
+  assert.doesNotMatch(css, /\.task\b/);
+  // The composer's grid has no empty column left where the switch sat.
+  assert.match(rule(".chat:not(.new) .composer"), /grid-template-columns: auto minmax\(0, 1fr\) auto auto;/);
+});
+
 test("a model picked inside a thread stays with that thread and only New thread rewrites the default", () => {
-  assert.equal(app.pickScope("12", false, false), "thread");
-  assert.equal(app.pickScope(undefined, false, true), "default");
-  // A task started from a channel picks for its own send.
-  assert.equal(app.pickScope("12", true, false), "draft");
+  // Changed contract: with the Task switch gone a thread's own send always lands in it, so pickScope takes no task flag.
+  assert.equal(app.pickScope("12", false), "thread");
+  assert.equal(app.pickScope(undefined, true), "default");
+  assert.equal(app.pickScope(undefined, false), "draft");
   assert.equal(source.match(/call\("default"/g)?.length, 1);
   assert.match(source, /if \(lands === "thread"\) return pin\(\{ thread, pick: next \}\);/);
   assert.match(source, /if \(effort && lands === "default"\)\s*call\("default"/);
@@ -1847,7 +1856,8 @@ test("a pick made in a thread goes once it is sent and when the person leaves th
   assert.doesNotMatch(source, /useState<Record<string, Data>>\(\{\}\)/);
   const go = source.slice(source.indexOf("function go(page: string"), source.indexOf("function go(page: string") + 300);
   assert.match(go, /pin\(undefined\);/);
-  assert.match(source, /pin\(undefined\);\s*if \(!thread \|\| task\)/);
+  // The send's new-thread branch no longer names a Task switch (gone with it): the pick still goes right before it.
+  assert.match(source, /pin\(undefined\);\s*if \(!thread\)/);
 });
 
 // A switch used to be confirmed above the composer, keyed by thread, agent, model and last move, after a preview that
@@ -1946,4 +1956,21 @@ test("a module loaded after the first paint never fails the window; the transcri
   assert.match(idle, /^requestIdleCallback\(\(\) => void Promise\.allSettled\(\[/);
   // The transcript draws its empty column until its module is in: one that fails says so, not an empty thread forever.
   assert.match(source, /loadThread\(\)\.then\(\(\) => viewIn\(true\), \(\) => report\("[^"]+ Restart Nova\."\)\)/);
+});
+
+// A side thread's reply linked `src/app.ts` and the click opened the parent's copy: the pane read the parent thread's
+// files. A child with a worktree of its own, on another computer (named or not) or in another folder has files the
+// parent's list does not name. Only the engine knows which (`parent_folder`); a row that does not say opens nothing.
+test("a side thread's file links open the parent's Files only when it works in the parent's folder here", () => {
+  const files = { list: ["src/app.ts"], root: "/studio", open() {} };
+  const row: Subagent = {
+    id: "2", title: "Check", model: "two", effort: "", worktree: "", running: false, done: true, stopped: false,
+    failed: false, elapsed_secs: 0,
+  };
+  const remote: Subagent = { ...row, machine_name: "Studio Mac" };
+  assert.equal(app.sideFiles({ ...row, parent_folder: true }, files), files);
+  assert.equal(app.sideFiles({ ...row, parent_folder: false }, files), null);
+  assert.equal(app.sideFiles(row, files), null, "no machine name is not proof it runs here");
+  assert.equal(app.sideFiles(remote, files), null);
+  assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
 });
