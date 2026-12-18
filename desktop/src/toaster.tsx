@@ -35,7 +35,7 @@ export const toaster = {
     closeButtonAriaLabel: "Dismiss",
     classNames: {
       toast: "toast", content: "toastBody", title: "toastTitle", icon: "toastIcon",
-      actionButton: "sq row toastAction", closeButton: "sq ghost toastClose",
+      closeButton: "sq ghost toastClose",
     },
   },
 } as const;
@@ -91,26 +91,36 @@ function Line({ text, kind, at }: { text: string; kind: Kind; at: View }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [pill, find] = useState<HTMLElement | null>(null);
   const [sheet, show] = useState<{ room?: number } | null>(null);
+  // Held by focus, the pointer or a click; Esc lets go.
+  const held = useRef(false);
+  const check = useRef<() => void>(undefined);
+  const glyph = useSyncExternalStore(at.subscribe, at.get);
   useLayoutEffect(() => find(ref.current?.closest<HTMLElement>("[data-sonner-toast]") ?? null), []);
   // Its name follows its words, shown again under the same id too.
   useEffect(() => pill?.setAttribute("aria-label", said[kind] ? said[kind] + ": " + text : text), [pill, text, kind]);
   useLayoutEffect(() => {
     if (!pill) return;
-    // Held by focus, the pointer or a click; Esc lets go.
-    let held = false, closing = 0;
-    const again = () => {
+    let closing = 0;
+    // Whether the line is cut, read only once the notice's form (glyph or line) is in place, never before it changes:
+    // a glyph's line is clipped to nothing.
+    const fits = () => {
       const now = measure(pill);
-      at.set(now.glyph);
-      pill.toggleAttribute("data-glyph", now.glyph);
-      show(held && (now.glyph || now.cut) ? { room: now.room } : null);
+      show(held.current && (pill.hasAttribute("data-glyph") || now.cut) ? { room: now.room } : null);
+    };
+    check.current = fits;
+    const again = () => {
+      const now = (pill.parentElement ?? pill).getBoundingClientRect().width < 160;
+      pill.toggleAttribute("data-glyph", now);
+      at.set(now);
+      fits();
     };
     const hold = () => {
       window.clearTimeout(closing);
-      held = true;
+      held.current = true;
       again();
     };
     const free = () => {
-      held = false;
+      held.current = false;
       again();
     };
     // The pointer leaving closes it a moment later, unless it comes back to the notice or its sheet, or the notice
@@ -120,7 +130,7 @@ function Line({ text, kind, at }: { text: string; kind: Kind; at: View }) {
       closing = window.setTimeout(() => !pill.contains(document.activeElement) && free(), leaveDelay);
     };
     const left = (e: Event) => !pill.contains((e as FocusEvent).relatedTarget as Node | null) && free();
-    const key = (e: KeyboardEvent) => e.key === "Escape" && held && free();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && held.current && free();
     const events: [string, (e: Event) => void][] = [["mouseenter", hold], ["mouseleave", away], ["focusin", hold], ["focusout", left], ["click", hold]];
     for (const [name, fn] of events) pill.addEventListener(name, fn);
     document.addEventListener("keydown", key);
@@ -136,8 +146,11 @@ function Line({ text, kind, at }: { text: string; kind: Kind; at: View }) {
       document.removeEventListener("keydown", key);
       window.removeEventListener("resize", again);
       watch?.disconnect();
+      check.current = undefined;
     };
   }, [pill, at]);
+  // The action takes its new form (word or shape) in the same commit: read the line again beside it.
+  useLayoutEffect(() => check.current?.(), [glyph]);
   return (
     <span ref={ref} title={text}>
       {text}
@@ -153,13 +166,12 @@ function Line({ text, kind, at }: { text: string; kind: Kind; at: View }) {
 }
 // How long the sheet waits after the pointer leaves before it closes.
 export const leaveDelay = 400;
-// What the notice is now. A glyph where its dock (the toaster, as wide as the title's box allows) is under 160 px;
-// cut where its line, beside its action, ends in an ellipsis. `room` runs from where the notice starts to the chat
-// pane's right edge: as far as the sheet may reach.
+// The notice is a glyph where its dock (the toaster, as wide as the title's box allows) is under 160 px (Line again).
+// Its line is cut where, beside its action, it ends in an ellipsis. `room` runs from where the notice starts to the
+// chat pane's right edge: as far as the sheet may reach.
 function measure(pill: HTMLElement) {
-  const glyph = (pill.parentElement ?? pill).getBoundingClientRect().width < 160;
   const line = pill.querySelector(".toastTitle");
   const cut = !!line && line.scrollWidth > line.clientWidth;
   const pane = document.querySelector(".pane.center")?.getBoundingClientRect();
-  return { glyph, cut, room: pane && Math.round(pane.right - pill.getBoundingClientRect().left) };
+  return { cut, room: pane && Math.round(pane.right - pill.getBoundingClientRect().left) };
 }
