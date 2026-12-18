@@ -361,3 +361,58 @@ test("asks that land within the notice gap of each other are one notice that cou
   burst = gather(burst, "3", 1000 + 3 * noticeGap);
   assert.equal(askLine(burst, "Tidy header"), "Needs you: Tidy header", "after a quiet gap a new burst starts");
 });
+
+test("in a real toaster: one notice at a time, a burst in place, away drops or waits, and a withdrawn one never shows", async () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const dom = new JSDOM("<main></main>", { url: "https://example.test", pretendToBeVisual: true });
+  const g = globalThis as any;
+  const saved = { window: g.window, document: g.document, matchMedia: g.matchMedia, requestAnimationFrame: g.requestAnimationFrame };
+  let focused = true;
+  dom.window.document.hasFocus = () => focused;
+  g.window = dom.window;
+  g.document = dom.window.document;
+  g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  g.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+  const { notice, withdraw, Toasts, loadToasts } = await import("../src/message_base");
+  const { createRoot } = await import("react-dom/client");
+  const host = dom.window.document.querySelector("main")!;
+  const root = createRoot(host);
+  const shown = () => [...host.querySelectorAll("[data-sonner-toast]:not([data-removed=true])")].map((t) => t.textContent);
+  // Sonner applies a dismissal two animation frames later.
+  const settle = () => React.act(() => new Promise((r) => setTimeout(r, 120)));
+  try {
+    // An error cleared right after it was raised, before the toaster is up, never shows.
+    notice.background("fail", "Stale error", () => {});
+    withdraw("fail");
+    await loadToasts();
+    await React.act(async () => root.render(<Toasts theme="light" />));
+    await settle();
+    assert.deepEqual(shown(), [], "a withdrawn notice never comes");
+    // One at a time: the newest replaces what shows.
+    notice.undo("thread-undo", "Archived", () => {});
+    await settle();
+    notice.needsYou("needs-you", "Needs you: Plan the migration", () => {});
+    await settle();
+    assert.deepEqual(shown(), ["Needs you: Plan the migrationOpen"]);
+    // The same notice again within the gap changes in place.
+    notice.needsYou("needs-you", "2 threads need you", () => {});
+    await settle();
+    assert.deepEqual(shown(), ["2 threads need youOpen"]);
+    // Away from the window: Undo is dropped; what went wrong waits for the window to come back.
+    focused = false;
+    notice.undo("thread-undo", "Settled", () => {});
+    notice.background("fail", "The engine stopped", () => {});
+    await settle();
+    assert.deepEqual(shown(), ["2 threads need youOpen"]);
+    focused = true;
+    await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("focus")));
+    await settle();
+    assert.deepEqual(shown(), ["The engine stopped"]);
+  } finally {
+    await React.act(() => root.unmount());
+    dom.window.close();
+    Object.assign(g, saved);
+    delete g.IS_REACT_ACT_ENVIRONMENT;
+  }
+});

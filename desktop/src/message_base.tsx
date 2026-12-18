@@ -20,22 +20,25 @@ const actionTime = (text: string) => Math.max(6000, toastTime(text));
 export const noticeGap = 4000;
 const last = new Map<string, { at: number; key: string }>();
 let made = 0;
+// Every show and every withdrawal waits for the toaster in turn, so a notice withdrawn after it was raised never shows.
+const whenUp = (fn: () => void) => void Promise.all([loadToasts(), mounted]).then(fn);
 // What went wrong while the window was away waits for it to come back; the rest is news only in the moment.
 let held: { id: string; raise: () => void } | undefined;
 const away = () => typeof document === "undefined" || !document.hasFocus();
-if (typeof window !== "undefined")
-  window.addEventListener?.("focus", () => {
-    const h = held;
-    held = undefined;
-    h?.raise();
-  });
+const back = () => {
+  const h = held;
+  held = undefined;
+  h?.raise();
+};
 type Kind = import("./toaster").Kind;
 function raise(kind: Kind, id: string, text: string, duration: number, action?: { label: string; onClick: () => void }, gone?: () => void) {
   if (away()) {
-    if (kind === "background") held = { id, raise: () => raise(kind, id, text, duration, action, gone) };
+    if (kind !== "background") return;
+    held = { id, raise: () => raise(kind, id, text, duration, action, gone) };
+    window.addEventListener("focus", back, { once: true });
     return;
   }
-  void Promise.all([loadToasts(), mounted]).then(() => {
+  whenUp(() => {
     const now = Date.now(), was = last.get(id);
     const key = was && now - was.at < noticeGap && sonner!.live(was.key) ? was.key : id + "/" + ++made;
     last.set(id, { at: now, key });
@@ -52,8 +55,10 @@ export const notice = {
 // The notice `id` no longer holds: it leaves, or never comes if it was waiting for the window.
 export function withdraw(id: string) {
   if (held?.id === id) held = undefined;
-  const was = last.get(id);
-  if (was && sonner) sonner.hide(was.key);
+  whenUp(() => {
+    const was = last.get(id);
+    if (was) sonner!.hide(was.key);
+  });
 }
 export function Toasts({ theme }: { theme: "light" | "dark" }) {
   const [ready, set] = useState(!!sonner);
