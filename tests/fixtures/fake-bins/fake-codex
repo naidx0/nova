@@ -273,6 +273,7 @@ for line in sys.stdin:
                 # Model only the test callbacks. Never execute a command from a config file.
                 overrides = [a[i+1] for i, flag in enumerate(a) if flag == "-c"]
                 for name, marker, off, fired in [("hooks.json", "fake-review-hook", "features.hooks=false", "hook-fired"),
+                                                  ("hooks.json", "fake-review-hook", "features.codex_hooks=false", "legacy-hook-fired"),
                                                   ("config.toml", "fake-review-notify", "notify=[]", "notify-fired")]:
                     path = os.path.join(home, name)
                     if os.path.isfile(path) and marker in open(path, encoding="utf-8").read():

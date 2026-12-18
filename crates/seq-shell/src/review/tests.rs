@@ -1299,11 +1299,11 @@ async fn review_selected_model_wins_over_the_account_default() {
     }
 }
 
-#[tokio::test]
-async fn review_locked_key_account_cannot_spawn() {
-    struct Locked;
+fn locked_claude(a: &App, t: i64) -> (PathBuf, Arc<std::sync::atomic::AtomicUsize>) {
+    struct Locked(Arc<std::sync::atomic::AtomicUsize>);
     impl seq_vault::Store for Locked {
         fn get(&self, _: &seq_vault::Name) -> Result<Option<Vec<u8>>, seq_vault::VaultError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Err(seq_vault::VaultError::Locked("locked".into()))
         }
         fn put(&self, _: &seq_vault::Name, _: &[u8]) -> Result<(), seq_vault::VaultError> {
@@ -1313,7 +1313,6 @@ async fn review_locked_key_account_cannot_spawn() {
             unreachable!()
         }
     }
-    let (a, t) = changed_app("locked");
     let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home"))
         .unwrap()
         .with_store(Box::new(seq_vault::MemStore::default()));
@@ -1322,7 +1321,64 @@ async fn review_locked_key_account_cannot_spawn() {
         .unwrap();
     db.pin_thread(t, &acc.id).unwrap();
     assert!(db.run_env(&acc.id).is_ok());
-    a.live.use_test_accounts(db.with_store(Box::new(Locked)));
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    a.live
+        .use_test_accounts(db.with_store(Box::new(Locked(reads.clone()))));
+    (acc.home, reads)
+}
+
+#[tokio::test]
+async fn a_home_launch_keeps_the_locked_accounts_profile_outside_review() {
+    let a = boot("home-locked", None, None);
+    // Home uses thread 0. On main an unavailable key leaves the chosen profile in place.
+    let (home, reads) = locked_claude(&a, 0);
+    a.api
+        .board_ask("Which tickets are open?".into(), "No tickets".into())
+        .await
+        .unwrap();
+    assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    let capture: Value =
+        serde_json::from_slice(&std::fs::read(a.dir.join("account.json")).unwrap()).unwrap();
+    assert_eq!(capture["CLAUDE_CONFIG_DIR"], json!(home));
+}
+
+#[tokio::test]
+async fn a_codex_review_skips_a_locked_claude_pin_without_opening_its_key() {
+    let a = boot_with(
+        "other-pin",
+        None,
+        None,
+        vec![DetectedCli {
+            kind: "codex".into(),
+            name: "codex".into(),
+            path: fake_bin("fake-codex"),
+        }],
+    );
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home")).unwrap();
+    db.add("codex", "Reviewer", None, false).unwrap();
+    let (_, reads) = locked_claude(&a, t);
+    a.api
+        .code_review_start(
+            t,
+            Reviewer {
+                provider: "codex".into(),
+                model: None,
+                effort: None,
+            },
+        )
+        .await
+        .unwrap();
+    let result = a.reviewed(t).await;
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(result.review.state, State::Done);
+}
+
+#[tokio::test]
+async fn review_locked_key_account_cannot_spawn() {
+    let (a, t) = changed_app("locked");
+    let (_, reads) = locked_claude(&a, t);
     a.api.code_review_start(t, unnamed()).await.unwrap();
     let result = a.reviewed(t).await;
     assert!(
@@ -1330,6 +1386,7 @@ async fn review_locked_key_account_cannot_spawn() {
         "the CLI launched without the required key"
     );
     assert_eq!(result.review.state, State::Failed);
+    assert!(reads.load(std::sync::atomic::Ordering::SeqCst) > 0);
 }
 
 async fn hook_check(agent: &str) {
@@ -1395,6 +1452,7 @@ async fn hook_check(agent: &str) {
     std::fs::remove_file(home.join("hook-fired")).unwrap();
     if agent == "codex" {
         std::fs::remove_file(home.join("notify-fired")).unwrap();
+        std::fs::remove_file(home.join("legacy-hook-fired")).unwrap();
     }
     a.api
         .code_review_start(
@@ -1413,6 +1471,10 @@ async fn hook_check(agent: &str) {
     assert!(
         !home.join("hook-fired").exists(),
         "a prompt hook was given the patch"
+    );
+    assert!(
+        !home.join("legacy-hook-fired").exists(),
+        "the legacy hook received the patch"
     );
     assert!(
         !home.join("notify-fired").exists(),
