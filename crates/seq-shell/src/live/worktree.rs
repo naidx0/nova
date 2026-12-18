@@ -367,7 +367,8 @@ impl Live {
 
     /// One read of thread `tid`'s request and everything it changes; only the thread's reader runs it
     /// (`crate::pr_read`). With `links`, the first a turn's reply named that GitHub confirms is linked when the thread
-    /// has none stored, and its index is returned; `plain` reads the stored or branch's request too when none links.
+    /// has none stored, and which links name the request it linked is returned; `plain` reads the stored or branch's
+    /// request too when none links.
     pub(crate) async fn read_pr(
         &self,
         tid: i64,
@@ -375,11 +376,11 @@ impl Live {
         panel: Option<&mut Value>,
         links: &[crate::pr_read::Candidate],
         plain: bool,
-    ) -> (Value, Option<usize>) {
+    ) -> (Value, Vec<bool>) {
         let (dir, url) = {
             let s = self.store.guard();
             let Some(t) = s.thread(tid).ok().flatten() else {
-                return (json!({ "state": "none" }), None);
+                return (json!({ "state": "none" }), vec![]);
             };
             let dir = s
                 .thread_worktree(tid)
@@ -389,7 +390,7 @@ impl Live {
                 .filter(|w| std::path::Path::new(w).is_dir())
                 .or(t.project);
             let Some(dir) = dir else {
-                return (json!({ "state": "none" }), None);
+                return (json!({ "state": "none" }), vec![]);
             };
             (
                 std::path::PathBuf::from(dir),
@@ -402,15 +403,25 @@ impl Live {
             vec![]
         };
         if links.is_empty() && !plain {
-            return (json!({ "state": "none" }), None);
+            return (json!({ "state": "none" }), vec![]);
         }
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
         let read = crate::rt::spawn_blocking(move || {
             let mut failed = None;
-            for (i, (reply, turn)) in links.into_iter().enumerate() {
-                match linked_pr(&dir, &reply, turn, &path, &off) {
-                    Ok(st) => return Ok((st, Some(i))),
+            for (reply, turn) in &links {
+                match linked_pr(&dir, reply, turn.clone(), &path, &off) {
+                    Ok(st) => {
+                        // Every link naming the request that linked, in whatever words or turn, is answered by it.
+                        let names = links
+                            .iter()
+                            .map(|(r, _)| {
+                                worktree::linked_pr(&dir, r)
+                                    .is_some_and(|(t, _)| t.eq_ignore_ascii_case(&st.url))
+                            })
+                            .collect();
+                        return Ok((st, Some(names)));
+                    }
                     Err(e) => failed = Some(e),
                 }
             }
@@ -420,18 +431,18 @@ impl Live {
             }
         })
         .await;
-        let mut linked = None;
+        let mut names = vec![];
         let answer = match read {
             Ok(Ok((st, found))) => {
                 let discovering = found.is_some();
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
-                let (changed, was_eligible) = {
+                let kept = 'store: {
                     let s = self.store.guard();
                     if discovering && !matches!(s.session_pr(tid), Ok(None)) {
-                        return (json!({"state":"none"}), None);
+                        break 'store None;
                     }
-                    linked = found;
+                    names = found.unwrap_or_default();
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
@@ -441,10 +452,18 @@ impl Live {
                     let eligible = |pr: &str, state: Option<&str>| {
                         !pr.is_empty() && !matches!(state, Some("merged" | "closed"))
                     };
-                    (
+                    Some((
                         was.as_deref() != Some(st.state.as_str()),
                         eligible(&stored, was.as_deref()),
-                    )
+                    ))
+                };
+                let Some((changed, was_eligible)) = kept else {
+                    // A request was stored while this read checked a turn's link (`worktree_ship`): the link is not
+                    // linked over it, and the asks that joined this read for the thread's request read it.
+                    if !plain {
+                        return (json!({"state":"none"}), vec![]);
+                    }
+                    return Box::pin(self.read_pr(tid, gh_path, panel, &[], true)).await;
                 };
                 // Wake the poll only when this read made the thread newly eligible for it: this read runs
                 // inside the poll's own pass, so a notify on every open request would spin the loop.
@@ -499,7 +518,7 @@ impl Live {
                 json!({ "state": "unknown", "why": e.to_string() })
             }
         };
-        (answer, linked)
+        (answer, names)
     }
 
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a

@@ -1706,9 +1706,11 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   state, the watch and its follow-ups, the events) before it begins the next, so two of its reads never overlap and
   an older read never lands over a newer one. Asks made while a read is out join the next read, which reads what any
   of them needs (the review threads for a panel; every distinct link, tried in the order asked until one links), and
-  each caller gets that read's answer, never a later one's; a link that was not the one linked answers `none`. A
-  reader that stops before it answers (a panic) answers its waiting callers `{state:"unknown"}`, and the next ask
-  starts a fresh one. `worktree_ship` stores the request it opened outside the reader. `thread_pr_status {thread_id}` reads it back through
+  each caller gets that read's answer, never a later one's. A link answers the status when it names the request that
+  linked, in any words or turn, else `none`. A request stored while the read checks a link (`worktree_ship` stores
+  the one it opened outside the reader) is not linked over, and the read's other asks get a read of the stored one. A
+  reader that stops before it answers (a panic) clears its slot and then answers its waiting callers
+  `{state:"unknown"}`, so an ask made after that starts a fresh reader. `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
