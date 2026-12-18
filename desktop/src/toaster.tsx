@@ -43,30 +43,36 @@ export const toaster = {
 export function show(kind: Kind, key: string, text: string, duration: number, action?: Action,
   gone?: () => void) {
   for (const t of toast.getToasts()) if (t.id !== key) toast.dismiss(t.id);
-  toast(<Line text={text} id={key} action={action} />, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
+  toast(<Line text={text} id={key} kind={kind} action={action} />, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
 }
 export const hide = (key: string) => toast.dismiss(key);
 export const hideAll = () => void toast.dismiss();
 type Action = { label: string; onClick: () => void };
+// The word a focused notice says before its own (BRAND.md glyphs): what went wrong is Failed. Undo's and a person
+// needed's words already say what they are.
+const said = { undo: "", needsYou: "", background: "Failed" } as const;
 // The notice's line, which the live region reads whole. Cut short, or shown as its glyph alone where the title's box
 // has no room, its whole text opens in a sheet below the bar while the notice has focus (Tab), the pointer or a click;
-// as a glyph the sheet also holds its action. The sheet reaches no further than the chat pane, and Esc closes it
-// wherever focus is.
-function Line({ text, id, action }: { text: string; id: string; action?: Action }) {
+// as a glyph the sheet also holds its action. The sheet reaches no further than the chat pane, measured again as the
+// window changes, and Esc closes it wherever focus is, giving focus back to the notice if the sheet held it.
+function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind; action?: Action }) {
   const at = useRef<HTMLSpanElement>(null);
   const [pill, find] = useState<HTMLElement | null>(null);
   const [sheet, show] = useState<{ room?: number; glyph: boolean } | null>(null);
+  // Focus handed back by Esc does not open the sheet again.
+  const hush = useRef(false);
   useEffect(() => {
     const el = at.current?.closest<HTMLElement>("[data-sonner-toast]");
     if (!el) return;
     find(el);
+    el.setAttribute("aria-label", said[kind] ? said[kind] + ": " + text : text);
     const line = el.querySelector(".toastTitle");
     const glyph = () => el.getBoundingClientRect().width < 160;
     const on = () => {
+      if (hush.current) return;
       const small = glyph();
       if (!small && !(line && line.scrollWidth > line.clientWidth)) return;
-      const pane = document.querySelector(".pane.center")?.getBoundingClientRect();
-      show({ room: pane && Math.round(pane.right - el.getBoundingClientRect().left), glyph: small });
+      show({ room: room(el), glyph: small });
     };
     // The pointer leaving closes it unless the notice holds focus: a click or Tab opened it to be used.
     const away = () => !el.contains(document.activeElement) && show(null);
@@ -77,11 +83,28 @@ function Line({ text, id, action }: { text: string; id: string; action?: Action 
   }, []);
   const open = !!sheet;
   useEffect(() => {
-    if (!open) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && show(null);
+    if (!open || !pill) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      show(null);
+      if (pill.contains(document.activeElement) && document.activeElement !== pill) {
+        hush.current = true;
+        pill.focus();
+        hush.current = false;
+      }
+    };
+    const measure = () => show((now) => now && { ...now, room: room(pill) });
+    const pane = document.querySelector(".pane.center");
+    const watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    if (pane) watch?.observe(pane);
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [open]);
+    window.addEventListener("resize", measure);
+    return () => {
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", measure);
+      watch?.disconnect();
+    };
+  }, [open, pill]);
   return (
     <span ref={at} title={text}>
       {text}
@@ -96,4 +119,9 @@ function Line({ text, id, action }: { text: string; id: string; action?: Action 
       )}
     </span>
   );
+}
+// From where the notice starts to the chat pane's right edge: as far as its sheet may reach.
+function room(pill: HTMLElement) {
+  const pane = document.querySelector(".pane.center")?.getBoundingClientRect();
+  return pane && Math.round(pane.right - pill.getBoundingClientRect().left);
 }

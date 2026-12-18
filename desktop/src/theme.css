@@ -6131,6 +6131,16 @@ header .tb.actionsButton[data-state="failed"] > svg {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* The gap between the notice and its sheet belongs to the sheet, so the pointer crosses it from the glyph to Undo
+   without leaving. */
+.toastFull::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--space-10) + var(--space-4));
+}
 
 .connectToast {
   position: fixed;

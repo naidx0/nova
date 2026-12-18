@@ -218,6 +218,10 @@ test("a notice stands in for the thread's title in the top bar, never a control,
   assert.equal(dock.width, "min(360px, 100%)", "no wider than the title's box, at most 360 px");
   assert.equal(dock.bottom, "calc(50% - var(--front-toast-height) / 2)", "level with the bar's middle");
   assert.equal(sets(".noticeSlot [data-sonner-toast]")["-webkit-app-region"], "no-drag", "only the notice leaves the drag region");
+  // The sheet's gap under the notice is part of it, so the pointer can cross from the glyph to Undo.
+  const bridge = sets(".toastFull::before");
+  assert.deepEqual([bridge.content, bridge.position, bridge.bottom, bridge.height],
+    ['""', "absolute", "100%", "calc(var(--space-10) + var(--space-4))"], "as tall as the gap the sheet's top leaves");
   // A narrow bar keeps the title's box: its labelled buttons show their glyphs alone.
   assert.equal(sets("main > header").container, "bar / inline-size");
   assert.match(css, /@container bar \(max-width: 720px\) \{\s*main > header \.tb:has\(> svg, > \.spin\) \{[^}]*font-size: 0;/,
@@ -546,6 +550,8 @@ test("a line cut short opens its whole text below the bar on focus or hover, and
   notice.background("fail", text, () => {});
   await settle();
   const pill = host.querySelector("[data-sonner-toast]") as HTMLElement;
+  assert.equal(pill.getAttribute("aria-label"), "Failed: " + text, "focused, it says its kind before its words");
+  assert.equal(pill.querySelector(".toastTitle")?.textContent, text, "the live region reads the words alone, whole");
   const full = () => host.querySelector(".toastFull");
   const sheetText = () => host.querySelector(".toastFull > span")?.textContent;
   const fire = (type: string, init: object = {}) =>
@@ -576,9 +582,10 @@ test("with no room the notice is its glyph: a click opens the whole text with it
   // jsdom lays nothing out: the notice is as wide as its title's box allows, here 20 px, and the chat pane ends at 600.
   const proto = dom.window.HTMLElement.prototype;
   const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 10, bottom: 38, height: 28, x: left, y: 10 });
+  let paneRight = 600;
   proto.getBoundingClientRect = function () {
     if (this.matches("[data-sonner-toast]")) return rect(481, 20);
-    if (this.matches(".pane.center")) return rect(357, 243);
+    if (this.matches(".pane.center")) return rect(357, paneRight - 357);
     return rect(0, 0);
   };
   const pane = dom.window.document.createElement("div");
@@ -594,8 +601,19 @@ test("with no room the notice is its glyph: a click opens the whole text with it
   const sheet = host.querySelector(".toastFull") as HTMLElement;
   assert.equal(sheet?.querySelector("span")?.textContent, "Archived", "a click on the glyph opens the whole text");
   assert.equal(sheet.style.getPropertyValue("--sheet-room"), "119px", "no wider than the chat pane from where it starts");
-  const undo = sheet.querySelector("button") as HTMLButtonElement;
+  // The window narrows while it is open: the sheet is measured again and still ends at the chat pane.
+  paneRight = 560;
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+  assert.equal((host.querySelector(".toastFull") as HTMLElement).style.getPropertyValue("--sheet-room"), "79px");
+  let undo = sheet.querySelector("button") as HTMLButtonElement;
   assert.equal(undo?.textContent, "Undo", "with the notice's action");
+  // Esc with focus inside the sheet closes it and gives focus back to the notice, without opening it again.
+  await React.act(async () => void undo.focus());
+  await React.act(async () => void undo.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  assert.equal(host.querySelector(".toastFull"), null, "Esc closes it");
+  assert.equal(dom.window.document.activeElement, pill, "focus goes back to the notice, not the page's body");
+  await React.act(async () => void pill.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })));
+  undo = host.querySelector(".toastFull button") as HTMLButtonElement;
   await React.act(async () => void undo.click());
   await settle();
   assert.equal(undone, 1);

@@ -223,7 +223,18 @@ try {
     const archived = toasts.filter({ hasText: "Archived" }).first();
     await glyphOf(archived, "Archived", "narrow, 760 px, sidebar open");
     await shot("narrow-" + theme);
-    await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).click();
+    // Esc from inside the sheet gives focus back to the glyph.
+    await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).focus();
+    await page.keyboard.press("Escape");
+    await archived.locator(".toastFull").waitFor({ state: "detached" });
+    if (!(await archived.evaluate((el) => el === document.activeElement))) throw Error("Esc in the sheet lost focus");
+    // The pointer opens it, and crosses from the glyph to Undo without closing it.
+    await page.locator("textarea").focus();
+    await archived.hover();
+    const undoAt = await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).boundingBox();
+    await page.mouse.move(undoAt.x + undoAt.width / 2, undoAt.y + undoAt.height / 2, { steps: 12 });
+    await page.mouse.down();
+    await page.mouse.up();
     await row.waitFor();
     await page.setViewportSize(wide);
     await clearToasts();
@@ -348,7 +359,8 @@ try {
     await dragEdge(was - 440);
     // With Tools open, the sheet stays in the chat pane: "Open a tool" keeps its place and its pointer. Esc closes a
     // sheet the pointer opened while the composer has focus.
-    await page.setViewportSize({ width: 1100, height: 800 });
+    // Opened at 1280 px, then the window narrows to 1100 px: the sheet is measured again.
+    await page.setViewportSize({ width: 1280, height: 800 });
     await click("Tools");
     const add = page.getByTitle("Open a tool", { exact: true });
     await add.waitFor();
@@ -358,6 +370,10 @@ try {
       await page.evaluate((t) => void Promise.reject(new Error(t)), text);
       const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
       await pill.waitFor();
+      await page.waitForTimeout(450);
+      await clear(pill, "1280 by 800, Tools open");
+      await disclose(pill, text, "1280 by 800, Tools open");
+      await page.setViewportSize({ width: 1100, height: 800 });
       await page.waitForTimeout(450);
       await clear(pill, where);
       const closeFull = await disclose(pill, text, where);
