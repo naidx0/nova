@@ -714,7 +714,7 @@ test("research catalog, install, toggle and verification cross the desktop bridg
   await assert.rejects(call("witness_verify", brief.probe));
 });
 
-test("PR panel and job log round trip through desktop IPC without a hosted merge command", async (t) => {
+test("PR panel, job log and one engine-held merge round trip through desktop IPC", async (t) => {
   const { call, env, project } = await session(t);
   const root = env.SEQUENCE_DEBUG_PROFILE;
   const world = join(root, "pr.json");
@@ -727,7 +727,7 @@ test("PR panel and job log round trip through desktop IPC without a hosted merge
       mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isCrossRepository: false,
       headRepositoryOwner: { login: "acme" }, headRepository: { name: "shop" },
       statusCheckRollup: [{ name: "build", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: job }] },
-    graphql: { data: { repository: {
+    graphql: { data: { repository: { squashMergeAllowed: true, viewerDefaultMergeMethod: "SQUASH", deleteBranchOnMerge: false,
       pullRequest: { reviews: { nodes: [] }, reviewThreads: { nodes: [] }, participants: { nodes: [] } } } } },
     logs: { 100: "build complete" },
   }));
@@ -748,12 +748,26 @@ test("PR panel and job log round trip through desktop IPC without a hosted merge
   assert.equal(panel.status.cross_repo, false);
   assert.equal(panel.status.mergeability, "ready");
   assert.deepEqual(panel.status.check_rows, [{ name: "build", state: "pass", url: job }]);
-  assert.deepEqual(panel.detail, { threads: [], reviews: [], participants: [] });
+  assert.deepEqual(panel.detail, {
+    threads: [], reviews: [], participants: [], method: "squash", delete_branch: false, queued: false,
+  });
   assert.equal(panel.watch.watching, false);
+  assert.deepEqual(panel.merge, { state: "idle", head, can_merge: true, method: "squash", delete_branch: false });
   assert.deepEqual(await call("pr_check_log", { thread_id, url: job }), { log: "build complete" });
-  // Even an older client with a complete request cannot merge through the bridge.
-  await assert.rejects(call("pr_merge", { thread_id, url, head, base: "main", method: "squash" }), /Unknown method/i);
-  assert.deepEqual(readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge")), []);
+  const merges = () => readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge"));
+  // An older client's merge, with no branch choice made against the repository default, never reaches GitHub.
+  await assert.rejects(call("pr_merge", { thread_id, url, head, base: "main", method: "squash" }));
+  assert.deepEqual(merges(), []);
+  const ask = { thread_id, url, head, base: "main", delete_branch: false, delete_branch_default: false };
+  assert.equal((await call("pr_merge", ask)).state, "merging");
+  let merge;
+  for (let i = 0; i < 100 && merge?.state !== "merged"; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    merge = (await call("thread_pr_panel", { thread_id })).merge;
+  }
+  assert.equal(merge.state, "merged");
+  assert.equal((await call("pr_merge", ask)).state, "merged", "a second ask answers the same state");
+  assert.deepEqual(merges(), [`pr merge ${url} --squash --match-head-commit ${head}`]);
 });
 
 test("every desktop IPC method has a TypeScript contract and a Rust handler", () => {

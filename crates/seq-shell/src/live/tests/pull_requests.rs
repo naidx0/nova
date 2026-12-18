@@ -1,4 +1,4 @@
-//! The PR panel and its watch, against a fake gh (tests/fixtures/fake-bins/fake-gh-pr) on every platform.
+//! The PR panel, its merge and its watch, against a fake gh (tests/fixtures/fake-bins/fake-gh-pr) on every platform.
 use super::*;
 use sequence_core::worktree;
 
@@ -48,6 +48,22 @@ impl FakeGh {
 
     fn set(&self, world: Value) {
         std::fs::write(&self.world, world.to_string()).unwrap();
+    }
+
+    /// Change the world as it stands now, which a merge may have rewritten.
+    fn edit(&self, f: impl FnOnce(&mut Value)) {
+        let mut w: Value =
+            crate::json_from_str(&std::fs::read_to_string(&self.world).unwrap()).unwrap();
+        f(&mut w);
+        self.set(w);
+    }
+
+    /// The `gh pr merge` calls so far.
+    fn merges(&self) -> Vec<String> {
+        self.calls()
+            .into_iter()
+            .filter(|c| c.starts_with("pr merge"))
+            .collect()
     }
 
     /// Every call so far, one line each.
@@ -1149,4 +1165,245 @@ async fn a_watch_never_dispatches_without_a_head_commit() {
     assert_eq!(queued(live, tid).len(), 1);
     assert_eq!(live.pr_watch_state(tid)["head"], HEAD_B);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The merge book's view of [`URL`] at `head`, read without asking GitHub.
+fn merge_at(live: &Live, head: &str) -> Value {
+    live.pr_merges.guard().view(URL, Some(head))
+}
+
+/// Wait, without asking GitHub, until the book says `state` for `head`.
+async fn merge_reaches(live: &Live, head: &str, state: &str) -> Value {
+    for _ in 0..200 {
+        let v = merge_at(live, head);
+        if v["state"] == state {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("never {state}: {}", merge_at(live, head));
+}
+
+fn ask(head: &str, delete_branch: bool, delete_branch_default: bool) -> crate::pr_merge::Ask {
+    crate::pr_merge::Ask {
+        head: head.into(),
+        base: "main".into(),
+        delete_branch,
+        delete_branch_default,
+    }
+}
+
+/// `gh api graphql`'s answer for a repository that squashes by default and deletes merged branches.
+fn squashing(threads: Vec<Value>) -> Value {
+    let mut g = graphql_of(threads);
+    let repo = &mut g["data"]["repository"];
+    repo["squashMergeAllowed"] = json!(true);
+    repo["viewerDefaultMergeMethod"] = json!("SQUASH");
+    repo["deleteBranchOnMerge"] = json!(true);
+    g
+}
+
+/// Closing and reopening the panel sent a second merge for the same head. The engine holds the merge: asks while it
+/// runs, a panel read in between and an ask after it landed send nothing more, and the one merge carries the method,
+/// head and branch choice. Every change reaches the panel as `thread://pr_merge`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reopened_panel_sends_no_second_merge_for_the_same_head() {
+    let (dir, app, tid, gh) = pr_thread("pr-merge-once");
+    let live = app.live.clone();
+    let heard: Arc<Mutex<Vec<Value>>> = Default::default();
+    let h = heard.clone();
+    app.heard
+        .listen_any("thread://pr_merge", move |v| h.lock().unwrap().push(v));
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        squashing(vec![]),
+    );
+    w["merge_wait"] = json!(1);
+    gh.set(w);
+    let shown = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(
+        shown["merge"],
+        json!({ "state": "idle", "head": HEAD_A, "can_merge": true, "method": "squash", "delete_branch": true })
+    );
+    let first = live
+        .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
+        .await
+        .unwrap();
+    assert_eq!(first["state"], "merging");
+    // The tab closes and opens again while GitHub works: the panel reads, and an ask comes again.
+    let reopened = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(reopened["merge"]["state"], "merging");
+    assert_eq!(reopened["merge"]["can_merge"], false);
+    let again = live
+        .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
+        .await
+        .unwrap();
+    assert_eq!(again["state"], "merging");
+    merge_reaches(&live, HEAD_A, "merged").await;
+    let after = live
+        .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
+        .await
+        .unwrap();
+    assert_eq!(after["state"], "merged");
+    assert_eq!(
+        gh.merges(),
+        [format!(
+            "pr merge {URL} --squash --match-head-commit {HEAD_A}"
+        )]
+    );
+    assert_eq!(
+        live.store.guard().session_pr_state(tid).unwrap().as_deref(),
+        Some("merged")
+    );
+    let states: Vec<Value> = heard
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| e["thread_id"] == tid && e["url"] == URL)
+        .map(|e| e["merge"]["state"].clone())
+        .collect();
+    assert!(states.contains(&json!("merging")), "{states:?}");
+    assert_eq!(states.last(), Some(&json!("merged")), "{states:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A push after the panel read: GitHub refuses the old head (`--match-head-commit`), the refusal stays on that head,
+/// and the next read of the new head offers Merge again. A branch choice made against an old default, a fork and a
+/// request that is not ready are refused before GitHub is asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_head_is_refused_by_github_and_the_new_head_starts_clean() {
+    let (dir, app, tid, gh) = pr_thread("pr-merge-moved");
+    let live = app.live.clone();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        squashing(vec![]),
+    ));
+    live.thread_pr_panel(tid, gh.path.clone()).await;
+    let stale = live
+        .pr_merge(tid, URL.into(), ask(HEAD_A, false, false), gh.path.clone())
+        .await
+        .unwrap();
+    assert_eq!(stale["state"], "refused");
+    assert!(
+        stale["reason"].as_str().unwrap().contains("branch setting"),
+        "{stale}"
+    );
+    assert!(gh.merges().is_empty(), "{:?}", gh.calls());
+    // A clean read clears that refusal; then someone pushes before the merge reaches GitHub.
+    live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(merge_at(&live, HEAD_A)["can_merge"], true);
+    gh.edit(|w| w["view"]["headRefOid"] = json!(HEAD_B));
+    live.pr_merge(tid, URL.into(), ask(HEAD_A, true, true), gh.path.clone())
+        .await
+        .unwrap();
+    let refused = merge_reaches(&live, HEAD_A, "refused").await;
+    assert!(
+        refused["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Head branch was modified"),
+        "{refused}"
+    );
+    let read = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(read["merge"]["head"], HEAD_B);
+    assert_eq!(read["merge"]["state"], "idle");
+    assert_eq!(read["merge"]["can_merge"], true);
+    assert_eq!(
+        gh.merges(),
+        [format!("pr merge {URL} --squash --match-head-commit {HEAD_A} --delete-branch --repo github.com/acme/shop")]
+    );
+    // A fork, or a request GitHub does not call ready, is never offered and never sent.
+    for (fork, checks) in [(true, "SUCCESS"), (false, "FAILURE")] {
+        let mut v = view(HEAD_B, "MERGEABLE", &[("build", checks)]);
+        v["isCrossRepository"] = json!(fork);
+        gh.set(world(v, squashing(vec![])));
+        let read = live.thread_pr_panel(tid, gh.path.clone()).await;
+        assert_eq!(read["merge"]["can_merge"], false, "{read}");
+        let sent = live
+            .pr_merge(tid, URL.into(), ask(HEAD_B, false, true), gh.path.clone())
+            .await
+            .unwrap();
+        assert_eq!(sent["state"], "refused");
+    }
+    assert_eq!(gh.merges().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Merge was offered again after queueing when a read failed or readiness flipped. A queued head stays queued
+/// through failed detail reads and a request that is no longer ready, and asking again sends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_merge_stays_queued_through_failed_reads_and_readiness_flips() {
+    let (dir, app, tid, gh) = pr_thread("pr-merge-queued");
+    let live = app.live.clone();
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        squashing(vec![]),
+    );
+    w["merge_queue"] = json!(true);
+    gh.set(w);
+    live.thread_pr_panel(tid, gh.path.clone()).await;
+    live.pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
+        .await
+        .unwrap();
+    merge_reaches(&live, HEAD_A, "queued").await;
+    assert_eq!(
+        live.store.guard().session_pr_state(tid).unwrap().as_deref(),
+        Some("open")
+    );
+    gh.edit(|w| w["graphql"] = Value::Null);
+    let failed = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert!(failed["detail"]["error"].is_string(), "{failed}");
+    assert_eq!(failed["merge"]["state"], "queued");
+    assert_eq!(failed["merge"]["can_merge"], false);
+    gh.edit(|w| {
+        w["graphql"] = squashing(vec![]);
+        w["graphql"]["data"]["repository"]["pullRequest"]["mergeQueueEntry"] = json!({ "id": "q" });
+        w["view"]["mergeStateStatus"] = json!("BLOCKED");
+        w["view"]["statusCheckRollup"][0]["status"] = json!("IN_PROGRESS");
+    });
+    let flipped = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_ne!(flipped["status"]["mergeability"], "ready");
+    assert_eq!(flipped["merge"]["state"], "queued");
+    let again = live
+        .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
+        .await
+        .unwrap();
+    assert_eq!(again["state"], "queued");
+    assert_eq!(gh.merges().len(), 1, "{:?}", gh.calls());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A sustained outage showed "Merging" forever. A merge GitHub does not answer in time reads `unknown`, through
+/// failed reads too, and a read once GitHub is back says what became of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_without_an_answer_reads_unknown_until_github_is_back() {
+    let (dir, app, tid, gh) = pr_thread("pr-merge-outage");
+    let live = app.live.clone();
+    live.pr_merges.guard().wait = std::time::Duration::from_millis(200);
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        squashing(vec![]),
+    );
+    w["merge_wait"] = json!(3);
+    gh.set(w);
+    live.thread_pr_panel(tid, gh.path.clone()).await;
+    live.pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
+        .await
+        .unwrap();
+    gh.edit(|w| w["auth"] = json!(false));
+    // Well inside the three seconds GitHub takes to answer, the wait has passed.
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert_eq!(merge_at(&live, HEAD_A)["state"], "unknown");
+    let down = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(down["status"]["state"], "unknown");
+    assert_eq!(down["merge"]["state"], "unknown");
+    assert_eq!(down["merge"]["can_merge"], false);
+    // GitHub's own answer comes after the wait, while reads still fail: still unknown, never merging again.
+    tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+    assert_eq!(merge_at(&live, HEAD_A)["state"], "unknown");
+    gh.edit(|w| w["auth"] = json!(true));
+    let back = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(back["merge"]["state"], "merged", "{back}");
+    assert_eq!(gh.merges().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }
