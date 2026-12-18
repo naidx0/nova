@@ -162,3 +162,18 @@ fn project_history_uses_log_roots_and_the_usage_metadata() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn project_history_does_not_switch_rollout_identity() {
+    let mut meta = sources::SessionMeta::default();
+    for id in ["first", "later"] {
+        meta.observe(
+            "codex",
+            &serde_json::json!({"type":"session_meta","payload":{"id":id,"cwd":id}}),
+        );
+    }
+    assert_eq!(
+        (meta.session.as_str(), meta.cwd.as_str()),
+        ("first", "first")
+    );
+}

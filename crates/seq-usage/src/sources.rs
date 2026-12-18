@@ -99,7 +99,7 @@ impl SessionMeta {
         }
         let p = &v["payload"];
         match v["type"].as_str() {
-            Some("session_meta") => {
+            Some("session_meta") if self.session.is_empty() && self.cwd.is_empty() => {
                 self.session = p["id"].as_str().unwrap_or("").into();
                 self.cwd = p["cwd"].as_str().unwrap_or("").into();
                 // Codex Desktop 0.167+ rollouts carry the model on session_meta with no turn_context line.
