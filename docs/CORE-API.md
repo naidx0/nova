@@ -3301,10 +3301,13 @@ hold them: Windows caps an item at 2,560 bytes, and a sign-in renews its own ite
 
 **What a server says.** A row's `last_error` is one of fixed words (`connectors::FAULTS`: "Could not start.", "The server
 answered with an error.", "Could not reach the server.", "Needs the keychain.", the 401 sign-in request, GitHub's
-sign-in request), never a server's or a program's own text. What a server sends back (tool names, tool results, what
-Test shows in the moment) has its secrets scrubbed, not its launch spec: a server that repeats its own command line or
-address can still show it there. The HTTP bridge names an address by scheme and host only, without port, on stderr and
-in its errors.
+sign-in request), never a server's or a program's own text. Nova replaces echoes of connector secrets and launch
+values with `[secret removed]` in server text, including tool names, descriptions, results, errors, Test and Inspect.
+The stdio wrapper and HTTP bridge scrub decoded replies before fencing, truncation or storage. They preserve protocol
+fields such as `tools` even for a URL ending in `/tools`. The scan covers values of at least four bytes, ignoring case,
+including percent encoding, standard and URL-safe base64 and hex. It cannot detect arbitrary transformations or
+reassemble arbitrary fragments. The HTTP bridge names an address by scheme and host only, without port, on stderr
+and in its errors.
 
 ```jsonc
 // Connector (connectors_list, connector_add, connector_set)
@@ -3520,16 +3523,17 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   key, description, choice values and default), and any hit of a value declines the question with no card. Every
   piece is matched on its own, ignoring case, as written and percent-decoded, and the pieces are matched joined in
   card order, with and without descriptions; a piece whose percent escapes do not decode to text declines too. This
-  cannot detect arbitrary transformations, separators or reordered fragments. The wrapper scans for each secret it
-  keeps, as written and URL-encoded, standard and URL-safe base64 (with or without padding) and hex, on what the server
+  cannot detect arbitrary transformations, separators or reordered fragments. The wrapper scans its secrets and launch
+  values, as written and URL-encoded, standard and URL-safe base64 (with or without padding) and hex, on what the server
   sent; only a question that passes goes to the app (socket op `connector_elicit {connector, params}`). Only the
   connector's own scoped token may send that op: the run's token, or another connector's, is refused. The socket takes
   the connector id and the save the token was issued for (its `launch_rev`) from that scope, and the app asks for that
   save only (`Harness::connector_elicit_at`): a row that names another save by then gets no card and a decline. The name
   comes from the stored row. The app scans again for how the connector starts
-  (`Spec::values`: the command, each argument, the address's user, password, path and query, whole and each segment
-  or value, as written and percent-decoded); a row whose launch spec cannot be read is declined with no card. A value
-  under 4 bytes is not scanned: it cannot hold a secret, and scanning `-y` or `npx` would decline ordinary questions.
+  (`Spec::values`: the command, arguments and values inside flags and compound arguments, plus the
+  address's user, password, path and query, whole and each segment or value, with the same encodings). A row whose launch
+  spec cannot be read is declined with no card. Values under 4 bytes are omitted so common arguments such as
+  `-y` or `npx` do not block ordinary questions.
   The card belongs to the connector's save: removing the connector withdraws it (a decline to the server), and an
   answer given after the connector was removed or saved again (another `launch_rev`) goes back as a decline. The answer
   is written to the wrapper under a hold of that save (`Harness::connector_hold`: the app's store stays locked from the
