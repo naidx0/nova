@@ -947,6 +947,9 @@ mod tests {
                 assert!(step(&mut w, &red(head), None, now + 1).ask.is_none());
             }
         }
+        // Clear the watch-wide streak so only the exhausted budget for a can refuse the next fix.
+        let green = pr("c", "MERGEABLE", &[("build", "pass")]);
+        step(&mut w, &green, None, now + 2);
         assert!(step(&mut w, &red("a"), None, now + 4_000_000).ask.is_none());
         assert!(!w.stopped);
         assert_eq!(w.tries, FIX_TURNS);
