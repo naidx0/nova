@@ -317,3 +317,25 @@ test("Merge on GitHub opens the displayed request once with no merge RPC or loca
     await view.done();
   }
 });
+
+test("a watch change that finishes after closing the tab cannot restart polling", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  const reads: number[] = [];
+  let finish!: () => void;
+  g.novaCall = (method: string, args: { thread_id: number }) => {
+    if (method === "thread_pr_watch") return new Promise<void>(resolve => { finish = resolve; });
+    reads.push(args.thread_id);
+    return Promise.resolve(data);
+  };
+  try {
+    await view.panel("1");
+    await React.act(async () => view.host.querySelector('[role="switch"]').click());
+    await view.panel("2");
+    await React.act(async () => finish());
+    assert.deepEqual(reads, [1, 2]);
+  } finally {
+    await view.done();
+  }
+});
