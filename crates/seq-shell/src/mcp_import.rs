@@ -1512,7 +1512,85 @@ mod tests {
     }
 
     #[test]
-    fn every_catalog_command_line_imports_into_the_credential_store() {
+    fn every_command_line_from_the_matrix_and_the_catalog_imports_into_the_credential_store() {
+        // Rows an earlier build accepted, then rows its classifier refused: each is imported as written, its preview
+        // shows none of its arguments or address, and the credential store gives it back whole.
+        const MUST_PASS: &[&[&str]] = &[
+            &[
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-sequential-thinking",
+            ],
+            &["npx", "-y", "@executeautomation/playwright-mcp-server"],
+            &[
+                "docker",
+                "run",
+                "-i",
+                "--rm",
+                "-e",
+                "GITHUB_PERSONAL_ACCESS_TOKEN",
+                "ghcr.io/github/github-mcp-server",
+            ],
+            &["python", "-m", "mcp_server_fetch"],
+            &["node", "-r", "dotenv/config", "server.js"],
+            &["deno", "run", "-A", "x"],
+            &[
+                "uvx",
+                "--from",
+                "git+https://github.com/o/r@0123456789abcdef0123456789abcdef01234567",
+            ],
+            &[
+                "docker",
+                "run",
+                "image@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            ],
+            &["uvx", "postgres-mcp", "--access-mode=unrestricted"],
+            &["mcp-proxy", "--no-auth", "--port", "8080"],
+            &["server", "-f", "sample", "--path", "/a/b"],
+            &["server", "--keyboard", "x", "--path", "x", "--compass", "x"],
+            &[
+                "server",
+                "--header",
+                "Content-Type: application/json",
+                r#"{"keyboard":"x"}"#,
+            ],
+            &["https://example.test/mcp?monkey=1#path=docs"],
+        ];
+        // The rows an earlier build's classifier refused, each holding a planted value where a credential sits.
+        const CREDENTIALS: &[&[&str]] = &[
+            &["--apitoken", "planted-value"],
+            &["--authtoken", "planted-value"],
+            &["--accesstoken", "planted-value"],
+            &["--dbpassword", "planted-value"],
+            &["--dbpass", "planted-value"],
+            &["--clientsecret", "planted-value"],
+            &["--privatekey", "planted-value"],
+            &["--passphrase", "planted-value"],
+            &["--jwt", "planted-value"],
+            &["PGPASSWORD=planted-value"],
+            &["--api.key", "planted-value"],
+            &["-Dapi.token=planted-value"],
+            &["--header", "Authorization: Basic planted-value"],
+            &["--header", "X-API-Key: planted-value"],
+            &[r#"{"token":"planted-value"}"#],
+            &[r#"[{"nested":{"dbpassword":"planted-value"}}]"#],
+            &["-pplanted-value"],
+            &["-v", "--password", "planted-value"],
+            &["-v", "-t", "planted-value"],
+            &["-e", "GITHUB_PERSONAL_ACCESS_TOKEN=planted-value"],
+            &["https://example.test/mcp?api%5Fkey=planted-value"],
+            &["https://example.test/mcp?%74oken=planted-value"],
+            &["https://example.test/mcp;token=planted-value"],
+            &["https://example.test/mcp#token=planted-value"],
+            &["https://example.test/mcp?mode=a;%74oken=planted-value"],
+            &["https://example.test/mcp?x=%67hp_planted-value"],
+            &["https://planted-value@example.test/mcp"],
+            &["--url=https://example.test/?token=planted-value"],
+            &["--ToKeN=planted-value"],
+            &["API_KEY=planted-value"],
+            &["--token", "/a/planted-value"],
+            &["--info", "planted-value"],
+        ];
         let mut servers = serde_json::Map::new();
         let mut expected = BTreeMap::new();
         let mut push = |name: String, command: &str, args: &[&str], url: &str, pass| {
@@ -1524,6 +1602,19 @@ mod tests {
         };
         for k in crate::connectors::CATALOG {
             push(k.id.into(), k.command, k.args, k.url, true);
+        }
+        for (i, row) in MUST_PASS.iter().chain(CREDENTIALS).enumerate() {
+            let name = format!("row-{i}");
+            if row[0].starts_with("https://") {
+                push(name, "", &[], row[0], true);
+            } else if row[0].starts_with('-')
+                || row[0].contains('=')
+                || row[0].starts_with(['{', '['])
+            {
+                push(name, "server", row, "", true);
+            } else {
+                push(name, row[0], &row[1..], "", true);
+            }
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");

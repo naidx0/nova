@@ -3863,6 +3863,55 @@ mod tests {
         assert!(!on_disk(dir.path()).contains("planted"));
     }
 
+    /// A launch spec the credential store refuses on add leaves nothing behind: no row, and none of the secrets it wrote
+    /// before the spec.
+    #[test]
+    fn a_spec_the_store_refuses_on_add_leaves_no_secret_behind() {
+        let mut s = Store::memory_db().unwrap();
+        s.set_connector_specs(std::sync::Arc::new(Down));
+        let v = MemSecrets::default();
+        let refused = add(
+            &s,
+            &v,
+            &draft("Pg"),
+            &[secret("PG_TOKEN", "planted-token-62")],
+        );
+        assert!(refused.is_err());
+        assert!(s.connectors().unwrap().is_empty());
+        assert!(
+            v.0.lock().unwrap().is_empty(),
+            "{:?}",
+            v.0.lock().unwrap().keys()
+        );
+    }
+
+    /// The size limit is the credential store's, so it is measured on what is kept: the spec with its save's revision.
+    #[test]
+    fn a_spec_too_long_with_its_revision_is_refused_at_add() {
+        let rev_len = Spec {
+            rev: crate::ids::new_id().compact_hex(),
+            ..Default::default()
+        }
+        .text()
+        .len();
+        let mut d = draft("Long");
+        let bare = |d: &Draft| {
+            Spec {
+                command: d.command.clone(),
+                args: d.args.clone(),
+                ..Default::default()
+            }
+            .text()
+            .len()
+        };
+        d.args = vec![String::new()];
+        let room = MAX_LAUNCH - bare(&d);
+        d.args = vec!["a".repeat(room - rev_len / 2)];
+        assert!(bare(&d) <= MAX_LAUNCH, "fits without its revision");
+        let long = validate(&d, &[], &[]).unwrap_err();
+        assert!(long.contains("too long"), "{long}");
+    }
+
     #[test]
     fn stale_header_setup_cannot_write_to_a_changed_or_recreated_row() {
         let s = Store::memory_db().unwrap();
