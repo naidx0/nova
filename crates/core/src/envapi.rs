@@ -82,7 +82,7 @@ pub struct Roots {
 
 /// `p` as the file system resolves it (links followed), without the verbatim prefix Windows adds; `None` when it is
 /// not there or is a network path.
-fn real(p: &Path) -> Option<PathBuf> {
+pub fn real(p: &Path) -> Option<PathBuf> {
     plain(std::fs::canonicalize(p).ok()?)
 }
 
@@ -625,7 +625,7 @@ fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
+pub(crate) fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, VOLUME_NAME_DOS};
@@ -641,7 +641,7 @@ fn opened_path(f: &std::fs::File) -> Option<PathBuf> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn opened_path(_: &std::fs::File) -> Option<PathBuf> {
+pub(crate) fn opened_path(_: &std::fs::File) -> Option<PathBuf> {
     None
 }
 

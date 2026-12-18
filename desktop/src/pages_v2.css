@@ -173,6 +173,13 @@ header .chTile {
   box-shadow: 0 0 0 1px var(--line2);
 }
 
+:root .segs button:disabled,
+:root .segs button[aria-disabled="true"] {
+  color: var(--quiet);
+  background: transparent;
+  cursor: not-allowed;
+}
+
 /* ---------- Usage ---------- */
 .usageBar {
   display: flex;

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -747,6 +747,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     .map((name) => read("../src/" + name + ".rs"))
     .concat(actions)
     .join("\n");
+  for (const name of ["history.list", "history.import", "history.batches", "history.undo"]) assert.ok(handlers(rust).has(name), name);
   assert.deepEqual(contracts(rpc), handlers(rust));
 });
 
@@ -897,6 +898,152 @@ test("headless Connect registers a fresh proof and stops when the pending sessio
   assert.ok(![grant, sessionId, nonce].some((value) => output.includes(value)));
 });
 
+test("project history pages by vendor, seals selected messages and ignores stale or forged paths", async (t) => {
+  const { call, env, project, events } = await session(t);
+  const claude = join(env.HOME, ".claude", "projects", "sample");
+  const codex = join(env.HOME, ".codex", "sessions", "2026", "12", "09");
+  const other = join(env.HOME, "Library Demo");
+  for (const dir of [claude, codex, other]) mkdirSync(dir, { recursive: true });
+  const fixture = (name, path) => readFileSync(resolve("tests/fixtures/sessions/bring-" + name + ".jsonl"), "utf8")
+    .replace('"FOLDER"', JSON.stringify(path));
+  const text = fixture("claude", project);
+  for (let i = 0; i < 201; i++) {
+    const id = String(i).padStart(8, "0") + "-5566-7788-9900-aabbccddeeff";
+    writeFileSync(join(claude, id + ".jsonl"), text.replace("a1223344", id.slice(0,8)));
+  }
+  writeFileSync(join(codex, "rollout-test.jsonl"), fixture("codex", other));
+  writeFileSync(join(codex, "rollout-copy.jsonl"), fixture("codex", other));
+  writeFileSync(join(codex, "rollout-old.jsonl"), fixture("codex", join(other, "gone")).replace("b1223344", "c1223344"));
+  writeFileSync(join(codex, "unrelated.jsonl"), fixture("codex", project).replace("b1223344", "d1223344"));
+  const first = await call("history.list");
+  assert.equal(first.more, true);
+  assert.equal(first.items.length, 201);
+  const picked = first.items.find(r => r.path === other);
+  assert.equal(picked.key, "codex:b1223344-5566-7788-9900-aabbccddeeff");
+  const rest = await call("history.list", { seen: first.items.map(r => r.key) });
+  assert.equal(rest.items.length, 1);
+  assert.equal(rest.more, false);
+  assert.equal(rest.items[0].path, project);
+  assert.equal((await call("history.import", { items: [{...picked, path: project}] })).added, 0);
+  const result = await call("history.import", { items: [picked] });
+  assert.equal(result.added, 1);
+  assert.ok(events.some(e => e.topic === "history://progress" && e.payload.done === 1));
+  const home = await call("home");
+  assert.ok(home.projects.some(p => p.path === other));
+  assert.equal(home.workbench.threads.length, 1);
+  const row = home.workbench.threads[0];
+  assert.equal(row.folder, other);
+  assert.equal(row.title, "Check the preview markup");
+  const detail = await call("detail", { thread: row.id });
+  assert.deepEqual(detail.imported, {provider:"codex",model:"gpt-5.4",folder:other});
+  assert.equal(detail.messages.length, 2);
+  assert.match(detail.messages[1].body, /<img/);
+  await assert.rejects(call("send", {thread_id:row.id,text:"no", model:"", effort:""}), /read-only/);
+  assert.equal((await call("history.import", { items: [picked] })).added, 0);
+  assert.equal((await call("history.import", { items: rest.items })).added, 1);
+  const fresh = await call("history.list");
+  assert.equal(fresh.items.length, 200);
+  assert.equal(fresh.more, false);
+  assert.ok(fresh.items.every(i => i.key !== picked.key && i.key !== rest.items[0].key));
+  const again = await call("home");
+  assert.equal(again.workbench.threads.length, 2);
+  assert.equal(again.projects.filter(p => p.path === project).length, 1);
+  const second = again.workbench.threads.find(r => r.title === "Search empty states");
+  assert.deepEqual((await call("detail", { thread:second.id })).imported, {provider:"claude",model:"claude-sonnet-4-5",folder:project});
+});
+
+function logs(env) {
+  const claude = join(env.HOME, ".claude", "projects", "import");
+  const codex = join(env.HOME, ".codex", "sessions", "2026", "12", "09");
+  for (const dir of [claude, codex]) mkdirSync(dir, { recursive: true });
+  return (vendor, folder, id, n, transform = text => text) => {
+    const file = vendor === "claude"
+      ? join(claude, String(n).padStart(8,"0") + "-5566-7788-9900-aabbccddeeff.jsonl")
+      : join(codex, "rollout-" + n + ".jsonl");
+    const text = readFileSync(resolve("tests/fixtures/sessions/bring-" + vendor + ".jsonl"), "utf8")
+      .replace('"FOLDER"', JSON.stringify(folder)).replace(/[ab]1223344-5566-7788-9900-aabbccddeeff/, id);
+    writeFileSync(file, transform(text));
+    return file;
+  };
+}
+
+test("project history excludes Nova sessions and its worktrees even on a stale selection", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  put("claude", project, "claude-s1", 1);
+  put("codex", project, "thr_1", 2);
+  put("codex", project, "other", 3);
+  const stale = (await call("history.list")).items.filter(i => !i.key.endsWith(":other"));
+  assert.equal(stale.length, 2);
+  for (const provider of ["claude","codex"]) {
+    const model = (await call("models")).providers.find(p => p.id === provider).models[0];
+    const thread = await call("send", { project, provider, model: model.id,
+      effort: model.recommended || model.efforts[0] || "", text: "Check project" });
+    const replied = async () => (await call("detail", {thread})).messages.some(m => m.role === "agent");
+    for (let i = 0; i < 150 && !await replied(); i++) await delay(100);
+    assert.ok(await replied(), provider);
+  }
+  const tree = join(env.SEQUENCE_DATA,"worktrees","repo","feature");
+  mkdirSync(tree,{recursive:true});
+  put("claude",tree,"unrecorded",4);
+  assert.deepEqual((await call("history.list")).items.map(i => i.key), ["codex:other"]);
+  assert.equal((await call("history.import", {items: stale})).added, 0);
+});
+
+test("project history rejects unsafe metadata, pins the first rollout identity and skips seen files", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  for (const [i, path] of ["relative", "//remote/share", "\\\\server\\x", project + "\n"].entries())
+    put("codex",path,"unsafe" + i,i);
+  for (const [i, id] of ["x".repeat(129),"bad/part",""].entries()) put("codex",project,id,10+i);
+  const file = put("codex",project,"a".repeat(128),20, text => text + JSON.stringify({
+    type:"session_meta",payload:{id:"later",cwd:env.HOME}
+  })+"\n");
+  const {items} = await call("history.list");
+  assert.deepEqual(items.map(i => i.key), ["codex:"+"a".repeat(128)]);
+  assert.equal((await call("history.import",{items:[items[0], items[0]]})).added,1);
+  assert.equal((await call("home")).workbench.threads[0].folder,project);
+  writeFileSync(file, "gone");
+  put("codex",project,"new",21);
+  assert.deepEqual((await call("history.list",{seen:["codex:rollout-21"]})).items,[]);
+});
+
+test("project history marks sensitive roots and counts only oversized transcripts", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  const roots = [(await import("node:path")).parse(project).root,env.HOME,join(env.HOME,".claude"),join(env.HOME,".codex")];
+  roots.forEach((path,i) => put("codex",path,"special"+i,i));
+  put("codex",project,"normal",7);
+  const {truncateSync} = await import("node:fs");
+  truncateSync(put("codex",project,"large",8),32*1024*1024+1);
+  const page = await call("history.list");
+  assert.equal(page.oversized,1);
+  assert.deepEqual(page.items.filter(i => i.sensitive).map(i=>i.path).sort(),roots.sort());
+  assert.equal(page.items.length,5);
+});
+
+test("project history undo removes one batch and only its new project, then permits reimport", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  const other = join(env.HOME, "Atlas");
+  mkdirSync(other);
+  put("codex",other,"one",1);
+  put("claude",project,"two",2);
+  const {items} = await call("history.list");
+  const result = await call("history.import",{items:[...items,...items]});
+  assert.deepEqual([result.added,result.failed,result.skipped],[2,0,0]);
+  put("codex",project,"three",3);
+  const second = await call("history.import",{items:(await call("history.list")).items});
+  assert.deepEqual((await call("history.batches")).map(b=>b.count),[1,2]);
+  assert.equal((await call("history.undo",{batch:result.batch})).removed,2);
+  assert.equal((await call("history.undo",{batch:result.batch})).removed,0);
+  const home = await call("home");
+  assert.deepEqual(home.projects.map(p=>p.path),[project]);
+  assert.deepEqual(home.workbench.threads.map(t=>t.id),[second.thread]);
+  assert.equal((await call("history.list")).items.length,2);
+  assert.equal((await call("history.import",{items})).added,2);
+});
+
 test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
   const { call, project, env } = await session(t);
   const { DatabaseSync } = await import("node:sqlite");
@@ -992,4 +1139,113 @@ test("output_handler_roots includes projects, other worktrees and the applicatio
   db.prepare("INSERT INTO threads(title,agent,project,worktree,created_at,updated_at) VALUES('Other','claude',?,?,1,1)").run(other, tree);
   const roots = await call("output_handler_roots");
   for (const path of [project, other, tree, store, env.SEQUENCE_DATA]) assert.ok(roots.includes(path), path);
+});
+
+test("project history excludes pre-upgrade resume records without usage, including parked seats", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  put("claude", project, "fork", 1);
+  put("codex", project, "parked", 2);
+  put("codex", project, "other", 3);
+  const stale = (await call("history.list")).items.filter(item => item.key !== "codex:other");
+  assert.equal(stale.length, 2);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  t.after(() => db.close());
+  const id = db.prepare("INSERT INTO threads(title,agent,created_at,updated_at) VALUES('Fork','claude',1,1)").run().lastInsertRowid;
+  const save = db.prepare("INSERT INTO app_kv(key,value) VALUES(?,?)");
+  save.run("resume." + id, ["claude","default",project,"config","fork"].join("\t"));
+  save.run("resume." + id + ".codex:work", ["codex","work",project,"config","parked"].join("\t"));
+  assert.deepEqual((await call("history.list")).items.map(i => i.key), ["codex:other"]);
+  assert.equal((await call("history.import", {items: stale})).added, 0);
+});
+
+test("project history rejects a selected folder redirected to a CLI home", async t => {
+  const { call, env, project } = await session(t);
+  const link = join(env.HOME, "alias");
+  symlinkSync(project, link, "junction");
+  logs(env)("codex", link, "alias", 1);
+  const { items } = await call("history.list");
+  assert.equal(items[0].sensitive, false);
+  rmSync(link);
+  symlinkSync(join(env.HOME, ".claude"), link, "junction");
+  const result = await call("history.import", {items});
+  assert.deepEqual([result.added, result.failed], [0, 1]);
+  const fresh = await call("history.list");
+  assert.equal(fresh.items[0].sensitive, true);
+  assert.equal((await call("history.import", {items: fresh.items})).added, 1);
+});
+
+test("project history marks imported sidebar rows and only reports omitted messages above 2000", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  for (const size of [2000, 2001]) {
+    put("claude", project, "long" + size, size, text => {
+      const row = JSON.parse(text.split("\n")[0]);
+      return Array.from({length:size}, (_, i) => {
+        row.message.content = "Message " + i;
+        return JSON.stringify(row);
+      }).join("\n") + "\n";
+    });
+    const {thread} = await call("history.import", {items:(await call("history.list")).items});
+    const detail = await call("detail", {thread});
+    assert.equal(detail.messages.length, 2000);
+    assert.equal(detail.messages[0].body, "Message " + (size - 2000));
+    assert.equal(!!detail.imported.truncated, size > 2000);
+  }
+  const rows = (await call("home")).workbench.threads;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.imported === true));
+});
+
+test("project history stores one canonical project even if an alias moves after import", async t => {
+  const { call, env, project } = await session(t);
+  const link = join(env.HOME, "workspace-link");
+  symlinkSync(project, link, "junction");
+  const put = logs(env);
+  put("claude", link, "indirect", 1);
+  put("codex", project, "direct", 2);
+  const {items} = await call("history.list");
+  assert.equal(items.length, 2);
+  assert.equal(new Set(items.map(i => i.resolved)).size, 1);
+  assert.equal((await call("history.import",{items})).added, 2);
+  rmSync(link);
+  symlinkSync(join(env.HOME, ".claude"), link, "junction");
+  const home = await call("home");
+  assert.deepEqual(home.projects.map(p => p.path), [project]);
+  assert.deepEqual(home.workbench.threads.map(r => r.folder), [project, project]);
+});
+
+test("project history detail keeps the saved folder of an archived import", async t => {
+  const { call, env } = await session(t);
+  const folder = join(env.HOME, "Library");
+  mkdirSync(folder);
+  const alias = join(env.HOME, "library-link");
+  symlinkSync(folder, alias, "junction");
+  logs(env)("claude", alias, "archived", 1);
+  const { items } = await call("history.list");
+  const { thread } = await call("history.import", { items });
+  await call("action", { thread, action: "Archive" });
+  const home = await call("home");
+  assert.equal(home.projects.length, 2);
+  assert.equal(home.workbench.threads.length, 0);
+  assert.equal((await call("archived_threads"))[0].id, thread);
+  assert.equal((await call("detail", { thread })).imported.folder, folder);
+});
+
+test("project history requires a fresh selection when a CLI home moves onto a project", async t => {
+  const { call, env, project } = await session(t);
+  logs(env)("codex", project, "ordinary", 1);
+  const { items } = await call("history.list");
+  assert.equal(items[0].sensitive, false);
+  const home = join(env.HOME, ".claude");
+  renameSync(home, join(env.HOME, "previous-claude"));
+  symlinkSync(project, home, "junction");
+  const result = await call("history.import", { items });
+  assert.deepEqual([result.added, result.failed], [0, 1]);
+  assert.equal((await call("home")).workbench.threads.length, 0);
+  const fresh = await call("history.list");
+  assert.equal(fresh.items[0].resolved, items[0].resolved);
+  assert.equal(fresh.items[0].sensitive, true);
+  assert.equal((await call("history.import", { items: fresh.items })).added, 1);
 });

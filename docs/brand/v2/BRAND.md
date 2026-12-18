@@ -149,7 +149,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | A list group's row | `.group > .line` | `min-height: 60px` |
 | The hairline between rows | `.group > .line + .line` | `border-top: 1px solid var(--line)` |
 | Washed action | `button.sq` | `min-height: 44px`, `min-width: 150px`, `padding: 0 22px`, `border: 0`, `border-radius: 2px`, `background: color-mix(in srgb, var(--t1) 9%, transparent)`, `backdrop-filter: blur(20px) saturate(1.4)`, `font-weight: 500`, `letter-spacing: -0.02em` |
-| Washed action on hover | `button.sq:not(:disabled):hover` | `background: var(--line2)` |
+| Washed action on hover | `button.sq:not(:disabled):not([aria-disabled="true"]):hover` | `background: var(--line2)` |
 | Primary | `button.sq.solid` | `background: color-mix(in srgb, var(--t1) 92%, transparent)`, `color: var(--bg)` |
 | Primary on hover | `button.sq.solid:not(:disabled):hover` | `background: var(--t2)` |
 | Primary, disabled | `button.sq.solid:disabled` | `background: var(--s2)`, `color: var(--quiet)` |

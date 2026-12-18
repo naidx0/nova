@@ -171,7 +171,7 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     // chat-file-link: a reply's link to a project file opens it in the Files pane.
     "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
-    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "inline-files", "keybinds-settings", "limit",
+    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "machines", "memory", "mentions", "missing-file-menu",
     "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-fixing", "review-idle",

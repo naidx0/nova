@@ -107,6 +107,8 @@ const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
 const Settings = lazy(() => loadPages().then((m) => ({ default: m.Settings })));
 const ThreadActions = lazy(loadPages);
+const HistorySheet = lazy(() => import("./project_history"));
+const ImportedThread = lazy(() => import("./project_history").then(m => ({ default: m.ImportedThread })));
 const RoomInvite = lazy(() => import("./room_invite"));
 // Each agent's own mark: it loads with the pages, after the first paint.
 let Logo: typeof import("./connectors_logos").ProviderLogo | undefined;
@@ -784,6 +786,34 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
+  const [historyFailure, setHistoryFailure] = useState("");
+  const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "visible" | "background">();
+  const popupOpen = useRef(false);
+  popupOpen.current = !!popup;
+  useEffect(() => {
+    if (!snapshots.data || home.projects.length || home.workbench.threads.length || text || popup || thread || page !== "New thread") return;
+    let active = true;
+    const version = draftVersion.current, visit = place.current.visit;
+    void rpc("first_run").then(({ done }) => {
+      if (!active || done) return;
+      showHistory(h => h || "scan");
+      // A visit changes even when the person navigates away and back before discovery finishes.
+      offerHistory.current = () => {
+        const quiet = popupOpen.current || version !== draftVersion.current || visit !== place.current.visit;
+        showHistory(h => h === "scan" ? quiet ? "quiet" : "first" : h);
+      };
+    }, () => {});
+    return () => { active = false; };
+  }, [!!snapshots.data]);
+  const offerHistory = useRef(() => {});
+  function undoImport(batch: string) {
+    void rpc("history.undo", { batch }).then(({ threads }) => {
+      if (threads.includes(opened.current || "")) now.current.go("New thread");
+      for (const id of threads) queries.forget(id);
+      queries.refresh(["history.batches", "home", "activity", "archived_threads"]);
+      notify(toast => toast.dismiss(batch));
+    }, e => report(reason(e)));
+  }
   const [spaceId, selectSpace] = useState<string>();
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
   const [multi, multiplayer] = useState(false);
@@ -1347,7 +1377,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
-  const canSend = (text.trim() || selected.length || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  const canSend = !detail.data?.imported && (text.trim() || selected.length || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
     if (snapshots.error || models.error) queued.current = undefined;
     if (!ready) return;
@@ -1503,7 +1533,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           key={t.id}
           className="threadRow"
           onContextMenu={(e) => {
-            if (targets.length && !sending) {
+            if (!t.imported && targets.length && !sending) {
               e.preventDefault();
               continueOn(t.id, pointOf(e));
             }
@@ -1834,7 +1864,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         b => (b.title || b.textContent) === launch.click,
       )?.click();
     } else if (box.value !== text) box.value = text;
-  }, [starter, shared, placeholder, suggesting, pickAt, text]);
+  }, [starter, shared, !!detail.data?.imported, placeholder, suggesting, pickAt, text]);
   const fail =
     error ||
     snapshots.error ||
@@ -2212,20 +2242,23 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </button>
           )}
           <div className="grow" />
+          {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("first")}>
+            Import your Claude Code and Codex threads
+          </button>}
           {!!children.length && (
             <Suspense fallback={null}>
               <SideThreads agents={children} pending={home.pending} open={open} />
             </Suspense>
           )}
-          {coding && !guest && scope.project && (
+          {!detail.data?.imported && coding && !guest && scope.project && (
             <Suspense fallback={null}>
               <ActionsButton scope={{ thread, project: scope.project }} open={open} mac={mac} />
             </Suspense>
           )}
-          {(channel || (coding && current && shared !== "member")) && (
+          {(channel || (coding && current && !current.imported && !detail.data?.imported && shared !== "member")) && (
             <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
-          {coding && current && targets.length > 0 && (
+          {coding && current && !current.imported && !detail.data?.imported && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
               <Monitor />Continue on…
@@ -2308,7 +2341,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <div className={"chat " + (newThread ? "new [scrollbar-gutter:stable_both-edges]" : work ? "conversation" : "")}
               data-beside={beside || undefined}>
               {shared && <Suspense fallback={null}><Session key={thread} thread={thread!} guest={shared === "member"} typing={text.length} /></Suspense>}
-              {shared !== "member" && <>
+              {detail.data?.imported ? (
+                <Suspense fallback={null}>
+                  <ImportedThread source={detail.data.imported} messages={messages} start={draft => {
+                    repo(detail.data?.imported?.folder ?? current?.folder);
+                    computer("local");
+                    branch(false);
+                    multiplayer(false);
+                    go("New thread");
+                    type(draft + (drafts.get("new") || ""));
+                    requestAnimationFrame(() => input.current?.focus());
+                  }} />
+                </Suspense>
+              ) : shared !== "member" && <>
               {newThread ? (
                 <div className="welcome measure">
                   <div
@@ -2827,6 +2872,26 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             thread={thread} close={() => { form(""); refresh(); }} open={(id) => { form(""); refresh(); go("Thread", id); }} />
         </Suspense>
       )}
+      {historySheet && (
+        <Suspense fallback={null}>
+          <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
+            ready={() => offerHistory.current()} background={() => showHistory("background")}
+            backgroundFailure={message => {
+              showHistory(undefined);
+              setHistoryFailure(message);
+              queries.refresh(["history.batches", "home"]);
+            }}
+            close={() => showHistory(undefined)}
+            finish={(id, note, batch) => {
+              refreshThread(id || undefined);
+              queries.refresh(["history.batches"]);
+              if (id) now.current.go("Thread", id);
+              notify(toast => toast.info(note, batch ? {
+                id: batch, action: { label: "Undo", onClick: () => undoImport(batch) },
+              } : {}));
+            }} />
+        </Suspense>
+      )}
       {popup === "Settings" && (
         <Suspense fallback={null}>
           <Settings
@@ -2842,6 +2907,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               home,
               machines,
               start: settingsAt,
+              historyFailure,
+              importProjects: () => { menu(""); setHistoryFailure(""); showHistory("visible"); },
+              undoImport,
               close: () => menu(""),
               refresh: () => queries.refresh(["models", "usage", "access"]),
             }}

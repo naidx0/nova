@@ -7,6 +7,7 @@ import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
 import {
   mkdtempSync,
+  realpathSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -22,7 +23,7 @@ import assert from "node:assert/strict";
 import executablePath from "electron";
 import { memory } from "./memory.mjs";
 import { verifyTeach } from "./teach_live.mjs";
-const world = mkdtempSync(join(tmpdir(), "client-")),
+const world = realpathSync(mkdtempSync(join(tmpdir(), "client-"))),
   evidence = resolve("../target/proof/desktop");
 mkdirSync(evidence, { recursive: true });
 const project = join(world, "Studio");
@@ -234,7 +235,10 @@ try {
   };
   const snap = async (name) => {
     for (const theme of ["light", "dark"]) {
-      if ((await page.locator("html").getAttribute("data-theme")) !== theme)
+      // The modal blocks the account menu. Use its theme attribute for this scene.
+      if (name === "import-projects")
+        await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+      else if ((await page.locator("html").getAttribute("data-theme")) !== theme)
         await setTheme(theme);
       await page.waitForTimeout(600);
       assert.equal(
@@ -1476,6 +1480,18 @@ try {
   await page.locator(".usage").waitFor();
   assert.equal(await page.locator(".usage .continuity").count(), 0, "Continuity is not under Usage");
   // Continuity is shot in Settings > Providers with the other settings, each theme set before Settings opens.
+  // Seed only after the other scenes, so the automatic offer cannot interrupt them.
+  const transcript = readFileSync(resolve("../tests/fixtures/sessions/bring-claude.jsonl"), "utf8");
+  writeFileSync(join(logs, "a1223344-5566-7788-9900-aabbccddeeff.jsonl"), transcript.replace('"FOLDER"', JSON.stringify(project)));
+  await click("Settings");
+  await page.locator(".sheet nav button").filter({ hasText: "General" }).click();
+  await btn("Import projects");
+  await page.getByText("Import 1 project", { exact: true }).waitFor();
+  await snap("import-projects");
+  await btn("Import 1 project");
+  await page.getByText("Imported from Claude Code", { exact: true }).waitFor();
+  await page.getByText("Undo", { exact: true }).waitFor({ state: "hidden" });
+  await snap("import-thread");
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

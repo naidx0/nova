@@ -3,7 +3,7 @@
 use sequence_core::brain::import_claude::LINE_MAX;
 use sequence_core::history_import::{
     import_sessions, import_sessions_with, read_session, scan, session_count, session_files,
-    Imported, Session, FILE_MAX, PEEK_MAX, TOTAL_MAX,
+    Imported, Never, Session, FILE_MAX, PEEK_MAX, TOTAL_MAX,
 };
 use sequence_core::proof::{redact_secrets, REDACTED};
 use sequence_core::setup_import::apply::{home_var, source_root};
@@ -536,6 +536,11 @@ fn a_hard_link_to_claudes_credential_file_named_as_a_session_is_never_read() {
         "the credential file was read:\n{got}"
     );
     assert_eq!(read_session(Source::Claude, &named), Err("link"));
+    let never = Never::for_home(root, root);
+    assert_eq!(
+        never.read_project_session(Source::Claude, root, &named, false, |_| panic!()),
+        Err("link")
+    );
 }
 
 /// a2: the same for Codex's `auth.json` named as a rollout.
@@ -549,6 +554,12 @@ fn a_hard_link_to_codexs_auth_file_named_as_a_rollout_is_never_read() {
     std::fs::hard_link(&cred, root.join("sessions/2026/03/05/rollout-x.jsonl")).unwrap();
     let got = heard(Source::Codex, root);
     assert!(!got.contains(SENTINEL), "auth.json was read:\n{got}");
+    let never = Never::for_home(root, root);
+    let named = root.join("sessions/2026/03/05/rollout-x.jsonl");
+    assert_eq!(
+        never.read_project_session(Source::Codex, root, &named, true, |_| panic!()),
+        Err("link")
+    );
 }
 
 /// a5: another process swaps the session for a link to the credential file while it is read. The open
@@ -821,9 +832,15 @@ fn a_hard_link_to_the_credential_file_replaced_between_open_and_check_is_never_r
         swaps
     });
     let (mut hits, mut reads, start) = (0, 0, Instant::now());
+    let never = Never::for_home(&root, &root);
     while hits == 0 && start.elapsed() < Duration::from_secs(3) {
         reads += 1;
         if let Ok(Some(s)) = read_session(Source::Claude, &at) {
+            hits += usize::from(format!("{s:?}").contains(SENTINEL));
+        }
+        if let Ok(Some(s)) =
+            never.read_project_session(Source::Claude, &root, &at, reads & 1 == 0, |_| {})
+        {
             hits += usize::from(format!("{s:?}").contains(SENTINEL));
         }
     }
@@ -1429,4 +1446,145 @@ fn the_store_is_free_while_each_session_is_read() {
         "each session was read while another thread held the store"
     );
     assert_eq!(store.lock().unwrap().threads().unwrap().len(), 2);
+}
+
+#[test]
+fn project_history_keeps_the_vendor_key_and_file_seal() {
+    let dir = temp("recent");
+    let root = dir.path();
+    let text = fixture("bring-codex.jsonl");
+    let path = codex_at(root, CODEX_ID, &text);
+    let never = Never::for_home(root, root);
+    let mut seen = 0;
+    never
+        .read_project_session(Source::Codex, root, &path, true, |_| seen += 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen, 3);
+    seen = 0;
+    let mut session = never
+        .read_project_session(Source::Codex, root, &path, false, |_| seen += 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen, text.lines().count());
+    assert_eq!(session.lines.len(), 2);
+    let bad = put(root, "sessions/2026/03/05/unrelated.jsonl", &text);
+    assert!(never
+        .read_project_session(Source::Codex, root, &bad, false, |_| panic!())
+        .is_err());
+    let db = Store::open(root.join("store.db")).unwrap();
+    let legacy = session.key.clone();
+    session.key = format!("codex:{CODEX_ID}");
+    let project = root.to_str().unwrap();
+    let id = db
+        .import_project_session("codex", &session, &legacy, project, "gpt-5.4", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        db.thread(id).unwrap().unwrap().project.as_deref(),
+        Some(project)
+    );
+    assert_eq!(db.last_turn_identity(id).unwrap().1, "gpt-5.4");
+    assert_eq!(db.imported_key(id).unwrap().unwrap(), session.key);
+    assert!(db.add_message(id, "user", "text", "change").is_err());
+    assert_eq!(
+        db.import_project_session("codex", &session, "codex:renamed", project, "gpt-5.4", None)
+            .unwrap(),
+        None
+    );
+    session.key = legacy;
+    assert!(!db.import_session("codex", &session).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn project_history_checks_the_custom_root_against_home_and_refuses_linked_parents() {
+    let dir = temp("history");
+    let home = dir.path().join("user");
+    let root = dir.path().join("elsewhere/cli");
+    let text = fixture("bring-claude.jsonl");
+    let cred = put(&home, ".codex/auth.json", &text);
+    let never = Never::for_home(&root, &home);
+    let path = claude_at(&root, CLAUDE_ID, &text);
+    let read =
+        |path: &Path| never.read_project_session(Source::Claude, &root, path, true, |_| panic!());
+    std::fs::rename(cred, &path).unwrap();
+    assert_eq!(read(&path), Err("credential"));
+    let link = root.join("projects/linked");
+    std::os::unix::fs::symlink(path.parent().unwrap(), &link).unwrap();
+    assert_eq!(
+        read(&link.join(path.file_name().unwrap())),
+        Err("not a transcript")
+    );
+    let ours = put(
+        &root,
+        &format!("projects/-tmp-seq-run-1/{CLAUDE_ID}.jsonl"),
+        &text,
+    );
+    assert_eq!(read(&ours), Err("not a transcript"));
+}
+
+#[test]
+fn project_history_reserves_runs_even_after_a_failed_turn_or_discarded_fork() {
+    let db = Store::memory_db().unwrap();
+    let tid = db.create_thread("Run", "claude", None).unwrap();
+    let event = |id: &str| sequence_core::AgentEvent::Session {
+        session_id: id.into(),
+        model: String::new(),
+    };
+    db.record_event(tid, "claude", "2026-12-17", &event("first"))
+        .unwrap();
+    db.record_run_event_id("run", tid, "codex", "2026-12-17", &event("second"))
+        .unwrap();
+    db.record_resume(
+        tid,
+        &sequence_core::resume::Resumable {
+            agent: "claude".into(),
+            session_id: "fork".into(),
+            account_id: String::new(),
+            config_id: String::new(),
+            cwd: String::new(),
+        },
+    )
+    .unwrap();
+    db.discard_thread(tid).unwrap();
+    let seen = db.imported_keys().unwrap();
+    for id in ["claude:first", "codex:second", "claude:fork"] {
+        assert!(seen.contains(id), "{id}");
+    }
+}
+
+#[test]
+fn project_history_undo_never_deletes_a_later_conversation() {
+    let dir = temp("undo");
+    let path = dir.path().to_str().unwrap();
+    let db = Store::open(dir.path().join("store.db")).unwrap();
+    let session = Never::for_home(dir.path(), dir.path())
+        .read_project_session(
+            Source::Claude,
+            dir.path(),
+            &claude_at(dir.path(), CLAUDE_ID, &fixture("bring-claude.jsonl")),
+            false,
+            |_| {},
+        )
+        .unwrap()
+        .unwrap();
+    let id = db
+        .import_project_session(
+            "claude",
+            &session,
+            &session.key,
+            path,
+            "model",
+            Some("group"),
+        )
+        .unwrap()
+        .unwrap();
+    db.discard_thread(id).unwrap();
+    let new = db
+        .create_thread_as("Later", "claude", None, "chat", Some(path))
+        .unwrap();
+    db.undo_import("group").unwrap();
+    assert_eq!(db.thread(new).unwrap().unwrap().title, "Later");
+    assert!(db.remove_project(path).unwrap());
 }

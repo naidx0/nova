@@ -1715,3 +1715,50 @@ fn a_picture_pasted_into_another_computers_thread_comes_from_there() {
         HOST_OFFLINE
     );
 }
+
+#[test]
+fn imported_threads_cannot_be_shared_or_handed_off() {
+    use sequence_core::history_import::{Line, Session};
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let _there = start(&b);
+    let _here = start(&a);
+    a.peers.connect.update(&[b.key]);
+    b.peers.connect.update(&[a.key]);
+    let api = api_of(&a);
+    let session = Session {
+        key: "claude:outside".into(),
+        title: "Local".into(),
+        at: 1,
+        lines: vec![Line {
+            role: "user",
+            at: 1,
+            text: "private".into(),
+        }],
+        long_lines: 0,
+    };
+    let id = a
+        .store
+        .lock()
+        .unwrap()
+        .import_project_session("claude", &session, "claude:file", "", "", None)
+        .unwrap()
+        .unwrap();
+    let sent = crate::peers::connect::handoff(&api, &b.key.to_hex(), id);
+    let shared = crate::peers::commands::share_session(&api, &a.peers, id);
+    for result in [sent, shared] {
+        assert_eq!(
+            result.unwrap_err(),
+            "Imported threads stay on this computer"
+        );
+    }
+    assert!(a
+        .store
+        .lock()
+        .unwrap()
+        .shared_session_for(id)
+        .unwrap()
+        .is_none());
+    assert!(b.store.lock().unwrap().threads().unwrap().is_empty());
+}

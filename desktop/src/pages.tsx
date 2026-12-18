@@ -3048,6 +3048,7 @@ export function ActionDialog({
   children,
   close,
   confirm,
+  solid = false,
   submit,
   disabled,
   tone,
@@ -3057,6 +3058,7 @@ export function ActionDialog({
   children: React.ReactNode;
   close: () => void;
   confirm: string;
+  solid?: boolean;
   submit: (data: Data) => Promise<void>;
   disabled?: boolean;
   tone?: "danger";
@@ -3064,6 +3066,11 @@ export function ActionDialog({
 }) {
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
+  const cancel = (
+    <button type="button" disabled={busy} onClick={close}>
+      Cancel
+    </button>
+  );
   return (
     <div
       className="mask"
@@ -3104,12 +3111,11 @@ export function ActionDialog({
           </p>
         )}
         <div className="dialogFoot">
-          <button type="button" disabled={busy} onClick={close}>
-            Cancel
-          </button>
-          <button className={"primary" + (tone ? " " + tone : "")} disabled={busy || disabled}>
+          {!solid && cancel}
+          <button className={(solid ? "sq solid" : "primary") + (tone ? " " + tone : "")} disabled={busy || disabled}>
             {busy ? "Saving…" : confirm}
           </button>
+          {solid && cancel}
         </div>
       </form>
     </div>
@@ -5071,6 +5077,9 @@ export function Settings({
   refresh,
   home,
   machines,
+  importProjects,
+  historyFailure,
+  undoImport,
   start = "Appearance",
 }: {
   prefs: Prefs;
@@ -5085,10 +5094,14 @@ export function Settings({
   refresh: () => void;
   home: Home;
   machines: Data[];
+  importProjects?: () => void;
+  historyFailure?: string;
+  undoImport?: (batch: string) => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
   const [tab, set] = useState(start);
+  const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
     thread,
@@ -5165,6 +5178,15 @@ export function Settings({
                     {home.projects.length === 1 ? "project" : "projects"}
                   </code>
                 </Row>
+                {importProjects && <Row title="Project history" note={historyFailure || "Bring in conversations from Claude Code and Codex"}>
+                  <button className="sq row" onClick={importProjects}>Import projects</button>
+                </Row>}
+                {undoImport && batches.data?.map(({batch, count, at}) =>
+                  <Row key={batch} title={`Imported ${count} ${count === 1 ? "thread" : "threads"}`}
+                    note={new Date(at).toLocaleString()}>
+                    <button className="sq row" onClick={() => undoImport(batch)}>Undo import</button>
+                  </Row>
+                )}
                 <Row
                   title="Favorite models"
                   note="Star a model in the picker to keep it at the top"

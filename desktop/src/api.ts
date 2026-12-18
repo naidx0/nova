@@ -12,10 +12,14 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
+// Group, select and save by resolved. Keep the original path for the engine to verify.
+export type HistoryItem = { key: string; file: string; path: string; resolved: string; at: number; sensitive?: boolean };
+export type Imported = { provider: string; model: string; folder: string | null; truncated?: boolean };
 export type ThreadMention = { thread_uid: string };
 export type Thread = {
   thread_uid?: string;
   machine_transport?: string;
+  imported?: boolean;
   id: string;
   title: string;
   /** The project it is filed under: its repository's name on every computer, else its folder's. */
@@ -906,6 +910,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
       detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
       messages: Data[];
@@ -979,6 +984,13 @@ export interface DesktopRpc {
   "actions.output": [{ run: number }, { run: ActionRun; at: number; end: number; data: string }];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
+  "history.list": [{ seen?: string[] }, { items: HistoryItem[]; more: boolean; oversized: number }];
+  "history.batches": [NoArgs, { batch: string; count: number; at: number }[]];
+  "history.undo": [{ batch: string }, { removed: number; threads: string[] }];
+  "history.import": [
+    { items: HistoryItem[] },
+    { added: number; skipped: number; failed: number; thread: string | null; batch: string | null },
+  ];
   home: [NoArgs, Home];
   models: [
     NoArgs,
@@ -1684,6 +1696,7 @@ export interface EventPayload {
   "chats://invites": { chat_id: string };
   "accounts://connect": Progress;
   "connectors://sign_in": Progress;
+  "history://progress": { done: number; total: number };
   "usage://limits": { probed: number };
   "update://progress": { version: string; done: number; total: number };
   "update://available": UpdateOffer | null;

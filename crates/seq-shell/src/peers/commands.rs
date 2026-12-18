@@ -2107,6 +2107,7 @@ fn create_link(app: &Api, p: P<'_>, thread: i64, coding: bool) -> R<Value> {
         let host = m.key().to_hex();
         let (chat, title) = {
             let s = app.store.lock().map_err(crate::e)?;
+            super::check_shareable(&s, thread)?;
             let t = s
                 .thread(thread)
                 .map_err(crate::e)?
