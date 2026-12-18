@@ -1763,7 +1763,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   read was good and named this head, and it said the request is ready (`mergeability` `ready`), open, not queued and
   not from a fork, with a full head commit, and named a method the repository allows (`method` is null when GitHub did
   not say, so nothing is offered). `method` is the repository default and `methods` every method it allows, as GitHub
-  reported them; the person may confirm any of `methods`. `rev` is the book's revision, which rises with every change:
+  reported them; the person may confirm any of `methods`. `rev` is the book's revision, which rises with every change and starts at the clock's
+  microseconds (so a restarted engine outranks what an open panel kept; it stays below 2^53):
   the panel read, the `pr_merge` reply and the event all carry it, and the panel keeps the `merge` with the highest
   `rev` it has seen for the request, so a late answer never draws an older state. `pr_merge {thread_id, url, head, base, method, delete_branch,
   delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation chose. `url` must be the thread's stored request (else an error). For a
