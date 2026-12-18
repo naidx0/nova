@@ -4063,6 +4063,16 @@ impl Store {
             .map(Option::flatten)
     }
 
+    /// Whether run `run_id` of `thread_id` has its exit stored: from then on the thread reads as that run left it.
+    pub fn run_exited(&self, thread_id: i64, run_id: &str) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_messages rm JOIN messages m ON m.id=rm.msg_id AND m.thread_id=rm.thread_id
+             WHERE rm.thread_id=?1 AND rm.run_id=?2 AND m.kind='exit')",
+            params![thread_id, run_id],
+            |r| r.get(0),
+        )
+    }
+
     /// `add_run_message` that also stamps the author on the message (J1: a session prompt keeps who asked).
     pub fn add_run_message_by(
         &self,
@@ -9478,6 +9488,38 @@ mod tests {
             .unwrap()
             .messages
             .is_empty());
+    }
+
+    #[test]
+    fn a_run_reads_as_exited_once_its_own_exit_is_stored() {
+        let s = Store::memory_db().unwrap();
+        let thread = s.create_thread("shared", "claude", None).unwrap();
+        let other = s.create_thread("other", "claude", None).unwrap();
+        let exit = AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        };
+        for run in ["run-a", "run-b"] {
+            s.record_run_event_id(
+                run,
+                thread,
+                "claude",
+                "d0",
+                &AgentEvent::Text { delta: "A".into() },
+            )
+            .unwrap();
+        }
+        assert!(!s.run_exited(thread, "run-a").unwrap());
+        s.record_run_event_id("run-a", thread, "claude", "d0", &exit)
+            .unwrap();
+        assert!(s.run_exited(thread, "run-a").unwrap());
+        assert!(
+            !s.run_exited(thread, "run-b").unwrap(),
+            "another run of the thread still streams"
+        );
+        assert!(!s.run_exited(other, "run-a").unwrap());
     }
 
     #[test]

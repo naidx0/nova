@@ -131,6 +131,17 @@ test("Terminal Find scopes its shortcuts and highlights wrapped scrollback", { t
       await find.fill("Old scrollback marker");
       await status.filter({ hasText: "1 / 1" }).waitFor();
       await page.locator(".xterm-rows").getByText("Old scrollback marker").waitFor();
+
+      // A new query starts from the newest output, as the first one does: "Build log 49" matches 109 lines, the newest
+      // last, and 11 of them lie above line 700. Typing on or deleting back keeps the current match.
+      await find.fill("Build log 700 complete");
+      await status.filter({ hasText: "1 / 1" }).waitFor();
+      await find.fill("Build log 49");
+      await status.filter({ hasText: "109 / 109" }).waitFor();
+      await find.fill("Build log 499 complete");
+      await status.filter({ hasText: "1 / 1" }).waitFor();
+      await find.fill("Build log 499");
+      await status.filter({ hasText: "1 / 9" }).waitFor();
       const { searches, highlights, themeReads } = await find.evaluate(async (input: HTMLInputElement) => {
         const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
         const readStyle = window.getComputedStyle;
