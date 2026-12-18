@@ -88,7 +88,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   try { m = JSON.parse(line); } catch { return; }
   if (m.id === undefined) return;
   if (m.method === undefined) {
-    // A reply can arrive after the tool finished. Never answer it as a new request.
+    // A late answer after the tool finished is still a response, never a new request.
     if (!asking.has(m.id)) return;
     const call = asking.get(m.id);
     asking.delete(m.id);
