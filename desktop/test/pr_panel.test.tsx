@@ -518,3 +518,88 @@ test("an older poll cannot eject a just queued merge before a fresh details read
     await view.done();
   }
 });
+
+test("a readiness flip during a details outage cannot eject a queued head", async () => {
+  const data = { status: status(), detail: { ...detail, queued: true }, watch };
+  const view = await mount(data);
+  try {
+    for (const mergeability of ["waiting", "ready"] as const) {
+      await view.show({ status: status({ mergeability }), detail: { error: "offline" }, watch });
+      assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+      assert.ok(!view.button("Merge pull request"));
+    }
+    await view.show({ ...data, detail });
+    assert.ok(view.button("Merge pull request"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("a late command for A only refreshes and cannot undo the queue read for B", async () => {
+  const a = { status: status(), detail, watch };
+  const b = { ...a, status: status({ head_sha: "b" }) };
+  let current: PrPanelData = a;
+  let finish!: (value: PrStatus) => void;
+  let reads = 0;
+  const commands: string[] = [];
+  const view = await mount(a);
+  g.novaCall = async (method: string, args: { head: string }) => {
+    if (method === "thread_pr_panel") {
+      reads++;
+      return current;
+    }
+    assert.equal(method, "pr_merge");
+    commands.push(args.head);
+    if (args.head === a.status.head_sha) return new Promise<PrStatus>(resolve => { finish = resolve; });
+    current = { ...b, detail: { ...detail, queued: true } };
+    return b.status;
+  };
+  const poll = () => React.act(async () => { g.document.dispatchEvent(new g.window.Event("visibilitychange")); });
+  try {
+    await view.panel("4");
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    current = b;
+    await poll();
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    assert.deepEqual(commands, [a.status.head_sha, "b"]);
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    current = { ...b, detail: { error: "offline" } };
+    await poll();
+    const before = reads;
+    await React.act(async () => finish(a.status));
+    assert.equal(reads, before + 1);
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    assert.ok(!view.button("Merge pull request"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("only a post-command read for the same head and base can unlock Merge", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  let finish!: (value: PrStatus) => void;
+  g.novaCall = () => new Promise<PrStatus>(resolve => { finish = resolve; });
+  try {
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    await view.show({ ...data });
+    assert.ok(view.button("Merging...")?.disabled);
+    await React.act(async () => finish(data.status));
+    await view.show({ ...data, status: status({ base: "release" }) });
+    assert.ok(view.button("Merge pull request"));
+    await view.show({ ...data, status: status({ head_sha: "other" }) });
+    assert.ok(view.button("Merge pull request"));
+    for (const mergeability of ["waiting", "ready"] as const) {
+      await view.show({ status: status({ mergeability }), detail: { error: "offline" }, watch });
+      assert.ok(view.button("Merging...")?.disabled);
+      assert.ok(!view.button("Merge pull request"));
+    }
+    await view.show({ ...data });
+    assert.ok(view.button("Merge pull request")?.matches(":enabled"));
+  } finally {
+    await view.done();
+  }
+});
