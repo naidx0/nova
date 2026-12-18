@@ -5072,6 +5072,7 @@ export function Settings({
   home,
   machines,
   importProjects,
+  historyFailure,
   undoImport,
   start = "Appearance",
 }: {
@@ -5088,6 +5089,7 @@ export function Settings({
   home: Home;
   machines: Data[];
   importProjects?: () => void;
+  historyFailure?: string;
   undoImport?: (batch: string) => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
@@ -5170,7 +5172,7 @@ export function Settings({
                     {home.projects.length === 1 ? "project" : "projects"}
                   </code>
                 </Row>
-                {importProjects && <Row title="Project history" note="Bring in conversations from Claude Code and Codex">
+                {importProjects && <Row title="Project history" note={historyFailure || "Bring in conversations from Claude Code and Codex"}>
                   <button className="sq row" onClick={importProjects}>Import projects</button>
                 </Row>}
                 {undoImport && batches.data?.map(({batch, count, at}) =>

@@ -14,7 +14,7 @@ test("folders combine both providers, newest first, with counts, date and opt-ou
     { key: "codex:c", file:"c", path: "/one/studio", at: 3000 },
     { key: "claude:d", file:"d", path: "D:\\work\\Atlas", at: 500 },
   ];
-  const folders = projects(items);
+  const folders = projects(items.map(item => ({...item, resolved:item.path})));
   assert.deepEqual(folders.map(f=>[f.path,f.name,f.count,f.at]),[
     ["/one/studio","studio",2,3000],["/two/studio","studio",1,2000],["D:\\work\\Atlas","Atlas",1,500],
   ]);
@@ -48,5 +48,24 @@ test("imported messages stay escaped, with a bounded draft and no active content
 
 test("older pages skip the file name as well as the vendor id",async () => {
   const {seenKeys} = await import("../src/project_history");
-  assert.deepEqual(seenKeys([{key:"codex:abc",file:"rollout-abc",path:"/one",at:1}]),["codex:abc","codex:rollout-abc"]);
+  assert.deepEqual(seenKeys([{key:"codex:abc",file:"rollout-abc",path:"/one",resolved:"/one",at:1}]),["codex:abc","codex:rollout-abc"]);
+});
+
+test("continuation pairs the last reply with its question and skips unanswered follow-ups", () => {
+  const user = {role:"user",body:"Answered"};
+  const agent = {role:"agent",body:"Reply"};
+  const pair = summary([user, agent, {role:"user",body:"Pending"}]);
+  assert.match(pair,/Answered/);
+  assert.match(pair,/Reply/);
+  assert.doesNotMatch(pair,/Pending/);
+  assert.equal(summary([user]), "");
+  assert.equal(summary([agent, user]), "");
+});
+
+test("only omitted messages need a history limit notice", () => {
+  const render = (truncated:boolean) => renderToStaticMarkup(
+    <ImportedThread source={{provider:"codex",model:"test",truncated}} messages={[]} start={()=>{}} />
+  );
+  assert.match(render(true),/2,000 most recent messages/);
+  assert.doesNotMatch(render(false),/2,000/);
 });

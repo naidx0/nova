@@ -41,12 +41,12 @@ export function ProjectList({ folders, excluded, toggle }: {
   </div>;
 }
 
-export default function HistorySheet({ first, visible, ready, background, reopen, close, finish }: {
+export default function HistorySheet({ first, visible, ready, background, backgroundFailure, close, finish }: {
   first: boolean;
   visible: boolean;
   ready: () => void;
   background: () => void;
-  reopen: () => void;
+  backgroundFailure: (message: string) => void;
   close: () => void;
   finish: (thread: string | null, note: string, batch: string | null) => void;
 }) {
@@ -100,16 +100,27 @@ export default function HistorySheet({ first, visible, ready, background, reopen
       const open = dialog.current?.open;
       await dismiss();
       const note = added ? `Imported ${added} ${added === 1 ? "thread" : "threads"}` : "No new threads";
+      if (!open && failed) {
+        backgroundFailure(added ? note + ". Couldn’t read " + failed + "." : "Import failed. Check your folders and try again.");
+        return;
+      }
       finish(open ? thread : null, failed ? note + ". Couldn’t read " + failed + "." : note, batch);
     } catch (e) {
-      reopen();
+      if (!dialog.current?.open) {
+        backgroundFailure("Import failed. Try importing your projects again.");
+        return;
+      }
       fail(reason(e));
       update(undefined);
     } finally {
       stop();
     }
   }
-  const cancel = () => progress ? background() : void dismiss().catch(e => fail(reason(e)));
+  const cancel = () => {
+    if (!progress) return void dismiss().catch(e => fail(reason(e)));
+    dialog.current?.close();
+    background();
+  };
   return <dialog ref={dialog} className="updateSheet historySheet" aria-labelledby="historyTitle"
     onCancel={e => { e.preventDefault(); cancel(); }} onKeyDown={e => e.stopPropagation()}>
     <div className="updateJump">
@@ -145,11 +156,16 @@ export default function HistorySheet({ first, visible, ready, background, reopen
 }
 
 export function summary(messages: Data[]) {
-  const excerpt = (role: string) => {
-    const text = messages.findLast(m => m.role === role)?.body.trim() || "";
+  const reply = messages.findLastIndex(m => m.role === "agent");
+  if (reply < 1) return "";
+  const question = messages.slice(0, reply).findLast(m => m.role === "user");
+  const excerpt = (body?: string) => {
+    const text = body?.trim() || "";
     return text.length > 460 ? text.slice(0, 460) + "…" : text;
   };
-  return ["Previous conversation (quoted for context):", "Question: " + excerpt("user"), "Reply: " + excerpt("agent"), "", ""].join("\n");
+  const ask = excerpt(question?.body), answer = excerpt(messages[reply].body);
+  if (!ask || !answer) return "";
+  return ["Previous conversation (quoted for context):", "Question: " + ask, "Reply: " + answer, "", ""].join("\n");
 }
 
 export function ImportedThread({ source, messages, start }: {
@@ -160,6 +176,7 @@ export function ImportedThread({ source, messages, start }: {
   return <>
     <div className="scroll transcript imported">
       <div className="measure">
+        {source.truncated && <small>Showing the 2,000 most recent messages.</small>}
         {messages.map(m => m.role === "user"
           ? <div className="prompt" key={m.id}>{m.body}</div>
           : <article key={m.id}>{m.body}</article>)}

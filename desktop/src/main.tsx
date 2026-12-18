@@ -780,6 +780,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
+  const [historyFailure, setHistoryFailure] = useState("");
   const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "visible" | "background">();
   const popupOpen = useRef(false);
   popupOpen.current = !!popup;
@@ -1512,7 +1513,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           key={t.id}
           className="threadRow"
           onContextMenu={(e) => {
-            if (targets.length && !sending) {
+            if (!t.imported && targets.length && !sending) {
               e.preventDefault();
               continueOn(t.id, pointOf(e));
             }
@@ -2233,10 +2234,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <ActionsButton scope={{ thread, project: scope.project }} open={open} mac={mac} />
             </Suspense>
           )}
-          {(channel || (coding && current && !detail.data?.imported && shared !== "member")) && (
+          {(channel || (coding && current && !current.imported && !detail.data?.imported && shared !== "member")) && (
             <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
-          {coding && current && !detail.data?.imported && targets.length > 0 && (
+          {coding && current && !current.imported && !detail.data?.imported && targets.length > 0 && (
             <button className="tb" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
               <Monitor />Continue on…
@@ -2854,7 +2855,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <Suspense fallback={null}>
           <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
-            reopen={() => showHistory("visible")}
+            backgroundFailure={message => {
+              showHistory(undefined);
+              setHistoryFailure(message);
+              queries.refresh(["history.batches", "home"]);
+            }}
             close={() => showHistory(undefined)}
             finish={(id, note, batch) => {
               refreshThread(id || undefined);
@@ -2881,7 +2886,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               home,
               machines,
               start: settingsAt,
-              importProjects: () => { menu(""); showHistory("visible"); },
+              historyFailure,
+              importProjects: () => { menu(""); setHistoryFailure(""); showHistory("visible"); },
               undoImport,
               close: () => menu(""),
               refresh: () => queries.refresh(["models", "usage", "access"]),

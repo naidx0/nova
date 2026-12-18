@@ -47,6 +47,11 @@ before(async () => {
         global.batches = [];
         return {removed: 1, threads: ["12"]};
       }
+      if (op === "history.import" && global.failImport) return new Promise((_, reject) => {
+        global.completeImport = () => reject(Error("Cannot read transcript"));
+      });
+      if (op === "connect.status" && global.paired) return {bound:true, pending:[]};
+      if (op === "connect.machines" && global.paired) return [{key:"peer", name:"Other device", online:true, state:"Active"}];
       if (op === "history.import") return new Promise(resolve => global.completeImport = () => {
         global.batches = [{batch: "abc", count: 1, at: 1700000000000}];
         resolve({added:1, skipped:0, failed:0, thread:null, batch:"abc"});
@@ -542,4 +547,47 @@ test("a long history list scrolls without hiding the title or import actions", a
     const sheet = el.closest("dialog")!;
     return el.scrollHeight > el.clientHeight && sheet.scrollHeight <= sheet.clientHeight + 1;
   }));
+});
+
+test("the handoff menu is available only for local non-imported rows", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.paired = true;
+    engine.startEngine(["1","2"].map(id => ({
+      id, title:"Thread "+id, workspace:"Studio", branch:"main", status:"Idle", imported:id==="2",
+    })));
+  });
+  const handoff = page.locator(".menu-h").filter({hasText:"Continue on"});
+  const click = (id:string) => page.locator(".threadRow").filter({hasText:"Thread "+id}).click({button:"right"});
+  await click("1");
+  await handoff.waitFor();
+  await page.keyboard.press("Escape");
+  await handoff.waitFor({state:"hidden"});
+  await click("2");
+  assert.equal(await handoff.count(), 0);
+});
+
+test("a background failure stays in Settings without interrupting typing", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.failImport = true;
+    engine.startEngine();
+  });
+  await page.getByText("Import 1 project").click();
+  await page.getByText("Run in background").click();
+  await box.fill("still writing");
+  await app.evaluate(() => (globalThis as any).completeImport());
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(await page.getByRole("dialog").count(),0);
+  assert.equal(await box.inputValue(),"still writing");
+  assert.ok(await box.evaluate(el => el === document.activeElement));
+  await page.getByTitle("Settings",{exact:true}).click();
+  await page.locator(".sheet nav button").filter({hasText:"General"}).click();
+  await page.locator(".sheet").getByText(/Import failed/).waitFor();
+  await page.getByText("Import projects",{exact:true}).click();
+  await page.getByText("Import 1 project").waitFor();
 });
