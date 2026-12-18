@@ -37,6 +37,7 @@ import {
   ScanSearch,
   toolIcons,
 } from "./icons";
+import { followRect } from "./follow_rect";
 import { SelectPill } from "./select_pill";
 import { TeachToggle } from "./teach_toggle";
 import { blockPage, BlockView } from "./blocks";
@@ -505,8 +506,11 @@ export function Browser({
     const theme = new MutationObserver(sync);
     theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
     window.addEventListener("resize", sync);
+    // The slot moving without a new size (the chat column dragged, a panel opening) is no resize.
+    const follow = followRect(() => host.current, sync);
     return () => {
       resync.current = undefined;
+      follow();
       observer.disconnect();
       theme.disconnect();
       window.removeEventListener("resize", sync);
