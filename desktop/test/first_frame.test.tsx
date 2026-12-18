@@ -100,9 +100,8 @@ before(async () => {
     ipcMain.handle("clipboardImage", () => { global.reads++; return null; });
     app.whenReady().then(() => {
       const win = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: {
-        preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
+        backgroundThrottling: false, preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
       win.loadFile(join(__dirname, "index.html"));
-      win.once("ready-to-show", () => win.show());
     });
   `);
 });
@@ -133,18 +132,23 @@ async function open(t: TestContext, theme: string) {
 test("the first light frame keeps the live input, selection, paste and IME through commit and sends once", async t => {
   const { app, page, box, commit } = await open(t, "light");
   const keyboard = page.keyboard;
+  // Only the test driver can send keys during composition, even when another app takes focus.
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false);
   const node = await box.elementHandle();
   const bounds = await box.boundingBox();
   await keyboard.type("ab");
   await keyboard.press("ArrowLeft");
   await keyboard.insertText("🌿");
+  assert.equal(await box.inputValue(), "a🌿b");
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
   await commit();
   assert.ok(await node.evaluate(el => el === document.activeElement));
   assert.deepEqual(await box.boundingBox(), bounds);
   assert.equal(await box.evaluate(el => (el as HTMLTextAreaElement).selectionStart), 4);
+  assert.equal(await box.inputValue(), "a🌿にb");
   await cdp.send("Input.insertText", { text: "日" });
+  assert.equal(await box.inputValue(), "a🌿日b");
   await keyboard.type("c");
   assert.equal(await box.inputValue(), "a🌿日cb");
   await keyboard.press("Enter");

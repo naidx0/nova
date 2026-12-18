@@ -170,7 +170,7 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     // Both states must show the adjacent launcher when the first document opens in chat.
     "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
-    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "inline-files", "keybinds-settings", "limit",
+    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "machines", "memory", "mentions", "missing-file-menu",
     "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "routines", "search", "settings", "skills",
