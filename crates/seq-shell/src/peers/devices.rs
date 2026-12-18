@@ -6240,6 +6240,7 @@ mod tests {
         assert!(peers.with(|m| Ok(m.take_runs())).unwrap().is_empty());
         let folder = work.path().to_string_lossy().into_owned();
         let request = |key: String| crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: None,
             project: Some(folder.clone()),
@@ -12794,6 +12795,7 @@ mod tests {
             }
         }
         let reply = || crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: Some(copy.to_string()),
             project: None,
@@ -13307,6 +13309,7 @@ mod tests {
             |d| d.key == key && d.agents.iter().any(|a| a.provider == "codex")
         )));
         let req = crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: None,
             project: Some(dir.path().to_string_lossy().into_owned()),
@@ -13359,6 +13362,7 @@ mod tests {
         api.v2_set_permission_mode(thread.clone(), req.model.clone(), "read-only".into(), None)
             .unwrap();
         let follow_up = crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: Some(thread),
             machine: None,

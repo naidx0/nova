@@ -3,8 +3,8 @@
 use crate::browser::{BrowserAsk, BrowserDriver, BrowserTool};
 use crate::{
     ArtifactArgs, ArtifactRef, BrowserArgs, BrowserOut, Caller, Caps, ChatsArgs, CorpusArgs,
-    Decision, DelegateArgs, Harness, HarnessError, InboxView, MemoryEntry, TaskResult, TaskStatus,
-    TeamThread, TeamTranscript, TokenScope,
+    Decision, DelegateArgs, EditedThread, Harness, HarnessError, InboxView, MemoryEntry,
+    TaskResult, TaskStatus, TeamThread, TeamTranscript, ThreadEdit, TokenScope,
 };
 use async_trait::async_trait;
 use futures::future::BoxFuture;
@@ -1260,6 +1260,16 @@ impl Harness for Arc<LocalHarness> {
             .map_err(HarnessError::NoTeam)
     }
 
+    async fn thread_edit(
+        &self,
+        caller: &Caller,
+        thread_id: Option<i64>,
+        edit: &ThreadEdit,
+    ) -> Result<EditedThread, HarnessError> {
+        let lead = self.thread_of(&caller.run_id)?;
+        team::edit(&self.store.lock().unwrap(), lead, thread_id, edit).map_err(HarnessError::NoTeam)
+    }
+
     /// The lead ends one of its own side threads while it works: the turn stops at once and `await` reports it.
     async fn thread_stop(
         &self,
@@ -1270,9 +1280,9 @@ impl Harness for Arc<LocalHarness> {
             .known_thread_of(&caller.run_id)
             .ok_or_else(|| HarnessError::NoTeam("you have started no sub-agents".into()))?;
         let s = self.store.lock().unwrap();
-        team::owned(&s, lead, thread_id).map_err(HarnessError::NoTeam)?;
+        let target = team::stop_view(&s, lead, thread_id).map_err(HarnessError::NoTeam)?;
         self.stop_signal(thread_id).notify_one();
-        team::owned_view(&s, lead, thread_id).map_err(HarnessError::NoTeam)
+        Ok(target)
     }
 
     async fn thread_message(

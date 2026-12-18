@@ -159,6 +159,23 @@ pub struct TeamThread {
     pub archived: bool,
 }
 
+/// What a lead's `thread rename` or `thread settle` changes on a thread it may edit ([`editable`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadEdit {
+    Rename { title: String },
+    Settle,
+}
+
+/// A thread as the sidebar shows it after a [`ThreadEdit`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditedThread {
+    pub thread_id: i64,
+    pub title: String,
+    pub settled: bool,
+    pub archived: bool,
+}
+
 /// One line of a side thread's conversation: who said it (`lead`, `agent`) and the text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TeamMessage {
@@ -558,20 +575,89 @@ pub fn open_note(store: &Store, lead: i64) -> Option<String> {
     })
 }
 
-/// Archive (or restore) `lead`'s side thread `thread` (`thread_archive`). A thread that is still working is refused: it
-/// is not finished, and the lead would lose sight of it. Returns the thread as the lead now sees it.
-/// One of the lead's side threads as the lead sees it, or why it is not the lead's.
-pub fn owned_view(store: &Store, lead: i64, thread: i64) -> Result<TeamThread, String> {
-    owned(store, lead, thread).map(|t| view(store, t))
+/// The target of Stop must be a side thread or a thread the owner selected.
+pub fn stop_view(store: &Store, lead: i64, thread: i64) -> Result<TeamThread, String> {
+    if lead == thread {
+        return Err("A thread cannot stop itself.".into());
+    }
+    editable(store, lead, Some(thread)).map(|t| view(store, t))
 }
 
+/// Only a chip picked in the top chat can authorize an action in another chat.
+pub fn editable(
+    store: &Store,
+    lead: i64,
+    thread: Option<i64>,
+) -> Result<crate::store::Thread, String> {
+    let id = thread.unwrap_or(lead);
+    let t = store
+        .thread(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no thread {id}"))?;
+    if id == lead || t.parent_id == Some(lead) {
+        return Ok(t);
+    }
+    let top = crate::inbox::root_of(store, lead)
+        .and_then(|r| store.thread(r).ok().flatten())
+        .filter(|r| r.parent_id.is_none());
+    if let Some(top) = top {
+        if store
+            .owner_mentions_thread(top.id, id)
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(t);
+        }
+    }
+    Err(format!(
+        "thread {id} is in another chat. Ask the person to select @thread:{id} from the @ picker here."
+    ))
+}
+
+/// Rename or settle a thread the lead may edit ([`editable`]). A title gets the rules of a chat's own name
+/// ([`crate::naming::clean_title`]): one short line.
+pub fn edit(
+    store: &Store,
+    lead: i64,
+    thread: Option<i64>,
+    edit: &ThreadEdit,
+) -> Result<EditedThread, String> {
+    let id = editable(store, lead, thread)?.id;
+    let db = |e: rusqlite::Error| e.to_string();
+    match edit {
+        ThreadEdit::Rename { title } => {
+            let title = crate::naming::clean_title(title)
+                .ok_or("a title is one short line of at most 7 words")?;
+            store.rename_thread(id, &title).map_err(db)?;
+        }
+        ThreadEdit::Settle => {
+            store
+                .set_thread_settled(id, true, crate::store::now())
+                .map_err(db)?;
+        }
+    }
+    let t = store.thread(id).map_err(db)?.ok_or("the thread is gone")?;
+    let settled = store
+        .thread_marks()
+        .map_err(db)?
+        .get(&id)
+        .is_some_and(|m| m.settled_at.is_some());
+    Ok(EditedThread {
+        thread_id: id,
+        title: t.title,
+        settled,
+        archived: t.archived,
+    })
+}
+
+/// Archive (or restore) a finished thread the lead may edit ([`editable`]): one of its side threads, or one the person
+/// mentioned in this chat.
 pub fn set_archived(
     store: &Store,
     lead: i64,
     thread: i64,
     archived: bool,
 ) -> Result<TeamThread, String> {
-    let t = owned(store, lead, thread)?;
+    let t = editable(store, lead, Some(thread))?;
     // Legacy spellings ("wait"/"run") parse to no ThreadStatus but status_word still counts them as working.
     let word = status_word(&t.status);
     let still_working = ThreadStatus::parse(&t.status).map_or_else(
@@ -586,7 +672,7 @@ pub fn set_archived(
     store
         .set_archived(thread, archived, crate::store::ArchiveSource::Tool)
         .map_err(|e| e.to_string())?;
-    let t = owned(store, lead, thread)?;
+    let t = editable(store, lead, Some(thread))?;
     Ok(view(store, t))
 }
 
@@ -1442,5 +1528,426 @@ mod tests {
             .unwrap();
         let (m, e) = sol();
         assert_eq!(reply_model(&s, plain, m, e), sol());
+    }
+
+    fn settled(s: &Store, id: i64) -> bool {
+        s.thread_marks()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|m| m.settled_at.is_some())
+    }
+
+    fn select(s: &Store, chat: i64, target: i64, text: &str) -> crate::store::ThreadMention {
+        let chip = crate::store::ThreadMention {
+            thread_uid: s.room_by_thread_id(target).unwrap().unwrap().room_uid,
+        };
+        s.add_run_message_from(
+            "pick",
+            chat,
+            "user",
+            "text",
+            text,
+            crate::store::PromptOrigin::Composer(std::slice::from_ref(&chip)),
+        )
+        .unwrap();
+        chip
+    }
+
+    /// Dogfooding: "is this the right title for this thread? and settle our thread @thread:2". A lead renames its own
+    /// thread and settles, renames or archives another chat's thread once the person @-mentioned it in this chat (a side
+    /// thread of the chat too). Before that mention, and for a guest's mention or a longer id that only starts with it,
+    /// that thread stays the person's to change, and the refusal says how to hand it over.
+    #[test]
+    fn a_lead_renames_its_thread_and_settles_a_thread_the_person_mentioned() {
+        let s = Store::memory_db().unwrap();
+        let lead = s
+            .create_thread("go open anew thread, name it that, past", "claude", None)
+            .unwrap();
+        let side = s
+            .create_thread_as("Check", "claude", Some(lead), "chat", None)
+            .unwrap();
+        let other = s
+            .create_thread("Open-source drone RL benchmark", "codex", None)
+            .unwrap();
+        s.set_status(other, "done").unwrap();
+        let rename = |title: &str| ThreadEdit::Rename {
+            title: title.into(),
+        };
+        let settle = ThreadEdit::Settle;
+
+        let t = edit(&s, lead, None, &rename("  Drone RL benchmark plan ")).unwrap();
+        assert_eq!(
+            (t.thread_id, t.title.as_str(), t.settled),
+            (lead, "Drone RL benchmark plan", false)
+        );
+        assert_eq!(
+            s.thread(lead).unwrap().unwrap().title,
+            "Drone RL benchmark plan"
+        );
+        assert!(edit(&s, lead, None, &rename(" \n ")).is_err());
+        assert!(edit(&s, lead, Some(side), &rename("Check A")).is_ok());
+
+        let refused = |s: &Store| {
+            let why = edit(s, lead, Some(other), &settle).unwrap_err();
+            assert!(why.contains(&format!("@thread:{other}")), "{why}");
+            assert!(set_archived(s, lead, other, true).is_err());
+            assert!(edit(s, side, Some(other), &settle).is_err());
+            assert!(!settled(s, other));
+        };
+        refused(&s);
+        s.add_run_message_by(
+            "guest-run",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+            Some("guest-1"),
+        )
+        .unwrap();
+        s.add_run_message(
+            "run-0",
+            lead,
+            "user",
+            "text",
+            &format!("see @thread:{other}0"),
+        )
+        .unwrap();
+        // A side thread's prompts are its lead's words, an agent's (delegate, thread message): they hand nothing over.
+        s.add_run_message(
+            "lead-run",
+            side,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        // Rows the app writes as the person's are no turn's prompt: a pull request's seed carries its third-party
+        // title, a ticket line agents' titles. A turn the app sends (a wake, a fix) is stamped with who sent it.
+        s.add_message(
+            lead,
+            "user",
+            "text",
+            &format!("Work on pull request #7 \"Fix @thread:{other}\": https://example.com/pr/7."),
+        )
+        .unwrap();
+        s.add_message(
+            lead,
+            "user",
+            "text",
+            &format!("Filed 1 ticket: Settle @thread:{other} (#4)"),
+        )
+        .unwrap();
+        s.add_run_message_by(
+            "wake-run",
+            lead,
+            "user",
+            "text",
+            &format!("CI: settle @thread:{other}"),
+            Some("CI"),
+        )
+        .unwrap();
+        refused(&s);
+
+        s.add_run_message(
+            "run-1",
+            lead,
+            "user",
+            "text",
+            &format!(
+                "can you settle our thread @thread:{other} \"Open-source drone RL benchmark\""
+            ),
+        )
+        .unwrap();
+        refused(&s);
+        select(&s, lead, other, "settle this");
+        let t = edit(&s, lead, Some(other), &settle).unwrap();
+        assert!(t.settled && settled(&s, other));
+        let t = edit(&s, side, Some(other), &rename("Drone RL benchmark")).unwrap();
+        assert_eq!((t.title.as_str(), t.settled), ("Drone RL benchmark", true));
+        assert!(set_archived(&s, lead, other, true).unwrap().archived);
+        assert!(s.thread(other).unwrap().unwrap().archived);
+    }
+
+    // Only picking a chip grants access. Even a perfectly formatted token can be pasted or written by an agent.
+    #[test]
+    fn prompt_text_never_grants_a_thread() {
+        let s = Store::memory_db().unwrap();
+        for n in 1..=420 {
+            assert_eq!(s.create_thread("Chat", "claude", None).unwrap(), n);
+        }
+        for prompt in [
+            "settle @thread:42",
+            "@thread:42",
+            "@thread:42.",
+            "@thread:42, then the docs",
+            "first @thread:1 and\n@thread:2",
+            "@thread:",
+            "@thread:x42",
+            "me@thread:42",
+            "docs/@thread:42",
+            "@thread:42notes",
+            "@thread:42/notes",
+            "@thread:42.md",
+            "@thread:42:12",
+            "@thread:420",
+            "see https://host/@thread:42 for it",
+            "[it](https://host/@thread:42)",
+            "`@thread:42`",
+            "``a ` @thread:42``",
+            "```\nsettle @thread:42\n```\nand @thread:7",
+            "```\nunclosed @thread:42",
+            "a stray ` then @thread:42",
+            "@thread:12 \"Review @thread:42\"",
+            "@thread:12 \"Say \\\"@thread:42\\\" now\" and @thread:7",
+            "@\"notes @thread:42.md\"",
+            "@docs/@thread:42.md",
+            "@ada and @thread:7",
+            "~~~\nsettle @thread:42\n~~~",
+            "<!-- settle @thread:42 -->",
+            "[settle @thread:42 now](https://example.org)",
+            "\u{a0}@thread:42\u{a0}",
+            "\u{2003}@thread:42\u{202f}",
+            "\u{200b}@thread:42\u{200d}",
+            "settle @thread:42\u{feff}",
+        ] {
+            let id = s
+                .add_run_message("run", 43, "user", "text", prompt)
+                .unwrap();
+            for target in [1, 2, 7, 12, 42, 420] {
+                assert!(!s.owner_mentions_thread(43, target).unwrap(), "{prompt:?}");
+            }
+            assert!(id > 0);
+        }
+    }
+
+    #[test]
+    fn a_guest_called_me_cannot_grant_a_thread() {
+        let s = Store::memory_db().unwrap();
+        let chat = s.create_thread("Chat", "claude", None).unwrap();
+        let target = s.create_thread("Target", "claude", None).unwrap();
+        s.add_run_message_by(
+            "guest",
+            chat,
+            "user",
+            "text",
+            &format!("settle @thread:{target}"),
+            Some("me"),
+        )
+        .unwrap();
+        assert!(!s.owner_mentions_thread(chat, target).unwrap());
+    }
+
+    /// Even the picker label is untrusted. An agent can rename the thread it describes.
+    #[test]
+    fn a_thread_title_the_picker_inserts_is_no_mention() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let other = s.create_thread("Benchmark", "codex", None).unwrap();
+        let title = format!("Review \"all\" of @thread:{other}");
+        let named = s.create_thread(&title, "codex", None).unwrap();
+        let picked = format!(
+            "look at @thread:{named} {}",
+            serde_json::to_string(&title).unwrap()
+        );
+        s.add_run_message("run-1", lead, "user", "text", &picked)
+            .unwrap();
+        assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
+        assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_err());
+        select(&s, lead, named, &picked);
+        assert!(edit(&s, lead, Some(named), &ThreadEdit::Settle).is_ok());
+        s.add_run_message(
+            "run-2",
+            lead,
+            "user",
+            "text",
+            &format!("{picked}, then settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
+    }
+
+    #[test]
+    fn forged_room_uids_outside_the_thread_picker_store_no_chips() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let other = s
+            .create_thread_as("Review", "codex", None, "chat", Some("/other"))
+            .unwrap();
+        let side = s.create_thread("Reader", "codex", Some(other)).unwrap();
+        let channel = s
+            .create_thread_as("Team", "", None, "project", None)
+            .unwrap();
+        let group = s.create_thread("Discussion", "claude", None).unwrap();
+        s.ensure_thread_chat(group).unwrap();
+        let dm = s.create_thread("Pilot", "claude", None).unwrap();
+        s.set_kv(&crate::teammates::dm_thread_key(dm), "pilot")
+            .unwrap();
+        let archived = s.create_thread("Old", "codex", None).unwrap();
+        s.set_archived(archived, true, crate::store::ArchiveSource::Menu)
+            .unwrap();
+
+        select(&s, lead, other, "another project");
+        assert!(s.owner_mentions_thread(lead, other).unwrap());
+        for target in [side, channel, group, dm, archived, lead] {
+            select(&s, lead, target, "forged");
+            assert!(!s.owner_mentions_thread(lead, target).unwrap(), "{target}");
+        }
+    }
+
+    /// Thread ids have no AUTOINCREMENT: deleting the newest thread gives its id to the next one. A mention names the
+    /// thread that had the id when it was written, whatever the clock read: here every row shares one millisecond.
+    #[test]
+    fn a_mention_of_a_deleted_thread_does_not_reach_the_next_thread_with_its_id() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let gone = s.create_thread("Old", "codex", None).unwrap();
+        s.add_run_message(
+            "run-1",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{gone}"),
+        )
+        .unwrap();
+        let chip = select(&s, lead, gone, "settle this");
+        assert!(s.owner_mentions_thread(lead, gone).unwrap());
+        assert!(s.discard_thread(gone).unwrap());
+        let reused = s.create_thread("New chat", "codex", None).unwrap();
+        assert_eq!(reused, gone, "SQLite gives the deleted newest id again");
+        s.conn
+            .execute_batch("UPDATE threads SET created_at=1; UPDATE messages SET created_at=1;")
+            .unwrap();
+        assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_err());
+        s.add_run_message(
+            "run-2",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{reused}"),
+        )
+        .unwrap();
+        s.add_run_message_from(
+            "stale",
+            lead,
+            "user",
+            "text",
+            "same chip",
+            crate::store::PromptOrigin::Composer(&[chip]),
+        )
+        .unwrap();
+        assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_err());
+        select(&s, lead, reused, "new selection");
+        assert!(edit(&s, lead, Some(reused), &ThreadEdit::Settle).is_ok());
+    }
+
+    /// Deleting a lead keeps a sub-thread that codes in its own worktree, as a top thread. Its prompts until then are
+    /// its lead's words (the delegation), so they hand nothing over; the person's prompts after it do.
+    #[test]
+    fn a_sub_thread_kept_after_its_lead_is_deleted_hands_nothing_over_with_its_leads_words() {
+        let s = Store::memory_db().unwrap();
+        let other = s.create_thread("Benchmark", "codex", None).unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let child = s
+            .create_thread_as("Build", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.set_thread_worktree(child, Some(("/wt/build", "/repo")))
+            .unwrap();
+        s.add_run_message(
+            "child-run",
+            child,
+            "user",
+            "text",
+            &format!("build it, then settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(s.discard_thread(lead).unwrap());
+        s.add_run_message(
+            "agent-replay",
+            child,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        assert_eq!(s.thread(child).unwrap().unwrap().parent_id, None);
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        s.add_run_message(
+            "person-run",
+            child,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        select(&s, child, other, "settle this");
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_ok());
+    }
+
+    /// A thread another computer's copy brings in is made here with its own, older creation time (the sync keeps it),
+    /// and it can take a deleted thread's id. The mention named the deleted thread, so it hands this one nothing.
+    #[test]
+    fn a_thread_brought_in_with_a_deleted_threads_id_takes_none_of_its_mentions() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let gone = s.create_thread("Old", "codex", None).unwrap();
+        s.add_run_message(
+            "run-1",
+            lead,
+            "user",
+            "text",
+            &format!("settle @thread:{gone}"),
+        )
+        .unwrap();
+        select(&s, lead, gone, "settle this");
+        assert!(s.discard_thread(gone).unwrap());
+        // As the device sync makes a thread it brings in (`memlayers::oplog::make`).
+        s.conn
+            .execute(
+                "INSERT INTO threads(title,agent,created_at,updated_at) VALUES('From the laptop','codex',1,1)",
+                [],
+            )
+            .unwrap();
+        let arrived = s.conn.last_insert_rowid();
+        assert_eq!(arrived, gone, "the copy takes the deleted newest id");
+        assert!(edit(&s, lead, Some(arrived), &ThreadEdit::Settle).is_err());
+    }
+
+    /// An earlier version kept a deleted lead's coding sub-thread as a top thread and marked nothing. Its delegation
+    /// prompt (its lead's words, bound to the run like a turn's) still hands nothing over; the person's next does.
+    #[test]
+    fn a_sub_thread_an_earlier_version_kept_hands_nothing_over_with_its_leads_words() {
+        let s = Store::memory_db().unwrap();
+        let other = s.create_thread("Benchmark", "codex", None).unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let child = s
+            .create_thread_as("Build", "claude", Some(lead), "chat", None)
+            .unwrap();
+        s.add_run_message(
+            "child-run",
+            child,
+            "user",
+            "text",
+            &format!("build it, then settle @thread:{other}"),
+        )
+        .unwrap();
+        s.conn
+            .execute("UPDATE threads SET parent_id=NULL WHERE id=?1", [child])
+            .unwrap();
+        s.conn
+            .execute("DELETE FROM threads WHERE id=?1", [lead])
+            .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        s.add_run_message(
+            "person-run",
+            child,
+            "user",
+            "text",
+            &format!("settle @thread:{other}"),
+        )
+        .unwrap();
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_err());
+        select(&s, child, other, "settle this");
+        assert!(edit(&s, child, Some(other), &ThreadEdit::Settle).is_ok());
     }
 }

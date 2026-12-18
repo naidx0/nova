@@ -225,6 +225,155 @@ async fn the_owners_run_writes_a_coding_thread_at_once_and_only_the_author_makes
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn settled(live: &Live, thread: i64) -> bool {
+    live.store
+        .lock()
+        .unwrap()
+        .thread_marks()
+        .unwrap()
+        .get(&thread)
+        .is_some_and(|m| m.settled_at.is_some())
+}
+
+/// Dogfooding: asked "is this the right title for this thread? and settle our thread @thread:2", an agent could not
+/// rename its thread and was refused the other one as "a separate chat". The owner's run now renames its own thread and
+/// settles a thread of another chat the person @-mentioned, at once, and the sidebar hears both; before the mention that
+/// thread is refused and unchanged. A guest's run asks the owner first, on a card that names the thread.
+#[tokio::test]
+async fn a_run_renames_its_thread_and_settles_one_the_person_mentioned() {
+    let dir = scratch("edit-threads");
+    let mut app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = app.live.clone();
+    let (chat, other) = {
+        let s = live.store.lock().unwrap();
+        let chat = s
+            .create_thread("go open anew thread, name it that, past", "claude", None)
+            .unwrap();
+        let other = s
+            .create_thread("Open-source drone RL benchmark", "codex", None)
+            .unwrap();
+        (chat, other)
+    };
+    let heard = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+    for topic in ["thread://renamed", "thread://settled"] {
+        let h = heard.clone();
+        app.heard
+            .listen_any(topic, move |v| h.lock().unwrap().push((topic.into(), v)));
+    }
+    let own = caller(&live, "own-run", chat);
+    live.hub.set_run_mode("own-run", Mode::Ask);
+    let h = AppHarness(live.clone());
+    let settle = seq_mcp::ThreadEdit::Settle;
+    let at_once = "the owner's run waited";
+
+    let t = tokio::time::timeout(
+        WAIT,
+        h.thread_edit(
+            &own,
+            None,
+            &seq_mcp::ThreadEdit::Rename {
+                title: "Drone RL benchmark plan".into(),
+            },
+        ),
+    )
+    .await
+    .expect(at_once)
+    .unwrap();
+    assert_eq!(
+        (t.thread_id, t.title.as_str()),
+        (chat, "Drone RL benchmark plan")
+    );
+    let why = h
+        .thread_edit(&own, Some(other), &settle)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains(&format!("@thread:{other}")), "{why}");
+    assert!(!settled(&live, other));
+
+    // The app's own row in the chat (a pull request's seed, here) hands nothing over: only a turn's prompt does.
+    live.store
+        .lock()
+        .unwrap()
+        .add_message(
+            chat,
+            "user",
+            "text",
+            &format!("Work on pull request #7 \"Fix @thread:{other}\"."),
+        )
+        .unwrap();
+    assert!(h.thread_edit(&own, Some(other), &settle).await.is_err());
+    crate::turn::record_turn_for_run(
+        &live.store.lock().unwrap(),
+        chat,
+        "claude",
+        &format!("also can you go ahead and settle our thread @thread:{other} \"Open-source drone RL benchmark\""),
+        "own-run",
+    )
+    .unwrap();
+    assert!(h.thread_edit(&own, Some(other), &settle).await.is_err());
+    {
+        let s = live.store.lock().unwrap();
+        let chip = sequence_core::store::ThreadMention {
+            thread_uid: s.room_by_thread_id(other).unwrap().unwrap().room_uid,
+        };
+        s.add_run_message_from(
+            "own-run",
+            chat,
+            "user",
+            "text",
+            "settle this",
+            sequence_core::store::PromptOrigin::Composer(&[chip]),
+        )
+        .unwrap();
+    }
+    let t = tokio::time::timeout(WAIT, h.thread_edit(&own, Some(other), &settle))
+        .await
+        .expect(at_once)
+        .unwrap();
+    assert!(t.settled && settled(&live, other));
+    assert!(app._asks.try_recv().is_err(), "the owner's run was asked");
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            (
+                "thread://renamed".to_string(),
+                json!({"thread_id": chat, "title": "Drone RL benchmark plan"})
+            ),
+            (
+                "thread://settled".to_string(),
+                json!({"thread_id": other, "settled": true})
+            ),
+        ]
+    );
+
+    live.hub.set_run_peer("own-run", Mode::Skip);
+    let rename = seq_mcp::ThreadEdit::Rename {
+        title: "Drone RL".into(),
+    };
+    let (h, g) = (AppHarness(live.clone()), own.clone());
+    let mut call = tokio::spawn(async move { h.thread_edit(&g, Some(other), &rename).await });
+    let q = card(&mut app._asks, &mut call)
+        .await
+        .expect("a guest's run asks the owner first");
+    assert_eq!(
+        q.label,
+        "Rename thread \"Open-source drone RL benchmark\": Drone RL"
+    );
+    assert!(live.hub.respond(&q.id, Decision::Deny));
+    assert!(call.await.unwrap().is_err());
+    let title = live
+        .store
+        .lock()
+        .unwrap()
+        .thread(other)
+        .unwrap()
+        .unwrap()
+        .title;
+    assert_eq!(title, "Open-source drone RL benchmark", "a no renamed it");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn handed(live: &Live, thread: i64) -> usize {
     sequence_core::inbox::view(&live.store.lock().unwrap(), thread)
         .unwrap()
@@ -652,4 +801,61 @@ async fn a_friends_hand_off_stays_in_its_chats_folder_and_its_card_names_the_fol
         .unwrap();
     assert!(app._asks.try_recv().is_err(), "the owner's run was asked");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The `seq` server refuses a read only run's writes before they reach the socket, but a caller that reaches the
+/// socket without it (anything holding the run's secret) must not write either: the socket refuses it, on the host's
+/// own word that the run only reads (a plan turn here).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host() {
+    let dir = scratch("read-only-edits");
+    let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = app.live.clone();
+    let (lead, side) = {
+        let s = live.store.lock().unwrap();
+        let lead = s.create_thread("Plan the launch", "claude", None).unwrap();
+        let side = s
+            .create_thread_as("Check", "claude", Some(lead), "chat", None)
+            .unwrap();
+        (lead, side)
+    };
+    let path = dir.join("harness.sock");
+    let listener = sequence_core::ipc::bind(&path).unwrap();
+    let _host = tokio::spawn(seq_mcp::serve_listener(
+        listener,
+        Arc::new(AppHarness(live.clone())),
+    ));
+    let seat = |run: &str| {
+        assert!(live.activate_run(run, lead));
+        live.secrets.guard().insert(run.into(), String::new());
+        Caller {
+            run_id: run.into(),
+            depth: 0,
+        }
+    };
+    let plan = seat("plan-run");
+    live.hub.set_run_plan("plan-run");
+    let h = seq_mcp::SocketHarness { path };
+    let only_reads = |e: HarnessError| assert!(e.to_string().contains("only reads"), "{e}");
+    let rename = seq_mcp::ThreadEdit::Rename {
+        title: "Launch".into(),
+    };
+    only_reads(h.thread_edit(&plan, None, &rename).await.unwrap_err());
+    only_reads(
+        h.thread_edit(&plan, Some(side), &seq_mcp::ThreadEdit::Settle)
+            .await
+            .unwrap_err(),
+    );
+    only_reads(h.thread_archive(&plan, side, true).await.unwrap_err());
+    only_reads(h.thread_stop(&plan, side).await.unwrap_err());
+    {
+        let s = live.store.lock().unwrap();
+        assert_eq!(s.thread(lead).unwrap().unwrap().title, "Plan the launch");
+        assert!(!s.thread(side).unwrap().unwrap().archived);
+    }
+    assert!(!settled(&live, side));
+    // Control: the same calls from a run that may write go through.
+    let own = seat("own-run");
+    h.thread_edit(&own, None, &rename).await.unwrap();
+    h.thread_archive(&own, side, true).await.unwrap();
 }
