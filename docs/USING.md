@@ -44,9 +44,11 @@ you see its steps as they happen, and they fold into one line when it's done.
 one word for whether it can merge (**Ready to merge**, **Checks failing**, **Waiting on checks**, **Conflicts**,
 **Blocked**), each check with its page and, for a failing GitHub Actions job, the end of its log under **Log**, the
 review decision, the unresolved comments with the file and line each points at, and who took part. It reads again on
-its own while you look and stops once the request is merged or closed. **Merge pull request** asks first, merges with
-a method your repository allows and can delete the branch on GitHub. Nova checks the head and readiness again before
-merging. **Queued** means GitHub accepted the merge request. Nova leaves the worktree alone until GitHub confirms the merge.
+its own while you look and stops once the request is merged or closed. Choose a merge method and select **Merge pull
+request** to review the merge. **Delete branch** starts at the repository default each time you open the confirmation.
+If the default changes, Nova closes the confirmation so you can review the new choice. Nova checks the head and
+readiness again before merging. **Queued** means GitHub accepted the merge request. A failed refresh keeps that
+status until GitHub reports a change. Nova leaves the worktree alone until GitHub confirms the merge.
 
 **Watch this PR and fix** sends the thread's agent a failing check's log, a conflict or new review comments from people
 with push access. It sends up to three follow-ups per commit and records each in its log. Turning it off cancels waiting
