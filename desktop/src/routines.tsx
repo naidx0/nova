@@ -312,11 +312,18 @@ export function RoutineItem({
     );
   const r = row.routine;
   const state = stateOf(row);
-  const running = row.runs.find((x) => x.status !== "skipped")?.status === "running";
+  const last = row.runs.find((x) => x.status !== "skipped");
+  const running = last?.status === "running";
+  const failedStart = last?.status === "failed" && !last.thread_id && last.note;
+  const waiting = row.waiting_for && {
+    answer: "Waiting for you",
+    run: "After this run",
+    activity: "Paused for inactivity",
+  }[row.waiting_for];
   const next = r.enabled ? nextWords(row.next_at, now, row.tz) : "";
   const ask = row.needs_you;
   // A question that asks for a choice is answered in its thread: Allow would send it an empty answer.
-  const answer = ask?.live && !ask.can_allow && !!ask.thread_id;
+  const answer = ask?.live && ask.answer_in_thread && !!ask.thread_id;
   return (
     <div className="routineItem" data-off={!r.enabled || undefined}>
       <div className="routineRow">
@@ -341,6 +348,8 @@ export function RoutineItem({
         <span className="routineNext" title={row.next_at ? new Date(row.next_at).toLocaleString() : undefined}>
           {!r.enabled ? (
             "Off"
+          ) : waiting ? (
+            waiting
           ) : next ? (
             <>
               <small>Next</small> {next}
@@ -374,10 +383,14 @@ export function RoutineItem({
         </span>
       </div>
       {r.notice && <p className="muted routineNotice">{r.notice}</p>}
+      {failedStart && !error && <p className="routineError">{failedStart}</p>}
       {ask && (
         <div className="routineAsk" role="group" aria-label="Waits for you">
           <span>
             <b>Waits for you:</b> {ask.label}
+            {!ask.can_allow && !answer && ask.allow_unavailable_reason && (
+              <span className="routineReason">{ask.allow_unavailable_reason}</span>
+            )}
           </span>
           {answer ? (
             <button
@@ -446,10 +459,12 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
     <div className="routines">
       <div className="line">
         <h2>Routines</h2>
-        <button type="button" className="sq solid" onClick={() => add()}>
-          <Plus />
-          {free.length ? "New routine" : "New Pilot"}
-        </button>
+        {data && (
+          <button type="button" className="sq solid" onClick={() => add()}>
+            <Plus />
+            {free.length ? "New routine" : "New Pilot"}
+          </button>
+        )}
       </div>
       <p className="muted routineLead">
         Pilots run these on their own while the app is open on this computer. A question a run asks waits for you here.
@@ -459,6 +474,9 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
         <p role="alert" className="red">
           {error}
         </p>
+      )}
+      {!data && !error && (
+        <p role="status" className="muted routineLoading"><Ring /> Loading routines…</p>
       )}
       {!!data?.rows.length && (
         <Segments name="Show" value={filter} onChange={setFilter} options={["All", "On", "Off", "Needs you"]} />

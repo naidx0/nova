@@ -580,6 +580,7 @@ export type RoutineAsk = {
   deadline: number;
   live: boolean;
   can_allow: boolean;
+  answer_in_thread: boolean;
   allow_unavailable_reason?: string | null;
 };
 /** One routine as the Routines list shows it (`routines_overview`). */
@@ -591,6 +592,7 @@ export type RoutineRow = {
   routine: Routine;
   tz: string;
   next_at: number | null;
+  waiting_for: "answer" | "run" | "activity" | null;
   runs: RoutineRun[];
   needs_you: RoutineAsk | null;
   /** What a run may really do: true when the routine only looks or its Pilot is Read only. */

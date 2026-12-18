@@ -71,7 +71,7 @@ test("the next run reads on this computer's clock, and a run's time and length r
 });
 
 test("a routine's state: a waiting question first, then its newest run that did something", () => {
-  const ask = { id: 3, thread_id: 9, label: "Which runtime?", deadline: 0, live: true, can_allow: true };
+  const ask = { id: 3, thread_id: 9, label: "Which runtime?", deadline: 0, live: true, can_allow: true, answer_in_thread: false };
   assert.deepEqual(r.stateOf({ runs: [run({ status: "failed" })], needs_you: ask }), { kind: "NeedsYou", words: "Needs you", thread: 9 });
   assert.equal(r.stateOf({ runs: [], needs_you: null }).words, "Not run yet");
   const failed = r.stateOf({ runs: [run({ status: "failed", thread_id: 12 })], needs_you: null });
@@ -225,7 +225,7 @@ test("a waiting question that asks for an answer offers Answer in its thread, no
   const row = {
     id: "atlas", pilot: "Atlas", agent: "claude", title: "Morning triage", tz: "UTC",
     routine: routine({ every_minutes: 60 }), next_at: null, runs: [],
-    needs_you: { id: 5, thread_id: 42, label: "Which runtime?", deadline: 0, live: true, can_allow: false, allow_unavailable_reason: why },
+    needs_you: { id: 5, thread_id: 42, label: "Which runtime?", deadline: 0, live: true, can_allow: false, answer_in_thread: true, allow_unavailable_reason: why },
   };
   const item = (needs_you: object) => (
     <r.RoutineItem row={{ ...row, needs_you: { ...row.needs_you, ...needs_you } } as any} now={0} open={false}
@@ -240,4 +240,56 @@ test("a waiting question that asks for an answer offers Answer in its thread, no
   assert.doesNotMatch(stale, />Answer</);
   assert.doesNotMatch(stale, />Allow</);
   for (const action of ["Decline", "Open"]) assert.match(stale, new RegExp(">" + action + "<"));
+});
+
+test("a blocked question explains why inline, with no way to allow it from the row", () => {
+  const why = "This routine is off.";
+  for (const live of [false, true]) {
+    const row = {
+      id: "atlas", pilot: "Atlas", title: "Morning triage", routine: routine({ every_minutes: 60 }),
+      next_at: null, waiting_for: "answer", runs: [],
+      needs_you: { id: 5, thread_id: 42, label: "Publish?", live, can_allow: false, allow_unavailable_reason: why },
+    };
+    const html = renderToStaticMarkup(
+      <r.RoutineItem row={row as any} now={0} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+    );
+    assert.ok(html.replace(/<[^>]+>/g, "").includes(why));
+    assert.doesNotMatch(html, />(Allow|Answer)</);
+    assert.match(html, />Decline</);
+    assert.match(html, />Open</);
+  }
+});
+
+test("the collapsed row shows a failed launch and what delays the next run", () => {
+  const note = "This Pilot runs on another computer.";
+  for (const [waiting_for, words] of [["answer", "Waiting for you"], ["run", "After this run"], ["activity", "Paused for inactivity"]]) {
+    const row = {
+      id: "atlas", pilot: "Atlas", title: "Morning triage", routine: routine({ every_minutes: 60 }),
+      next_at: null, waiting_for, runs: [run({ status: "failed", note, thread_id: null })],
+    };
+    const html = renderToStaticMarkup(
+      <r.RoutineItem row={row as any} now={0} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+    );
+    const text = html.replace(/<[^>]+>/g, "");
+    assert.ok(text.includes(note));
+    assert.ok(text.includes(words));
+    assert.doesNotMatch(text, /Next Now/);
+  }
+});
+
+test("routines announce loading before offering templates or a new routine", () => {
+  const html = renderToStaticMarkup(
+    <r.RoutinesPage home={{ pilots: [] } as any} rev={0} refresh={() => {}} go={() => {}} form={() => {}} />,
+  );
+  assert.match(html, /role="status"[^>]*>.*Loading routines/);
+  assert.doesNotMatch(html, /Start from a template|New Pilot|New routine/);
+});
+
+test("the routines list uses theme spacing for row gaps and indents", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../src/routines.css", import.meta.url), "utf8");
+  const list = css.slice(0, css.indexOf(".routineHistory > li"));
+  const spacing = [...list.matchAll(/^\s*(?:gap|margin|padding):\s*([^;]+);/gm)].map((m) => m[1]);
+  assert.ok(spacing.some((s) => s.includes("var(--space-")));
+  for (const value of spacing) assert.doesNotMatch(value, /\dpx/);
 });
