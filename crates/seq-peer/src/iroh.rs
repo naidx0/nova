@@ -464,6 +464,9 @@ struct Shared {
     /// Test hook: drop the stream after delivering the next N sequenced frames before sending AckHead.
     #[cfg(test)]
     drop_next_acks: AtomicU64,
+    /// Test hook: a dialed connection waits this many ms after its handshake before it registers (a loaded machine).
+    #[cfg(test)]
+    setup_delay_ms: AtomicU64,
     dialing: Mutex<HashMap<KeyId, Dialing>>,
     my_addr: Mutex<Option<PeerAddr>>,
     /// Every relay of this machine's list, as the endpoint's last check and its own connection say.
@@ -599,6 +602,13 @@ impl Shared {
 
     fn connected(&self, k: &KeyId) -> bool {
         lock(&self.conns).get(k).is_some_and(|v| !v.is_empty())
+    }
+
+    /// This machine's dial to `k` has registered its connection or given up on its setup: a redial may run again.
+    fn dial_settled(&self, k: &KeyId) {
+        if let Some(d) = lock(&self.dialing).get_mut(k) {
+            d.busy = false;
+        }
     }
 
     /// The connection both ends send on: the one the lower key dialed, else the newest.
@@ -864,6 +874,8 @@ impl IrohNode {
             test_out: Mutex::new(HashMap::new()),
             #[cfg(test)]
             drop_next_acks: AtomicU64::new(0),
+            #[cfg(test)]
+            setup_delay_ms: AtomicU64::new(0),
             dialing: Mutex::new(HashMap::new()),
             my_addr: Mutex::new(None),
             relay_seen: Mutex::new(vec![]),
@@ -1535,8 +1547,17 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             shared.fail(close_reason(&e));
         }
         conn.close(VarInt::from_u32(0), b"setup");
+        if dialed_by_me {
+            shared.dial_settled(&k);
+        }
         return;
     };
+    #[cfg(test)]
+    if dialed_by_me {
+        let ms = shared.setup_delay_ms.load(Ordering::SeqCst);
+        // wait: a real QUIC handshake on a loaded machine; a paused clock cannot slow the network peer
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
     let id = shared.next_conn.fetch_add(1, Ordering::SeqCst);
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(shared.opts.peer_queue.max(1));
     let dialer = if dialed_by_me { shared.key } else { k };
@@ -1551,6 +1572,9 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             dialer,
         },
     );
+    if dialed_by_me {
+        shared.dial_settled(&k);
+    }
     let (ack_in_tx, mut ack_in_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
     let (ack_out_tx, mut ack_out_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
     let sh_w = shared.clone();
@@ -1757,12 +1781,10 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
         };
         let ok = result.is_ok();
         match result {
-            Ok(conn) => {
-                if let Some(d) = lock(&sh.dialing).get_mut(&k) {
-                    d.busy = false;
-                }
-                run_conn(conn, true, sh.clone()).await;
-            }
+            // The dial stays busy until `run_conn` registers the connection (or gives up on its setup): a redial tick
+            // during the handshake would dial again, and the second connection would supersede this one at the other
+            // end, losing a frame that end had just sent on it.
+            Ok(conn) => run_conn(conn, true, sh.clone()).await,
             Err(e) => {
                 sh.fail(e);
                 lock(&sh.stats).dial_failures += 1;
@@ -1776,8 +1798,8 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
         }
         let mut d = lock(&sh.dialing);
         if let Some(e) = d.get_mut(&k) {
-            e.busy = false;
             if !ok {
+                e.busy = false;
                 e.next = Instant::now() + e.backoff;
                 e.backoff = next_redial_backoff(e.backoff).min(sh.opts.redial_max);
             } else {
@@ -3295,6 +3317,69 @@ mod tests {
         assert!(
             lock(&a.shared.pending).is_empty(&id_b.key()),
             "outbox must be empty after receiver AckHead confirms all frames"
+        );
+    }
+
+    /// A dial whose handshake is slow (a loaded machine) is still the only dial: the redial tick waits for it to
+    /// register instead of dialing again. A second dial would supersede the first at the other end, and a frame that end
+    /// had just sent on the first would be lost with nothing to resend it (#466, #467: an ask that never ran).
+    #[test]
+    fn a_slow_handshake_is_not_dialed_again_and_superseded() {
+        let id_a = Identity::from_seed(&[81; 32]);
+        let id_b = Identity::from_seed(&[82; 32]);
+        let opts = IrohOptions {
+            relays: Relays::Off,
+            bind: Some("127.0.0.1:0".parse().unwrap()),
+            lan_discovery: false,
+            dns_discovery: false,
+            redial_min: Duration::from_millis(80),
+            redial_max: Duration::from_millis(400),
+            ..IrohOptions::default()
+        };
+        let a = IrohNode::start(&id_a, opts.clone()).unwrap();
+        let b = IrohNode::start(&id_b, opts).unwrap();
+        for n in [&a, &b] {
+            let dl = Instant::now() + Duration::from_secs(10);
+            while (n.status() != LinkStatus::Online || n.addr().is_none()) && Instant::now() < dl {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(n.status(), LinkStatus::Online, "{:?}", n.last_error());
+        }
+        a.allow(id_b.key());
+        b.allow(id_a.key());
+        // Longer than two redial ticks (TICK) between A's handshake and its registering the connection.
+        a.shared.setup_delay_ms.store(2_500, Ordering::SeqCst);
+        a.add_addr(id_b.key(), b.addr().unwrap());
+        a.keep(id_b.key());
+        let dl = Instant::now() + Duration::from_secs(15);
+        while !(a.shared.connected(&id_b.key()) && b.shared.connected(&id_a.key()))
+            && Instant::now() < dl
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            a.shared.connected(&id_b.key()) && b.shared.connected(&id_a.key()),
+            "never connected: {:?}",
+            a.last_error()
+        );
+        // Long enough for any second dial still in its handshake to land and supersede the first.
+        // wait: a second dial would land only after its own real handshake; absence has no event to wait on
+        std::thread::sleep(Duration::from_millis(3_500));
+        let count = |n: &IrohNode, k: &KeyId| lock(&n.shared.conns).get(k).map_or(0, Vec::len);
+        assert_eq!(
+            (
+                a.stats().dials,
+                count(&a, &id_b.key()),
+                count(&b, &id_a.key())
+            ),
+            (1, 1, 1),
+            "one dial, one connection at each end; A's last error: {:?}",
+            a.last_error()
+        );
+        assert!(
+            !a.last_error().unwrap_or_default().contains("superseded"),
+            "{:?}",
+            a.last_error()
         );
     }
 
