@@ -415,6 +415,11 @@ impl Live {
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
         let (discovering, read_url) = (link.is_some(), url.clone());
+        // A panel read feeds the merge book: its ticket is taken before GitHub is asked, so a slower read of the same
+        // request (another thread's) lands nothing. A good read lands under the URL GitHub names.
+        let merge_read = panel
+            .is_some()
+            .then(|| (url.clone(), self.pr_merges.guard().ticket()));
         let read = crate::rt::spawn_blocking(move || {
             if let Some((reply, turn)) = link {
                 let (target, number) =
@@ -501,6 +506,22 @@ impl Live {
                 } else {
                     None
                 };
+                if let Some((_, ticket)) = merge_read.as_ref().filter(|_| !st.url.is_empty()) {
+                    let seen = detail.as_ref().and_then(|d| d.as_ref().ok()).map(|d| {
+                        crate::pr_merge::Seen {
+                            head: st.head_sha.clone(),
+                            base: st.base.clone(),
+                            ready: st.mergeability() == worktree::Mergeability::Ready,
+                            merged: st.state == "merged",
+                            fork: st.cross_repo,
+                            method: d.method,
+                            delete_branch: d.delete_branch,
+                            queued: d.queued,
+                            merge_queue: d.merge_queue,
+                        }
+                    });
+                    self.pr_merge_read(tid, &st.url, *ticket, seen);
+                }
                 self.pr_watch_step(tid, &st, &at, &gh_path, detail).await;
                 // Item 11: checks that went from none failing to some wake the routines on `ci_failed`.
                 crate::routines::note_checks(tid, st.checks.1);
@@ -525,20 +546,149 @@ impl Live {
             }
             Ok(Err(e)) => {
                 self.pr_watch_unread(tid);
+                if let Some((Some(url), ticket)) = &merge_read {
+                    self.pr_merge_read(tid, url, *ticket, None);
+                }
                 json!({ "state": "unknown", "why": e })
             }
             Err(e) => {
                 self.pr_watch_unread(tid);
+                if let Some((Some(url), ticket)) = &merge_read {
+                    self.pr_merge_read(tid, url, *ticket, None);
+                }
                 json!({ "state": "unknown", "why": e.to_string() })
             }
         })
     }
 
-    /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
-    /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
+    /// Land one panel read in the merge book, and tell the panel (`thread://pr_merge`) when what it draws changed.
+    fn pr_merge_read(&self, tid: i64, url: &str, ticket: u64, seen: Option<crate::pr_merge::Seen>) {
+        let (before, after) = {
+            let mut book = self.pr_merges.guard();
+            let before = book.view(url, None);
+            book.read(url, ticket, seen);
+            (before, book.view(url, None))
+        };
+        if before != after {
+            self.emit_pr_merge(tid, url, after);
+        }
+    }
+
+    fn emit_pr_merge(&self, tid: i64, url: &str, merge: Value) {
+        let _ = self.events.send(
+            "thread://pr_merge",
+            json!({ "thread_id": tid, "url": url, "merge": merge }),
+        );
+    }
+
+    /// Everything thread `tid`'s PR panel draws: `{status, detail, watch, merge}` (docs/CORE-API.md, "The PR panel").
+    /// Past a status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
     pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
         let read = self.pr_read(tid, crate::pr_read::Ask::Panel, path).await;
-        json!({ "status": read.status, "detail": read.detail, "watch": self.pr_watch_state(tid) })
+        let status = read.status;
+        let merge = match status["state"].as_str() {
+            Some("none") => Value::Null,
+            Some("unknown") => {
+                let stored = self.store.guard().session_pr(tid).ok().flatten();
+                stored.map_or(Value::Null, |url| self.pr_merges.guard().view(&url, None))
+            }
+            _ => self.pr_merges.guard().view(
+                status["url"].as_str().unwrap_or_default(),
+                status["head_sha"].as_str(),
+            ),
+        };
+        json!({ "status": status, "detail": read.detail, "watch": self.pr_watch_state(tid), "merge": merge })
+    }
+
+    /// Merge thread `tid`'s pull request at the head and base the panel showed, deleting its branch on GitHub with
+    /// `delete_branch` (docs/CORE-API.md, "The PR panel"). The merge book decides: a head already merging, queued or
+    /// unknown answers its state again with nothing sent; a merge the newest good read does not allow is refused.
+    /// Otherwise `gh pr merge` runs in the background and this answers `merging` at once; each change after that is a
+    /// `thread://pr_merge`. A merge GitHub does not answer within the book's wait reads as `unknown`.
+    pub async fn pr_merge(
+        self: &Arc<Self>,
+        tid: i64,
+        url: String,
+        ask: crate::pr_merge::Ask,
+        path: std::ffi::OsString,
+    ) -> crate::R<Value> {
+        let (dir, stored) = self.pr_target(tid)?;
+        if stored != url {
+            return Err("This thread's pull request changed. Refresh it first.".into());
+        }
+        let (started, view) = {
+            let mut book = self.pr_merges.guard();
+            let started = book.start(&url, &ask);
+            (started, book.view(&url, Some(&ask.head)))
+        };
+        let started = match started {
+            Ok(go) => go,
+            Err(crate::pr_merge::NotStarted::Already) => return Ok(view),
+            Err(crate::pr_merge::NotStarted::Refused) => {
+                self.emit_pr_merge(tid, &url, view.clone());
+                return Ok(view);
+            }
+        };
+        self.emit_pr_merge(tid, &url, view.clone());
+        let me = self.clone();
+        crate::rt::spawn(async move {
+            me.pr_merge_run(tid, dir, url, ask.head, started, path)
+                .await
+        });
+        Ok(view)
+    }
+
+    /// Run one started merge to its end. Its attempt stays held in the book until gh ends, even past the wait, so no
+    /// second merge of the head can start while this one may still land. GitHub's answer is confirmed by a fresh read
+    /// through the thread's reader, and only a read of this merge's own request counts: a thread linked to another
+    /// request since, or a read that cannot say, leaves the attempt unconfirmed (`unknown`), never merged.
+    async fn pr_merge_run(
+        &self,
+        tid: i64,
+        dir: std::path::PathBuf,
+        url: String,
+        head: String,
+        go: crate::pr_merge::Started,
+        path: std::ffi::OsString,
+    ) {
+        let off = self.gh_off();
+        let (u, h, p) = (url.clone(), head.clone(), path.clone());
+        let mut work = crate::rt::spawn_blocking(move || {
+            worktree::pr_merge(&dir, &u, &h, go.method, go.delete_branch, &p, &off)
+        });
+        let wait = self.pr_merges.guard().wait;
+        let done = match tokio::time::timeout(wait, &mut work).await {
+            Ok(done) => done,
+            Err(_) => {
+                let view = {
+                    let mut book = self.pr_merges.guard();
+                    book.timed_out(&url, &head, go.attempt);
+                    book.view(&url, Some(&head))
+                };
+                self.emit_pr_merge(tid, &url, view);
+                work.await
+            }
+        };
+        let answer = match done {
+            Ok(Ok(())) => {
+                let read = self.thread_pr_panel(tid, path).await;
+                let status = &read["status"];
+                let ours = status["url"].as_str().is_some_and(|u| same_pr(u, &url));
+                Ok(match status["state"].as_str().filter(|_| ours) {
+                    Some("merged") => Some(true),
+                    Some("open" | "draft") => Some(false),
+                    _ => None,
+                })
+            }
+            Ok(Err(why)) => Err(why),
+            Err(e) => Err(e.to_string()),
+        };
+        let view = {
+            let mut book = self.pr_merges.guard();
+            book.finish(&url, &head, go.attempt, answer);
+            book.view(&url, Some(&head))
+        };
+        self.emit_pr_merge(tid, &url, view);
     }
 
     /// Only discover the named request, and only for this checkout's GitHub origin.
