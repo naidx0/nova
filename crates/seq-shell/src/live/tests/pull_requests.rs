@@ -1283,3 +1283,48 @@ async fn a_watch_cannot_be_reset_or_duplicated() {
         .unwrap();
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_watch_requires_a_head_commit_at_startup() {
+    let (dir, app, tid, gh) = pr_thread("pr-no-commit");
+    let mut missing = view(HEAD_A, "MERGEABLE", &[]);
+    missing.as_object_mut().unwrap().remove("headRefOid");
+    for invalid in [missing, view("", "MERGEABLE", &[])] {
+        gh.set(world(invalid, graphql(&[])));
+        let result = app.live.pr_watch_set(tid, true, gh.path.clone()).await;
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(app.live.pr_watch_state(tid)["watching"], false);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_watch_never_dispatches_without_a_head_commit() {
+    let (dir, app, tid, gh) = pr_thread("pr-watch-no-commit");
+    let live = &app.live;
+    live.store.guard().set_status(tid, "running").unwrap();
+    gh.set(world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[])));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    let red = |head| view(head, "MERGEABLE", &[("build", "FAILURE")]);
+    let mut missing = red(HEAD_B);
+    missing.as_object_mut().unwrap().remove("headRefOid");
+    for invalid in [missing, red("")] {
+        gh.set(world(
+            invalid,
+            graphql(&[(11, 12, "rui", "Fix the total.")]),
+        ));
+        live.thread_pr_status(tid, gh.path.clone()).await;
+        assert!(queued(live, tid).is_empty());
+        let w = live.pr_watch_state(tid);
+        assert_eq!(w["fixes"], 0);
+        assert_eq!(w["head"], HEAD_A);
+    }
+    gh.set(world(
+        red(HEAD_B),
+        graphql(&[(11, 12, "rui", "Fix the total.")]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(queued(live, tid).len(), 1);
+    assert_eq!(live.pr_watch_state(tid)["head"], HEAD_B);
+    let _ = std::fs::remove_dir_all(dir);
+}
