@@ -179,23 +179,17 @@ pub fn program_of(command: &str) -> String {
         .to_string()
 }
 
-/// An address's scheme and host, lower-cased: `https://mcp.example.com` for
-/// `https://user:pw@MCP.example.com:8443/v1?token=x`. Empty for anything that is not an address.
+/// An address's scheme and host as the HTTP client reads it (WHATWG URL parsing, the `url` crate reqwest uses):
+/// `https://mcp.example.com` for `https://user:pw@MCP.example.com:8443/v1?token=x`, and for
+/// `https://mcp.example.com\v1` too. Empty for anything that does not parse or has no host.
 pub fn host_of(url: &str) -> String {
-    let Some((scheme, rest)) = url.trim().split_once("://") else {
-        return String::new();
-    };
-    let auth = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = auth.rsplit('@').next().unwrap_or_default();
-    let host = match host.strip_prefix('[') {
-        Some(v6) => format!("[{}]", v6.split(']').next().unwrap_or_default()),
-        None => host.split(':').next().unwrap_or_default().to_string(),
-    };
-    format!(
-        "{}://{}",
-        scheme.to_ascii_lowercase(),
-        host.to_ascii_lowercase()
-    )
+    match url::Url::parse(url.trim()) {
+        Ok(u) => u
+            .host_str()
+            .map(|h| format!("{}://{h}", u.scheme()))
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    }
 }
 
 /// The credential store this process keeps launch specs in, for every store opened from a file. Set once at start by
@@ -395,6 +389,10 @@ pub fn slug(name: &str) -> String {
 
 fn check_url(url: &str) -> Result<(), String> {
     let u = url.trim();
+    // What the row keeps of it is what the HTTP client parses ([`host_of`]): one that does not parse is refused.
+    if host_of(u).is_empty() {
+        return Err("That is not an address: check it and try again.".into());
+    }
     let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"];
     if u.starts_with("https://") && u.len() > 8 {
         return Ok(());
