@@ -604,6 +604,13 @@ impl Shared {
         lock(&self.conns).get(k).is_some_and(|v| !v.is_empty())
     }
 
+    /// This machine's dial to `k` has registered its connection or given up on its setup: a redial may run again.
+    fn dial_settled(&self, k: &KeyId) {
+        if let Some(d) = lock(&self.dialing).get_mut(k) {
+            d.busy = false;
+        }
+    }
+
     /// The connection both ends send on: the one the lower key dialed, else the newest.
     fn writer(&self, k: &KeyId) -> Option<tokio::sync::mpsc::Sender<Vec<u8>>> {
         // Test seam: a live sender without a QUIC `Connection` (no public constructor).
@@ -1540,6 +1547,9 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             shared.fail(close_reason(&e));
         }
         conn.close(VarInt::from_u32(0), b"setup");
+        if dialed_by_me {
+            shared.dial_settled(&k);
+        }
         return;
     };
     #[cfg(test)]
@@ -1561,6 +1571,9 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             dialer,
         },
     );
+    if dialed_by_me {
+        shared.dial_settled(&k);
+    }
     let (ack_in_tx, mut ack_in_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
     let (ack_out_tx, mut ack_out_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
     let sh_w = shared.clone();
@@ -1767,12 +1780,10 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
         };
         let ok = result.is_ok();
         match result {
-            Ok(conn) => {
-                if let Some(d) = lock(&sh.dialing).get_mut(&k) {
-                    d.busy = false;
-                }
-                run_conn(conn, true, sh.clone()).await;
-            }
+            // The dial stays busy until `run_conn` registers the connection (or gives up on its setup): a redial tick
+            // during the handshake would dial again, and the second connection would supersede this one at the other
+            // end, losing a frame that end had just sent on it.
+            Ok(conn) => run_conn(conn, true, sh.clone()).await,
             Err(e) => {
                 sh.fail(e);
                 lock(&sh.stats).dial_failures += 1;
@@ -1786,8 +1797,8 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
         }
         let mut d = lock(&sh.dialing);
         if let Some(e) = d.get_mut(&k) {
-            e.busy = false;
             if !ok {
+                e.busy = false;
                 e.next = Instant::now() + e.backoff;
                 e.backoff = next_redial_backoff(e.backoff).min(sh.opts.redial_max);
             } else {
