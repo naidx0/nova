@@ -110,6 +110,7 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
       {text}
       {pill && sheet && createPortal(
         <div className="toastFull" style={sheet.room === undefined ? undefined : ({ "--sheet-room": sheet.room + "px" } as CSSProperties)}>
+          <i className="toastGap" />
           <span aria-hidden="true">{text}</span>
           {sheet.glyph && action && (
             <button className="sq row toastAction" onClick={() => { action.onClick(); toast.dismiss(id); }}>{action.label}</button>

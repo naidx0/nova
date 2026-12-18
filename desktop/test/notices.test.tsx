@@ -219,9 +219,12 @@ test("a notice stands in for the thread's title in the top bar, never a control,
   assert.equal(dock.bottom, "calc(50% - var(--front-toast-height) / 2)", "level with the bar's middle");
   assert.equal(sets(".noticeSlot [data-sonner-toast]")["-webkit-app-region"], "no-drag", "only the notice leaves the drag region");
   // The sheet's gap under the notice is part of it, so the pointer can cross from the glyph to Undo.
-  const bridge = sets(".toastFull::before");
-  assert.deepEqual([bridge.content, bridge.position, bridge.bottom, bridge.height],
-    ['""', "absolute", "100%", "calc(var(--space-10) + var(--space-4))"], "as tall as the gap the sheet's top leaves");
+  const bridge = sets(".toastGap");
+  assert.deepEqual([bridge.position, bridge.bottom, bridge.height],
+    ["absolute", "100%", "calc(var(--space-10) + var(--space-4))"], "as tall as the gap the sheet's top leaves");
+  // The gap lies partly in the bar, which drags the window: the gap and the sheet take the pointer instead.
+  assert.equal(bridge["-webkit-app-region"], "no-drag");
+  assert.equal(sets(".toastFull")["-webkit-app-region"], "no-drag");
   // A narrow bar keeps the title's box: its labelled buttons show their glyphs alone.
   assert.equal(sets("main > header").container, "bar / inline-size");
   assert.match(css, /@container bar \(max-width: 720px\) \{\s*main > header \.tb:has\(> svg, > \.spin\) \{[^}]*font-size: 0;/,
@@ -560,6 +563,7 @@ test("a line cut short opens its whole text below the bar on focus or hover, and
   await fire("focusin");
   assert.equal(sheetText(), text, "focus opens the whole text");
   assert.ok(full()?.parentElement === pill, "the sheet hangs from the notice, not inside its clipped line");
+  assert.ok(full()?.querySelector(":scope > .toastGap"), "with the gap under the notice as its own");
   assert.equal(full()?.querySelector("span")?.getAttribute("aria-hidden"), "true", "the live region already reads it whole");
   await React.act(async () => void pill.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   assert.equal(full(), null, "Esc closes it");

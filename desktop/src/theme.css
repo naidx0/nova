@@ -6131,10 +6131,14 @@ header .tb.actionsButton[data-state="failed"] > svg {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* The gap between the notice and its sheet belongs to the sheet, so the pointer crosses it from the glyph to Undo
-   without leaving. */
-.toastFull::before {
-  content: "";
+/* The gap between the notice and its sheet belongs to the sheet (toaster.tsx Line), so the pointer crosses it from
+   the glyph to Undo without leaving. Part of it lies in the bar, which drags the window: it and the sheet take the
+   pointer, or the window would. */
+.toastFull,
+.toastGap {
+  -webkit-app-region: no-drag;
+}
+.toastGap {
   position: absolute;
   bottom: 100%;
   left: 0;

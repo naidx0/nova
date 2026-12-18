@@ -223,16 +223,21 @@ try {
     const archived = toasts.filter({ hasText: "Archived" }).first();
     await glyphOf(archived, "Archived", "narrow, 760 px, sidebar open");
     await shot("narrow-" + theme);
+    // The pointer on the glyph holds the notice (sonner pauses its time under the pointer) for the steps below.
+    await archived.hover();
     // Esc from inside the sheet gives focus back to the glyph.
     await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).focus();
     await page.keyboard.press("Escape");
     await archived.locator(".toastFull").waitFor({ state: "detached" });
     if (!(await archived.evaluate((el) => el === document.activeElement))) throw Error("Esc in the sheet lost focus");
-    // The pointer opens it, and crosses from the glyph to Undo without closing it.
+    // The pointer opens it, and crosses the gap from the glyph to Undo without closing it.
     await page.locator("textarea").focus();
-    await archived.hover();
+    const glyphAt = await archived.boundingBox();
+    await page.mouse.move(glyphAt.x + glyphAt.width / 2, glyphAt.y + glyphAt.height + 40);
+    await page.mouse.move(glyphAt.x + glyphAt.width / 2, glyphAt.y + glyphAt.height / 2, { steps: 4 });
     const undoAt = await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).boundingBox();
     await page.mouse.move(undoAt.x + undoAt.width / 2, undoAt.y + undoAt.height / 2, { steps: 12 });
+    if (!(await archived.locator(".toastFull").isVisible())) throw Error("the sheet closed as the pointer crossed to Undo");
     await page.mouse.down();
     await page.mouse.up();
     await row.waitFor();
