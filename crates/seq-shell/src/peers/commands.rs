@@ -1099,11 +1099,6 @@ fn ask_target(
             .map_err(crate::e)?
             .ok_or("That thread is gone.")?;
         if mate.is_none_or(|t| t.device.is_some()) {
-            if let Some(t) = mate {
-                if s.teammate(&t.id).map_err(crate::e)?.as_ref() != Some(t) {
-                    return Err("The Pilot changed. Try again.".into());
-                }
-            }
             let provider = pick.map_or(agent, |p| &p.provider);
             if let Some((_, mode)) = s
                 .thread_permission_mode(parent)

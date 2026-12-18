@@ -2026,9 +2026,8 @@ and role at the top of its prompt.
   A routine that only looks runs as a Read only Pilot's run does
   (`routines::run_mate`). If its Pilot runs elsewhere, a scheduled attempt records one failed run with
   `routines::READ_ONLY_HERE`. A manual attempt returns the same reason without starting a run.
-  Direct and automatically routed sends recheck the saved Pilot in `ask_target` and refuse a changed profile.
-  It refuses a Read only Pilot or custom approval words that apply outside Full autonomy before opening the remote
-  thread. A slot owed 10
+  Direct and automatically routed sends share the chat delegation check in `ask_target`. It refuses a Read only
+  Pilot or custom approval words that apply outside Full autonomy before opening the remote thread. A slot owed 10
   minutes or more after it passed runs with trigger `late`, or, with `missed: "skip"`, is recorded once with status
   `missed` and the note `routines::MISSED_NOTE`; the brake and a run still going win over both.
   A failed thread link closes the run as failed. Its note gives the thread id to check before retrying.
@@ -5346,8 +5345,7 @@ its thread when the thread is deleted, and the person's own turn in that thread 
 usage limit keeps it). The link's own work folder counts as no placement. A refusal fails that run with
 its reason, never running it in another folder. A placed run still queued when the app quits keeps its place with it
 (the peer state's `runs_placed`, by `chat/run`) and runs there when the app starts again. A thread pinned with Run here
-sends no folder: it runs in the link's work folder. When a turn names a Pilot in a chat pinned to a linked computer,
-both turn entry points refuse the send. Switch Run here to this computer to use that Pilot.
+sends no folder: it runs in the link's work folder.
 
 **A run watched from another computer.** Besides calls, the `env` channel carries watches (`seq_peer::env::Frame`):
 `watch { id, method, args }` is answered under its id by `reply` (where the watch starts) or `refused`; then the computer

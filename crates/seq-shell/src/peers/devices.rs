@@ -1581,15 +1581,6 @@ impl Api {
             .flatten()
     }
 
-    /// A pin selects a computer, whose own seat cannot stand in for a named Pilot.
-    pub(crate) fn turn_route(&self, thread_id: i64, teammate: Option<&str>) -> crate::R<RunRoute> {
-        let route = self.run_route(thread_id);
-        if teammate.is_some() && matches!(route, RunRoute::Machine(_) | RunRoute::Device(_)) {
-            return Err("To use a Pilot in this chat, switch Run here to this computer.".into());
-        }
-        Ok(route)
-    }
-
     /// A pin without a legacy Pilot resolves by device key. A lost link refuses the turn.
     pub fn run_route(&self, thread_id: i64) -> RunRoute {
         let owner = self
@@ -13699,116 +13690,6 @@ mod tests {
             "the signed envelope ignored the DM pick"
         );
         assert_eq!(run.provider, "codex");
-    }
-
-    #[test]
-    fn a_pinned_chat_cannot_send_a_turn_without_the_named_pilots_restrictions() {
-        for legacy in [false, true] {
-            let net = MemNetwork::new();
-            let Pair {
-                home, laptop, dir, ..
-            } = paired_on_the_real_clock(&net, Some(Mode::Auto));
-            let key = home.key().to_hex();
-            let (api, _heard) = session_app(laptop, dir.path(), vec![]);
-            let thread = if legacy {
-                session_lead(&api, &key, "Linked")
-            } else {
-                api.store
-                    .lock()
-                    .unwrap()
-                    .create_thread("Chat", "claude", None)
-                    .unwrap()
-            };
-            let mut pilot: sequence_core::teammates::Teammate =
-                serde_json::from_value(json!({"id": "scout", "name": "Scout", "agent": "claude"}))
-                    .unwrap();
-            pilot.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
-            {
-                let s = api.store.lock().unwrap();
-                s.put_teammate(&pilot).unwrap();
-                s.set_kv(&run_on_key(thread), &key).unwrap();
-            }
-            assert!(matches!(
-                (legacy, api.run_route(thread)),
-                (false, RunRoute::Machine(_)) | (true, RunRoute::Device(_))
-            ));
-            let turn = crate::turn::Turn {
-                thread_id: thread,
-                prompt: "@scout check the build".into(),
-                agent: pilot.agent.clone(),
-                mode: Mode::Auto,
-                model: None,
-                effort: None,
-                project: None,
-                unattended: false,
-                role: None,
-                peer: false,
-                device: false,
-                teammate: Some(pilot.id),
-                class: seq_usage::RunClass::ChatTurn,
-            };
-            let command = crate::rt::block_on(api.run_agent(
-                thread,
-                turn.prompt.clone(),
-                turn.agent.clone(),
-                turn.mode,
-                None,
-                None,
-                None,
-                None,
-                None,
-                turn.teammate.clone(),
-                std::sync::Arc::new(|_| true),
-            ));
-            let direct = crate::rt::block_on(crate::turn::start_turn(
-                &api,
-                turn,
-                std::sync::Arc::new(|_| true),
-                None,
-            ));
-            assert!(api
-                .store
-                .lock()
-                .unwrap()
-                .child_threads(thread)
-                .unwrap()
-                .is_empty());
-            for result in [command, direct] {
-                assert_eq!(
-                    result.unwrap_err(),
-                    "To use a Pilot in this chat, switch Run here to this computer."
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_device_ask_refuses_a_pilot_changed_before_dispatch() {
-        let net = MemNetwork::new();
-        let Pair {
-            home, laptop, dir, ..
-        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
-        let (api, _heard) = session_app(laptop, dir.path(), vec![]);
-        let thread = session_lead(&api, &home.key().to_hex(), "Linked");
-        let saved = api.store.lock().unwrap().teammate("home").unwrap().unwrap();
-        let mut changed = saved.clone();
-        changed.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
-        api.store.lock().unwrap().put_teammate(&changed).unwrap();
-        let result = crate::peers::commands::ask_device(
-            api.live.get().unwrap(),
-            thread,
-            &saved,
-            "Check the build",
-            Mode::Auto,
-        );
-        assert_eq!(result.unwrap_err(), "The Pilot changed. Try again.");
-        assert!(api
-            .store
-            .lock()
-            .unwrap()
-            .child_threads(thread)
-            .unwrap()
-            .is_empty());
     }
 
     /// A thread pinned to Home PC whose turn picks Codex with a model runs Codex with that model on
