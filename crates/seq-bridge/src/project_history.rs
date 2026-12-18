@@ -7,6 +7,7 @@ use sequence_core::{
         apply::{home_var, source_root},
         Source,
     },
+    sync::Mutex,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -256,7 +257,7 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
 
 // An undo cannot split an import that is still writing receipts.
 fn exclusive() -> R<std::sync::MutexGuard<'static, ()>> {
-    static IMPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static IMPORT: Mutex<()> = Mutex::new(());
     IMPORT
         .try_lock()
         .map_err(|_| "An import is already in progress".into())
