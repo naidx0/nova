@@ -120,8 +120,29 @@ impl Store {
         let Some(line) = self.kv(&key(thread_id))? else {
             return Ok(None);
         };
+        Ok(Self::decode_resume(&line))
+    }
+
+    // Pre-registry forks may have a resume record but no usage. Include seats set aside on a switch.
+    pub(crate) fn include_saved_sessions(
+        &self,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> Result<()> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM app_kv WHERE key GLOB 'resume.[0-9]*'")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            if let Some(record) = Self::decode_resume(&row.get::<_, String>(0)?) {
+                seen.insert(format!("{}:{}", record.agent, record.session_id));
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_resume(line: &str) -> Option<Resumable> {
         let p: Vec<&str> = line.split('\t').collect();
-        Ok(match p[..] {
+        match p[..] {
             [a, acc, c, cfg, sid] if !sid.is_empty() => Some(Resumable {
                 agent: a.into(),
                 account_id: acc.into(),
@@ -130,7 +151,7 @@ impl Store {
                 session_id: sid.into(),
             }),
             _ => None,
-        })
+        }
     }
 
     /// A reopen offer when this thread has a resume record and is not running. Does not consume it.

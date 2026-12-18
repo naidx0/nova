@@ -3098,7 +3098,17 @@ impl Store {
     pub fn imported_keys(&self) -> Result<std::collections::HashSet<String>> {
         let mut stmt = self.conn.prepare("SELECT key FROM imported_keys")?;
         let keys = stmt.query_map([], |row| row.get(0))?;
-        keys.collect()
+        let mut seen = keys.collect::<Result<_>>()?;
+        self.include_saved_sessions(&mut seen)?;
+        Ok(seen)
+    }
+
+    pub fn imported_thread_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM threads WHERE imported IS NOT NULL")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
     }
 
     /// The key of the past session a thread was imported from (`claude:<session id>`); `None` for a thread made here.

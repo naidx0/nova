@@ -1140,3 +1140,60 @@ test("output_handler_roots includes projects, other worktrees and the applicatio
   const roots = await call("output_handler_roots");
   for (const path of [project, other, tree, store, env.SEQUENCE_DATA]) assert.ok(roots.includes(path), path);
 });
+
+test("project history excludes pre-upgrade resume records without usage, including parked seats", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  put("claude", project, "fork", 1);
+  put("codex", project, "parked", 2);
+  put("codex", project, "other", 3);
+  const stale = (await call("history.list")).items.filter(item => item.key !== "codex:other");
+  assert.equal(stale.length, 2);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  t.after(() => db.close());
+  const id = db.prepare("INSERT INTO threads(title,agent,created_at,updated_at) VALUES('Fork','claude',1,1)").run().lastInsertRowid;
+  const save = db.prepare("INSERT INTO app_kv(key,value) VALUES(?,?)");
+  save.run("resume." + id, ["claude","default",project,"config","fork"].join("\t"));
+  save.run("resume." + id + ".codex:work", ["codex","work",project,"config","parked"].join("\t"));
+  assert.deepEqual((await call("history.list")).items.map(i => i.key), ["codex:other"]);
+  assert.equal((await call("history.import", {items: stale})).added, 0);
+});
+
+test("project history rejects a selected folder redirected to a CLI home", async t => {
+  const { call, env, project } = await session(t);
+  const link = join(env.HOME, "alias");
+  symlinkSync(project, link, "junction");
+  logs(env)("codex", link, "alias", 1);
+  const { items } = await call("history.list");
+  assert.equal(items[0].sensitive, false);
+  rmSync(link);
+  symlinkSync(join(env.HOME, ".claude"), link, "junction");
+  const result = await call("history.import", {items});
+  assert.deepEqual([result.added, result.failed], [0, 1]);
+  const fresh = await call("history.list");
+  assert.equal(fresh.items[0].sensitive, true);
+  assert.equal((await call("history.import", {items: fresh.items})).added, 1);
+});
+
+test("project history marks imported sidebar rows and only reports omitted messages above 2000", async t => {
+  const { call, env, project } = await session(t);
+  const put = logs(env);
+  for (const size of [2000, 2001]) {
+    put("claude", project, "long" + size, size, text => {
+      const row = JSON.parse(text.split("\n")[0]);
+      return Array.from({length:size}, (_, i) => {
+        row.message.content = "Message " + i;
+        return JSON.stringify(row);
+      }).join("\n") + "\n";
+    });
+    const {thread} = await call("history.import", {items:(await call("history.list")).items});
+    const detail = await call("detail", {thread});
+    assert.equal(detail.messages.length, 2000);
+    assert.equal(detail.messages[0].body, "Message " + (size - 2000));
+    assert.equal(!!detail.imported.truncated, size > 2000);
+  }
+  const rows = (await call("home")).workbench.threads;
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.imported === true));
+});

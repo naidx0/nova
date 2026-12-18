@@ -23,6 +23,7 @@ pub struct Item {
     key: String,
     file: String,
     path: String,
+    resolved: PathBuf,
     at: u64,
     #[serde(default)]
     sensitive: bool,
@@ -140,6 +141,7 @@ fn read(
         key: format!("{}:{id}", logs.provider),
         file,
         path: meta.cwd,
+        resolved: canonical,
         sensitive,
         at,
     };
@@ -191,9 +193,15 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
     let _permit = exclusive()?;
     let catalog = catalog(api)?;
     let batch = sequence_core::ids::new_id().to_string();
-    let mut selected: HashSet<_> = items.into_iter().map(|i| (i.key, i.file, i.path)).collect();
+    let mut selected: HashSet<_> = items
+        .into_iter()
+        .map(|i| (i.key, i.file, i.path, i.resolved))
+        .collect();
     let total = selected.len();
-    let names: HashSet<_> = selected.iter().map(|(_, file, _)| file.clone()).collect();
+    let names: HashSet<_> = selected
+        .iter()
+        .map(|(_, file, _, _)| file.clone())
+        .collect();
     let (mut added, mut skipped, mut newest) = (0, 0, None);
     let progress = |done: usize| {
         api.events
@@ -215,7 +223,12 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
             else {
                 continue;
             };
-            if !selected.remove(&(item.key.clone(), item.file, item.path.clone())) {
+            if !selected.remove(&(
+                item.key.clone(),
+                item.file,
+                item.path.clone(),
+                item.resolved,
+            )) {
                 continue;
             }
             let file_key = std::mem::replace(&mut session.key, item.key);

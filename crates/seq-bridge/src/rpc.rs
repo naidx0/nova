@@ -310,7 +310,7 @@ pub fn dispatch(
                         .collect())
                 })?,
             };
-            let imported = api.reads(move |db| -> R<_> {
+            let mut imported = api.reads(move |db| -> R<_> {
                 Ok(db.imported_key(tid).map_err(e)?.map(|key| {
                     let model = db
                         .last_turn_identity(tid)
@@ -319,7 +319,15 @@ pub fn dispatch(
                     json!({"provider": key.split(':').next(), "model": model})
                 }))
             })?;
-            let rows = api.thread_messages(tid, None, None)?;
+            const VISIBLE: i64 = 2000;
+            let mut rows =
+                api.thread_messages(tid, imported.as_ref().map(|_| VISIBLE + 1), None)?;
+            if let Some(source) = &mut imported {
+                if rows.len() > VISIBLE as usize {
+                    rows.remove(0);
+                    source["truncated"] = json!(true);
+                }
+            }
             let mut messages = json!(&rows);
             if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
                 let authors = api

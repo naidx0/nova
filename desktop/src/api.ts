@@ -12,9 +12,10 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
-export type HistoryItem = { key: string; file: string; path: string; at: number; sensitive?: boolean };
-export type Imported = { provider: string; model: string };
+export type HistoryItem = { key: string; file: string; path: string; resolved: string; at: number; sensitive?: boolean };
+export type Imported = { provider: string; model: string; truncated?: boolean };
 export type Thread = {
+  imported?: boolean;
   id: string;
   title: string;
   /** The project it is filed under: its repository's name on every computer, else its folder's. */

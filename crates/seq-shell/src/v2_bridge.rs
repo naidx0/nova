@@ -46,6 +46,8 @@ pub enum V2ThreadStatus {
 /// One top-level thread row projected for the `NovaV2` workbench.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2ThreadRow {
+    #[serde(default)]
+    pub imported: bool,
     pub id: String,
     /// The project it is filed under: its repository's name when its folder is in a git repository (here, or on the
     /// computer that owns it), the same on every computer; else the folder's name, its workspace, or Main.
@@ -1232,6 +1234,11 @@ impl Api {
                 ),
             };
             threads.push(V2ThreadRow {
+                // Hide sharing actions when the store could not verify a row.
+                imported: snap
+                    .imported_threads
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&t.id)),
                 id: t.id.to_string(),
                 workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
                 folder: folder.unwrap_or_default(),
