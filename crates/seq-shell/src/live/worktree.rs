@@ -611,14 +611,14 @@ impl Live {
         path: std::ffi::OsString,
     ) {
         let off = self.gh_off();
-        let (u, head, p, drop) = (
+        let (u, head, p, delete) = (
             url.clone(),
             ask.head.clone(),
             path.clone(),
             ask.delete_branch,
         );
         let mut work = crate::rt::spawn_blocking(move || {
-            worktree::pr_merge(&dir, &u, &head, method, drop, &p, &off)
+            worktree::pr_merge(&dir, &u, &head, method, delete, &p, &off)
         });
         let wait = self.pr_merges.guard().wait;
         let done = match tokio::time::timeout(wait, &mut work).await {
