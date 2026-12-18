@@ -45,11 +45,21 @@ export function withMerge(data: PrPanelData | undefined, url: string, merge: PrM
   const s = data.status;
   const shown = "head_sha" in s ? s.url === url && s.head_sha === merge.head
     : s.state === "unknown" && data.merge?.url === url && data.merge.head === merge.head;
-  return shown ? { ...data, merge } : data;
+  return shown && !older(data.merge, merge) ? { ...data, merge } : data;
+}
+
+/** The engine's `merge` is older than the one kept for its request: its revision (`rev`) is lower. */
+const older = (kept: PrMerge | null | undefined, m: PrMerge) => !!kept && kept.url === m.url && m.rev < kept.rev;
+
+/** A panel read, keeping the `merge` the panel holds when the read's is older: a poll the engine answered before a
+ * merge started never draws idle over it. */
+export function newest(kept: PrPanelData | undefined, got: PrPanelData): PrPanelData {
+  return got.merge && kept?.merge && older(kept.merge, got.merge) ? { ...got, merge: kept.merge } : got;
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const short = (sha: string) => sha.slice(0, 7);
+const methodName: Record<MergeMethod, string> = { merge: "Merge commit", squash: "Squash", rebase: "Rebase" };
 const methodSays: Record<MergeMethod, string> = {
   merge: "with a merge commit",
   squash: "as one squashed commit",
@@ -266,7 +276,11 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   refresh: () => void;
   onMerge: (m: PrMerge) => void;
 }) {
-  const [ask, setAsk] = useState<{ url: string; head: string; base: string; method: MergeMethod; seed: boolean; drop: boolean }>();
+  // `method` is the person's pick among `methods`, which with the default `start` it opened on bind the question.
+  const [ask, setAsk] = useState<{
+    url: string; head: string; base: string; method: MergeMethod; start: MergeMethod; methods: string; seed: boolean;
+    drop: boolean;
+  }>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const live = s.state === "open" || s.state === "draft";
@@ -276,7 +290,8 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   const unsaid = phase === "idle" && !!mine && mine.method === null;
   const can = phase === "idle" && !!mine?.can_merge && !unsaid && !sending;
   const confirming = !!(ask && mine && can && ask.url === s.url && ask.head === mine.head && ask.base === s.base
-    && ask.method === mine.method && ask.seed === mine.delete_branch);
+    && ask.start === mine.method && ask.methods === mine.methods.join() && mine.methods.includes(ask.method)
+    && ask.seed === mine.delete_branch);
   // Only a repository that leaves its branches alone, with no required queue, lets the person choose.
   const choose = !!mine && !mine.delete_branch && !mine.merge_queue;
   useEffect(() => {
@@ -335,10 +350,11 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
           <div className="prButtons">
             <button type="button" className="sq solid" disabled={!can}
               onClick={() => mine?.method && setAsk({
-                url: s.url, head: mine.head, base: s.base, method: mine.method, seed: mine.delete_branch, drop: false,
+                url: s.url, head: mine.head, base: s.base, method: mine.method, start: mine.method,
+                methods: mine.methods.join(), seed: mine.delete_branch, drop: false,
               })}>
               <GitPullRequest />
-              {sending ? "Merging" : "Merge"}
+              Merge
             </button>
             {onGitHub}
           </div>
@@ -358,6 +374,16 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
             Merge #{s.number} into <span className="mono">{s.base}</span> {methodSays[ask.method]}, at{" "}
             <span className="mono">{short(mine.head)}</span>?
           </p>
+          {mine.methods.length > 1 && (
+            <div className="prMethods" role="radiogroup" aria-label="Merge method">
+              {mine.methods.map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={ask.method === k}
+                  onClick={() => setAsk({ ...ask, method: k })}>
+                  {methodName[k]}
+                </button>
+              ))}
+            </div>
+          )}
           {mine.delete_branch ? <p className="prQuiet">This repository deletes the branch after merge.</p>
             : choose && (
               <label className="prSwitch">
@@ -500,7 +526,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
     const now = print(got);
     const next = nextPoll(wait.current, now !== last.current, got.status.state);
     last.current = now;
-    setData(got);
+    setData((kept) => newest(kept, got));
     if (again) return void read();
     if (next == null || away()) return;
     wait.current = next;

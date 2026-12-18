@@ -1,5 +1,5 @@
 import React from "react";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -45,7 +45,7 @@ const HEAD = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 const HEAD_B = "b".repeat(40);
 const merge = (more: Partial<PrMerge> = {}): PrMerge =>
   ({ state: "idle", url: "https://github.com/acme/shop/pull/9", head: HEAD, can_merge: true, method: "squash",
-    delete_branch: false, merge_queue: false, ...more });
+    methods: ["squash"], delete_branch: false, merge_queue: false, rev: 1, ...more });
 const draw = (data: PrPanelData) =>
   renderToStaticMarkup(<PrView data={data} thread={4} refresh={() => {}} />);
 
@@ -567,6 +567,84 @@ test("the confirmation belongs to one request, head, base and method: the same c
   }
 });
 
+/** The live panel for thread 4, with each read and merge answered when the test says. */
+async function live(t: TestContext, first: PrPanelData) {
+  const view = await mount(first);
+  const reads: ((d: PrPanelData) => void)[] = [];
+  const merges: ((m: PrMerge) => void)[] = [];
+  const sent: any[] = [];
+  g.novaCall = (method: string, args: any) => {
+    if (method === "pr_merge") return (sent.push(args), new Promise<PrMerge>((r) => merges.push(r)));
+    return new Promise<PrPanelData>((r) => reads.push(r));
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await view.panel("4");
+  return { view, reads, merges, sent };
+}
+const pressed = (host: Element, text: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === text) as HTMLButtonElement | undefined;
+
+test("a poll's idle that lands after the engine said merging never offers Merge again", async (t) => {
+  const { view, reads } = await live(t, { status: status(), detail, watch });
+  try {
+    await React.act(async () => reads[0]({ status: status(), detail, watch, merge: merge({ rev: 10 }) }));
+    assert.equal(pressed(view.host, "Merge")?.disabled, false);
+    // A poll goes out and the engine reads idle for it; the merge starts and its event lands before that poll does.
+    await tell("thread://pr_watch", { thread_id: 4 });
+    await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: merge({ state: "merging", can_merge: false, rev: 12 }) });
+    await React.act(async () => reads[1]({ status: status(), detail, watch, merge: merge({ rev: 11 }) }));
+    assert.ok(view.host.textContent.includes("Waiting for GitHub to answer"), "still merging");
+    assert.ok(!pressed(view.host, "Merge"), "no Merge to confirm again");
+  } finally {
+    await view.done();
+  }
+});
+
+test("a merge reply that lands after the engine's refusal never hides the reason, and Merging waits for the engine", async (t) => {
+  const { view, reads, merges, sent } = await live(t, { status: status(), detail, watch });
+  try {
+    await React.act(async () => reads[0]({ status: status(), detail, watch, merge: merge({ rev: 10 }) }));
+    await view.click("Merge");
+    const confirm = [...view.host.querySelectorAll(".prConfirm button")].find((b) => b.textContent === "Merge")!;
+    await React.act(async () => (confirm as HTMLButtonElement).click());
+    assert.equal(sent.length, 1);
+    // The call is out and the engine has said nothing: Merge is held, and nothing claims a merge is running.
+    assert.equal(pressed(view.host, "Merge")?.disabled, true);
+    assert.ok(!view.host.textContent.includes("Merging"));
+    const refused = merge({ state: "refused", can_merge: false, reason: "Required status check is expected.", rev: 13 });
+    await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: refused });
+    await React.act(async () => merges[0](merge({ state: "merging", can_merge: false, rev: 12 })));
+    assert.ok(view.host.textContent.includes("Merge refused"));
+    assert.ok(view.host.textContent.includes("Required status check is expected"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("the confirmation offers every method the repository allows, starting at its default, and sends the choice", async () => {
+  const both = { ...detail, methods: ["squash", "rebase"] as PrDetail["methods"] };
+  const view = await mount({ status: status(), detail: both, watch, merge: merge({ methods: ["squash", "rebase"] }) });
+  const sent: any[] = [];
+  g.novaCall = async (method: string, args: any) => (sent.push([method, args]), merge({ state: "merging", can_merge: false, rev: 2 }));
+  try {
+    await view.click("Merge");
+    const group = view.host.querySelector('.prConfirm [role="radiogroup"][aria-label="Merge method"]')!;
+    const radios = [...group.querySelectorAll('[role="radio"]')];
+    assert.deepEqual(radios.map((b) => [b.textContent, b.getAttribute("aria-checked")]), [["Squash", "true"], ["Rebase", "false"]]);
+    await React.act(async () => (radios[1] as HTMLButtonElement).click());
+    assert.ok(view.host.textContent.includes("Merge #9 into main rebased onto it, at a1b2c3d?"));
+    const confirm = [...view.host.querySelectorAll(".prConfirm button")].find((b) => b.textContent === "Merge")!;
+    await React.act(async () => (confirm as HTMLButtonElement).click());
+    assert.equal(sent[0][1].method, "rebase");
+    // One allowed method needs no choice.
+    await view.show({ status: status(), detail, watch, merge: merge({ rev: 3 }) });
+    await view.click("Merge");
+    assert.ok(!view.host.querySelector('[aria-label="Merge method"]'));
+  } finally {
+    await view.done();
+  }
+});
+
 test("a repository whose merge method GitHub did not report offers no Merge and says why", () => {
   const unknown: PrDetail = { ...detail, method: null, methods: [] };
   // The engine refuses with no method known; even a stale can_merge never enables Merge here.
@@ -626,7 +704,8 @@ test("the confirmation and the details notice are flat, with no edge", async () 
 });
 
 test("the merge request carries the method its confirmation named", async () => {
-  const view = await mount({ status: status(), detail, watch, merge: merge({ method: "rebase" }) });
+  // The engine's default is always one of the methods it allows.
+  const view = await mount({ status: status(), detail, watch, merge: merge({ method: "rebase", methods: ["rebase"] }) });
   const sent: any[] = [];
   g.novaCall = async (_: string, args: any) => (sent.push(args), merge({ state: "merging", can_merge: false }));
   try {

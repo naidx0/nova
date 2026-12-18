@@ -1,7 +1,7 @@
 // The Pull request tool in the real app, light and dark: a coding thread whose agent opened a request, read through a
 // fake gh (tests/fixtures/fake-bins/fake-gh-pr) the run rewrites between shots. Ready, checks failing with a log open,
-// waiting, conflicts, fork, blocked by a review, the details unreadable, a merge confirming, merging, queued and
-// refused, watched and fixing, GitHub unreachable, merged in the app and no request. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile, no network). Shots land
+// waiting, conflicts, fork, blocked by a review, the details unreadable, a merge confirming (with a choice of method),
+// merging, queued, refused and unconfirmed, watched and fixing, GitHub unreachable, merged in the app and no request. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile, no network). Shots land
 // in target/proof/desktop/pr/shots/.
 //
 //   cargo build --locked -p seq-bridge -p sequence-daemon && npm run build --prefix desktop
@@ -299,6 +299,37 @@ try {
     await word("Merge refused");
     await page.waitForTimeout(300);
     await shot(`refused-${theme}`);
+
+    // A repository that allows squash and rebase: the question offers both, starting at its default.
+    setWorld({ view: view({ headRefOid: sha(60 + i) }), graphql: { data: { repository: {
+      ...graphql().data.repository, rebaseMergeAllowed: true } } } });
+    await showing("Ready to merge");
+    await confirm();
+    const methods = panel.getByRole("radiogroup", { name: "Merge method" });
+    assert.equal(await methods.getByRole("radio", { name: "Squash" }).getAttribute("aria-checked"), "true");
+    await methods.getByRole("radio", { name: "Rebase" }).click();
+    await panel.getByText("rebased onto it", { exact: false }).waitFor();
+    await page.waitForTimeout(250);
+    await shot(`methods-${theme}`);
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+
+    // GitHub took a merge but could not be read to confirm it, and then only its status comes back: neither is a good
+    // read, so the merge stays unconfirmed, with Refresh.
+    const held = view({ headRefOid: sha(70 + i) });
+    setWorld({ view: held, merge_queue: true, merge_wait: 4 });
+    await showing("Ready to merge");
+    await confirm();
+    await merge();
+    await word("Merging");
+    setWorld({ view: held, merge_queue: true, auth: false });
+    await panel.getByText("GitHub did not answer the merge. Refresh to check.").or(
+      panel.locator(".prState b", { hasText: "Merge status unknown" })).first().waitFor({ timeout: 20000 });
+    setWorld({ view: held, merge_queue: true, graphql: null });
+    await reread();
+    await word("Merge status unknown");
+    await panel.getByText("Details could not be read").waitFor();
+    await page.waitForTimeout(300);
+    await shot(`unconfirmed-${theme}`);
   }
 
   // Watched: a failing check and a review comment go to the agent in one follow-up, and the panel says so.
@@ -343,7 +374,7 @@ try {
   const calls = readFileSync(ghWorld + ".log", "utf8").split(/\r?\n/);
   const merges = calls.filter((l) => l.startsWith("pr merge"));
   const branch = " --delete-branch --repo github.com/acme/shop";
-  assert.deepEqual(merges, [[20, ""], [30, branch], [21, ""], [31, branch], [40, ""]]
+  assert.deepEqual(merges, [[20, ""], [30, branch], [70, ""], [21, ""], [31, branch], [71, ""], [40, ""]]
     .map(([n, more]) => `pr merge ${URL} --squash --match-head-commit ${sha(n)}${more}`));
   writeFileSync(join(evidence, "gh-calls.txt"), calls.join("\n"));
   console.log("Verified the Pull request tool in", evidence);
