@@ -1020,6 +1020,9 @@ mod lifecycle_tests {
                 "chats",
                 "connector_approve",
                 "connector_denied",
+                // A server's question asks the person on the run's card and writes nothing; the tool call it came in
+                // was judged by connector_approve, as the other connector ops are.
+                "connector_elicit",
                 "connector_grant",
                 "connector_http",
                 "connector_run_authorize",
