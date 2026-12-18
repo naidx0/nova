@@ -416,6 +416,8 @@ async fn a_watch_sends_each_comment_once_and_stops_at_the_cap_for_a_head() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_the_agent_opened_lands_on_its_thread() {
     let (dir, app, tid, gh) = pr_thread("pr-found");
+    // A matching origin alone cannot establish that this is the thread's PR.
+    wt_git(&dir.join("project"), &["checkout", "-b", "seq/4"]);
     // Discovery now requests the exact link after matching it to this checkout.
     wt_git(
         &dir.join("project"),
@@ -926,6 +928,8 @@ async fn a_watched_panel_shares_one_review_read() {
 #[tokio::test]
 async fn only_the_linked_request_on_the_checkouts_origin_is_read() {
     let (dir, app, _, gh) = pr_thread("pr-link");
+    // A matching origin alone cannot establish that this is the thread's PR.
+    wt_git(&dir.join("project"), &["checkout", "-b", "seq/4"]);
     let project = dir.join("project");
     let live = &app.live;
     let tid = live
