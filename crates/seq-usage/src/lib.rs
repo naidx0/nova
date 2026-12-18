@@ -1630,6 +1630,29 @@ impl LogRoot {
             dir: codex_home.join("sessions"),
         }
     }
+    /// Active logs, newest write first. Only discovery: the transcript reader validates the layout and opens the file.
+    pub fn transcripts(&self) -> impl Iterator<Item = PathBuf> {
+        Self::newest(std::iter::once(self.dir.clone()).filter(|dir| !dir.is_symlink()))
+    }
+
+    fn newest(dirs: impl Iterator<Item = PathBuf>) -> impl Iterator<Item = PathBuf> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let mut files = vec![];
+        for dir in dirs {
+            jsonl_files(&dir, &mut files);
+        }
+        // A page or a budgeted usage scan usually consumes only a small part of this walk.
+        let mut heap: BinaryHeap<_> = files
+            .into_iter()
+            .map(|p| {
+                let at = p.symlink_metadata().and_then(|m| m.modified()).ok();
+                (at, Reverse(p))
+            })
+            .collect();
+        std::iter::from_fn(move || heap.pop().map(|(_, Reverse(path))| path))
+    }
+
     /// The folders its logs sit in: for Codex also the flat `archived_sessions` beside `sessions`, where the app moves
     /// a thread it archives (else 90 days of Codex read as none).
     pub fn dirs(&self) -> Vec<PathBuf> {
@@ -1795,7 +1818,7 @@ fn jsonl_files_at(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             if depth < WALK_DEPTH {
                 jsonl_files_at(&p, depth + 1, out);
             }
-        } else if p.extension().is_some_and(|x| x == "jsonl") {
+        } else if ft.is_file() && p.extension().is_some_and(|x| x == "jsonl") {
             out.push(p);
         }
     }
@@ -1983,6 +2006,16 @@ impl Usage {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Historical Nova runs, including requests where the log arrived first and adopted the run's class.
+    pub fn nova_sessions(&self) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare(
+            "SELECT DISTINCT provider || ':' || session_id FROM usage_events
+            WHERE session_id <> '' AND (source='run' OR task_class<>'unknown')",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Insert one event of our own run (`AgentEvent::Usage`) with `source: run`. Returns false when
@@ -2437,21 +2470,15 @@ impl Usage {
 
     /// Like [`Usage::scan_budget`], also returning `true` once every file under `root` has been visited.
     pub fn scan_slice(&self, root: &LogRoot, budget: Option<Duration>) -> Result<(usize, bool)> {
-        let mut files = vec![];
-        for dir in root.dirs() {
-            jsonl_files(&dir, &mut files);
-        }
-        let mtime = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let mut files: Vec<_> = files.into_iter().map(|p| (mtime(&p), p)).collect();
-        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let files = LogRoot::newest(root.dirs().into_iter());
         let start = std::time::Instant::now();
         let mut n = 0;
-        for (i, (_, f)) in files.iter().enumerate() {
+        for (i, f) in files.enumerate() {
             if i > 0 && budget.is_some_and(|b| start.elapsed() >= b) {
                 return Ok((n, false));
             }
             // One file that cannot be read (removed, locked, no permission) must not stop the others.
-            n += self.ingest_file(root, f).unwrap_or(0);
+            n += self.ingest_file(root, &f).unwrap_or(0);
         }
         Ok((n, true))
     }

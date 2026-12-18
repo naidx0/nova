@@ -274,7 +274,9 @@ test("a window that closes withdraws its OS notifications", () => {
 
 // The window's notices are a closed set: `notice.<kind>("<id>", ...)` from message_base.tsx, each id with its one
 // kind. Nothing else reaches sonner: no toast, no notify, no import of it outside the toaster and the notice API.
-const ALLOWED: Record<string, string> = { "thread-undo": "undo", "join-request": "needsYou", "needs-you": "needsYou", fail: "background" };
+const ALLOWED: Record<string, string> = {
+  "thread-undo": "undo", "import-undo": "undo", "join-request": "needsYou", "needs-you": "needsYou", fail: "background",
+};
 const KINDS = new Set(["undo", "needsYou", "background"]);
 const RAW_OK = new Set(["toaster.tsx", "message_base.tsx"]);
 type Node = { type: string; start: number; [key: string]: any };

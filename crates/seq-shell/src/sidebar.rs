@@ -13,7 +13,7 @@ use sequence_core::store::{Message, Thread, ThreadMark, ThreadStatus};
 use sequence_core::teammates::Teammate;
 use sequence_core::Store;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// The sidebar's data, built on the store's read owner so `native/scenes/src/real.rs::sidebar()` never locks the
@@ -26,6 +26,7 @@ pub struct SidebarSnapshot {
     pub summary_by_thread: HashMap<i64, RoomSummaryRow>,
     /// Non-DM threads (`dm::without_dms(s.threads())`).
     pub threads: Vec<Thread>,
+    pub imported_threads: Option<HashSet<i64>>,
     /// Settled timestamps and thread colours (`Store::thread_marks`).
     pub thread_marks: HashMap<i64, ThreadMark>,
     /// Home workspace id per thread (`Store::thread_workspaces`).
@@ -58,6 +59,7 @@ impl Default for SidebarSnapshot {
             room_summaries: Vec::new(),
             summary_by_thread: HashMap::new(),
             threads: Vec::new(),
+            imported_threads: None,
             thread_marks: HashMap::new(),
             thread_workspaces: HashMap::new(),
             teammates: Vec::new(),
@@ -303,6 +305,7 @@ pub(crate) fn build_sidebar_snapshot(s: &Store) -> SidebarSnapshot {
         room_summaries,
         summary_by_thread,
         threads,
+        imported_threads: s.imported_thread_ids().ok(),
         thread_marks,
         thread_workspaces,
         teammates,

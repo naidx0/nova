@@ -39,7 +39,43 @@ before(async () => {
     const sends = global.sends = [];
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
-      if (op === "home") return { projects: [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
+      if (op === "first_run") return { done: !!global.skipped };
+      if (op === "first_run_set_done") { global.skipped = args.done; return null; }
+      if (op === "history.batches") return global.batches || [];
+      if (op === "history.undo") {
+        global.undone = args.batch;
+        global.batches = [];
+        return {removed: 1, threads: ["12"]};
+      }
+      if (op === "history.list" && global.aliasPages) return global.aliasPages.shift();
+      if (op === "history.import" && global.aliasPages) {
+        global.picked = args.items;
+        return {added:args.items.length,failed:0,thread:null,batch:"picked"};
+      }
+      if (op === "archived_threads" && global.archivedImport) return [{id:"8",title:"Review notes"}];
+      if (op === "restore_thread" && global.archivedImport) return true;
+      if (op === "detail" && global.importedMessages) return {
+        detail:{thread_id:args.thread}, messages:global.importedMessages, imported:{provider:"claude",model:"test",folder:global.archivedImport?.path || "/studio"}
+      };
+      if (op === "history.import" && global.failImport) return new Promise((_, reject) => {
+        global.completeImport = () => reject(Error("Cannot read transcript"));
+      });
+      if (op === "connect.status" && global.paired) return {bound:true, pending:[]};
+      if (op === "connect.machines" && global.paired) return [{key:"peer", name:"Other device", online:true, state:"Active"}];
+      if (op === "history.import") return new Promise(resolve => global.completeImport = () => {
+        global.batches = [{batch: "abc", count: 1, at: 1700000000000}];
+        resolve({added:1, skipped:0, failed:0, thread:null, batch:"abc"});
+      });
+      if (op === "history.list" && global.holdScan) return new Promise(resolve => global.finishScan = () => {
+        global.holdScan = false;
+        if (global.emptyScan) return resolve({items:[],more:false,oversized:0});
+        resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",resolved:"/work",at:1000},
+          {key:"claude:id",file:"id",path:"/",resolved:"/",sensitive:true,at:1000}], more:false, oversized:3});
+      });
+      if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
+        ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
+      if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
+      if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
@@ -81,9 +117,8 @@ before(async () => {
     ipcMain.handle("clipboardImage", () => { global.reads++; return null; });
     app.whenReady().then(() => {
       const win = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: {
-        preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
+        backgroundThrottling: false, preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
       win.loadFile(join(__dirname, "index.html"));
-      win.once("ready-to-show", () => win.show());
     });
   `);
 });
@@ -114,18 +149,23 @@ async function open(t: TestContext, theme: string) {
 test("the first light frame keeps the live input, selection, paste and IME through commit and sends once", async t => {
   const { app, page, box, commit } = await open(t, "light");
   const keyboard = page.keyboard;
+  // Only the test driver can send keys during composition, even when another app takes focus.
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false);
   const node = await box.elementHandle();
   const bounds = await box.boundingBox();
   await keyboard.type("ab");
   await keyboard.press("ArrowLeft");
   await keyboard.insertText("🌿");
+  assert.equal(await box.inputValue(), "a🌿b");
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
   await commit();
   assert.ok(await node.evaluate(el => el === document.activeElement));
   assert.deepEqual(await box.boundingBox(), bounds);
   assert.equal(await box.evaluate(el => (el as HTMLTextAreaElement).selectionStart), 4);
+  assert.equal(await box.inputValue(), "a🌿にb");
   await cdp.send("Input.insertText", { text: "日" });
+  assert.equal(await box.inputValue(), "a🌿日b");
   await keyboard.type("c");
   assert.equal(await box.inputValue(), "a🌿日cb");
   await keyboard.press("Enter");
@@ -469,4 +509,209 @@ test("switching threads while creating a thread leaves the destination open", as
   assert.equal(await box.inputValue(), "second thread");
   await page.getByTitle("Compose", { exact: true }).click();
   assert.equal(await box.inputValue(), "next draft");
+});
+
+test("an empty first frame offers local work once and Skip leaves the composer empty", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    (globalThis as any).fresh = true;
+    (globalThis as any).startEngine();
+  });
+  const sheet = page.getByRole("dialog", { name: "Bring in your work from Claude Code and Codex" });
+  await sheet.waitFor();
+  assert.ok(await sheet.getByRole("checkbox").isChecked());
+  await sheet.getByRole("button", { name: "Skip" }).click();
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await app.evaluate(() => (globalThis as any).skipped), true);
+  assert.equal(await box.inputValue(), "");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("a late history scan leaves typing alone and the offer reopens the same import", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.holdScan = true;
+    engine.startEngine();
+  });
+  await app.evaluate(async () => {
+    while (!(globalThis as any).finishScan) await new Promise(r=>setTimeout(r,20));
+  });
+  await box.fill("keep this draft");
+  await app.evaluate(() => (globalThis as any).finishScan());
+  await page.getByRole("button", {name:"Import your Claude Code and Codex threads"}).click();
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),1);
+  assert.equal(await dialog.getByRole("checkbox",{checked:false}).count(),1);
+  assert.match(await dialog.innerText(), /3 .*32 MB/);
+  assert.match(await dialog.innerText(), /check|choose|select/i);
+  await dialog.getByText("Import 1 project").click();
+  const background = dialog.getByText("Run in background");
+  await background.click();
+  const settings = async () => {
+    await page.getByTitle("Settings", {exact:true}).click();
+    await page.locator(".sheet nav button").filter({hasText:"General"}).click();
+  };
+  await settings();
+  await page.getByText("Import projects",{exact:true}).click();
+  await background.waitFor();
+  await background.click();
+  await app.evaluate(() => (globalThis as any).completeImport());
+  await page.getByText("Undo",{exact:true}).waitFor();
+  await settings();
+  await page.locator(".sheet").getByRole("button",{name:/Undo/}).click();
+  await page.locator(".sheet").getByRole("button",{name:/Undo/}).waitFor({state:"detached"});
+  assert.equal(await app.evaluate(() => (globalThis as any).undone),"abc");
+  assert.equal(await box.inputValue(),"keep this draft");
+});
+
+test("Settings takes over a pending first scan and keeps its empty result visible",async t => {
+  const {app,page,commit} = await open(t,"light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.holdScan = engine.emptyScan = true;
+    engine.startEngine();
+  });
+  await page.getByTitle("Settings",{exact:true}).click();
+  await page.locator(".sheet nav button").filter({hasText:"General"}).click();
+  await page.getByText("Import projects",{exact:true}).click();
+  await page.getByText("Finding threads…").waitFor();
+  await app.evaluate(() => (globalThis as any).finishScan());
+  await page.getByText("No local threads found.").waitFor();
+  await page.locator(".historySheet").getByText("Close").click();
+});
+
+test("a long history list scrolls without hiding the title or import actions", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.longScan = true;
+    engine.startEngine();
+  });
+  const list = page.locator(".historyList");
+  await list.waitFor();
+  assert.ok(await list.evaluate(el => {
+    const sheet = el.closest("dialog")!;
+    return el.scrollHeight > el.clientHeight && sheet.scrollHeight <= sheet.clientHeight + 1;
+  }));
+});
+
+test("the handoff menu is available only for local non-imported rows", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.paired = true;
+    engine.startEngine(["1","2"].map(id => ({
+      id, title:"Thread "+id, workspace:"Studio", branch:"main", status:"Idle", imported:id==="2",
+    })));
+  });
+  const handoff = page.locator(".menu-h").filter({hasText:"Continue on"});
+  const click = (id:string) => page.locator(".threadRow").filter({hasText:"Thread "+id}).click({button:"right"});
+  await click("1");
+  await handoff.waitFor();
+  await page.keyboard.press("Escape");
+  await handoff.waitFor({state:"hidden"});
+  await click("2");
+  assert.equal(await handoff.count(), 0);
+});
+
+test("a background failure stays in Settings without interrupting typing", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.failImport = true;
+    engine.startEngine();
+  });
+  await page.getByText("Import 1 project").click();
+  await page.getByText("Run in background").click();
+  await box.fill("still writing");
+  await app.evaluate(() => (globalThis as any).completeImport());
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(await page.getByRole("dialog").count(),0);
+  assert.equal(await box.inputValue(),"still writing");
+  assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
+  assert.ok(await box.evaluate(el => el === document.activeElement));
+  await page.getByTitle("Settings",{exact:true}).click();
+  await page.locator(".sheet nav button").filter({hasText:"General"}).click();
+  await page.locator(".sheet").getByText(/Import failed/).waitFor();
+  assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
+  await page.getByText("Import projects",{exact:true}).click();
+  await page.getByText("Import 1 project").waitFor();
+});
+
+test("when an alias changes between pages, its new sensitive target starts unchecked", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = true;
+    engine.aliasPages = [
+      {items:[{key:"claude:one", file:"one", path:"/alias", resolved:"/studio", at:3000}], more:true},
+      {items:[
+        {key:"codex:two", file:"two", path:"/alias", resolved:"/home/.codex", sensitive:true, at:2000},
+        {key:"codex:three", file:"three", path:"/other", resolved:"/studio", at:1000},
+      ], more:false},
+    ];
+    engine.startEngine();
+  });
+  await page.getByText("Load older threads").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Load older threads").waitFor({state:"detached"});
+  await dialog.getByText(/2 threads/).waitFor();
+  assert.equal(await dialog.getByRole("checkbox", {checked:false}).count(),1);
+  assert.equal(await dialog.getByRole("checkbox", {checked:true}).count(),1);
+  assert.match(await dialog.innerText(), /2 threads/);
+  assert.equal(await dialog.locator("label:has(input:not(:checked)) code").innerText(), "/home/.codex");
+  assert.match(await dialog.innerText(), /Root or home folder/);
+  await dialog.getByText("Import 1 project").click();
+  await dialog.waitFor({state:"detached"});
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).picked.map((i:any) => i.key)),["claude:one","codex:three"]);
+});
+
+test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.importedMessages = [
+      {id:1, role:"user", body:"Which branch?"},
+      {id:2, role:"agent", body:"Use the preview branch."},
+      {id:3, role:"user", body:"Unanswered follow-up"},
+    ];
+    engine.startEngine([{id:"1",title:"Preview",workspace:"Studio",folder:"/studio",status:"Idle",imported:true}]);
+  });
+  await page.locator(".threadLink").getByText("Preview",{exact:true}).click();
+  await page.getByRole("button",{name:"Continue in a new thread"}).click();
+  await box.waitFor();
+  assert.match(await box.inputValue(), /Which branch\?[\s\S]*Use the preview branch/);
+  assert.doesNotMatch(await box.inputValue(), /Unanswered/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("an archived import continues in its saved folder before the workbench row returns", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.archivedImport = { path: "/library", name: "Library" };
+    engine.importedMessages = [{id:1, role:"user", body:"Question"}, {id:2, role:"agent", body:"Reply"}];
+    engine.startEngine([]);
+  });
+  const destination = page.getByRole("group", {name:"Where it runs"}).locator("button").first();
+  await destination.getByText("Studio", {exact:true}).waitFor();
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Archived threads", {exact:true}).click();
+  await page.getByText("Review notes", {exact:true}).waitFor();
+  await page.getByRole("button", {name:"Restore", exact:true}).click();
+  await page.getByRole("button", {name:"Continue in a new thread"}).click();
+  await box.waitFor();
+  assert.equal(await destination.innerText(), "Library");
+  assert.match(await box.inputValue(), /Question[\s\S]*Reply/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });

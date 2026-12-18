@@ -138,10 +138,11 @@ try {
   await row("Nightly build check").locator(".routineOpen").click();
   const history = row("Nightly build check").locator(".routineHistory li");
   await history.first().waitFor();
-  assert.match(await history.first().innerText(), /Run now[\s\S]*Failed[\s\S]*usage limit/);
+  assert.match(await history.first().innerText(), /Run now[\s\S]*Failed[\s\S]*This run failed\. Open the thread for details\./);
   // A failed run's explanation must stay readable at the minimum window width.
   await page.setViewportSize({ width: 940, height: 860 });
   const note = history.first().locator(".routineNote");
+  assert.equal(await note.getAttribute("title"), null);
   assert.ok(await note.evaluate((el) => el.scrollWidth <= el.clientWidth), "the full failure reason fits");
   await page.setViewportSize({ width: 1280, height: 860 });
   for (const theme of ["light", "dark"]) {

@@ -149,7 +149,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | A list group's row | `.group > .line` | `min-height: 60px` |
 | The hairline between rows | `.group > .line + .line` | `border-top: 1px solid var(--line)` |
 | Washed action | `button.sq` | `min-height: 44px`, `min-width: 150px`, `padding: 0 22px`, `border: 0`, `border-radius: 2px`, `background: color-mix(in srgb, var(--t1) 9%, transparent)`, `backdrop-filter: blur(20px) saturate(1.4)`, `font-weight: 500`, `letter-spacing: -0.02em` |
-| Washed action on hover | `button.sq:not(:disabled):hover` | `background: var(--line2)` |
+| Washed action on hover | `button.sq:not(:disabled):not([aria-disabled="true"]):hover` | `background: var(--line2)` |
 | Primary | `button.sq.solid` | `background: color-mix(in srgb, var(--t1) 92%, transparent)`, `color: var(--bg)` |
 | Primary on hover | `button.sq.solid:not(:disabled):hover` | `background: var(--t2)` |
 | Primary, disabled | `button.sq.solid:disabled` | `background: var(--s2)`, `color: var(--quiet)` |
@@ -462,11 +462,11 @@ Never recolour it with an accent, stretch it or add effects.
 
 ### Notices
 
-- Only three things are a notice: Undo after Settle or Archive, a thread or a room that needs the person, and what
-  went wrong out of their sight. A finished or failed thread, a new message and a connector that connected say so on
-  their own rows; an error in the composer stays under it (`role="alert"`). Code reaches a notice only through
-  `notice.undo`, `notice.needsYou` and `notice.background` (`message_base.tsx`), each id with its one kind
-  (`desktop/test/notices.test.tsx`).
+- Only three things are a notice: Undo after Settle, Archive or an import of threads, a thread or a room that needs
+  the person, and what went wrong out of their sight. A finished or failed thread, a new message and a connector that
+  connected say so on their own rows; an error in the composer stays under it (`role="alert"`). Code reaches a notice
+  only through `notice.undo`, `notice.needsYou` and `notice.background` (`message_base.tsx`), each id with its one
+  kind (`desktop/test/notices.test.tsx`).
 - One at a time. A notice is a one-line pill, 28 px high, of the update sheet's glass (`.toast`): the same thin fill,
   blur, hairline edge, 4 px corners and Geist 500 at -0.02em, with no note under it. Every kind is one line: one too
   long for its place ends in an ellipsis, and its whole text is the line's text and title.
