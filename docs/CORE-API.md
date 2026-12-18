@@ -1756,19 +1756,22 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   48 KB at most); a check that is not an Actions job is an error naming its own page.
   **Merging in the app** (`crate::pr_merge`): the engine holds each merge by PR URL and head commit, in one of `idle`,
   `merging`, `queued`, `merged`, `refused` (with a `reason`) or `unknown`; the panel only draws it. `merge` in the panel
-  read is `null` with no request, else `{state, reason?, url, head, can_merge, method, delete_branch, merge_queue}` for
-  the status's head (the last good read's head while GitHub cannot be read). Each panel read takes a ticket before it
+  read is `null` with no request, else `{state, reason?, url, head, can_merge, method, methods, delete_branch, merge_queue,
+  rev}` for the status's head (the last good read's head while GitHub cannot be read). Each panel read takes a ticket before it
   asks GitHub and lands only when no newer read did, so a slow read for an old head changes nothing; a status and
   detail that both came back are a good read, anything else a failed one. `can_merge` holds only when the state is `idle`, the newest
   read was good and named this head, and it said the request is ready (`mergeability` `ready`), open, not queued and
   not from a fork, with a full head commit, and named a method the repository allows (`method` is null when GitHub did
-  not say, so nothing is offered). `pr_merge {thread_id, url, head, base, method, delete_branch,
-  delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation named. `url` must be the thread's stored request (else an error). For a
+  not say, so nothing is offered). `method` is the repository default and `methods` every method it allows, as GitHub
+  reported them; the person may confirm any of `methods`. `rev` is the book's revision, which rises with every change:
+  the panel read, the `pr_merge` reply and the event all carry it, and the panel keeps the `merge` with the highest
+  `rev` it has seen for the request, so a late answer never draws an older state. `pr_merge {thread_id, url, head, base, method, delete_branch,
+  delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation chose. `url` must be the thread's stored request (else an error). For a
   head that is `merging`, `queued`, `merged`, `unknown`, or `refused` since its last good read, or whose gh process is
   still running, it answers that state again and asks GitHub nothing: a retry after a refusal needs a new good read of
   that head first. It is `refused` when `can_merge` does not hold for this exact `head` and `base`, when GitHub
-  reported no allowed method or the repository does not allow `method`, when `method`
-  differs from the newest read's (another thread's read counts: the book is per request; "confirm the merge again"), or
+  reported no allowed method, when the newest read's `methods` do not include `method` (another thread's read counts:
+  the book is per request), or
   `delete_branch_default` (the repository default the person's branch choice was seeded from) differs from the newest
   read's `delete_branch`. Else it answers `merging` at once and runs `gh pr merge <url> --<method> --match-head-commit
   <head>` in the background, adding `--delete-branch --repo <host/owner/name>` (gh deletes the branch on GitHub only and
@@ -1784,7 +1787,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   a failed read changes no state. A read of a new head drops the old heads' states except a running merge. Every
   change is `thread://pr_merge {thread_id, url, merge}`; the panel draws it when `url` and `merge.head` are the request
   and head it shows. The book lives in the engine process: closing the panel changes nothing. The panel's
-  confirmation is bound to the request, head, base, method and branch default it opened on; any change closes it.
+  confirmation offers the allowed methods, starting at the default, and is bound to the request, head, base, allowed
+  methods and branch default it opened on; any change closes it. While the `pr_merge` call is out its Merge is disabled
+  and claims nothing: the panel says `merging` only once the engine has.
   When the repository deletes merged branches it says so instead of offering a switch, and under a required merge queue
   with no such policy it offers none.
   **Merge on GitHub** opens the displayed PR URL in the browser and stays as the second action. Local

@@ -1695,7 +1695,7 @@ async fn a_reopened_panel_sends_no_second_merge_for_the_same_head() {
     assert_eq!(
         shown["merge"],
         json!({ "state": "idle", "url": URL, "head": HEAD_A, "can_merge": true, "method": "squash",
-                "delete_branch": true, "merge_queue": false })
+                "methods": ["squash"], "delete_branch": true, "merge_queue": false, "rev": shown["merge"]["rev"] })
     );
     let first = live
         .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
@@ -1706,6 +1706,9 @@ async fn a_reopened_panel_sends_no_second_merge_for_the_same_head() {
     let reopened = live.thread_pr_panel(tid, gh.path.clone()).await;
     assert_eq!(reopened["merge"]["state"], "merging");
     assert_eq!(reopened["merge"]["can_merge"], false);
+    // Each carrier's view is ordered: the reply is newer than the read before it, the read after newer still.
+    let rev = |v: &Value| v["rev"].as_u64().unwrap();
+    assert!(rev(&shown["merge"]) < rev(&first) && rev(&first) < rev(&reopened["merge"]));
     let again = live
         .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
         .await
@@ -2007,8 +2010,9 @@ async fn a_required_merge_queue_never_gets_delete_branch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Two threads show one request. One confirmed a squash; the other's newer read finds the repository now rebases:
-/// the first merge is refused before GitHub is asked, and must be confirmed again.
+/// Two threads show one request. One confirmed a squash; the other's newer read finds the repository now allows only
+/// rebase: the first merge is refused before GitHub is asked. (The person now picks any allowed method, so a changed
+/// default alone no longer refuses; a method the repository stopped allowing still does.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_merge_by_a_method_the_repository_no_longer_uses_is_refused() {
     let (dir, app, tid, gh) = pr_thread("pr-merge-method");
@@ -2031,6 +2035,7 @@ async fn a_merge_by_a_method_the_repository_no_longer_uses_is_refused() {
     gh.edit(|w| {
         let repo = &mut w["graphql"]["data"]["repository"];
         repo["rebaseMergeAllowed"] = json!(true);
+        repo["squashMergeAllowed"] = json!(false);
         repo["viewerDefaultMergeMethod"] = json!("REBASE");
     });
     let elsewhere = live.thread_pr_panel(other, gh.path.clone()).await;
@@ -2044,7 +2049,7 @@ async fn a_merge_by_a_method_the_repository_no_longer_uses_is_refused() {
         sent["reason"]
             .as_str()
             .unwrap()
-            .contains("merge method changed"),
+            .contains("does not allow this merge method"),
         "{sent}"
     );
     assert!(gh.merges().is_empty(), "{:?}", gh.calls());
