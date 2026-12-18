@@ -2131,10 +2131,12 @@ pub struct PrDetail {
     pub delete_branch: bool,
     /// GitHub reports a merge queue entry or an auto-merge request for it.
     pub queued: bool,
+    /// Its base branch requires a merge queue (`isMergeQueueEnabled`): gh then refuses `--delete-branch`.
+    pub merge_queue: bool,
 }
 
 // One line per query so a Windows gh shim can forward it.
-const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){mergeQueueEntry{id} autoMergeRequest{enabledAt} participants(first:30){nodes{login}} REVIEWS THREADS}}}";
+const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){isMergeQueueEnabled mergeQueueEntry{id} autoMergeRequest{enabledAt} participants(first:30){nodes{login}} REVIEWS THREADS}}}";
 const THREADS: &str = "reviewThreads(first:50){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line COMMENTS}}";
 const COMMENTS: &str = "comments(first:20){pageInfo{hasNextPage endCursor} nodes{id body url authorAssociation author{__typename login} editor{login}}}";
 const REVIEWS: &str = "reviews(first:50,states:[CHANGES_REQUESTED,COMMENTED]){pageInfo{hasNextPage endCursor} nodes{id state body url authorAssociation author{__typename login} editor{login}}}";
@@ -2240,6 +2242,7 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
         method,
         delete_branch: repo["deleteBranchOnMerge"] == true,
         queued: pr["mergeQueueEntry"].is_object() || pr["autoMergeRequest"].is_object(),
+        merge_queue: pr["isMergeQueueEnabled"] == true,
     }
 }
 

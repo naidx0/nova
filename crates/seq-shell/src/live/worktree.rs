@@ -396,6 +396,15 @@ impl Live {
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
         let discovering = reply.is_some();
+        // This thread's read generation: a read that a newer one overtook leaves no trace (no store write, event,
+        // watch step, merge book entry or settle) and answers `superseded`.
+        let generation = {
+            let mut reads = self.pr_reads.guard();
+            let g = reads.entry(tid).or_default();
+            *g += 1;
+            *g
+        };
+        let current = || self.pr_reads.guard().get(&tid) == Some(&generation);
         // A panel read feeds the merge book: its ticket is taken before GitHub is asked, so a slower read lands nothing.
         // A good read lands under the URL GitHub names (a request found by its branch has none stored yet).
         let merge_read = panel
@@ -425,13 +434,35 @@ impl Live {
         .await;
         match read {
             Ok(Ok(st)) => {
+                if discovering && !matches!(self.store.guard().session_pr(tid), Ok(None)) {
+                    return json!({"state":"none"});
+                }
+                let detail = if let Some(panel) = panel.filter(|_| !st.url.is_empty()) {
+                    let url = st.url.clone();
+                    let read = self
+                        .gh_read(&at, &gh_path, move |d, p, o| {
+                            worktree::pr_detail(d, &url, p, o)
+                        })
+                        .await;
+                    *panel = match &read {
+                        Ok(d) => json!(d),
+                        Err(e) => json!({"error": e}),
+                    };
+                    Some(read)
+                } else {
+                    None
+                };
+                let mut v =
+                    serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }));
+                v["mergeability"] = json!(st.mergeability());
+                if !current() {
+                    v["superseded"] = json!(true);
+                    return v;
+                }
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let (changed, was_eligible) = {
                     let s = self.store.guard();
-                    if discovering && !matches!(s.session_pr(tid), Ok(None)) {
-                        return json!({"state":"none"});
-                    }
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
@@ -463,21 +494,6 @@ impl Live {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
                     }
                 }
-                let detail = if let Some(panel) = panel.filter(|_| !st.url.is_empty()) {
-                    let url = st.url.clone();
-                    let read = self
-                        .gh_read(&at, &gh_path, move |d, p, o| {
-                            worktree::pr_detail(d, &url, p, o)
-                        })
-                        .await;
-                    *panel = match &read {
-                        Ok(d) => json!(d),
-                        Err(e) => json!({"error": e}),
-                    };
-                    Some(read)
-                } else {
-                    None
-                };
                 if let Some((_, ticket)) = merge_read.as_ref().filter(|_| !st.url.is_empty()) {
                     let seen = detail.as_ref().and_then(|d| d.as_ref().ok()).map(|d| {
                         crate::pr_merge::Seen {
@@ -489,6 +505,7 @@ impl Live {
                             method: d.method,
                             delete_branch: d.delete_branch,
                             queued: d.queued,
+                            merge_queue: d.merge_queue,
                         }
                     });
                     self.pr_merge_read(tid, &st.url, *ticket, seen);
@@ -499,12 +516,13 @@ impl Live {
                 if matches!(st.state.as_str(), "merged" | "closed") {
                     self.pr_settle(tid, &st.state);
                 }
-                let mut v =
-                    serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }));
-                v["mergeability"] = json!(st.mergeability());
                 v
             }
             Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
+            Ok(Err(e)) if !current() => json!({ "state": "unknown", "why": e, "superseded": true }),
+            Err(e) if !current() => {
+                json!({ "state": "unknown", "why": e.to_string(), "superseded": true })
+            }
             Ok(Err(e)) => {
                 self.pr_watch_unread(tid);
                 if let Some((Some(url), ticket)) = &merge_read {
@@ -558,7 +576,11 @@ impl Live {
                 status["head_sha"].as_str(),
             ),
         };
-        json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid), "merge": merge })
+        let mut v = json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid), "merge": merge });
+        if status["superseded"] == true {
+            v["superseded"] = json!(true);
+        }
+        v
     }
 
     /// Merge thread `tid`'s pull request at the head and base the panel showed, deleting its branch on GitHub with
@@ -582,7 +604,7 @@ impl Live {
             let started = book.start(&url, &ask);
             (started, book.view(&url, Some(&ask.head)))
         };
-        let (attempt, method) = match started {
+        let started = match started {
             Ok(go) => go,
             Err(crate::pr_merge::NotStarted::Already) => return Ok(view),
             Err(crate::pr_merge::NotStarted::Refused) => {
@@ -593,32 +615,27 @@ impl Live {
         self.emit_pr_merge(tid, &url, view.clone());
         let me = self.clone();
         crate::rt::spawn(async move {
-            me.pr_merge_run(tid, dir, url, ask, attempt, method, path)
+            me.pr_merge_run(tid, dir, url, ask.head, started, path)
                 .await
         });
         Ok(view)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Run one started merge to its end. Its attempt stays held in the book until gh ends, even past the wait, so no
+    /// second merge of the head can start while this one may still land; the answer then lands with a fresh read.
     async fn pr_merge_run(
         &self,
         tid: i64,
         dir: std::path::PathBuf,
         url: String,
-        ask: crate::pr_merge::Ask,
-        attempt: u64,
-        method: worktree::MergeMethod,
+        head: String,
+        go: crate::pr_merge::Started,
         path: std::ffi::OsString,
     ) {
         let off = self.gh_off();
-        let (u, head, p, delete) = (
-            url.clone(),
-            ask.head.clone(),
-            path.clone(),
-            ask.delete_branch,
-        );
+        let (u, h, p) = (url.clone(), head.clone(), path.clone());
         let mut work = crate::rt::spawn_blocking(move || {
-            worktree::pr_merge(&dir, &u, &head, method, delete, &p, &off)
+            worktree::pr_merge(&dir, &u, &h, go.method, go.delete_branch, &p, &off)
         });
         let wait = self.pr_merges.guard().wait;
         let done = match tokio::time::timeout(wait, &mut work).await {
@@ -626,18 +643,26 @@ impl Live {
             Err(_) => {
                 let view = {
                     let mut book = self.pr_merges.guard();
-                    book.timed_out(&url, &ask.head, attempt);
-                    book.view(&url, Some(&ask.head))
+                    book.timed_out(&url, &head, go.attempt);
+                    book.view(&url, Some(&head))
                 };
                 self.emit_pr_merge(tid, &url, view);
                 work.await
             }
         };
         let answer = match done {
-            // GitHub took it: a fresh read says whether it landed or waits in a queue (and settles the thread).
+            // GitHub took it: a fresh read says whether it landed or waits in a queue (and settles the thread). A read
+            // another one overtook says nothing, so it reads again, a few times at most.
             Ok(Ok(())) => {
-                let read = self.thread_pr_panel(tid, path).await;
-                Ok(match read["status"]["state"].as_str() {
+                let mut state = None;
+                for _ in 0..3 {
+                    let read = self.thread_pr_panel(tid, path.clone()).await;
+                    if read["superseded"] != true {
+                        state = read["status"]["state"].as_str().map(String::from);
+                        break;
+                    }
+                }
+                Ok(match state.as_deref() {
                     Some("merged") => Some(true),
                     Some("open" | "draft") => Some(false),
                     _ => None,
@@ -648,8 +673,8 @@ impl Live {
         };
         let view = {
             let mut book = self.pr_merges.guard();
-            book.finish(&url, &ask.head, attempt, answer);
-            book.view(&url, Some(&ask.head))
+            book.finish(&url, &head, go.attempt, answer);
+            book.view(&url, Some(&head))
         };
         self.emit_pr_merge(tid, &url, view);
     }

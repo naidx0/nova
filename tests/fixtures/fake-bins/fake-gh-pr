@@ -14,8 +14,11 @@ caller may rewrite between calls:
                                    a login not listed is not a collaborator (HTTP 404); null: every call fails
      "logs": {"<job id>": "..."},  `gh run view --job <id> --log-failed` answers; null: the call fails
      "merge": null,                a string: `gh pr merge` refuses with it; else the view turns MERGED
-     "merge_queue": false,         true: `gh pr merge` succeeds and the request stays open, in the merge queue
-     "merge_wait": 0}              seconds `gh pr merge` takes before it answers (a GitHub that does not answer)
+     "merge_queue": false,         true: the base requires a merge queue (`isMergeQueueEnabled` in every GraphQL
+                                   answer); `gh pr merge` succeeds and the request stays open, queued, and
+                                   `--delete-branch` is refused, as gh refuses it with a required queue
+     "merge_wait": 0,              seconds `gh pr merge` takes before it answers (a GitHub that does not answer)
+     "view_wait": 0}               seconds `gh pr view` takes, on the world as it was when the call began
 
 `gh pr merge --match-head-commit <sha>` refuses as GitHub does when the view's `headRefOid` is another commit.
 
@@ -42,6 +45,7 @@ def main():
         print("error connecting to api.github.com", file=sys.stderr)
         return 1
     if head == ["pr", "view"]:
+        time.sleep(world.get("view_wait") or 0)
         view = world.get("view")
         if view is None:
             print("no pull requests found for branch \"seq/1\"", file=sys.stderr)
@@ -54,6 +58,8 @@ def main():
         if answer is None:
             print("HTTP 502: Bad Gateway", file=sys.stderr)
             return 1
+        if world.get("merge_queue") and not after:
+            answer["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = True
         print(json.dumps(answer))
         return 0
     if args[:1] == ["api"] and args[-1].endswith("/permission"):
@@ -84,6 +90,9 @@ def main():
         match = args[args.index("--match-head-commit") + 1] if "--match-head-commit" in args else None
         if match is not None and match != (world.get("view") or {}).get("headRefOid"):
             print("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)", file=sys.stderr)
+            return 1
+        if world.get("merge_queue") and "--delete-branch" in args:
+            print("--delete-branch is not supported when the base branch requires a merge queue", file=sys.stderr)
             return 1
         refusal = world.get("merge")
         if refusal:

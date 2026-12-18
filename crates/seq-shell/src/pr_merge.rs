@@ -51,7 +51,10 @@ pub struct Seen {
     pub method: MergeMethod,
     /// The repository deletes a branch once its request merges.
     pub delete_branch: bool,
+    /// GitHub reports a merge queue entry or an auto-merge request for it.
     pub queued: bool,
+    /// The base branch requires a merge queue: GitHub refuses `--delete-branch` there.
+    pub merge_queue: bool,
 }
 
 /// What a person asked to merge: the head and base the panel showed, their branch choice, and the repository default
@@ -64,10 +67,20 @@ pub struct Ask {
     pub delete_branch_default: bool,
 }
 
+/// A merge the book started: its attempt, the method the repository merges by, and whether gh is to delete the
+/// branch (only when the repository neither deletes merged branches itself nor requires a merge queue).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    pub attempt: u64,
+    pub method: MergeMethod,
+    pub delete_branch: bool,
+}
+
 /// Why a merge did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotStarted {
-    /// This head is already merging, queued, merged or unknown: nothing more goes to GitHub.
+    /// This head is already merging, queued, merged, unknown or refused since its last good read, or its gh process
+    /// is still running: nothing more goes to GitHub.
     Already,
     /// The book refused it before GitHub was asked.
     Refused,
@@ -80,6 +93,8 @@ struct Entry {
     at: u64,
     /// The ticket of the merge that set it, so only that merge's answer lands.
     attempt: u64,
+    /// That merge's gh process has not ended: whatever the panel shows, the head starts nothing new.
+    alive: bool,
 }
 
 #[derive(Debug, Default)]
@@ -133,14 +148,15 @@ impl Book {
             return;
         };
         // A new head starts over: an old head's refusal or queue never comes back. Its running merge still answers.
-        pr.heads
-            .retain(|h, e| *h == seen.head || e.phase == Phase::Merging);
+        pr.heads.retain(|h, e| *h == seen.head || e.alive);
         if let Some(e) = pr.heads.get_mut(&seen.head) {
             let later = e.at < ticket;
             let next = match &e.phase {
                 _ if seen.merged => Phase::Merged,
                 Phase::Merging | Phase::Merged => e.phase.clone(),
                 _ if seen.queued => Phase::Queued,
+                // A merge past its wait whose gh still runs stays unknown: an open read does not free it.
+                _ if e.alive => e.phase.clone(),
                 // Ejected from the queue, a refusal or an unknown answer: GitHub's read settles it.
                 _ if later => Phase::Idle,
                 _ => e.phase.clone(),
@@ -161,6 +177,7 @@ impl Book {
                     phase,
                     at: ticket,
                     attempt: 0,
+                    alive: false,
                 },
             );
         }
@@ -170,14 +187,12 @@ impl Book {
     /// Start a merge of `url` at `ask.head`: the attempt's ticket and the method the repository merges by, or why it
     /// did not start. The merge goes only when the newest read succeeded and said this exact head and base are ready,
     /// and the branch choice was made against the repository's current default.
-    pub fn start(&mut self, url: &str, ask: &Ask) -> Result<(u64, MergeMethod), NotStarted> {
+    pub fn start(&mut self, url: &str, ask: &Ask) -> Result<Started, NotStarted> {
         let ticket = self.ticket();
         let pr = self.prs.entry(url.to_owned()).or_default();
         if let Some(e) = pr.heads.get(&ask.head) {
-            if matches!(
-                e.phase,
-                Phase::Merging | Phase::Queued | Phase::Merged | Phase::Unknown
-            ) {
+            // A refusal stands until a good read of this head clears it (`read`), so a retry needs one first.
+            if e.alive || e.phase != Phase::Idle {
                 return Err(NotStarted::Already);
             }
         }
@@ -208,10 +223,15 @@ impl Book {
                 phase,
                 at: ticket,
                 attempt: ticket,
+                alive: why.is_none(),
             },
         );
         match (why, &pr.seen) {
-            (None, Some((_, s))) => Ok((ticket, s.method)),
+            (None, Some((_, s))) => Ok(Started {
+                attempt: ticket,
+                method: s.method,
+                delete_branch: ask.delete_branch && !s.delete_branch && !s.merge_queue,
+            }),
             _ => Err(NotStarted::Refused),
         }
     }
@@ -237,6 +257,7 @@ impl Book {
     ) {
         let ticket = self.ticket();
         if let Some(e) = self.entry(url, head, attempt) {
+            e.alive = false;
             if matches!(e.phase, Phase::Merging | Phase::Unknown) {
                 e.phase = match answer {
                     Ok(Some(true)) => Phase::Merged,
@@ -257,27 +278,29 @@ impl Book {
             .filter(|e| e.attempt == attempt)
     }
 
-    /// What the panel draws for `url` at `head` (the newest read's head when `None`): `{state, reason?, head,
-    /// can_merge, method, delete_branch}`. `can_merge` only when the book would start a merge now.
+    /// What the panel draws for `url` at `head` (the newest read's head when `None`): `{state, reason?, url, head,
+    /// can_merge, method, delete_branch, merge_queue}`. `can_merge` only when the book would start a merge now.
     pub fn view(&self, url: &str, head: Option<&str>) -> Value {
         let pr = self.prs.get(url);
         let seen = pr.and_then(|p| p.seen.as_ref());
         let head = head.or(seen.map(|(_, s)| s.head.as_str())).unwrap_or("");
-        let phase = pr
-            .and_then(|p| p.heads.get(head))
-            .map_or(Phase::Idle, |e| e.phase.clone());
+        let entry = pr.and_then(|p| p.heads.get(head));
+        let phase = entry.map_or(Phase::Idle, |e| e.phase.clone());
         let fresh = seen
             .filter(|(t, s)| pr.is_some_and(|p| p.failed < *t) && s.head == head)
             .map(|(_, s)| s);
         let can = phase == Phase::Idle
+            && !entry.is_some_and(|e| e.alive)
             && sha(head)
             && fresh.is_some_and(|s| s.ready && !s.fork && !s.merged && !s.queued);
         let mut v = json!({
             "state": phase.word(),
+            "url": url,
             "head": head,
             "can_merge": can,
             "method": seen.map_or(MergeMethod::default(), |(_, s)| s.method),
             "delete_branch": seen.is_some_and(|(_, s)| s.delete_branch),
+            "merge_queue": seen.is_some_and(|(_, s)| s.merge_queue),
         });
         if let Phase::Refused(why) = phase {
             v["reason"] = json!(why);
@@ -304,6 +327,7 @@ mod tests {
             method: MergeMethod::Squash,
             delete_branch: false,
             queued: false,
+            merge_queue: false,
         }
     }
 
@@ -328,14 +352,98 @@ mod tests {
             .to_owned()
     }
 
+    /// A merge GitHub did not answer within the wait reads unknown, but its gh process may still land it: the head
+    /// stays held through a good read that says open and ready, and starts nothing, until that process ends.
+    #[test]
+    fn a_merge_past_its_wait_holds_its_head_until_its_process_ends() {
+        let mut b = Book::default();
+        read(&mut b, Some(seen(A)));
+        let first = b.start(URL, &ask(A)).unwrap();
+        b.timed_out(URL, A, first.attempt);
+        read(&mut b, Some(seen(A)));
+        assert_eq!(state(&b, A), "unknown");
+        assert_eq!(b.view(URL, Some(A))["can_merge"], false);
+        assert_eq!(b.start(URL, &ask(A)), Err(NotStarted::Already));
+        // The process ends with GitHub's refusal: that is its answer, and a later good read frees the head.
+        b.finish(
+            URL,
+            A,
+            first.attempt,
+            Err("Head branch was modified.".into()),
+        );
+        assert_eq!(state(&b, A), "refused");
+        read(&mut b, Some(seen(A)));
+        assert_eq!(b.view(URL, Some(A))["can_merge"], true);
+        assert!(b.start(URL, &ask(A)).is_ok());
+    }
+
+    /// A refused head retried at once, with no read in between: it needs a new good read of that head first.
+    #[test]
+    fn a_refused_head_needs_a_new_good_read_before_it_merges_again() {
+        let mut b = Book::default();
+        read(&mut b, Some(seen(A)));
+        let first = b.start(URL, &ask(A)).unwrap();
+        b.finish(URL, A, first.attempt, Err("Required status check".into()));
+        assert_eq!(b.start(URL, &ask(A)), Err(NotStarted::Already));
+        assert_eq!(b.view(URL, Some(A))["reason"], "Required status check");
+        read(&mut b, None);
+        assert_eq!(
+            b.start(URL, &ask(A)),
+            Err(NotStarted::Already),
+            "a failed read is not one"
+        );
+        read(&mut b, Some(seen(A)));
+        assert!(b.start(URL, &ask(A)).is_ok());
+    }
+
+    /// GitHub refuses `--delete-branch` under a required merge queue, and a repository that deletes merged branches
+    /// does it itself: the merge asks for deletion only when neither holds.
+    #[test]
+    fn deletion_is_asked_only_when_the_repository_leaves_it_to_the_person() {
+        let cases = [
+            (false, false, true, true),
+            (true, false, true, false),
+            (false, true, true, false),
+            (true, true, true, false),
+            (false, false, false, false),
+        ];
+        for (queue, auto, want, sent) in cases {
+            let mut b = Book::default();
+            read(
+                &mut b,
+                Some(Seen {
+                    merge_queue: queue,
+                    delete_branch: auto,
+                    ..seen(A)
+                }),
+            );
+            let go = b
+                .start(
+                    URL,
+                    &Ask {
+                        delete_branch: want,
+                        delete_branch_default: auto,
+                        ..ask(A)
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                go.delete_branch, sent,
+                "queue {queue}, auto {auto}, want {want}"
+            );
+            assert_eq!(b.view(URL, Some(A))["merge_queue"], queue);
+        }
+    }
+
     /// Closing and reopening the panel sent a second merge for the same head: the book starts one merge per head,
     /// and every later ask while it runs, queues or landed starts nothing.
     #[test]
     fn a_second_ask_for_a_running_or_queued_head_starts_nothing() {
         let mut b = Book::default();
         read(&mut b, Some(seen(A)));
-        let (attempt, method) = b.start(URL, &ask(A)).unwrap();
-        assert_eq!(method, MergeMethod::Squash);
+        let go = b.start(URL, &ask(A)).unwrap();
+        let attempt = go.attempt;
+        assert_eq!(go.method, MergeMethod::Squash);
         assert_eq!(b.start(URL, &ask(A)), Err(NotStarted::Already));
         assert_eq!(state(&b, A), "merging");
         b.finish(URL, A, attempt, Ok(Some(false)));
@@ -372,7 +480,7 @@ mod tests {
     fn a_queued_head_stays_queued_through_failed_reads_and_readiness_flips() {
         let mut b = Book::default();
         read(&mut b, Some(seen(A)));
-        let (attempt, _) = b.start(URL, &ask(A)).unwrap();
+        let attempt = b.start(URL, &ask(A)).unwrap().attempt;
         b.finish(URL, A, attempt, Ok(Some(false)));
         read(&mut b, None);
         assert_eq!(state(&b, A), "queued");
@@ -400,7 +508,7 @@ mod tests {
     fn a_late_answer_never_overwrites_a_newer_head() {
         let mut b = Book::default();
         read(&mut b, Some(seen(A)));
-        let (attempt, _) = b.start(URL, &ask(A)).unwrap();
+        let attempt = b.start(URL, &ask(A)).unwrap().attempt;
         let slow = b.ticket();
         read(&mut b, Some(seen(B)));
         b.read(URL, slow, Some(seen(A)));
@@ -425,7 +533,7 @@ mod tests {
     fn a_merge_without_an_answer_becomes_unknown_until_a_read_settles_it() {
         let mut b = Book::default();
         read(&mut b, Some(seen(A)));
-        let (attempt, _) = b.start(URL, &ask(A)).unwrap();
+        let attempt = b.start(URL, &ask(A)).unwrap().attempt;
         b.timed_out(URL, A, attempt);
         read(&mut b, None);
         read(&mut b, None);
@@ -451,7 +559,7 @@ mod tests {
     fn a_refusal_clears_on_the_next_good_read_and_never_returns() {
         let mut b = Book::default();
         read(&mut b, Some(seen(A)));
-        let (attempt, _) = b.start(URL, &ask(A)).unwrap();
+        let attempt = b.start(URL, &ask(A)).unwrap().attempt;
         b.finish(
             URL,
             A,

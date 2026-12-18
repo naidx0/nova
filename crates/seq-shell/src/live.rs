@@ -351,6 +351,8 @@ pub struct Live {
     pub(crate) pr_steps: Mutex<std::collections::HashSet<i64>>,
     /// Every in-app merge of a pull request, by URL and head commit (`crate::pr_merge`).
     pub(crate) pr_merges: Mutex<crate::pr_merge::Book>,
+    /// Each thread's newest pull request read, by generation: a read another overtook leaves no trace.
+    pub(crate) pr_reads: Mutex<HashMap<i64, u64>>,
     pub(crate) events_wake: Arc<Notify>,
     pub(crate) automations_wake: Arc<Notify>,
     pub(crate) teammates_wake: Arc<Notify>,
@@ -900,6 +902,7 @@ impl Live {
             pr_wake: Arc::new(Notify::new()),
             pr_steps: Mutex::default(),
             pr_merges: Mutex::default(),
+            pr_reads: Mutex::default(),
             events_wake: Arc::new(Notify::new()),
             automations_wake: Arc::new(Notify::new()),
             teammates_wake: Arc::new(Notify::new()),

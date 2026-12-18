@@ -2190,6 +2190,7 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
         "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
         "deleteBranchOnMerge": true, "viewerDefaultMergeMethod": "REBASE",
         "pullRequest": {
+            "isMergeQueueEnabled": true,
             "mergeQueueEntry": {"id": "MQE_1"},
             "participants": {"nodes": [{"login": "ana"}, {"login": "rui"}]},
             "reviews": {"nodes": [
@@ -2262,7 +2263,7 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
     );
     assert_eq!(d.participants, ["ana", "rui"]);
     assert_eq!(d.method, worktree::MergeMethod::Rebase);
-    assert!(d.delete_branch && d.queued);
+    assert!(d.delete_branch && d.queued && d.merge_queue);
     let wire = serde_json::json!(d);
     assert_eq!(wire["threads"][1]["line"], serde_json::Value::Null);
     assert_eq!(wire["method"], "rebase");
@@ -2273,6 +2274,8 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
     let d = worktree::pr_detail_of_json(&v);
     assert_eq!(d.method, worktree::MergeMethod::Squash);
     assert!(!d.queued);
+    v["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = false.into();
+    assert!(!worktree::pr_detail_of_json(&v).merge_queue);
     v["data"]["repository"]["pullRequest"]["autoMergeRequest"] =
         serde_json::json!({"enabledAt": "2026-12-18T10:00:00Z"});
     assert!(
