@@ -422,7 +422,7 @@ for (const control of ["Run now", "Can make changes"]) {
     const previous = { window: g.window, document: g.document, matchMedia: g.matchMedia, IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT };
     calls.length = 0;
     Object.assign(g, {
-      window: Object.assign(dom.window, { nova: g.nova }),
+      window: dom.window,
       document,
       matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
       IS_REACT_ACT_ENVIRONMENT: true,
