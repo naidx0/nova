@@ -1011,3 +1011,52 @@ async fn fix_selected_refuses_a_finding_outside_the_threads_folder() {
             .contains("outside"));
     }
 }
+
+#[tokio::test]
+async fn a_review_waits_for_the_fix_turn_to_finish() {
+    let a = boot("busy", None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    a.reviewed(t).await;
+    let fixed = a.api.code_review_fix(t, vec!["f1".into()]).unwrap();
+    assert_eq!(fixed.review.findings[0].status, Status::Fixing);
+    assert_eq!(
+        a.api.code_review_start(t, unnamed()).await.unwrap_err(),
+        WORKING
+    );
+    assert_eq!(a.api.code_review(t).unwrap().review, fixed.review);
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !a.said(t).contains("Fix these findings") {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    a.settled(t).await;
+    a.store.lock().unwrap().set_status(t, "running").unwrap();
+    assert_eq!(
+        a.api.code_review_start(t, unnamed()).await.unwrap_err(),
+        WORKING
+    );
+    assert_eq!(a.api.code_review(t).unwrap().review, fixed.review);
+}
+
+#[tokio::test]
+async fn fix_selected_waits_for_a_review_to_finish() {
+    let a = boot("busy-review", None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let first = a.reviewed(t).await;
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_eq!(
+        a.api.code_review_fix(t, vec!["f1".into()]).unwrap_err(),
+        RUNNING
+    );
+    assert_eq!(
+        a.api.code_review(t).unwrap().review.findings,
+        first.review.findings
+    );
+    a.reviewed(t).await;
+}

@@ -27,7 +27,7 @@ pub const STOPPED: &str = "The review stopped before it finished.";
 pub const NOT_FINISHED: &str = "The review did not finish, so it gave no findings.";
 pub const NO_REVIEWER: &str =
     "No agent here can review. Add Claude Code or Codex in Settings, Providers.";
-pub const WORKING: &str = "The thread's agent is still working. Send the fixes once its turn ends.";
+pub const WORKING: &str = "The thread's agent is still working. Try again once its turn ends.";
 
 /// A thread's review as the app shows it, with the reviewer a new review starts on unless one is picked.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -142,6 +142,17 @@ fn pick_reviewer(
     })
 }
 
+fn idle(s: &sequence_core::Store, thread: i64) -> R<()> {
+    let row = s
+        .thread(thread)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("thread {thread} not found"))?;
+    if ThreadStatus::parse(&row.status).is_none_or(ThreadStatus::is_working) {
+        return Err(WORKING.into());
+    }
+    Ok(())
+}
+
 // A thread can move. Earlier findings belong to the folder where the reviewer ran.
 fn load_review(s: &sequence_core::Store, thread: i64, allowed_top: Option<&Path>) -> R<Review> {
     let r = review::load(s, thread)?;
@@ -193,12 +204,12 @@ impl Live {
     fn change_of(&self, thread: i64) -> Result<Change, String> {
         // A thread that runs on another computer changed its folder there: nothing of this disk is read for it, even at
         // the same path.
-        let local = runs_here(&self.store.guard(), thread)?;
-        let recorded = self
-            .store
-            .guard()
-            .thread_worktree(thread)
-            .map_err(|e| e.to_string())?;
+        let (local, recorded) = {
+            let s = self.store.guard();
+            let local = runs_here(&s, thread)?;
+            idle(&s, thread)?;
+            (local, s.thread_worktree(thread).map_err(|e| e.to_string())?)
+        };
         let (d, folder, against) = match recorded {
             // Merged or discarded: what it changed is not in a folder any more.
             Some((dir, _)) if dir.is_empty() => return Err(NO_CHANGES.into()),
@@ -252,6 +263,13 @@ impl Live {
         pick: Reviewer,
         allowed_top: Option<&Path>,
     ) -> Result<View, String> {
+        // Fix selected reserves the turn before its status changes. Hold the same reservation through the snapshot.
+        let _start = self
+            .api()
+            .ok_or(STOPPED)?
+            .runs
+            .reserve_start(thread)
+            .map_err(|_| WORKING)?;
         let some = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
         let reviewer = match some(Some(pick.provider)) {
             Some(provider) => Reviewer {
@@ -447,14 +465,12 @@ impl Api {
     /// being fixed. Refused while the agent works.
     pub fn code_review_fix(&self, thread: i64, ids: Vec<String>) -> R<View> {
         let live = crate::live_of(self)?;
+        if live.reviews.guard().contains(&thread) {
+            return Err(RUNNING.into());
+        }
         let (r, folder, side) = {
             let s = live.store.guard();
-            let working = (s.thread(thread).map_err(|e| e.to_string())?)
-                .ok_or_else(|| format!("thread {thread} not found"))?
-                .status;
-            if ThreadStatus::parse(&working).is_some_and(ThreadStatus::is_working) {
-                return Err(WORKING.into());
-            }
+            idle(&s, thread)?;
             let r = review::load(&s, thread)?;
             let side = (s.thread_side(thread).map_err(|e| e.to_string())?)
                 .filter(|side| !side.agent.is_empty());
