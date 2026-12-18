@@ -1153,7 +1153,7 @@ mod tests {
     /// Dropping a flag or translating a query to a header changes the server's protocol.
     #[test]
     fn a_credential_in_a_command_line_or_an_address_is_hidden_and_skipped() {
-        const PW: &str = "pw-PLANTED-7731";
+        const PW: &str = "dummy-pass";
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
         let file = serde_json::json!({"mcpServers": {
@@ -1664,9 +1664,10 @@ mod tests {
             &["--header", "X-API-Key: short"],
             &[r#"{"token":"x"}"#],
             &[r#"[{"nested":{"dbpassword":"x"}}]"#],
-            &["-phunter2"],
-            &["-v", "--password", "Winter2024!"],
-            &["-v", "-t", "hunter2"],
+            // Short options need a digit in the dummy value because the flag alone is ambiguous.
+            &["-pdummy-0"],
+            &["-v", "--password", "dummy-pass"],
+            &["-v", "-t", "dummy-0"],
             &["-e", "GITHUB_PERSONAL_ACCESS_TOKEN=x"],
             &["https://example.test/mcp?api%5Fkey="],
             &["https://example.test/mcp?%74oken="],
@@ -1775,15 +1776,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
         let file = serde_json::json!({"mcpServers":{
-            "verbose":{"command":"server","args":["-v","--password","Winter2024!"]},
-            "short":{"command":"server","args":["-v","-t","hunter2"]},
+            "verbose":{"command":"server","args":["-v","--password","dummy-pass"]},
+            "short":{"command":"server","args":["-v","-t","dummy-0"]},
             "env":{"command":"server","env":{"PGPASSWORD":"planted"}}
         }});
         std::fs::write(&path, file.to_string()).unwrap();
         let env = env_of(&[]);
         let s = scan(Source::Claude, &path, &env, &[]);
         let preview = crate::json_to_string(&s).unwrap();
-        for value in ["Winter2024!", "hunter2", "planted"] {
+        for value in ["dummy-pass", "dummy-0", "planted"] {
             assert!(
                 !preview.contains(value),
                 "a file value escaped into scan JSON"
