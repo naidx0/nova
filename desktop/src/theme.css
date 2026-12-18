@@ -1149,6 +1149,18 @@ header .tb svg {
   width: 15px;
   height: 15px;
 }
+/* A narrow top bar keeps every control and room for the thread's title, where a notice shows: a labelled button with a
+   glyph shows the glyph alone, and its label stays its name (and its title, where it has one). */
+main > header {
+  container: bar / inline-size;
+}
+@container bar (max-width: 720px) {
+  main > header .tb:has(> svg) {
+    gap: 0;
+    padding: 0 var(--space-6);
+    font-size: 0;
+  }
+}
 /* Back and Forward: two quiet arrows by the sidebar toggle, dimmed at either end of the history. */
 .navArrows {
   display: flex;
@@ -6038,41 +6050,20 @@ header .tb.actionsButton[data-state="failed"] > svg {
   color: var(--t1);
 }
 
-/* Where the notice sits: one fixed row of the frame, 48 px high whether a notice shows or not, so a notice covers
-   nothing and moves nothing (main.tsx noticeSlot). With the sidebar open it takes the place of the sidebar's top row,
-   whose title and buttons come back when it leaves; with the sidebar folded or absent it takes the place of the top
-   bar's title and the empty stretch after it, up to the bar's buttons. The pill is centred in its place, at most 360 px and 8 px in from its
-   ends; the toaster is a container, so 100cqw is that width. Sonner stacks up from the toaster's foot: the foot sits
-   half the pill below the middle. */
+/* Where the notice sits: in place of the thread's title in the top bar (main.tsx noticeSlot), with the sidebar open
+   or folded. The title's box takes the bar's free width, is there whether a notice shows or not, and is no taller than
+   the bar, so a notice covers no control and moves nothing. While one shows the title's text steps aside (hidden, in
+   its place) and comes back when it leaves. The pill starts where the title does, at most 360 px; the toaster is a
+   container, so 100cqw is that width. Sonner stacks up from the toaster's foot: the foot sits half the pill below the
+   middle. */
 .noticeSlot {
   position: relative;
   align-self: stretch;
-  min-width: 0;
-}
-/* In the bar it holds the title and the stretch after it; they step aside while a notice shows. Sonner's root is a
-   section. */
-header > .noticeSlot {
   display: flex;
   align-items: center;
-  gap: inherit;
+  min-width: 0;
 }
-header > .noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > :not(section) {
-  visibility: hidden;
-}
-.sidebar > .line {
-  position: relative;
-}
-/* Over the row, it lets the pointer through to the row's buttons; only a notice takes it. */
-.sidebar > .line > .noticeSlot {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-/* macOS: the window's lights reach over the row's start; the pill starts where the title does. */
-:root[data-platform="macos"] .sidebar > .line > .noticeSlot {
-  left: var(--space-16);
-}
-.sidebar > .line:has(> .noticeSlot [data-sonner-toast]:not([data-removed="true"])) > :not(.noticeSlot) {
+.noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > b {
   visibility: hidden;
 }
 .noticeSlot [data-sonner-toaster][data-sonner-theme] {
@@ -6080,16 +6071,38 @@ header > .noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > :not(
   container-type: inline-size;
   position: absolute;
   top: auto;
-  right: 0;
+  right: auto;
   bottom: calc(50% - var(--front-toast-height) / 2);
   left: 0;
-  width: min(360px, 100% - 2 * var(--space-8));
-  margin-inline: auto;
+  width: min(360px, 100%);
 }
-/* The bar drags the window; the notice takes the pointer, so it holds under it and its text can be selected. */
+/* A title's box too narrow for a notice (a 760 px window with the sidebar open has none) draws none: it never spills
+   over a control. */
+@container (max-width: 159px) {
+  .noticeSlot [data-sonner-toast][data-y-position] {
+    visibility: hidden;
+  }
+}
+/* The bar drags the window; the notice alone takes the pointer, so it holds under it and opens its whole text. */
 .noticeSlot [data-sonner-toast] {
   -webkit-app-region: no-drag;
-  pointer-events: auto;
+}
+/* A line cut short, whole, just under the bar while the notice has focus or the pointer (toaster.tsx Line). */
+.toastFull {
+  position: absolute;
+  top: calc(100% + var(--space-10) + var(--space-4));
+  left: 0;
+  width: max-content;
+  max-width: min(480px, 100vw - 2 * var(--space-16));
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--t1);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .connectToast {

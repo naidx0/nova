@@ -3,8 +3,9 @@
 import type { Data } from "./api";
 import { createContext, useEffect, useState } from "react";
 // The window's notices (toaster.tsx), and the only way to them: Undo after Settle, Archive or an import, a thread or a
-// room that needs the person, and what went wrong out of their sight. One at a time, one line, in a fixed row of the
-// frame. The toaster loads after the first paint; a notice raised before it is up waits for it, so none is lost.
+// room that needs the person, and what went wrong out of their sight. One at a time, one line, in place of the
+// thread's title in the top bar. The toaster loads after the first paint; a notice raised before it is up waits for
+// it, so none is lost.
 let sonner: typeof import("./toaster") | undefined;
 let up = () => {};
 const mounted = new Promise<void>((resolve) => (up = resolve));

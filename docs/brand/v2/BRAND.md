@@ -470,19 +470,21 @@ Never recolour it with an accent, stretch it or add effects.
 - One at a time. A notice is a one-line pill, 28 px high, of the update sheet's glass (`.toast`): the same thin fill,
   blur, hairline edge, 4 px corners and Geist 500 at -0.02em, with no note under it. Every kind is one line: one too
   long for its place ends in an ellipsis, and its whole text is the line's text and title.
-- It takes a fixed row of the window's frame, 48 px high with or without it, so it never covers the sidebar's list,
-  the transcript or the composer and never moves them. With the sidebar open it takes the place of the sidebar's top
-  row: the row's title and buttons step aside while it shows and come back when it leaves. With the sidebar folded or
-  absent it sits in the top bar's empty stretch between the title and the bar's buttons. It is centred in its place,
-  at most 360 px and 8 px in from its ends, level with the row's middle. It takes the pointer (the row around it
-  drags the window) and has no swipe.
+- It replaces the thread title in the top bar, with the sidebar open or folded: only the title's text steps aside
+  while it shows and comes back when it leaves. The title's box is there with or without a notice, so a notice covers
+  no control (Settle, the bar's buttons, Compose and the sidebar stay visible, focusable and clickable) and moves
+  nothing. It starts where the title does, as wide as the title's box and at most 360 px, level with the bar's middle.
+  The bar still drags the window; only the notice takes the pointer. It has no swipe. A title's box under 160 px (a
+  760 px window with the sidebar open leaves none) draws no notice rather than spill over a control.
+- A line cut short ends in an ellipsis. Its whole text opens in a small sheet just below the bar while the notice has
+  focus (Tab) or the pointer, and Esc closes it; screen readers read the whole line from the live region.
 - Undo is the plain line. A person needed wears the Needs you glyph in violet, the only violet notice; what went wrong
   wears Failed in `--bad`. An action (Undo, Open) is a washed row action at the line's end, and the kit's ghost close
   button follows it.
 - A newer notice replaces the one showing. Asks within four seconds of each other read as one: "3 threads need you". A
   notice with an action stays at least six seconds; what went wrong stays twice a notice's time, at least eight
   seconds. One under the pointer holds.
-- It rises 8 px and fades in at `--t-sheet`, eased out, and leaves at `--t-menu`, inside its row.
+- It rises 8 px and fades in at `--t-sheet`, eased out, and leaves at `--t-menu`, inside the bar.
 - While the window is away (unfocused, hidden or minimised) no notice shows, an error included: what must not be
   missed is state on its own screen. Focus is read again just before a notice shows, and the window losing focus takes
   the notice in front away. What moved is an OS notification instead, in plain words: no Markdown, no line
@@ -497,9 +499,9 @@ Never recolour it with an accent, stretch it or add effects.
 | What went wrong | `.toast.background .toastIcon` | `color: var(--bad)` |
 | Coming in | `[data-sonner-toast].toast` | `transition: transform var(--t-sheet) var(--easeout), opacity var(--t-sheet) var(--easeout)` |
 | Going | `[data-sonner-toast].toast[data-removed="true"]` | `transition-duration: var(--t-menu)` |
-| Its place | `.noticeSlot` | `position: relative`, `align-self: stretch`, `min-width: 0` |
-| In the sidebar's top row | `.sidebar > .line > .noticeSlot` | `position: absolute`, `inset: 0` |
-| In that place | `.noticeSlot [data-sonner-toaster][data-sonner-theme]` | `position: absolute`, `left: 0`, `right: 0`, `bottom: calc(50% - var(--front-toast-height) / 2)`, `width: min(360px, 100% - 2 * var(--space-8))`, `margin-inline: auto` |
+| The title's box, its place | `.noticeSlot` | `position: relative`, `align-self: stretch`, `min-width: 0` |
+| In place of the title | `.noticeSlot [data-sonner-toaster][data-sonner-theme]` | `position: absolute`, `left: 0`, `bottom: calc(50% - var(--front-toast-height) / 2)`, `width: min(360px, 100%)` |
+| The whole line, on request | `.toastFull` | `top: calc(100% + var(--space-10) + var(--space-4))`, `background: var(--pop)`, `box-shadow: var(--pop-shadow)` |
 | An inline error | `[role="alert"]` | `color: var(--del-text)` |
 
 ### Anti-patterns
@@ -515,7 +517,7 @@ Never recolour it with an accent, stretch it or add effects.
 | Animating width, height, top or left; a transition during a drag | `transform` and `opacity`; transitions off while dragging |
 | A JavaScript timer driving a shimmer or a spinner | A CSS animation, or a reel stepped by transform |
 | A middle dot between two words | A gap, or `/` in a path |
-| A notice that floats over the page or moves it, or one for news its row already shows | One line in a fixed row of the frame, only for Undo, a person needed or what went wrong; the error in place |
+| A notice that floats over the page, hides a control or moves anything, or one for news its row already shows | One line in place of the thread title, only for Undo, a person needed or what went wrong; the error in place |
 | Ease-in, or a tween over 300 ms for something done often | `--easeout` at the token for how often it happens |
 
 ## Copy

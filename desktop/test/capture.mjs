@@ -547,8 +547,8 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), "440");
   await dragEdge(-130);
   assert.equal(await sideWidth(), 304, "310px settles on 304");
-  // Settle slides the row out and says so in one quiet line in the sidebar's top row, in place of its title and
-  // buttons, the update sheet's glass, never over the list, the transcript or the composer; Undo puts it back. The person clicked: the window is theirs, whatever the
+  // Settle slides the row out and says so in one quiet line in place of the thread's title in the top bar, the update
+  // sheet's glass, covering no control and nothing in the sidebar; Undo puts it back. The person clicked: the window is theirs, whatever the
   // desktop's focus is while this runs (in-app notices wait for a window in front).
   await page.evaluate(() => (Document.prototype.hasFocus = () => true));
   for (const theme of ["light", "dark"]) {
@@ -570,9 +570,14 @@ try {
       const card = getComputedStyle(el);
       const title = el.querySelector(".toastTitle");
       const box = el.getBoundingClientRect();
-      const row = document.querySelector(".sidebar > .line");
-      const bar = row?.getBoundingClientRect();
-      const slot = row?.querySelector(":scope > .noticeSlot")?.getBoundingClientRect();
+      const slotEl = el.closest(".noticeSlot");
+      const bar = el.closest("header")?.getBoundingClientRect();
+      const slot = slotEl?.getBoundingClientRect();
+      const reachable = [...document.querySelectorAll("main > header button, .sidebar > .line button")].filter((b) => !el.contains(b))
+        .every((b) => {
+          const r = b.getBoundingClientRect();
+          return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        });
       const clear = (sel) => [...document.querySelectorAll(sel)].every((n) => {
         const r = n.getBoundingClientRect();
         return r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom;
@@ -583,12 +588,12 @@ try {
         icon: !!el.querySelector(".toastIcon svg"),
         // The close button is the kit's ghost action: no fill at rest, in either theme.
         close: getComputedStyle(el.querySelector(".toastClose")).backgroundColor,
-        // Inside the row's slot, centred in it, level with the row's middle; the row's own title and buttons hidden.
+        // In the title's box, where the title starts, level with the bar's middle; the title's text alone hidden.
         bar: !!bar && !!slot && box.left >= slot.left && box.right <= slot.right && box.top >= bar.top && box.bottom <= bar.bottom
-          && Math.abs(box.left - slot.left - (slot.right - box.right)) <= 1
+          && Math.abs(box.left - slot.left) <= 1
           && Math.abs(box.top + box.height / 2 - (bar.top + bar.height / 2)) <= 1
-          && [...row.children].every((n) => n.matches(".noticeSlot") || getComputedStyle(n).visibility === "hidden"),
-        clear: clear(".transcript") && clear(".composer") && clear(".sidebar .scroll"),
+          && getComputedStyle(slotEl.querySelector(":scope > b")).visibility === "hidden",
+        clear: clear(".transcript") && clear(".composer") && clear(".sidebar") && reachable,
         count: document.querySelectorAll("[data-sonner-toast]").length,
       };
     });
@@ -596,8 +601,8 @@ try {
     assert.ok(look.line, "it is one line");
     assert.ok(!look.icon, "Undo is the plain line: no glyph");
     assert.equal(look.close, "rgba(0, 0, 0, 0)", "its close button has no fill at rest in " + theme);
-    assert.ok(look.bar, "it takes the sidebar's top row's place, centred in it");
-    assert.ok(look.clear, "it covers neither the sidebar's list, the transcript nor the composer");
+    assert.ok(look.bar, "it stands in for the thread's title in the top bar");
+    assert.ok(look.clear, "it covers no control, nothing in the sidebar, the transcript nor the composer");
     assert.equal(look.count, 1, "one notice at a time");
     assert.ok(await toast.getByRole("button", { name: "Dismiss", exact: true }).isVisible(), "it has a close button");
     await page.waitForTimeout(450);

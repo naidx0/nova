@@ -78,30 +78,52 @@ try {
     await page.mouse.move(640, 300);
   };
   const toasts = page.locator("[data-sonner-toast]");
-  // The notice stays in its slot, in a fixed row of the frame (the sidebar's top row, or the top bar), at a width that
-  // reads, and meets nothing else that shows: the sidebar's list, all of the page under the bar, the bar's buttons.
-  // What the slot itself held (a title, the row's buttons) steps aside, hidden, while it shows.
+  // The notice stands in for the thread's title in the top bar: it stays in the title's box, at a width that reads,
+  // and meets nothing else that shows, the sidebar included. Only the title's text steps aside. Every control in the
+  // bar and the sidebar's top row stays visible and takes the pointer where it is, and the bar still drags the window
+  // around the notice, which alone does not.
   const clear = async (pill, where) => {
     const look = await pill.evaluate((el) => {
       const box = el.getBoundingClientRect();
-      const slotEl = el.closest(".noticeSlot"), row = slotEl.parentElement;
-      const slot = slotEl.getBoundingClientRect(), frame = row.getBoundingClientRect();
+      const slotEl = el.closest(".noticeSlot"), bar = slotEl.closest("header");
+      const slot = slotEl.getBoundingClientRect(), frame = bar.getBoundingClientRect();
       const over = (r) => r.width > 0 && r.height > 0
         && !(r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom);
-      const content = [...document.querySelectorAll(".sidebar > *, .sidebar > .line > *, main > *, main > header > *, header > .noticeSlot > *")]
-        .filter((n) => !n.contains(el) && !n.contains(slotEl) && getComputedStyle(n).visibility !== "hidden");
+      const content = [...document.querySelectorAll(".sidebar, main > :not(header), main > header > :not(.noticeSlot)")]
+        .filter((n) => getComputedStyle(n).visibility !== "hidden");
+      const region = (n) => getComputedStyle(n).getPropertyValue("-webkit-app-region");
       return {
-        row: row.tagName + "." + row.className,
         box: [box.left, box.top, box.right, box.bottom].map(Math.round),
         slot: [slot.left, slot.right].map(Math.round),
         met: content.filter((n) => over(n.getBoundingClientRect())).map((n) => n.tagName + "." + n.className),
         out: box.left < slot.left || box.right > slot.right || box.top < frame.top || box.bottom > frame.bottom,
-        // The narrowest place, a 760 px window with the sidebar folded, still leaves the line 160 px.
-        narrow: box.width < 150,
+        hidden: [...slotEl.children].filter((n) => !n.contains(el) && getComputedStyle(n).visibility !== "hidden").map((n) => n.tagName),
+        drag: [region(bar), region(slotEl), region(el)],
       };
     });
-    if (look.met.length || look.out || look.narrow) throw Error("the notice is out of its place (" + where + "): " + JSON.stringify(look));
+    if (look.met.length || look.out || look.hidden.length || look.drag.join() !== "drag,none,no-drag")
+      throw Error("the notice is out of its place (" + where + "): " + JSON.stringify(look));
     return look;
+  };
+  // The bar's and the sidebar top row's controls that are visible and take the pointer where they are: a notice
+  // changes none of them.
+  const reach = () => page.evaluate(() => [...document.querySelectorAll("main > header button, .sidebar > .line button")]
+    .filter((b) => !b.closest("[data-sonner-toast]") && getComputedStyle(b).visibility !== "hidden" && (() => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })()).map((b) => b.title || b.textContent.trim()));
+  // A line cut short opens whole below the bar on focus, and Esc closes it.
+  const disclose = async (pill, text, where) => {
+    await pill.focus();
+    const full = pill.locator(".toastFull");
+    await full.waitFor();
+    const look = await full.evaluate((el) => ({ text: el.textContent, top: el.getBoundingClientRect().top,
+      bar: el.closest("header").getBoundingClientRect().bottom }));
+    if (look.text !== text || look.top < look.bar) throw Error("the whole line does not open below the bar (" + where + "): " + JSON.stringify(look));
+    return async () => {
+      await page.keyboard.press("Escape");
+      await full.waitFor({ state: "detached" });
+    };
   };
   // Where the composer and the sidebar's list are, to the hundredth of a pixel: a notice must move neither.
   const layout = () => page.evaluate(() => Object.fromEntries([
@@ -121,7 +143,9 @@ try {
     await page.waitForTimeout(500);
   };
   const clearToasts = async () => {
-    for (const close of await page.getByRole("button", { name: "Dismiss", exact: true }).all()) await close.click().catch(() => {});
+    // A notice with no room to show is dismissed all the same.
+    for (const close of await page.locator("[data-sonner-toast] button[aria-label=Dismiss]").all())
+      await close.evaluate((b) => b.click()).catch(() => {});
     await toasts.first().waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
     // The pointer leaves the bar, so the next notice is shot at rest, not under it.
     await page.mouse.move(640, 300);
@@ -176,13 +200,14 @@ try {
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     await page.waitForTimeout(450);
     await shot("archive-" + theme);
-    // The narrow window, with the same notice.
+    // The narrow window, with the same notice: the title's box has no room, so it is drawn nowhere until the window
+    // widens again.
     await page.setViewportSize(narrow);
     await page.waitForTimeout(450);
     await shot("narrow-" + theme);
+    await page.setViewportSize(wide);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await row.waitFor();
-    await page.setViewportSize(wide);
     await clearToasts();
     // An error in the composer: a picture it cannot send.
     await page.locator(".composer").evaluate((el) => {
@@ -219,7 +244,7 @@ try {
     await clearToasts();
     const shelf = page.locator(".sidebar button.shelf").filter({ hasText: "Settled" });
     if ((await shelf.getAttribute("aria-expanded")) === "false") await shelf.click();
-    // Errors of one line and of two, at four window sizes, the sidebar open and folded: each stays in its slot,
+    // Errors of one line and of two, at four window sizes, the sidebar open and folded: each stays in the title's box,
     // meets nothing, moves neither the composer nor the sidebar's list, and reads whole in its title.
     for (const [width, height] of [[760, 800], [1000, 600], [1100, 800], [1440, 900]]) {
       await page.setViewportSize({ width, height });
@@ -234,13 +259,31 @@ try {
           ["two", "Could not open the page: the preview server on port 4321 refused the connection twice."]]) {
           const where = width + "x" + height + ", sidebar " + (open ? "open" : "folded") + ", " + lines + " line";
           await clearToasts();
-          const before = await layout();
+          const before = await layout(), controls = await reach();
+          if (!controls.includes("Settle thread") && !controls.includes("Unsettle thread")) throw Error("no Settle control to check (" + where + ")");
+          if (open && !controls.includes("Compose")) throw Error("no Compose to check (" + where + ")");
+          const room = await page.evaluate(() => document.querySelector(".noticeSlot").getBoundingClientRect().width);
           await page.evaluate((t) => void Promise.reject(new Error(t)), text);
           const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
+          const name = "slot-" + width + "-" + (open ? "open" : "folded") + "-" + lines + "-" + theme;
+          if (room < 160) {
+            // No room in the title's box: the notice is drawn nowhere, and nothing moves or hides for it.
+            await pill.waitFor({ state: "attached" });
+            await page.waitForTimeout(450);
+            const seen = await pill.evaluate((el) => getComputedStyle(el).visibility);
+            if (seen !== "hidden") throw Error("a notice with no room shows (" + where + ", " + room + " px)");
+            same(before, await layout(), where);
+            same(controls, await reach(), where + ", controls");
+            console.log(where, "no room:", Math.round(room), "px");
+            if (lines === "two") await shot(name);
+            await clearToasts();
+            continue;
+          }
           await pill.waitFor();
           await page.waitForTimeout(450);
           const look = await clear(pill, where);
           same(before, await layout(), where);
+          same(controls, await reach(), where + ", controls");
           // One line; one too long for its place ends in an ellipsis, and the whole of it is its text and its title.
           const title = await pill.locator(".toastTitle").evaluate((el) => ({
             height: el.getBoundingClientRect().height, line: parseFloat(getComputedStyle(el).lineHeight),
@@ -249,7 +292,9 @@ try {
           if (title.height > title.line + 1 || title.text !== text || title.title !== text)
             throw Error("the notice is not one whole line (" + where + "): " + JSON.stringify(title));
           console.log(where, JSON.stringify(look));
-          if (lines === "two" || !open) await shot("slot-" + width + "-" + (open ? "open" : "folded") + "-" + lines + "-" + theme);
+          const closeFull = lines === "two" ? await disclose(pill, text, where) : null;
+          if (lines === "two" || !open) await shot(name);
+          if (closeFull) await closeFull();
           await clearToasts();
           same(before, await layout(), where + ", after it left");
         }

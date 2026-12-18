@@ -201,40 +201,36 @@ test("a notice is a one-line pill of the update sheet's glass, violet only for a
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*,?[^{]*\{[^}]*transition: none !important/);
 });
 
-test("a notice takes one fixed row of the frame: the sidebar's top row, else the top bar's title and stretch", () => {
+test("a notice stands in for the thread's title in the top bar, never a control, and moves nothing", () => {
   const slot = sets(".noticeSlot");
   assert.equal(slot.position, "relative");
   assert.equal(slot["align-self"], "stretch", "as tall as the bar");
   assert.equal(slot["min-width"], "0");
-  // In the sidebar's top row it covers the whole row, whose own title and buttons step aside while it shows.
-  assert.equal(sets(".sidebar > .line").height, "48px", "the row is as high as the bar, notice or not");
-  assert.deepEqual(sets(".sidebar > .line > .noticeSlot"), { position: "absolute", inset: "0", "pointer-events": "none" },
-    "over the row it lets the pointer through to the row's buttons");
-  assert.equal(sets('.sidebar > .line:has(> .noticeSlot [data-sonner-toast]:not([data-removed="true"])) > :not(.noticeSlot)')
-    .visibility, "hidden", "hidden, not removed: the row keeps its layout and gets it back when the notice leaves");
+  assert.equal(sets('.noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > b').visibility, "hidden",
+    "only the title's text steps aside, keeping its place, while a notice shows");
   const dock = sets(".noticeSlot [data-sonner-toaster][data-sonner-theme]");
   assert.equal(dock.position, "absolute");
   assert.equal(dock["--notice-width"], "100cqw", "the dock's width is the notice's");
   assert.equal(dock["container-type"], "inline-size");
-  assert.deepEqual([dock.left, dock.right, dock["margin-inline"]], ["0", "0", "auto"], "centred in its place");
-  assert.equal(dock.width, "min(360px, 100% - 2 * var(--space-8))", "at most 360 px, 8 px in from its ends");
-  assert.equal(dock.bottom, "calc(50% - var(--front-toast-height) / 2)", "level with the row's middle");
-  assert.equal(sets(".noticeSlot [data-sonner-toast]")["-webkit-app-region"], "no-drag");
-  assert.equal(sets(".noticeSlot [data-sonner-toast]")["pointer-events"], "auto", "only a notice takes the pointer");
-  // No other place: the chat, the composer and the sidebar's list hold no toaster.
+  assert.deepEqual([dock.left, dock.right], ["0", "auto"], "it starts where the title does");
+  assert.equal(dock.width, "min(360px, 100%)", "no wider than the title's box, at most 360 px");
+  assert.equal(dock.bottom, "calc(50% - var(--front-toast-height) / 2)", "level with the bar's middle");
+  assert.equal(sets(".noticeSlot [data-sonner-toast]")["-webkit-app-region"], "no-drag", "only the notice leaves the drag region");
+  // A narrow bar keeps the title's box: its labelled buttons show their glyphs alone.
+  assert.equal(sets("main > header").container, "bar / inline-size");
+  assert.match(css, /@container bar \(max-width: 720px\) \{\s*main > header \.tb:has\(> svg\) \{[^}]*font-size: 0;/);
+  // No other place: the sidebar, the chat and the composer hold no toaster, and nothing else is hidden for it.
   const places = [...css.matchAll(/([^{};]*)\[data-sonner-toaster\][^{]*\{/g)].map(([, head]) => head.trim());
-  assert.deepEqual(places.filter((h) => h && !/^\.noticeSlot$/.test(h) && !/^\}?$/.test(h)), [], "only a slot places it");
+  assert.deepEqual(places.filter((h) => h && !/^\.noticeSlot$/.test(h) && !/^\}?$/.test(h)), [], "only the slot places it");
+  assert.deepEqual([...css.matchAll(/([^{}]*\[data-sonner-toast\][^{}]*)\{[^}]*visibility: hidden/g)].map(([, h]) => h.trim()),
+    ['.noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > b', ".noticeSlot [data-sonner-toast][data-y-position]"]);
+  assert.match(css, /@container \(max-width: 159px\) \{\s*\.noticeSlot \[data-sonner-toast\]\[data-y-position\] \{\s*visibility: hidden;/,
+    "a title's box too narrow for a notice draws none rather than spill over a control");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  assert.equal(main.match(/\{notices\}/g)?.length, 1, "one toaster, in one slot or the other");
-  assert.match(main, /const sideNotices = <div className="noticeSlot">\{notices\}<\/div>;/);
-  assert.equal(main.match(/<div className="line">\s*\{!folded && sideNotices\}/g)?.length, 2,
-    "the top row of either sidebar while it is open");
-  assert.match(main, /<header>[\s\S]*<div className="grow noticeSlot">\s*\{channel && <ChannelTile \/>\}\s*<b className="truncate">[\s\S]*<div className="grow" \/>\s*\{\(!sidebar \|\| folded\) && notices\}\s*<\/div>[\s\S]*<\/header>/,
-    "the bar's title and stretch, there whether they hold the notice or not");
-  assert.equal(sets("header > .noticeSlot").display, "flex");
-  assert.equal(sets('header > .noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > :not(section)').visibility, "hidden",
-    "the title steps aside, keeping its place, while a notice shows");
-  assert.doesNotMatch(main, /portal\(notices/, "nowhere else");
+  assert.equal(main.match(/\{notices\}/g)?.length, 1, "one toaster");
+  assert.match(main, /<header>[\s\S]*<div className="grow noticeSlot">\s*<b className="truncate">\s*\{pilot\?\.name[^}]*\}\s*<\/b>\s*\{notices\}\s*<\/div>\s*\{coding && current && \(\s*<button\s+title=\{current\.settled[\s\S]*<\/header>/,
+    "in the title's box, with the Settle button outside it");
+  assert.doesNotMatch(main, /sideNotices|portal\(notices|&& notices\}/, "nowhere else, and always mounted");
 });
 
 test("an error out of its place is the background notice, and the composer's own errors stay under it", () => {
@@ -470,7 +466,7 @@ test("away from the window no notice shows, an error included, nor after it come
 test("a notice withdrawn right after it is raised is never published", () => inToaster(async ({ settle }) => {
   const { notice, withdraw } = await import("../src/message_base");
   const { toast } = await import("sonner");
-  const said = (text: string) => toast.getHistory().some((t: any) => t.title?.props?.title === text);
+  const said = (text: string) => toast.getHistory().some((t: any) => t.title?.props?.text === text);
   notice.background("fail", "Stale error", () => {});
   withdraw("fail");
   // A later notice through the same queue: once it is in, the withdrawn one had its turn.
@@ -483,7 +479,7 @@ test("a notice withdrawn right after it is raised is never published", () => inT
 test("a notice raised in focus but due after the window lost it is never published", () => inToaster(async ({ shown, settle, focus }) => {
   const { notice } = await import("../src/message_base");
   const { toast } = await import("sonner");
-  const said = (text: string) => toast.getHistory().some((t: any) => t.title?.props?.title === text);
+  const said = (text: string) => toast.getHistory().some((t: any) => t.title?.props?.text === text);
   // The raise waits for the toaster in turn; focus goes before its turn comes, with no blur event to say so.
   notice.background("fail", "Late focus probe", () => {});
   focus(false);
@@ -501,4 +497,34 @@ test("the window losing focus takes the notice in front away", () => inToaster(a
   await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("blur")));
   await settle();
   assert.deepEqual(shown(), [], "nothing stays up while the person is elsewhere");
+}));
+
+test("a line cut short opens its whole text below the bar on focus or hover, and Esc closes it", () => inToaster(async ({ host, settle, dom }) => {
+  const { notice } = await import("../src/message_base");
+  // jsdom lays nothing out: the title reads as cut short when it says so.
+  let cut = true;
+  const proto = dom.window.HTMLElement.prototype;
+  Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return cut && this.classList.contains("toastTitle") ? 400 : 0; } });
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return 0; } });
+  const text = "Could not open the page: the preview server on port 4321 refused the connection twice.";
+  notice.background("fail", text, () => {});
+  await settle();
+  const pill = host.querySelector("[data-sonner-toast]") as HTMLElement;
+  const full = () => host.querySelector(".toastFull");
+  const fire = (type: string, init: object = {}) =>
+    React.act(async () => void pill.dispatchEvent(new dom.window.Event(type, { bubbles: true, ...init })));
+  assert.equal(full(), null, "nothing until asked for");
+  await fire("focusin");
+  assert.equal(full()?.textContent, text, "focus opens the whole text");
+  assert.equal(full()?.getAttribute("aria-hidden"), "true", "the live region already reads it whole");
+  await React.act(async () => void pill.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  assert.equal(full(), null, "Esc closes it");
+  await fire("mouseenter");
+  assert.equal(full()?.textContent, text, "hover opens it");
+  await fire("mouseleave");
+  assert.equal(full(), null);
+  cut = false;
+  await fire("mouseenter");
+  assert.equal(full(), null, "a line read whole opens nothing");
+  assert.equal(pill.querySelector(".toastTitle")?.textContent, text, "the line itself holds the whole text");
 }));

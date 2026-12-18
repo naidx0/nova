@@ -1,7 +1,8 @@
 // The toaster, loaded after the first paint with sonner (message_base.tsx loadToasts), so none of it weighs on the
-// launch. It holds one notice at a time: a one-line pill in the top bar's empty stretch, so it never covers the
-// page and never moves it. Each is the update sheet's glass (theme.css .toast).
+// launch. It holds one notice at a time: a one-line pill that stands in for the thread's title in the top bar, so it
+// covers no control and moves nothing. Each is the update sheet's glass (theme.css .toast).
 // Only message_base.tsx `notice` reaches it.
+import { useEffect, useRef, useState } from "react";
 import { Toaster, toast, type ToasterProps } from "sonner";
 import { AlertCircle, X, glyph } from "./icons";
 
@@ -37,7 +38,31 @@ export const toaster = {
 export function show(kind: Kind, key: string, text: string, duration: number, action?: { label: string; onClick: () => void },
   gone?: () => void) {
   for (const t of toast.getToasts()) if (t.id !== key) toast.dismiss(t.id);
-  toast(<span title={text}>{text}</span>, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
+  toast(<Line text={text} />, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
 }
 export const hide = (key: string) => toast.dismiss(key);
 export const hideAll = () => void toast.dismiss();
+// The notice's line. Cut short, its whole text opens below the bar while the notice has focus (Tab) or the pointer,
+// and Esc closes it. The live region reads the line, which holds the whole text, so the copy below is hidden from it.
+function Line({ text }: { text: string }) {
+  const at = useRef<HTMLSpanElement>(null);
+  const [open, show] = useState(false);
+  useEffect(() => {
+    const pill = at.current?.closest("[data-sonner-toast]");
+    if (!pill) return;
+    const line = pill.querySelector(".toastTitle");
+    const on = () => show(!!line && line.scrollWidth > line.clientWidth);
+    const off = () => show(false);
+    const left = (e: Event) => !pill.contains((e as FocusEvent).relatedTarget as Node | null) && off();
+    const key = (e: Event) => (e as KeyboardEvent).key === "Escape" && off();
+    const events: [string, (e: Event) => void][] = [["mouseenter", on], ["mouseleave", off], ["focusin", on], ["focusout", left], ["keydown", key]];
+    for (const [name, fn] of events) pill.addEventListener(name, fn);
+    return () => { for (const [name, fn] of events) pill.removeEventListener(name, fn); };
+  }, []);
+  return (
+    <span ref={at} title={text}>
+      {text}
+      {open && <span className="toastFull" aria-hidden="true">{text}</span>}
+    </span>
+  );
+}
