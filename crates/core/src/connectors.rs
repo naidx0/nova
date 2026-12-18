@@ -1310,14 +1310,13 @@ impl Store {
 
     /// Connector `id`'s current save (`launch_rev`) as the row names it, without reading its launch spec. `None`: no row.
     pub fn connector_launch_rev(&self, id: &str) -> rusqlite::Result<Option<String>> {
-        Ok(self
-            .conn
+        self.conn
             .query_row(
                 "SELECT COALESCE(json_extract(profile, '$.launch_rev'), '') FROM connectors WHERE id=?1",
                 [id],
                 |r| r.get(0),
             )
-            .optional()?)
+            .optional()
     }
 
     pub fn connectors(&self) -> rusqlite::Result<Vec<Connector>> {
