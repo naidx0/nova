@@ -4418,6 +4418,32 @@ button[role="switch"][aria-checked="true"] i {
   width: 14px;
   height: 14px;
 }
+/* A sign-in the preview cannot finish: one line over the page with the way out. */
+.previewNote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 6px 8px;
+  font-size: var(--f12);
+  color: var(--t1);
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.previewNote span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.previewNote button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.previewNote svg {
+  width: 14px;
+  height: 14px;
+}
 /* The build preview's bar: Run or Stop, where the dev server is, the page's width, its console and agents' access. */
 .previewBar {
   display: flex;

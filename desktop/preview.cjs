@@ -133,6 +133,16 @@ function previewDisplayUrl(raw) {
   return url && (url.protocol === "http:" || url.protocol === "https:") ? url.origin + url.pathname : null;
 }
 
+// Sign-in pages that ask for a passkey or security key. The preview is a sandbox that denies every permission and has no
+// passkey prompt, so such a page waits forever; the person finishes it in their own browser, where their passkeys live.
+const SIGN_IN_HOSTS = new Set(["accounts.google.com", "appleid.apple.com", "login.microsoftonline.com"]);
+function needsOwnBrowser(raw) {
+  const url = URL.parse(String(raw || ""));
+  if (!url || url.protocol !== "https:") return false;
+  if (url.hostname === "github.com") return /^\/(login|session|sessions)(\/|$)/.test(url.pathname);
+  return SIGN_IN_HOSTS.has(url.hostname);
+}
+
 function failure(code, description, url, mainFrame) {
   if (!mainFrame || code === -3) return null;
   return { url: String(url || ""), description: String(description || "The page did not load") };
@@ -340,6 +350,6 @@ async function writePage(html, root = tmpdir()) {
 }
 
 module.exports = {
-  VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
+  VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl, needsOwnBrowser,
   admits, writeDocument, systemOpen, outputAction, outputPaths,
 };

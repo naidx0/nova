@@ -1403,6 +1403,25 @@ test("a preview that did not load shows why and a Retry over the page, not a bla
   assert.match(bench_, /\{failed && html == null && \(\n\s*<LoadFailed /);
 });
 
+test("a sign-in page that wants a passkey says the preview cannot, and opens the page it began on in the browser", () => {
+  const opened: string[] = [];
+  const note = (from: string) => bench.SignInNote({
+    signin: { url: "https://accounts.google.com/v3/signin/challenge/pk", from }, open: (href: string) => opened.push(href),
+  });
+  const html = renderToStaticMarkup(note("http://localhost:3000/"));
+  assert.match(html, /^<div class="previewNote" role="status">/);
+  assert.match(html, /accounts\.google\.com may ask for a passkey, which the preview cannot use\. Sign in with your own browser instead\./);
+  assert.match(html, /<span>Open in browser<\/span>/);
+  assert.match(rule(".previewNote"), /\n\s*background: var\(--bg\);/);
+  // The button opens the app's own page, never the sign-in's address with its one-time state.
+  const click = (note("http://localhost:3000/") as any).props.children[1].props.onClick;
+  click();
+  (note("") as any).props.children[1].props.onClick();
+  assert.deepEqual(opened, ["http://localhost:3000/", "https://accounts.google.com/v3/signin/challenge/pk"]);
+  const bench_ = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
+  assert.match(bench_, /ev\.topic === "preview\.signin"/);
+});
+
 test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
   assert.deepEqual(app.sideSend("7", "  try the other store "),
     { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
