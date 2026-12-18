@@ -320,7 +320,7 @@ test("a sign-in page that wants a passkey is one the person finishes in their ow
   ]) assert.equal(needsOwnBrowser(url), true, url);
   for (const url of [
     "http://localhost:3000/login",
-    "https://github.com/naidx0/nova/pull/1",
+    "https://github.com/acme/app/pull/1",
     "https://github.com/login-help",
     "https://accounts.google.com.evil.test/signin",
     "http://accounts.google.com/signin",
