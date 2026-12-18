@@ -3410,7 +3410,7 @@ mod tests {
     #[test]
     fn credential_classifier_covers_names_addresses_entropy_and_real_paths() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("0123456789abcdefABCD");
+        let file = dir.path().join("aB9DeFgH_jKlmNopqRst");
         std::fs::write(&file, []).unwrap();
         let path = file.to_str().unwrap();
         let cases = [
@@ -3444,18 +3444,23 @@ mod tests {
             ("root", path, false),
             ("key", path, true),
             ("root", dir.path().to_str().unwrap(), false),
+            // Bare hex includes version pins. Entropy only counts within a mixed-case segment with a digit.
+            ("mode", "aB9DeFgH_jKlmNopqRs", false),
+            ("mode", "aB9DeFgH_jKlmNopqRst", true),
+            ("mode", "aB9DeFgH/jKlmNopqRst", false),
+            ("mode", "https://host/path?x=aB9DeFgH_jKlmNopqRst", true),
             ("mode", "0123456789abcdefABC", false),
-            ("mode", "0123456789abcdefABCD", true),
-            ("mode", "0123456789abcdef0123", true),
-            ("mode", "abcdefghijklmnopqrst", true),
-            ("mode", "aB+DeFgH/jKlmNopqRst==", true),
-            ("mode", "aB-DeFgH_jKlmNopqRst", true),
+            ("mode", "0123456789abcdefABCD", false),
+            ("mode", "0123456789abcdef0123", false),
+            ("mode", "abcdefghijklmnopqrst", false),
+            ("mode", "aB+DeFgH/jKlmNopqRst==", false),
+            ("mode", "aB-DeFgH_jKlmNopqRst", false),
             ("mode", "aaaaaaaaaaaaaaaaaaaaaaa", false),
             ("mode", "abcdabcdabcdabcdabcd", false),
             ("mode", "https://user@host/path", true),
             ("mode", "https://user:pw@host/path", true),
             ("mode", "https://host/path?ToKeN=0", true),
-            ("mode", "https://host/path?x=0123456789abcdefABCD", true),
+            ("mode", "https://host/path?x=0123456789abcdefABCD", false),
         ];
         let mut failed = vec![];
         for (i, (key, value, expected)) in cases.into_iter().enumerate() {
@@ -3464,8 +3469,10 @@ mod tests {
             }
         }
         for (i, (args, expected)) in [
-            (vec!["-t", "sample"], true),
-            (vec!["-f", "sample"], true),
+            // A short option can name a file or a mode. Only its value can signal a credential.
+            (vec!["-t", "sample"], false),
+            (vec!["-f", "sample"], false),
+            (vec!["-f", "aB9DeFgH_jKlmNopqRst"], true),
             (vec!["API_KEY=sample"], true),
             (vec!["--ToKeN=sample"], true),
             (vec!["--token=aB+DeFgH/jKlmNopqRst=="], true),
@@ -3474,11 +3481,11 @@ mod tests {
             (vec!["--path", path], false),
             (vec!["-y", "@modelcontextprotocol/server-github"], false),
             (vec!["--port", "3000"], false),
-            (vec!["--info=abcdefghijklmnopqrst"], true),
-            (vec!["abcdefghijklmnopqrst=="], true),
+            (vec!["--info=abcdefghijklmnopqrst"], false),
+            (vec!["abcdefghijklmnopqrst=="], false),
             (vec!["https://sample@host"], true),
             (vec!["--url=https://host/?token=sample"], true),
-            (vec!["--token", "-sample"], true),
+            (vec!["--token", "-sample"], false),
             (vec!["-y", "serve"], false),
         ]
         .into_iter()

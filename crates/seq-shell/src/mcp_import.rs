@@ -909,9 +909,12 @@ mod tests {
             [
                 ("DATABASE_URI", "enter", None),
                 ("PGPASSFILE", "env", Some("PGPASSFILE")),
-                // A credential word also counts in a compound flag, including --access-mode.
-                ("ACCESS_MODE", "enter", None)
             ]
+        );
+        // Postgres chooses a permission mode here. Replacing this flag with ACCESS_MODE changes the command.
+        assert_eq!(
+            s.servers[2].args,
+            ["postgres-mcp", "--access-mode=restricted"]
         );
         let c = scan(Source::Cursor, &fixture("cursor-mcp.json"), &env, &[]);
         assert_eq!(names(&c), [("slack", None), ("web", Some("The URL must start with https:// (or http://localhost for a server on this machine)."))]);
@@ -1468,8 +1471,7 @@ mod tests {
             ("ANY", "xoxb-1-2"),
             ("ANY", "postgresql://u:p@host/db"),
             ("ANY", "eyJhbGciOiJIUzI1NiJ9.e30.x"),
-            ("ANY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4"),
-            ("ROOT", "C:/Users/dev/Documents/project2024files"),
+            ("ANY", "aB9DeFgH_jKlmNopqRst"),
         ] {
             assert!(looks_secret(key, value), "{key}={value} is a secret");
         }
@@ -1477,7 +1479,9 @@ mod tests {
             ("SLACK_TEAM_ID", "T0000FAKE"),
             ("LOG_LEVEL", "debug"),
             ("PATH_PREFIX", "/srv/data"),
-            // A path-looking string alone no longer earns an exemption. The core table tests a real file.
+            // A revision and a series of ordinary path segments are not opaque tokens.
+            ("ANY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4"),
+            ("ROOT", "C:/Users/dev/Documents/project2024files"),
             ("ROOT", "C:/work/docs"),
             ("BASE_URL", "https://example.com/api"),
             ("KEYBOARD_LAYOUT", "us"),
