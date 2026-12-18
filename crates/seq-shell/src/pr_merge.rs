@@ -3,7 +3,9 @@
 //! cannot send a second merge or show a state GitHub did not give.
 //!
 //! Every panel read takes a ticket before it asks GitHub; an answer applies only when no newer read or change has
-//! landed, so a slow read for an old head never overwrites a newer one.
+//! landed, so a slow read for an old head never overwrites a newer one. Each change also raises the book's revision,
+//! and every view carries it (`rev`): whichever carrier brings a view (a panel read, the merge reply or an event), the
+//! panel keeps the one with the highest revision, so a late answer never draws an older state.
 use sequence_core::worktree::MergeMethod;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -72,7 +74,7 @@ pub struct Ask {
     pub delete_branch_default: bool,
 }
 
-/// A merge the book started: its attempt, the method the repository merges by, and whether gh is to delete the
+/// A merge the book started: its attempt, the allowed method the person chose, and whether gh is to delete the
 /// branch (only when the repository neither deletes merged branches itself nor requires a merge queue).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Started {
@@ -143,6 +145,7 @@ impl Book {
     /// A panel read that asked GitHub under `ticket` answered: `Some(seen)` when both the status and the details
     /// came back, `None` when either failed. An answer older than the newest one applied is dropped.
     pub fn read(&mut self, url: &str, ticket: u64, seen: Option<Seen>) {
+        self.next += 1;
         let pr = self.prs.entry(url.to_owned()).or_default();
         let newest = pr.seen.as_ref().map_or(0, |(t, _)| *t).max(pr.failed);
         if ticket < newest {
@@ -220,9 +223,6 @@ impl Book {
             Some((_, s)) if !s.methods.contains(&ask.method) => {
                 Some("The repository does not allow this merge method.")
             }
-            Some((_, s)) if s.method != Some(ask.method) => {
-                Some("The merge method changed. Confirm the merge again.")
-            }
             Some((_, s)) if s.delete_branch != ask.delete_branch_default => {
                 Some("The repository's branch setting changed. Review the merge again.")
             }
@@ -253,6 +253,7 @@ impl Book {
 
     /// GitHub did not answer merge `attempt` in time.
     pub fn timed_out(&mut self, url: &str, head: &str, attempt: u64) {
+        self.next += 1;
         if let Some(e) = self.entry(url, head, attempt) {
             if e.phase == Phase::Merging {
                 e.phase = Phase::Unknown;
@@ -294,7 +295,8 @@ impl Book {
     }
 
     /// What the panel draws for `url` at `head` (the newest read's head when `None`): `{state, reason?, url, head,
-    /// can_merge, method, delete_branch, merge_queue}`. `can_merge` only when the book would start a merge now.
+    /// can_merge, method, methods, delete_branch, merge_queue, rev}`. `can_merge` only when the book would start a
+    /// merge now; `method` is the repository default and `methods` every method it allows, any of which may be asked.
     pub fn view(&self, url: &str, head: Option<&str>) -> Value {
         let pr = self.prs.get(url);
         let seen = pr.and_then(|p| p.seen.as_ref());
@@ -320,8 +322,10 @@ impl Book {
             "head": head,
             "can_merge": can,
             "method": seen.and_then(|(_, s)| s.method),
+            "methods": seen.map_or(&[][..], |(_, s)| &s.methods[..]),
             "delete_branch": seen.is_some_and(|(_, s)| s.delete_branch),
             "merge_queue": seen.is_some_and(|(_, s)| s.merge_queue),
+            "rev": self.next,
         });
         if let Phase::Refused(why) = phase {
             v["reason"] = json!(why);
@@ -382,6 +386,63 @@ mod tests {
         };
         read(&mut b, Some(merges_only));
         assert_eq!(b.start(URL, &ask(A)), Err(NotStarted::Refused));
+        assert!(b.view(URL, Some(A))["reason"]
+            .as_str()
+            .unwrap()
+            .contains("does not allow"));
+    }
+
+    /// A late panel read re-enabled Merge after the engine started one, and a late merge reply hid a refusal: every
+    /// view carries a revision that only increases with each change, so the panel keeps the newest it has seen.
+    #[test]
+    fn every_change_gives_its_view_a_higher_revision() {
+        let mut b = Book::default();
+        let rev = |b: &Book| b.view(URL, Some(A))["rev"].as_u64().unwrap();
+        read(&mut b, Some(seen(A)));
+        let idle = rev(&b);
+        assert_eq!(rev(&b), idle, "a view alone changes nothing");
+        let go = b.start(URL, &ask(A)).unwrap();
+        let merging = rev(&b);
+        b.timed_out(URL, A, go.attempt);
+        let unknown = rev(&b);
+        b.finish(URL, A, go.attempt, Err("Required status check".into()));
+        let refused = rev(&b);
+        let t = b.ticket();
+        b.read(URL, t, Some(seen(A)));
+        let cleared = rev(&b);
+        assert!(
+            idle < merging && merging < unknown && unknown < refused && refused < cleared,
+            "{idle} {merging} {unknown} {refused} {cleared}"
+        );
+    }
+
+    /// The confirmation offered only the repository default: any method the repository allows merges, and the view
+    /// lists them in GitHub's order; a method it does not allow is refused.
+    #[test]
+    fn any_method_the_repository_allows_merges_and_no_other() {
+        let both = || Seen {
+            methods: vec![MergeMethod::Squash, MergeMethod::Rebase],
+            ..seen(A)
+        };
+        let mut b = Book::default();
+        read(&mut b, Some(both()));
+        let v = b.view(URL, Some(A));
+        assert_eq!(
+            (v["method"].clone(), v["methods"].clone()),
+            (json!("squash"), json!(["squash", "rebase"]))
+        );
+        let rebase = Ask {
+            method: MergeMethod::Rebase,
+            ..ask(A)
+        };
+        assert_eq!(b.start(URL, &rebase).unwrap().method, MergeMethod::Rebase);
+        let mut b = Book::default();
+        read(&mut b, Some(both()));
+        let merge = Ask {
+            method: MergeMethod::Merge,
+            ..ask(A)
+        };
+        assert_eq!(b.start(URL, &merge), Err(NotStarted::Refused));
         assert!(b.view(URL, Some(A))["reason"]
             .as_str()
             .unwrap()

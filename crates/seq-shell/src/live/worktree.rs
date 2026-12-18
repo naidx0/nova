@@ -570,7 +570,13 @@ impl Live {
             book.read(url, ticket, seen);
             (before, book.view(url, None))
         };
-        if before != after {
+        // The revision rises on every read; only a change in what the panel draws is news.
+        let drawn = |v: &Value| {
+            let mut v = v.clone();
+            v.as_object_mut().map(|o| o.remove("rev"));
+            v
+        };
+        if drawn(&before) != drawn(&after) {
             self.emit_pr_merge(tid, url, after);
         }
     }
