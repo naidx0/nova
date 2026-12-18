@@ -133,21 +133,16 @@ mod wire {
 /// A run's Codex `(approvalPolicy, sandbox)`. Full auto: `never` with no sandbox, so Codex asks about nothing and runs
 /// on its own settings (its exec-policy rules still hold); Nova adds no permission layer of its own. A run that only
 /// reads (not a coding thread, a read only Pilot, a title, a setup list with no tool that writes) runs in the read-only
-/// sandbox, where Codex itself refuses a write. A friend's run never reaches Codex ([`crate::refusal_for`]). A mode the
+/// sandbox, where Codex itself refuses a write, on `on-request`: under `never` there Codex refuses every `seq` tool
+/// call, `delegate` included, so the hub answers those asks instead. A friend's run never reaches Codex ([`crate::refusal_for`]). A mode the
 /// person picked ([`crate::modes`]) is Codex's own preset: Read only is `on-request` in the read-only sandbox, Auto
 /// `on-request` in `workspace-write`.
 pub fn policy_for(spec: &SessionSpec) -> (&'static str, &'static str) {
     use crate::PermissionMode as M;
     let reads = spec.codes_elsewhere || spec.setup_tools.as_deref().is_some_and(read_only_list);
     match spec.permission_mode.as_deref().map(M::parse) {
-        None | Some(Some(M::FullAccess)) => (
-            "never",
-            if reads {
-                "read-only"
-            } else {
-                "danger-full-access"
-            },
-        ),
+        None | Some(Some(M::FullAccess)) if reads => ("on-request", "read-only"),
+        None | Some(Some(M::FullAccess)) => ("never", "danger-full-access"),
         // Codex's Auto preset (`/approvals`): it writes in the folder and asks for anything outside.
         Some(Some(M::Auto)) => (
             "on-request",
@@ -1371,7 +1366,10 @@ mod tests {
         );
     }
 
-    /// Changed contract (Dec 4, full auto). A run that only reads (not a coding thread, a read only Pilot, a title) runs
+    /// Changed contract (Dec 18). A run that only reads asks on `on-request`, not `never`: under `never` in a read-only
+    /// sandbox Codex refuses every call to a `seq` tool ("MCP tool call requires approval, but approval policy is
+    /// never"), so a Pilot chat could not `delegate`. The hub answers the ask: it allows the reads and `delegate`, and
+    /// refuses the writes. (Dec 4, full auto.) A run that only reads (not a coding thread, a read only Pilot, a title) runs
     /// Codex in its read-only sandbox, where Codex itself refuses a write, on `never`, so nothing is asked. Was
     /// a_run_outside_a_coding_thread_runs_codex_read_only_in_every_mode, where every write escalated to the hub, which
     /// refused it. A friend's run no longer reaches Codex (`refusal_for`, tested in
@@ -1383,7 +1381,7 @@ mod tests {
         let p = super::thread_start_params(&spec);
         assert_eq!(
             (&p["approvalPolicy"], &p["sandbox"]),
-            (&"never".into(), &"read-only".into())
+            (&"on-request".into(), &"read-only".into())
         );
     }
 
@@ -1484,14 +1482,14 @@ mod tests {
         ] {
             spec.setup_tools = Some(tools.iter().map(|t| t.to_string()).collect());
             let p = super::thread_start_params(&spec);
-            let sandbox = if readonly {
-                "read-only"
+            let (policy, sandbox) = if readonly {
+                ("on-request", "read-only")
             } else {
-                "danger-full-access"
+                ("never", "danger-full-access")
             };
             assert_eq!(
                 (&p["approvalPolicy"], &p["sandbox"]),
-                (&"never".into(), &sandbox.into()),
+                (&policy.into(), &sandbox.into()),
                 "{tools:?}"
             );
         }
