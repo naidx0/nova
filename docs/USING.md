@@ -10,13 +10,36 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 
 Nova opens on **New thread**. If Claude Code or Codex has conversations in folders that still exist, Nova offers
 **Bring in your work from Claude Code and Codex**. Uncheck any projects you want to leave out. The list starts
-with up to 200 recent threads per provider. Choose **Load older threads** for more.
+with up to 200 recent threads per provider. Choose **Load older threads** for more. Nova leaves the root folder,
+your home folder and the CLI home folders unchecked. The sheet counts skipped transcripts over 32 MB.
+
+If you start typing or switch views while Nova looks for projects, the sheet stays closed. Choose
+**Import your Claude Code and Codex threads** when you're ready.
 
 ![Choose projects to import](images/import-projects.png#gh-light-mode-only)
 ![Choose projects to import in dark mode](images/import-projects-dark.png#gh-dark-mode-only)
 
-Choose **Skip** to start fresh. You can return to **Settings > General > Import projects** at any time.
-Importing again leaves existing conversations alone.
+Choose **Skip** to start fresh. You can return to **Settings > General > Project history** at any time.
+Choose **Import projects** to scan again or check an import running in the background. Nova leaves out its
+own sessions, its worktrees and threads you've already imported.
+
+Choose **Undo** in the notification or **Undo import** beside the import in Settings to remove those copies.
+Nova also removes any projects that import added if they have no other threads. Your folders, the original
+transcripts and any new conversations you started stay in place.
+
+<details>
+<summary>View the import steps in light and dark mode</summary>
+
+- Project history in Settings ([light](images/history-settings-light.png), [dark](images/history-settings-dark.png))
+- Finding local threads ([light](images/history-loading-light.png), [dark](images/history-loading-dark.png))
+- No local threads found ([light](images/history-empty-light.png), [dark](images/history-empty-dark.png))
+- Retry a failed scan ([light](images/history-error-light.png), [dark](images/history-error-dark.png))
+- Choose from a long list ([light](images/history-long-light.png), [dark](images/history-long-dark.png))
+- Run an import in the background ([light](images/history-progress-light.png), [dark](images/history-progress-dark.png))
+- Undo the import from the notification ([light](images/history-undo-light.png), [dark](images/history-undo-dark.png))
+- Undo an earlier import in Settings ([light](images/history-batch-light.png), [dark](images/history-batch-dark.png))
+
+</details>
 
 ![Start fresh in a new thread](images/new-thread.png#gh-light-mode-only)
 ![Start fresh in a new thread in dark mode](images/new-thread-dark.png#gh-dark-mode-only)
