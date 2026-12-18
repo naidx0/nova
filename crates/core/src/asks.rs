@@ -730,7 +730,12 @@ fn elicited(params: &Value) -> Option<Vec<Asked>> {
                 || ["writeOnly", "isSecret", "secret"]
                     .iter()
                     .any(|k| s[*k] == true);
-            let unchecked = UNCHECKED.iter().any(|k| s.get(*k).is_some());
+            let unchecked = UNCHECKED.iter().any(|k| s.get(*k).is_some())
+                // A choice's text limits are not checked: such a pick is declined, never checked half-way.
+                || (matches!(kind, "pick" | "picks")
+                    && ["minLength", "maxLength", "pattern", "format"]
+                        .iter()
+                        .any(|k| s.get(*k).is_some() || s["items"].get(*k).is_some()));
             let nothing_to_pick = matches!(kind, "pick" | "picks") && choices.is_empty();
             if secret || unchecked || nothing_to_pick {
                 return None;
@@ -786,80 +791,6 @@ fn elicited(params: &Value) -> Option<Vec<Asked>> {
             });
             fields
         })
-}
-
-/// Scan in card order, both as displayed and including descriptions that a title hides.
-pub(crate) fn joined_elicitation_text(params: &Value) -> Option<[String; 2]> {
-    let message = params["message"].as_str().unwrap_or_default().trim();
-    let mut shown = message.to_owned();
-    let mut described = shown.clone();
-    for field in elicited(params)? {
-        shown.push_str(field.question.trim());
-        described.push_str(field.question.trim());
-        let schema = &params["requestedSchema"]["properties"][&field.key];
-        if schema["title"].is_string() {
-            if let Some(description) = schema["description"].as_str() {
-                described.push_str(description.trim());
-            }
-        }
-        for (label, _) in field.choices {
-            shown.push_str(&label);
-            described.push_str(&label);
-        }
-    }
-    Some([shown, described])
-}
-
-/// A connector server's question without how its connector starts (MCP elicitation): each of `values` (its launch
-/// spec's, [`crate::connectors::Spec::values`]) is replaced in the words a card shows, the message and every `title` and
-/// `description`, matched on the decoded text. Nothing else changes: keys, types and choices stay as the server sent
-/// them, so an answer still fits the form. `None` (decline) when a value is still in what the card shows or keeps (a
-/// field's key, a choice's words) or only a percent-encoding hides it. Values under 4 bytes are not searched.
-pub fn elicitation_without(params: &Value, values: &[String]) -> Option<Value> {
-    let mut values: Vec<&str> = values
-        .iter()
-        .map(String::as_str)
-        .filter(|v| v.len() >= 4)
-        .collect();
-    if values.is_empty() {
-        return Some(params.clone());
-    }
-    // A longer value wins over one it contains.
-    values.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    fn words(v: &mut Value, values: &[&str]) {
-        match v {
-            Value::Object(o) => {
-                for (k, x) in o.iter_mut() {
-                    match x {
-                        Value::String(t)
-                            if matches!(k.as_str(), "message" | "title" | "description") =>
-                        {
-                            for s in values {
-                                *t = t.replace(s, crate::connectors::SCRUBBED);
-                            }
-                        }
-                        _ => words(x, values),
-                    }
-                }
-            }
-            Value::Array(a) => a.iter_mut().for_each(|x| words(x, values)),
-            _ => {}
-        }
-    }
-    let mut clean = params.clone();
-    words(&mut clean, &values);
-    let shows = |t: &str| {
-        let decoded = crate::connectors::percent_decoded(t);
-        values
-            .iter()
-            .any(|v| t.contains(v) || decoded.as_deref().is_some_and(|d| d.contains(v)))
-    };
-    let keys = elicited(&clean)?;
-    let texts = joined_elicitation_text(&clean)?;
-    if keys.iter().any(|f| shows(&f.key)) || texts.iter().any(|t| shows(t)) {
-        return None;
-    }
-    Some(clean)
 }
 
 /// The fields as the card's questions (the `elicitation` vendor ask).
@@ -933,6 +864,79 @@ pub fn elicit_form(params: &Value, message: &str) -> Option<(Vec<Asked>, Value)>
     let input = elicited_questions(&fields, message);
     vendor_fields("elicitation", &input)?;
     Some((fields, input))
+}
+
+/// Whether the card a connector server's form would be shows or keeps any of `values` (a launch spec's,
+/// [`crate::connectors::Spec::values`], or the secrets the wrapper keeps): `true` declines it with no card, and nothing
+/// on it is ever rewritten. The card is built as the person would see it ([`elicit_form`]): the message, each question
+/// with its limits, each choice's words; and with it what it keeps or sends back, each field's key, description,
+/// choice values and default. Every piece is matched on its own, ignoring case, as written and percent-decoded, and the
+/// pieces are matched joined in card order (with and without descriptions), so a value split across them is found.
+/// A piece whose percent escapes do not decode to text, or a form the card cannot draw, is `true` too. A value under 4
+/// bytes is not searched: it cannot hold a secret, and `-y` or `npx` would decline ordinary questions.
+pub fn elicit_reveals(params: &Value, values: &[String]) -> bool {
+    let message = params["message"].as_str().unwrap_or_default();
+    let Some((fields, input)) = elicit_form(params, message) else {
+        return true;
+    };
+    let props = &params["requestedSchema"]["properties"];
+    let questions = input["questions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    // In card order: what it shows, and the same with each description a title hides.
+    let mut shown = vec![message.to_owned()];
+    let mut described = shown.clone();
+    let mut kept = vec![];
+    for (f, q) in fields.iter().zip(questions) {
+        let schema = &props[&f.key];
+        shown.extend(q["question"].as_str().map(String::from));
+        described.extend(q["question"].as_str().map(String::from));
+        described.extend(schema["description"].as_str().map(String::from));
+        for o in q["options"].as_array().into_iter().flatten() {
+            shown.extend(o["label"].as_str().map(String::from));
+            described.extend(o["label"].as_str().map(String::from));
+        }
+        kept.push(f.key.clone());
+        kept.extend(f.choices.iter().map(|(_, v)| scalar(v)));
+        kept.extend(schema.get("default").map(scalar));
+    }
+    let values: Vec<String> = values
+        .iter()
+        .filter(|v| v.len() >= 4)
+        .map(|v| v.to_lowercase())
+        .collect();
+    // Each piece as written and decoded, both in lower case; `None` when its escapes do not decode.
+    let read = |t: &str| {
+        let t = t.to_lowercase();
+        let d = crate::connectors::percent_decode(&t).ok()?;
+        Some((d.unwrap_or_else(|| t.clone()), t))
+    };
+    let mut texts = vec![];
+    for pieces in [&shown, &described] {
+        let mut raw = String::new();
+        let mut decoded = String::new();
+        for p in pieces {
+            let Some((d, t)) = read(p) else { return true };
+            raw.push_str(&t);
+            decoded.push_str(&d);
+        }
+        texts.push(raw);
+        texts.push(decoded);
+    }
+    for p in &kept {
+        let Some((d, t)) = read(p) else { return true };
+        texts.push(t);
+        texts.push(d);
+    }
+    texts
+        .iter()
+        .any(|t| values.iter().any(|v| t.contains(v.as_str())))
+}
+
+/// A choice's value or a default as the text it would be sent as.
+fn scalar(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), String::from)
 }
 
 /// The `ElicitResult` of a question nobody answered: a decline.

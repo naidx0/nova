@@ -51,7 +51,7 @@ pub const APPROVAL_TOOL: &str = "connector";
 pub const MAX_NAME: usize = 40;
 pub const MAX_SECRETS: usize = 16;
 const END_FENCE: &str = "[end connector data]";
-pub(crate) const SCRUBBED: &str = "[secret removed]";
+const SCRUBBED: &str = "[secret removed]";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -140,7 +140,7 @@ impl Spec {
     pub fn same(&self, other: &Spec) -> bool {
         (&self.command, &self.args, &self.url) == (&other.command, &other.args, &other.url)
     }
-    /// Every value of how it starts that a server's question must not show ([`crate::asks::elicitation_without`]): the
+    /// Every value of how it starts that a server's question must not show ([`crate::asks::elicit_reveals`]): the
     /// command, each argument, and the address's user, password, path and query (whole and each segment or value), as
     /// written and percent-decoded. The host is not one: the row shows it.
     pub fn values(&self) -> Vec<String> {
@@ -161,7 +161,10 @@ impl Spec {
                 );
             }
         }
-        let decoded: Vec<String> = out.iter().filter_map(|v| percent_decoded(v)).collect();
+        let decoded: Vec<String> = out
+            .iter()
+            .filter_map(|v| percent_decode(v).ok().flatten())
+            .collect();
         out.extend(decoded);
         out.retain(|v| !v.is_empty());
         out.sort_unstable();
@@ -174,16 +177,18 @@ impl Spec {
     }
 }
 
-/// `v` with each `%XX` read as its byte, when it has one and the result is text: `None` when it reads the same.
-pub(crate) fn percent_decoded(v: &str) -> Option<String> {
+/// `v` with each `%XX` read as its byte: `Ok(None)` when it has none, `Err` when the bytes are not text.
+pub(crate) fn percent_decode(v: &str) -> Result<Option<String>, std::string::FromUtf8Error> {
     let b = v.as_bytes();
     let hex = |c: u8| (c as char).to_digit(16);
     let mut out = Vec::with_capacity(b.len());
+    let mut escaped = false;
     let mut i = 0;
     while i < b.len() {
         if let (b'%', Some(&[h, l])) = (b[i], b.get(i + 1..i + 3)) {
             if let (Some(h), Some(l)) = (hex(h), hex(l)) {
                 out.push((h * 16 + l) as u8);
+                escaped = true;
                 i += 3;
                 continue;
             }
@@ -191,7 +196,10 @@ pub(crate) fn percent_decoded(v: &str) -> Option<String> {
         out.push(b[i]);
         i += 1;
     }
-    String::from_utf8(out).ok().filter(|d| d != v)
+    if !escaped {
+        return Ok(None);
+    }
+    String::from_utf8(out).map(Some)
 }
 
 /// What a row keeps of why its server failed ([`FAULTS`]), from what the app's own code said: never the words
@@ -2013,30 +2021,6 @@ fn redact(text: &str, forms: &[String]) -> String {
     out
 }
 
-fn scrub_value(v: &Value, forms: &[String]) -> Value {
-    match v {
-        Value::String(s) => Value::String(redact(s, forms)),
-        Value::Array(a) => a.iter().map(|x| scrub_value(x, forms)).collect(),
-        Value::Object(o) => o
-            .iter()
-            .map(|(k, x)| (redact(k, forms), scrub_value(x, forms)))
-            .collect(),
-        other => other.clone(),
-    }
-}
-
-fn safe_question(params: &Value, forms: &[String]) -> Option<Value> {
-    let clean = scrub_value(params, forms);
-    if !forms.is_empty() {
-        for joined in crate::asks::joined_elicitation_text(&clean)? {
-            if forms.iter().any(|s| joined.contains(s)) {
-                return None;
-            }
-        }
-    }
-    Some(clean)
-}
-
 /// A message from the agent to the server, as the wrapper sees it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientMsg {
@@ -3256,16 +3240,23 @@ where
                     let Some(l) = l? else { break };
                     let read = read_server_line(&l, &forms);
                     if let Some(elicit) = &elicit {
-                        let asked = read.as_ref().ok().filter(|m| {
-                            m["method"] == "elicitation/create" && m.get("id").is_some()
-                        });
+                        let asked = read.as_ref().ok().filter(|m| m["method"] == "elicitation/create");
+                        // One with no id cannot be answered: dropped, never passed to the agent.
+                        if asked.is_some_and(|m| m.get("id").is_none()) {
+                            continue;
+                        }
                         if let Some(m) = asked {
-                            let params = (!short && !calls.is_empty() && asking.is_none())
-                                .then(|| safe_question(&m["params"], &forms)).flatten();
+                            // Judged on what the server sent, never on the scrubbed line: a card that would show a
+                            // secret is declined, and nothing on it is rewritten.
+                            let sent = read_server_line(&l, &[]).ok();
+                            let id = sent.as_ref().map_or_else(|| m["id"].clone(), |v| v["id"].clone());
+                            let params = sent.map(|v| v["params"].clone()).filter(|p| {
+                                !short && !calls.is_empty() && asking.is_none() && !crate::asks::elicit_reveals(p, &forms)
+                            });
                             if let Some(params) = params {
-                                asking = Some(OpenQuestion { id: m["id"].clone(), during: calls.keys().cloned().collect(), answer: Box::pin(elicit(params)) });
+                                asking = Some(OpenQuestion { id, during: calls.keys().cloned().collect(), answer: Box::pin(elicit(params)) });
                             } else {
-                                let no = json!({"jsonrpc": "2.0", "id": m["id"], "result": crate::asks::elicit_declined()});
+                                let no = json!({"jsonrpc": "2.0", "id": id, "result": crate::asks::elicit_declined()});
                                 to_server.write_all(format!("{no}\n").as_bytes()).await?;
                                 to_server.flush().await?;
                             }

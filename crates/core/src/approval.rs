@@ -918,12 +918,14 @@ impl ApprovalHub {
         let q = questions.get(&n).filter(|q| q.request.id == id)?;
         Some(AlwaysTerms { once: q.once })
     }
-    /// Connector `id` was removed: a question about one of its calls still open is answered no, so nothing of it runs
-    /// after the remove (#1051 review).
+    /// Connector `id` was removed: a question about one of its calls, or one its server asked (MCP elicitation), still
+    /// open is answered no, so nothing of it runs or reaches its server after the remove (#1051 review).
     pub fn forget_connector(&self, id: &str) {
         for q in self.questions.lock().unwrap().values_mut() {
-            let ours = q.request.tool == crate::connectors::APPROVAL_TOOL
-                && q.request.input["connector"] == id;
+            let ours = matches!(
+                q.request.tool.as_str(),
+                crate::connectors::APPROVAL_TOOL | "elicitation"
+            ) && q.request.input["connector"] == id;
             if !ours || !matches!(q.phase, QuestionPhase::Waiting(_)) {
                 continue;
             }
@@ -1329,8 +1331,8 @@ impl ApprovalHub {
         connector: &crate::connectors::Connector,
         params: &Value,
     ) -> Value {
-        // How the connector starts never reaches the card. A row whose launch spec could not be read cannot say what
-        // to keep out, so nothing is asked.
+        // How the connector starts never reaches the card: a form that would show any of it is declined unasked. A
+        // row whose launch spec could not be read cannot say what to keep out, so nothing is asked.
         if connector.keychain.is_some() {
             return crate::asks::elicit_declined();
         }
@@ -1340,10 +1342,12 @@ impl ApprovalHub {
             url: connector.url.clone(),
             rev: String::new(),
         };
-        let Some(params) = crate::asks::elicitation_without(params, &spec.values()) else {
+        if crate::asks::elicit_reveals(params, &spec.values()) {
             return crate::asks::elicit_declined();
-        };
-        crate::asks::elicit_answer(&connector.name, &params, |input| async move {
+        }
+        // The card names its connector, so removing the connector withdraws it ([`Self::forget_connector`]).
+        crate::asks::elicit_answer(&connector.name, params, |mut input| async move {
+            input["connector"] = connector.id.clone().into();
             let (decision, answer) = self.request_inner(run_id, "elicitation", input, true).await;
             answer.filter(|_| decision.allowed())
         })
