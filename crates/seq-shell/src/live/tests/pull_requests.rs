@@ -1129,6 +1129,17 @@ async fn another_branch_mentioned_in_a_reply_is_not_linked() {
         .find_pr_after_turn(tid, URL, 0..=1, gh.path.clone())
         .await;
     assert!(app.live.store.guard().session_pr(tid).unwrap().is_none());
+    let mut fork = view(HEAD_A, "MERGEABLE", &[]);
+    fork["headRefName"] = json!(worktree::current_branch(&project).unwrap());
+    fork["isCrossRepository"] = json!(true);
+    fork["headRepositoryOwner"] = json!({ "login": "outside" });
+    fork["headRepository"] = json!({ "name": "shop" });
+    gh.set(world(fork, graphql(&[])));
+    app.live
+        .find_pr_after_turn(tid, URL, 0..=1, gh.path.clone())
+        .await;
+    assert!(app.live.store.guard().session_pr(tid).unwrap().is_none());
+    gh.set(world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[])));
     let at = "2026-12-01T10:00:00Z"
         .parse::<jiff::Timestamp>()
         .unwrap()
