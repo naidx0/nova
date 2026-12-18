@@ -225,9 +225,16 @@ test("a running fork watch can be switched off", () => {
   assert.match(html, /<button(?![^>]*disabled)[^>]*aria-label="Watch this PR and fix"/);
 });
 
-test("an unavailable repository setting never opts into branch deletion", () => {
-  const html = draw({ status: status(), detail: { error: "offline" }, watch });
-  assert.match(html, /aria-checked="false" aria-label="Delete the branch on GitHub"/);
+// Deletion is a choice for one confirmation. No switch is active before the person opens it.
+test("an unavailable repository setting never opts into branch deletion", async () => {
+  const view = await mount({ status: status(), detail: { error: "offline" }, watch });
+  try {
+    assert.ok(!view.host.querySelector('[aria-label="Delete the branch on GitHub"]'));
+    await view.click("Merge pull request");
+    assert.match(view.host.innerHTML, /aria-checked="false" aria-label="Delete the branch on GitHub"/);
+  } finally {
+    await view.done();
+  }
 });
 
 test("GitHub errors end in a single period", () => {
@@ -259,8 +266,11 @@ test("a failed settings refresh clears an earlier delete-branch default", async 
   const view = await mount({ status: status(), detail: { ...detail, delete_branch: true }, watch });
   const checked = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]')?.getAttribute("aria-checked");
   try {
+    await view.click("Merge pull request");
     assert.equal(checked(), "true");
+    await view.click("Cancel");
     await view.show({ status: status(), detail: { error: "offline" }, watch });
+    await view.click("Merge pull request");
     assert.equal(checked(), "false");
   } finally {
     await view.done();
@@ -305,7 +315,7 @@ test("pending jobs and active watches have motion and blocked controls are muted
   assert.equal(pending.match(/spn-ring/g)?.length, 2);
   assert.match(pending, /class="shimmer">Watching PR/);
   assert.match(pending, /aria-label="Merge method"[^>]*disabled/);
-  assert.match(pending, /aria-label="Delete the branch on GitHub"[^>]*disabled/);
+  assert.doesNotMatch(pending, /aria-label="Delete the branch on GitHub"/);
   const ready = draw({ status: status(), detail, watch });
   assert.doesNotMatch(ready, /All 2 checks passed|spn-ring/);
   assert.match(ready, /avatar initial/);
@@ -353,9 +363,9 @@ test("a delete-branch choice and open question survive a settings error and reco
   const view = await mount(good);
   const toggle = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]')!;
   try {
+    await view.click("Merge pull request");
     await React.act(async () => toggle().click());
     assert.equal(toggle().getAttribute("aria-checked"), "false");
-    await view.click("Merge pull request");
     for (const data of [{ ...good, detail: { error: "offline" } }, good]) {
       await view.show(data);
       assert.equal(toggle().getAttribute("aria-checked"), "false");
