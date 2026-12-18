@@ -793,6 +793,10 @@ pub(crate) fn thread_pending_with(
         .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    log_thread_changes(c, dirty)
+}
+
+fn log_thread_changes(c: &rusqlite::Connection, dirty: Vec<i64>) -> rusqlite::Result<()> {
     for id in dirty {
         c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
         let Some(b) = thread_body(c, id)? else {
@@ -2558,6 +2562,25 @@ impl Store {
             None => {}
         }
         Ok((rows, more && from.is_some()))
+    }
+
+    /// Offer the state of this computer's conversations whose messages already travel. A draft
+    /// stays dirty until its first message. A received copy never publishes itself as a local thread.
+    pub fn log_linked_conversations(&self) -> Result<(), String> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let dirty = tx
+            .prepare_cached(
+                "SELECT d.id FROM sync_threads_dirty d
+                 JOIN threads t ON t.id=d.id WHERE t.imported IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM sync_thread_owner o WHERE o.id=d.id)
+                 AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=d.id AND m.uid IS NOT NULL AND m.uid!='')
+                 ORDER BY d.id",
+            )
+            .and_then(|mut q| q.query_map([], |r| r.get(0))?.collect())
+            .map_err(db)?;
+        log_thread_changes(&tx, dirty).map_err(db)?;
+        tx.commit().map_err(db)
     }
 
     /// The highest `seq` held of each device (the `local` chain is never offered).

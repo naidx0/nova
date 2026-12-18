@@ -162,6 +162,10 @@ impl Syncer {
         }
         let (pumped, heads, host) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            // The full backfill also publishes empty threads. Only send state for chats already shared.
+            if circle.len() > 1 && (grew || self.circle.as_ref() != Some(&circle)) {
+                s.log_linked_conversations()?;
+            }
             let pumped = eng.pump(&mut **t, &*s, &*members);
             // A copy of another computer's thread keeps that computer's key as the circle names its device.
             s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
