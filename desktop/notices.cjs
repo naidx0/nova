@@ -1,8 +1,10 @@
-// OS notifications for what moved while the window was away (workbench.tsx tell). Never while the window is in front,
-// where its toaster already says it; one per thread, its next replacing it; every one still out withdrawn when the
-// window comes back; a click brings the window forward on what it is about. The renderer's words are checked here:
-// only a page the window can open, and single lines within their caps.
-const pages = new Set(["Thread", "Pilots"]);
+// OS notifications for what moved while the window was away (workbench.tsx tell) and a room someone asks to join
+// (main.tsx). Never while the window is in front, where its notices already say what needs the person; one per
+// thread, its next replacing it; every one still out withdrawn when the window comes back; a click brings the window
+// forward on what it is about. The renderer's words are checked here: only a page the window can open, and single
+// lines within their caps.
+// A thread or a Pilot, or the review of someone asking to join a room (main.tsx join-request).
+const pages = new Set(["Thread", "Pilots", "Join room"]);
 const line = (value, max) =>
   typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, max) : "";
 

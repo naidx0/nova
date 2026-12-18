@@ -19,7 +19,7 @@ import {
 } from "./api";
 import { ChevronDown, CheckCircle, Ring, ScanSearch } from "./icons";
 import { under, type Point } from "./menu";
-import { notify, errorTime } from "./message_base";
+import { notice } from "./message_base";
 import { ModelPicker } from "./picker";
 import { effortName, modelLabel, modelOf } from "./roster";
 
@@ -47,8 +47,9 @@ function named(r: Reviewer | null | undefined, providers: Provider[]) {
   return modelLabel(modelOf(p, r.model || undefined)) || r.model || p?.name || label(r.provider);
 }
 
+// What went wrong out of the panel's own lines: the background notice, one line, its title then the reason.
 function failed(title: string, err: unknown) {
-  notify((toast) => toast.error(title, { description: reason(err), duration: errorTime(title, reason(err)) }));
+  notice.background("fail", [title, reason(err)].filter(Boolean).join(": "));
 }
 
 export function ReviewPanel({ thread, open, prefs, working }: {

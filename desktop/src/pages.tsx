@@ -82,7 +82,7 @@ import {
   type RemoteJob,
 } from "./api";
 import { ModelEffortMenu, ModelPicker } from "./picker";
-import { notify, shortCount, toastTime } from "./message";
+import { shortCount } from "./message";
 import {
   Bot,
   ChannelTile,
@@ -1787,9 +1787,8 @@ export function Connectors({
           await call("connector_sign_in", { id: c.id });
         }
       }
+      // Its row says it is connected: no notice.
       select(undefined);
-      const done = known.name + " connected";
-      notify((toast) => toast.success(done, { duration: toastTime(done) }));
     } catch (err) {
       report(
         via
@@ -2001,11 +2000,10 @@ export function Connectors({
           {sheet.import ? (
             <ImportServers
               close={() => openSheet(undefined)}
-              imported={(names) => {
+              // What came in shows as rows in the list: no notice.
+              imported={() => {
                 openSheet(undefined);
                 refresh();
-                const done = names.length ? "Imported " + names.join(", ") : "Nothing to import";
-                notify((toast) => toast.success(done, { duration: toastTime(done) }));
               }}
             />
           ) : (
@@ -2013,11 +2011,10 @@ export function Connectors({
               name={sheet.add || ""}
               taken={tools.installed.map((c: Data) => c.name)}
               close={() => openSheet(undefined)}
-              added={(name) => {
+              // The new server shows as a row in the list: no notice.
+              added={() => {
                 openSheet(undefined);
                 refresh();
-                const done = "Added " + name;
-                notify((toast) => toast.success(done, { duration: toastTime(done) }));
               }}
             />
           )}

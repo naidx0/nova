@@ -77,6 +77,8 @@
   --time-input-min: 16ch;
   --tile-min: 176px;
   --sheet-wide: 640px;
+  --notice-control: 22px;
+  --notice-glyph: 14px;
   --icon-sm: 16px;
   --inline-body-height: min(45vh, 400px);
   --inline-preview-height: min(40vh, 360px);
@@ -1149,6 +1151,18 @@ header .tb svg {
   width: 15px;
   height: 15px;
 }
+/* A narrow top bar keeps every control and room for the thread's title, where a notice shows: a labelled button with a
+   glyph (or the running spinner) shows it alone; its label stays its name, and its title is the tooltip. */
+main > header {
+  container: bar / inline-size;
+}
+@container bar (max-width: 720px) {
+  main > header .tb:has(> svg, > .spin) {
+    gap: 0;
+    padding: 0 var(--space-6);
+    font-size: 0;
+  }
+}
 /* Back and Forward: two quiet arrows by the sidebar toggle, dimmed at either end of the history. */
 .navArrows {
   display: flex;
@@ -1275,10 +1289,14 @@ header .tb[aria-pressed="true"] {
 }
 .composerArea {
   position: relative;
-  /* Notices rise above it (.pane.center [data-sonner-toaster]). */
-  anchor-name: --composer;
   /* How far the composer's buttons sit in from its edge; the strip under it keeps the same inset. */
   --cz-in: 7px;
+}
+/* What the composer could not do with the draft, under it in place (main.tsx composerError); red by [role="alert"]. */
+.composerAlert {
+  margin: var(--space-6) var(--cz-in) 0;
+  font-size: var(--f12);
+  line-height: 1.4;
 }
 .new .composerArea {
   --cz-in: 8px;
@@ -5879,7 +5897,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
 .paint3 {
   background: color-mix(in srgb, var(--u1) 45%, transparent) !important;
 }
-/* An inline error stays where it is written, in red; the window's own errors are the toaster's error notice. */
+/* An inline error stays where it is written, in red; what went wrong out of its place is the background notice. */
 [role="alert"] {
   color: var(--del-text);
 }
@@ -5938,17 +5956,18 @@ header .tb.actionsButton[data-state="failed"] > svg {
   }
 }
 
-/* Notices (message.tsx toaster): sonner keeps the stack, the timers, the hold under the pointer and the swipe. The card
-   is the update sheet's glass at a notice's size: the same thin fill over a 40 px blur, hairline edge, 4 px corners and
-   Geist 500 at -0.02em. With a note it reads as the sheet's head, the title its mono eyebrow over the note; the kit's
-   ghost close button sits where the sheet's does, and an action is a washed action in the foot. */
+/* Notices (message_base.tsx notice, toaster.tsx): one at a time, a one-line pill of the update sheet's glass in the
+   top bar's empty stretch. Sonner keeps the timer and the hold under the pointer; it has no swipe, which would drag
+   it over the page. Undo is the plain line; a person needed wears the Needs you glyph in violet; what went wrong out
+   of sight wears Failed. A line too long for the bar ends in an ellipsis; the whole of it is its text and title. */
 .toast {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 12px 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-6);
   width: var(--width);
-  padding: 14px 10px 14px 14px;
+  min-height: 28px;
+  padding: 0 2px 0 8px;
   border-radius: var(--r-xs);
   border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent);
   background: color-mix(in srgb, var(--pop) 52%, transparent);
@@ -5956,7 +5975,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
   box-shadow: var(--pop-shadow);
   color: var(--t1);
   font-family: var(--sans);
-  font-size: var(--f13);
+  font-size: var(--f12);
   font-weight: 500;
   letter-spacing: -0.02em;
 }
@@ -5972,77 +5991,58 @@ header .tb.actionsButton[data-state="failed"] > svg {
 [data-sonner-toast].toast[data-removed="true"] {
   transition-duration: var(--t-menu);
 }
-[data-sonner-toast].toast > * {
-  transition: opacity var(--t-menu) var(--easeout);
-}
-/* Behind the front notice a folded stack shows only its edges. */
-[data-sonner-toast].toast[data-expanded="false"][data-front="false"] > * {
-  opacity: 0;
-}
 .toastIcon {
   display: flex;
   grid-column: 1;
   grid-row: 1;
-  align-items: center;
-  height: 19px;
   color: var(--t2);
 }
 .toastIcon svg {
-  width: 16px;
-  height: 16px;
-}
-.toast[data-type="success"] .toastIcon {
-  color: var(--ok);
-}
-.toast[data-type="warning"] .toastIcon {
-  color: var(--warn);
-}
-.toast[data-type="error"] .toastIcon {
-  color: var(--bad);
+  width: 14px;
+  height: 14px;
 }
 .toast.needsYou .toastIcon {
   color: var(--plan);
 }
+.toast.background .toastIcon {
+  color: var(--bad);
+}
 .toastBody {
-  display: grid;
   grid-column: 2;
   grid-row: 1;
   min-width: 0;
-  gap: 2px;
 }
 .toastTitle {
-  line-height: 19px;
-  overflow-wrap: anywhere;
-}
-.toastBody:has(.toastNote) .toastTitle {
-  font: 450 var(--f11)/1.5 var(--mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--t3);
-}
-.toastNote {
-  display: -webkit-box;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  color: var(--t1);
-  line-height: 19px;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 26px;
 }
-/* An error is read whole. */
-.toast[data-type="error"] .toastNote {
-  -webkit-line-clamp: none;
-}
-.toastClose {
+/* The kit's washed and ghost actions at the line's size: their 32 px floors would make it taller than one line. */
+.toast button.toastAction {
   grid-column: 3;
   grid-row: 1;
-  margin: -7px 0 -6px;
+  height: 22px;
+  min-height: 0;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: var(--f12);
 }
-/* Sonner's stylesheet lands after this one and dresses an unstyled toast in dark too: its description a fixed grey,
-   its close button black. Here the note stays the headline and the close button the kit's ghost action. */
-[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] .toastNote {
-  color: var(--t1);
+.toast button.toastClose {
+  grid-column: 4;
+  grid-row: 1;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
 }
+.toast button.toastClose svg {
+  width: 12px;
+  height: 12px;
+}
+/* Sonner's stylesheet lands after this one and dresses an unstyled toast in dark too: its close button black. Here
+   it stays the kit's ghost action. */
 [data-sonner-toaster][data-sonner-theme] [data-sonner-toast] button.toastClose {
   background: transparent;
   color: var(--t3);
@@ -6051,10 +6051,110 @@ header .tb.actionsButton[data-state="failed"] > svg {
   background: var(--line2);
   color: var(--t1);
 }
-.toastAction {
-  grid-column: 2 / -1;
-  grid-row: 2;
-  justify-self: start;
+
+/* Where the notice sits: in place of the thread's title in the top bar (main.tsx noticeSlot), with the sidebar open
+   or folded. The title's box takes the bar's free width, is there whether a notice shows or not, and is no taller than
+   the bar, so a notice covers no control and moves nothing. While one shows the title's text steps aside (hidden, in
+   its place) and comes back when it leaves. The pill starts where the title does, at most 360 px; the toaster is a
+   container, so 100cqw is that width. Sonner stacks up from the toaster's foot: the foot sits half the pill below the
+   middle. */
+.noticeSlot {
+  position: relative;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > b {
+  visibility: hidden;
+}
+.noticeSlot [data-sonner-toaster][data-sonner-theme] {
+  --notice-width: 100cqw;
+  container-type: inline-size;
+  position: absolute;
+  top: auto;
+  right: auto;
+  bottom: calc(50% - var(--front-toast-height) / 2);
+  left: 0;
+  width: min(360px, 100%);
+}
+/* A title's box too narrow for the line (a 760 px window with the sidebar open, or 940 px beside a 440 px sidebar)
+   shows the notice as its glyph alone, 28 px at most, focusable: focus, the pointer or a click opens its whole text
+   below the bar (toaster.tsx Line). Only the script decides when (data-glyph), so no width rule here can disagree
+   with it. A notice with an action is that action, in its shape, the same button as with room; one without wears its
+   kind's glyph. The line stays in the live region, out of sight. */
+.noticeSlot [data-sonner-toast][data-glyph] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  width: min(28px, 100cqw);
+  padding: 0;
+}
+.noticeSlot [data-sonner-toast][data-glyph] .toastBody {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.noticeSlot [data-sonner-toast][data-glyph] .toastClose {
+  display: none;
+}
+.noticeSlot [data-sonner-toast][data-glyph]:has(> button.toastAction) .toastIcon {
+  display: none;
+}
+.noticeSlot [data-sonner-toast][data-glyph] button.toastAction {
+  grid-column: 1;
+  width: var(--notice-control);
+  padding: 0;
+  justify-content: center;
+}
+.noticeSlot [data-sonner-toast][data-glyph] button.toastAction svg {
+  width: var(--notice-glyph);
+  height: var(--notice-glyph);
+}
+.noticeSlot [data-sonner-toast].needsYou[data-glyph] button.toastAction svg {
+  color: var(--plan);
+}
+/* The bar drags the window; the notice alone takes the pointer, so it holds under it and opens its whole text. */
+.noticeSlot [data-sonner-toast] {
+  -webkit-app-region: no-drag;
+}
+/* A line cut short, or a glyph alone, whole, just under the bar while the notice has focus, the pointer or a click
+   (toaster.tsx Line): its words only, never its action. It reaches no further than the chat pane (--sheet-room, from
+   the notice's start to the pane's right edge), so it never lies over the tools pane. */
+.toastFull {
+  position: absolute;
+  top: calc(100% + var(--space-10) + var(--space-4));
+  left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  width: max-content;
+  max-width: min(480px, var(--sheet-room, 480px) - var(--space-8));
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--r-xs);
+  border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--t1);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The gap between the notice and its sheet belongs to the sheet (toaster.tsx Line), so the pointer crosses it from
+   the notice to the sheet without leaving. Part of it lies in the bar, which drags the window: it and the sheet take the
+   pointer, or the window would. */
+.toastFull,
+.toastGap {
+  -webkit-app-region: no-drag;
+}
+.toastGap {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--space-10) + var(--space-4));
 }
 
 .connectToast {
@@ -6143,12 +6243,6 @@ header .tb.actionsButton[data-state="failed"] > svg {
   transform: rotate(90deg);
 }
 
-/* Notices belong to the screen being worked on: they rise from the chat's own corner, above its composer, never
-   over Tools (whose page is a native view drawn above the window). */
-.pane.center [data-sonner-toaster] {
-  position: absolute;
-  bottom: calc(anchor(--composer top, 104px) + 20px);
-}
 
 /* Beside the chat, Overview is part of the workspace: no seam to the chat, and its sections ruled apart. */
 .overview:not([data-drawer]) {

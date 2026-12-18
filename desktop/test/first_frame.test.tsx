@@ -48,6 +48,7 @@ before(async () => {
         return {removed: 1, threads: ["12"]};
       }
       if (op === "history.list" && global.aliasPages) return global.aliasPages.shift();
+      if (op === "history.import" && global.noneImported) return {added:0, failed:1, thread:null, batch:null};
       if (op === "history.import" && global.aliasPages) {
         global.picked = args.items;
         return {added:args.items.length,failed:0,thread:null,batch:"picked"};
@@ -447,42 +448,53 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
     await page.locator(".threadLink").getByText(title, { exact: true }).click();
     await page.locator("header").getByText(title, { exact: true }).waitFor();
   };
-  const finish = async (ok: boolean) => {
+  // A failed send says so under the composer of the visit that sent, and only while that visit is in front.
+  const finish = async (ok: boolean, inView = true) => {
     await app.evaluate((_, success) => (globalThis as any).finish(success), ok);
-    if (!ok) await page.getByText("Test refusal").waitFor();
+    if (!ok && inView) await page.locator(".composerAlert").getByText("Test refusal").waitFor();
     assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
   };
+  const alerts = () => page.locator(".composerAlert").count();
   if (from === "1") await visit(from);
   await box.fill("first");
   await page.getByTitle("Send", { exact: true }).click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
-  return { page, box, visit, finish };
+  return { page, box, visit, finish, alerts };
 }
 
 for (const ok of [true, false]) for (const replacement of ["next draft", ""]) {
   const outcome = ok ? "successful" : "failed";
   test(`switching threads during a ${outcome} send ${replacement ? "keeps the replacement" : "leaves only unsent text"}`, async t => {
-    const { page, box, visit, finish } = await pendingSend(t, "1");
+    const { page, box, visit, finish, alerts } = await pendingSend(t, "1");
     if (replacement) await box.fill(replacement);
     await visit("2");
     assert.equal(await box.inputValue(), "");
     await box.fill("second thread");
     assert.ok(await page.locator(".composer .send").isDisabled());
-    await finish(ok);
+    await finish(ok, false);
     await page.locator(".composer .send:enabled").waitFor();
     assert.equal(await box.inputValue(), "second thread");
+    assert.equal(await alerts(), 0, "thread 1's failure is not said under thread 2's draft");
     await visit("1");
     assert.equal(await box.inputValue(), replacement || (ok ? "" : "first"));
+    assert.equal(await alerts(), 0, "the visit that sent has ended");
     await visit("2");
     assert.equal(await box.inputValue(), "second thread");
   });
 }
 
 test("switching threads and back before rejection restores the original composer", async t => {
-  const { box, visit, finish } = await pendingSend(t, "1");
+  const { page, box, visit, finish, alerts } = await pendingSend(t, "1");
   await visit("2");
   await visit("1");
   assert.equal(await box.inputValue(), "");
+  await finish(false, false);
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "first");
+  assert.equal(await alerts(), 0, "a later visit to the same thread is not the visit that sent");
+});
+
+test("a failed send in the visit still in front says so under its composer", async t => {
+  const { box, finish } = await pendingSend(t, "1");
   await finish(false);
   assert.equal(await box.inputValue(), "first");
 });
@@ -661,6 +673,21 @@ test("when an alias changes between pages, its new sensitive target starts unche
   await dialog.getByText("Import 1 project").click();
   await dialog.waitFor({state:"detached"});
   assert.deepEqual(await app.evaluate(() => (globalThis as any).picked.map((i:any) => i.key)),["claude:one","codex:three"]);
+});
+
+test("an import that adds nothing and fails on some says so in a notice", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.noneImported = true;
+    engine.aliasPages = [{items:[{key:"claude:one", file:"one", path:"/studio", resolved:"/studio", at:3000}], more:false}];
+    engine.startEngine();
+  });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Import 1 project").click();
+  await dialog.waitFor({state:"detached"});
+  await page.locator("[data-sonner-toast]").filter({hasText:"Couldn’t import 1"}).waitFor();
 });
 
 test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {

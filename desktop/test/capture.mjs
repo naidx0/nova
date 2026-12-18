@@ -562,8 +562,10 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), "440");
   await dragEdge(-130);
   assert.equal(await sideWidth(), 304, "310px settles on 304");
-  // Settle slides the row out and says so in the one toaster, dressed as the update sheet's glass above the composer;
-  // Undo puts it back.
+  // Settle slides the row out and says so in one quiet line in place of the thread's title in the top bar, the update
+  // sheet's glass, covering no control and nothing in the sidebar; Undo puts it back. The person clicked: the window is theirs, whatever the
+  // desktop's focus is while this runs (in-app notices wait for a window in front).
+  await page.evaluate(() => (Document.prototype.hasFocus = () => true));
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     const mine = page.locator(".threadRow[data-current=true]");
@@ -571,7 +573,7 @@ try {
     await mine.getByTitle("Settle", { exact: true }).click();
     const toast = page.locator(".toast").filter({ hasText: "Settled" });
     await toast.waitFor();
-    // A pointer on the stack holds it.
+    // A pointer on it holds it.
     await toast.hover();
     // The Settled shelf starts shut, so the row leaves the list.
     await mine.waitFor({ state: "detached" });
@@ -582,21 +584,42 @@ try {
       probe.remove();
       const card = getComputedStyle(el);
       const title = el.querySelector(".toastTitle");
-      const composer = document.querySelector(".composerArea")?.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const slotEl = el.closest(".noticeSlot");
+      const bar = el.closest("header")?.getBoundingClientRect();
+      const slot = slotEl?.getBoundingClientRect();
+      const reachable = [...document.querySelectorAll("main > header button, .sidebar > .line button")].filter((b) => !el.contains(b))
+        .every((b) => {
+          const r = b.getBoundingClientRect();
+          return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        });
+      const clear = (sel) => [...document.querySelectorAll(sel)].every((n) => {
+        const r = n.getBoundingClientRect();
+        return r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom;
+      });
       return {
         glass: card.backgroundColor === glass && card.backdropFilter.includes("blur(40px)"),
-        eyebrow: !!title && getComputedStyle(title).textTransform === "uppercase",
-        icon: !!el.querySelector(".toastIcon svg"),
+        line: !!title && getComputedStyle(title).whiteSpace === "nowrap" && box.height <= 30,
+        // Undo is the plain line: no glyph of its kind (its action wears the undo shape only as a glyph).
+        icon: [...el.querySelectorAll(".toastIcon")].some((n) => getComputedStyle(n).display !== "none"),
         // The close button is the kit's ghost action: no fill at rest, in either theme.
         close: getComputedStyle(el.querySelector(".toastClose")).backgroundColor,
-        above: composer ? composer.top - el.getBoundingClientRect().bottom : null,
+        // In the title's box, where the title starts, level with the bar's middle; the title's text alone hidden.
+        bar: !!bar && !!slot && box.left >= slot.left && box.right <= slot.right && box.top >= bar.top && box.bottom <= bar.bottom
+          && Math.abs(box.left - slot.left) <= 1
+          && Math.abs(box.top + box.height / 2 - (bar.top + bar.height / 2)) <= 1
+          && getComputedStyle(slotEl.querySelector(":scope > b")).visibility === "hidden",
+        clear: clear(".transcript") && clear(".composer") && clear(".sidebar") && reachable,
+        count: document.querySelectorAll("[data-sonner-toast]").length,
       };
     });
-    assert.ok(look.glass, "the toast wears the update sheet's glass");
-    assert.ok(look.eyebrow, "its title is the sheet's eyebrow over the thread's title");
-    assert.ok(look.icon, "its icon says what kind of notice it is");
+    assert.ok(look.glass, "the notice wears the update sheet's glass");
+    assert.ok(look.line, "it is one line");
+    assert.ok(!look.icon, "Undo is the plain line: no glyph");
     assert.equal(look.close, "rgba(0, 0, 0, 0)", "its close button has no fill at rest in " + theme);
-    assert.ok(look.above !== null && look.above >= 12, "it stands clear above the composer: " + look.above);
+    assert.ok(look.bar, "it stands in for the thread's title in the top bar");
+    assert.ok(look.clear, "it covers no control, nothing in the sidebar, the transcript nor the composer");
+    assert.equal(look.count, 1, "one notice at a time");
     assert.ok(await toast.getByRole("button", { name: "Dismiss", exact: true }).isVisible(), "it has a close button");
     await page.waitForTimeout(450);
     await page.screenshot({ path: join(evidence, "shots", "toast-" + theme + ".png") });

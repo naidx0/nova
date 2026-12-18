@@ -6309,9 +6309,10 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - When a thread's new worktree is made (`Live::work_folder`), the bridge looks for a `setup` action with
   `runOnWorktreeCreate` there: approved, it runs at once and shows in that thread's Actions, and the thread's first
   turn waits for it to end (at most 10 minutes; past that the turn starts and the setup runs on), so its agent finds the
-  project set up. Not yet approved, the window gets `actions.setup {thread, folder, name, command}` and shows the
-  command with a Run, which calls `actions.run` with `approve: true` and that `command`; the turn does not wait for a
-  person.
+  project set up. Not yet approved, the window gets `actions.setup {thread, folder, name, command}` and raises a
+  notice that needs the person. Its Open only reads `actions.list` for that thread and shows the action of that name,
+  as it runs now, in the Approve dialog; only the dialog's Run calls `actions.run` with `approve: true` and the
+  `command` it shows. The turn does not wait for a person.
 - Agents run them with the `seq` harness tool `project_actions {action: list | run | status | stop, name?, run?}`,
   deferred behind `find_tools`/`use_tool` where the host runs actions (`Caps.actions`: the desktop app, for a run that
   is not read only, not a teammate's direct message, and not started by another computer's prompt: neither a friend's
