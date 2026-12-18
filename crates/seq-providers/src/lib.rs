@@ -324,6 +324,8 @@ pub struct SessionSpec {
     /// A one-shot that only answers in text (a title, a summary, facts): Claude starts with no tool at all and no MCP
     /// server (`--tools=`, `--strict-mcp-config`). Other agents keep what [`Self::codes_elsewhere`] gives them.
     pub text_only: bool,
+    /// One-shot review. Ask the provider to leave no resumable transcript.
+    pub ephemeral: bool,
     /// Opaque resources that must remain alive for the provider session (for example a private
     /// MCP config file used again by Claude when it forks).
     pub keepalive: Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
@@ -408,6 +410,7 @@ impl SessionSpec {
             setup_tools: None,
             codes_elsewhere: false,
             text_only: false,
+            ephemeral: false,
             keepalive: vec![],
             where_block: None,
             instructions: None,
