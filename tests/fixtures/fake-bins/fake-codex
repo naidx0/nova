@@ -284,6 +284,9 @@ for line in sys.stdin:
                     ("hooks.json", "fake-review-hook", "features.codex_hooks", "legacy-hook-fired"),
                     ("config.toml", "fake-review-notify", "notify", "notify-fired"),
                 ]:
+                    # A parent table replaces this setting. A child path changes its type.
+                    for other in config:
+                        assert not (key.startswith(other + ".") or other.startswith(key + ".")), (key, other)
                     values = config.get(key, [])
                     expected = "[]" if key == "notify" else "false"
                     assert values == ([] if control else [expected]), key

@@ -37,6 +37,13 @@ test("the Codex review fake rejects missing or conflicting hook and notify overr
   for (const conflict of ["features.hooks=true", "features.codex_hooks=true", 'notify=["fake-review-notify"]']) {
     assert.match(run([...flags, conflict]).stderr, /AssertionError/, conflict);
   }
+  const table = "features = { hooks = true, codex_hooks = true }";
+  for (const args of [[...flags, table], [table, ...flags], [...flags, "features.hooks.enabled=true"], [...flags, "notify.command='callback'"]]) {
+    assert.match(run(args).stderr, /AssertionError/, args.join(" "));
+  }
+  const sibling = run([...flags, "features.unrelated=true"]);
+  assert.equal(sibling.status, 0, sibling.stderr);
+  assert.match(sibling.stdout, /findings/);
   for (const missing of flags) {
     assert.match(run(flags.filter((v) => v !== missing)).stderr, /AssertionError/, missing);
   }
