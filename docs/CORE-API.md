@@ -3510,9 +3510,11 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   Without `--run` (a tool count) every call is refused.
 - **Elicitation** (a stdio server asks the person something in the middle of a tool call): the wrapper adds
   `capabilities.elicitation: {"form": {}}` to the agent's `initialize`, and a server's `elicitation/create` never reaches
-  the agent. The 16 MiB wire limit, lone surrogate repair and object checks precede interception.
-  Only one that comes while a `tools/call` is in flight, and no other question is open, is asked; any other is
-  declined at once, and one with no `id` is dropped, never passed to the agent. A secret under eight bytes disables
+  the agent. The 16 MiB wire limit, lone surrogate repair and object checks precede interception, which reads the
+  message the server sent: only what goes on to the agent has the wrapper's secrets taken out, so a secret that reads
+  like a method never changes what a message is. Only one that comes while a `tools/call` is in flight, and no other
+  question is open, is asked; any other is declined at once, and one whose `id` is missing or not a non-empty string or
+  an integer (null, `""`, a fraction, an object or an array) is dropped, never passed to the agent. A secret under eight bytes disables
   questions. Nothing on a question is ever rewritten: `asks::elicit_reveals` builds the card as the person would see it
   (the message, each question with its limits, each choice's words) and what it keeps or sends back (each field's
   key, description, choice values and default), and any hit of a value declines the question with no card. Every
@@ -3522,12 +3524,16 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   keeps, as written and URL-encoded, standard and URL-safe base64 (with or without padding) and hex, on what the server
   sent; only a question that passes goes to the app (socket op `connector_elicit {connector, params}`). Only the
   connector's own scoped token may send that op: the run's token, or another connector's, is refused. The socket takes
-  the connector id from that scope and the name from the stored row. The app scans again for how the connector starts
+  the connector id and the save the token was issued for (its `launch_rev`) from that scope, and the app asks for that
+  save only (`Harness::connector_elicit_at`): a row that names another save by then gets no card and a decline. The name
+  comes from the stored row. The app scans again for how the connector starts
   (`Spec::values`: the command, each argument, the address's user, password, path and query, whole and each segment
   or value, as written and percent-decoded); a row whose launch spec cannot be read is declined with no card. A value
   under 4 bytes is not scanned: it cannot hold a secret, and scanning `-y` or `npx` would decline ordinary questions.
   The card belongs to the connector's save: removing the connector withdraws it (a decline to the server), and an
-  answer given after the connector was removed or saved again (another `launch_rev`) goes back as a decline.
+  answer given after the connector was removed or saved again (another `launch_rev`) goes back as a decline. The answer
+  is written to the wrapper under a hold of that save (`Harness::connector_hold`: the app's store stays locked from the
+  check until the reply is written, at most 5 s), so a save or remove of the connector waits for it.
   Generic `approve` (including its legacy shape) refuses `elicitation`, `connector`,
   connector attribution and headers of the form `<name>: <message>`. The app asks the run's hub with tool `elicitation` and the card's
   questions (`asks::elicit_answer`, the same card an ACP agent's form gets through `asks::elicit_form`, its label the
@@ -3542,7 +3548,8 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   it does not know, a list with nothing to pick from, two choices identical after trimming, a field marked secret (`format:
   "password"`, `writeOnly`, `isSecret` or `secret`), a `pattern`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`
   or another `format`, a choice list (`enum`, `oneOf`, or an array's `items`) with `minLength`, `maxLength`, `pattern`
-  or `format`, or a card `vendor_fields` refuses (over 8 fields, a pick of one choice, words too long). An app
+  or `format` on the field, its `items` or any one choice (`oneOf[]`, `anyOf[]`, `items.oneOf[]`, `items.anyOf[]`), a
+  text field with `anyOf`, or a card `vendor_fields` refuses (over 8 fields, a pick of one choice, words too long). An app
   error or no app is a decline too. Both sides keep moving while the person is asked: each reply or cancellation
   (`notifications/cancelled`) removes a call from the set in flight when the question arrived. When that set
   empties, the server is answered `{"action": "cancel"}`. Closing the wrapper socket withdraws its pending id.

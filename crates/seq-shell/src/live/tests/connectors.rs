@@ -1006,3 +1006,98 @@ async fn a_servers_question_ends_with_the_connector_save_that_asked_it() {
     assert_eq!(asked.await.unwrap()["ok"]["action"], "accept");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The app asks for the save the socket authorized (its launch_rev), never the connector's current row: saved again in
+/// between, there is no card and the wrapper is declined. A reply being written holds that save, so a save or remove of
+/// the connector waits until the reply is out, and a save the row no longer names cannot be held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_for_a_save_that_is_gone_gets_no_card_and_a_held_reply_blocks_a_save() {
+    use seq_mcp::Harness;
+    use sequence_core::connectors as cx;
+    let dir = scratch("conn-elicit-rev");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let thread = thread_of(live, "claude");
+    let row = |args: Value| -> cx::Connector {
+        serde_json::from_value(
+            json!({"id": "c-track", "name": "Tracker", "server": "seqc_track", "kind": "stdio",
+            "command": "npx", "args": args, "providers": {"claude": true}, "created_at": 0}),
+        )
+        .unwrap()
+    };
+    let rev = || {
+        live.store
+            .lock()
+            .unwrap()
+            .connector_launch_rev("c-track")
+            .unwrap()
+            .unwrap()
+    };
+    live.store
+        .lock()
+        .unwrap()
+        .put_connector(&row(json!(["track"])))
+        .unwrap();
+    let rev_a = rev();
+    let run = format!("t{thread}-claude-1");
+    assert!(live.activate_run(&run, thread));
+    live.hub.set_run_mode(&run, Mode::Auto);
+    let _ = live.secret_for(&run);
+    let (tx, mut rx) = mpsc::channel(8);
+    live.hub.attach(&run, tx);
+    let h = AppHarness(live.clone());
+    let caller = Caller {
+        run_id: run.clone(),
+        depth: 0,
+    };
+    let form = json!({"message": "Which project?", "requestedSchema": {"type": "object",
+        "properties": {"project": {"type": "string", "title": "Project"}}, "required": ["project"]}});
+    // Authorized as A, saved again as B before the app reads: no card, a decline.
+    live.store
+        .lock()
+        .unwrap()
+        .put_connector(&row(json!(["track", "--verbose"])))
+        .unwrap();
+    let rev_b = rev();
+    assert_ne!(rev_a, rev_b);
+    let got = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        h.connector_elicit_at(&caller, "c-track", &rev_a, &form),
+    )
+    .await
+    .expect("declined without a card")
+    .unwrap();
+    assert_eq!(got["action"], "decline", "{got}");
+    assert!(live.hub.pending_ids().is_empty());
+    let cards: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|e| matches!(e, AgentEvent::Approval { .. }))
+        .collect();
+    assert!(
+        cards.is_empty(),
+        "a card for a save that is gone: {cards:?}"
+    );
+    // Only the save the row names can be held; while held, another save of the connector waits.
+    assert!(h.connector_hold("c-track", &rev_a).is_none());
+    let hold = h
+        .connector_hold("c-track", &rev_b)
+        .expect("the current save");
+    let (saved, waited) = std::sync::mpsc::channel();
+    let store = live.store.clone();
+    let next = row(json!(["track", "--quiet"]));
+    std::thread::spawn(move || {
+        store.lock().unwrap().put_connector(&next).unwrap();
+        saved.send(()).unwrap();
+    });
+    assert!(
+        waited
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err(),
+        "a save went ahead while a reply for the save before it was being written"
+    );
+    drop(hold);
+    waited
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the save goes ahead once the reply is written");
+    assert_ne!(rev(), rev_b);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -519,6 +519,16 @@ fn reads(op: &str, v: &Value) -> bool {
 /// registered runs. Harnesses that register no secret retain the local-test/demo behavior; there `run` and `depth`
 /// are still what the caller reports.
 async fn dispatch(h: &dyn Harness, v: Value) -> Value {
+    dispatch_into(h, v, &mut None).await
+}
+
+/// [`dispatch`], keeping in `hold` what must outlive the reply's write: for a connector's question, the save the token
+/// was authorized for, held until the answer is out ([`Harness::connector_hold`]).
+async fn dispatch_into(
+    h: &dyn Harness,
+    v: Value,
+    hold: &mut Option<Box<dyn std::any::Any + Send>>,
+) -> Value {
     let caller: Caller = serde_json::from_value(v["caller"].clone()).unwrap_or(Caller {
         run_id: v["run"].as_str().unwrap_or_default().into(),
         depth: 0,
@@ -544,7 +554,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                 v["tool"].as_str().unwrap_or_default(),
                 &v["input"],
             ));
-    let connector = match call.scope() {
+    let (connector, rev) = match call.scope() {
         TokenScope::Connector {
             run_id,
             connector_id,
@@ -557,9 +567,9 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
             if !h.connector_current(connector_id, rev) {
                 return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
             }
-            connector_id.as_str()
+            (connector_id.as_str(), rev.as_str())
         }
-        TokenScope::Run if !connector_op && !forged => "",
+        TokenScope::Run if !connector_op && !forged => ("", ""),
         _ => {
             return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())})
         }
@@ -796,7 +806,21 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     .await
                     .map(|g| serde_json::to_value(g).unwrap_or_default()),
             ),
-            "connector_elicit" => wrap(h.connector_elicit(&caller, connector, &v["params"]).await),
+            // Asked and answered for the save the token was authorized for; the answer goes back only while the row
+            // still names it, held until it is written.
+            "connector_elicit" => match h
+                .connector_elicit_at(&caller, connector, rev, &v["params"])
+                .await
+            {
+                Ok(answer) => match h.connector_hold(connector, rev) {
+                    Some(held) => {
+                        *hold = Some(held);
+                        json!({ "ok": answer })
+                    }
+                    None => json!({ "ok": sequence_core::asks::elicit_declined() }),
+                },
+                Err(e) => json!({ "error": e }),
+            },
             "research" => wrap(h.research(&caller, &s("method"), v["args"].clone()).await),
             "worktree" => wrap(
                 match serde_json::from_value::<WorktreeArgs>(v["args"].clone()) {
@@ -906,6 +930,7 @@ pub async fn serve_listener(
             else {
                 return;
             };
+            let mut hold = None;
             let out = match crate::json_from_str::<Value>(&line) {
                 // A cancelled tool closes its connection. Release the run lease and
                 // subscription on EOF or listener shutdown even if nobody answers.
@@ -914,13 +939,32 @@ pub async fn serve_listener(
                         biased;
                         _ = shutdown.changed() => return,
                         _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
-                        out = dispatch(h.as_ref(), v) => out,
+                        out = dispatch_into(h.as_ref(), v, &mut hold) => out,
                     }
                 }
                 Ok(v) => dispatch(h.as_ref(), v).await,
                 Err(e) => json!({"error": HarnessError::Failed(e.to_string())}),
             };
-            let _ = w.write_all(format!("{out}\n").as_bytes()).await;
+            let line = format!("{out}\n");
+            if hold.is_some() {
+                // A held save keeps the host's store locked, so the answer goes out only as far as the socket takes it
+                // at once, never awaiting: a wrapper that stops reading must not stall the store (or, through it, the
+                // runtime's workers). An answer that does not go out whole closes the connection; the wrapper reads
+                // a cut line and declines.
+                let mut rest = line.as_bytes();
+                while !rest.is_empty() {
+                    match futures::FutureExt::now_or_never(w.write(rest)) {
+                        Some(Ok(n)) if n > 0 => rest = &rest[n..],
+                        _ => break,
+                    }
+                }
+                drop(hold);
+                if rest.is_empty() {
+                    let _ = w.flush().await;
+                }
+                return;
+            }
+            let _ = w.write_all(line.as_bytes()).await;
         });
     }
 }
@@ -1129,6 +1173,225 @@ mod lifecycle_tests {
                 "{result}"
             );
         }
+    }
+
+    /// The socket authorizes a connector's token for one save (its launch_rev) and hands the host that save, not just the
+    /// connector's id; the reply is written only while the host still holds that save. Saved again in between, the
+    /// wrapper that asked is answered with a decline, never with an answer given under another save.
+    #[tokio::test]
+    async fn a_question_is_answered_only_for_the_save_that_asked_it() {
+        struct SavedAs {
+            resave: bool,
+            saved: sequence_core::sync::Mutex<String>,
+            seen: sequence_core::sync::Mutex<Vec<String>>,
+        }
+        #[async_trait]
+        impl Harness for SavedAs {
+            fn begin_run_call(
+                &self,
+                run_id: &str,
+                _: &str,
+            ) -> Result<crate::RunCall, HarnessError> {
+                Ok(crate::RunCall::unmanaged_scoped(TokenScope::Connector {
+                    run_id: run_id.into(),
+                    connector_id: "files".into(),
+                    rev: "rev-a".into(),
+                }))
+            }
+            fn connector_current(&self, _: &str, rev: &str) -> bool {
+                *self.saved.lock().unwrap() == rev
+            }
+            async fn connector_elicit_at(
+                &self,
+                _: &Caller,
+                _: &str,
+                rev: &str,
+                _: &Value,
+            ) -> Result<Value, HarnessError> {
+                self.seen.lock().unwrap().push(rev.into());
+                if self.resave {
+                    *self.saved.lock().unwrap() = "rev-b".into();
+                }
+                Ok(json!({"action": "accept", "content": {"project": "Atlas"}}))
+            }
+            fn connector_hold(&self, _: &str, rev: &str) -> Option<Box<dyn std::any::Any + Send>> {
+                (*self.saved.lock().unwrap() == rev)
+                    .then(|| Box::new(()) as Box<dyn std::any::Any + Send>)
+            }
+            async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+                Decision::Deny
+            }
+            async fn delegate(&self, _: &Caller, _: &DelegateArgs) -> Result<String, HarnessError> {
+                unreachable!()
+            }
+            async fn await_task(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u64,
+            ) -> Result<TaskResult, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_read(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u32,
+            ) -> Result<Vec<MemoryEntry>, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+                unreachable!()
+            }
+        }
+        for (resave, action) in [(true, "decline"), (false, "accept")] {
+            let dir =
+                std::env::temp_dir().join(format!("seq-mcp-saved-{}-{resave}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("h.sock");
+            let host = Arc::new(SavedAs {
+                resave,
+                saved: sequence_core::sync::Mutex::new("rev-a".into()),
+                seen: sequence_core::sync::Mutex::new(vec![]),
+            });
+            let server = {
+                let (path, host) = (path.clone(), host.clone());
+                tokio::spawn(async move { serve_socket(&path, host).await })
+            };
+            let client = SocketHarness { path: path.clone() };
+            let caller = Caller {
+                run_id: "r1".into(),
+                depth: 0,
+            };
+            let mut got = None;
+            for _ in 0..100 {
+                if let Ok(answer) = client.connector_elicit(&caller, "files", &json!({})).await {
+                    got = Some(answer);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            server.abort();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                got.expect("an answer")["action"],
+                action,
+                "resaved: {resave}"
+            );
+            assert_eq!(
+                *host.seen.lock().unwrap(),
+                ["rev-a"],
+                "the host is told the save it authorized"
+            );
+        }
+    }
+
+    /// The save is held only while the answer goes out in one go: a wrapper that stops reading never keeps the host's
+    /// store waiting (a held store on the app's runtime could otherwise stall every worker). An answer that does not go
+    /// out at once closes the connection; the wrapper reads a cut line and declines.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wrapper_that_stops_reading_never_keeps_the_save_held() {
+        struct Held(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        struct Big(Arc<std::sync::atomic::AtomicBool>);
+        #[async_trait]
+        impl Harness for Big {
+            fn begin_run_call(
+                &self,
+                run_id: &str,
+                _: &str,
+            ) -> Result<crate::RunCall, HarnessError> {
+                Ok(crate::RunCall::unmanaged_scoped(TokenScope::Connector {
+                    run_id: run_id.into(),
+                    connector_id: "files".into(),
+                    rev: "rev-a".into(),
+                }))
+            }
+            fn connector_current(&self, _: &str, _: &str) -> bool {
+                true
+            }
+            async fn connector_elicit_at(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: &str,
+                _: &Value,
+            ) -> Result<Value, HarnessError> {
+                // Far more than a socket buffer holds, so the reply cannot go out while nobody reads.
+                Ok(json!({"action": "accept", "content": {"notes": "x".repeat(8 << 20)}}))
+            }
+            fn connector_hold(&self, _: &str, _: &str) -> Option<Box<dyn std::any::Any + Send>> {
+                Some(Box::new(Held(self.0.clone())))
+            }
+            async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+                Decision::Deny
+            }
+            async fn delegate(&self, _: &Caller, _: &DelegateArgs) -> Result<String, HarnessError> {
+                unreachable!()
+            }
+            async fn await_task(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u64,
+            ) -> Result<TaskResult, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_read(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u32,
+            ) -> Result<Vec<MemoryEntry>, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+                unreachable!()
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("seq-mcp-stall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("h.sock");
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server = {
+            let (path, host) = (path.clone(), Arc::new(Big(released.clone())));
+            tokio::spawn(async move { serve_socket(&path, host).await })
+        };
+        let caller = Caller {
+            run_id: "r1".into(),
+            depth: 0,
+        };
+        let req = format!(
+            "{}\n",
+            json!({"op":"connector_elicit","caller":caller,"connector":"files","params":{}})
+        );
+        let mut conn = None;
+        for _ in 0..100 {
+            if let Ok(c) = sequence_core::ipc::connect_and_write(&path, req.as_bytes()).await {
+                conn = Some(c);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // Connected and never read from: the reply fills the socket and stops.
+        let _unread = conn.expect("connected");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !released.load(std::sync::atomic::Ordering::SeqCst)
+            && std::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            released.load(std::sync::atomic::Ordering::SeqCst),
+            "the save stayed held while the wrapper did not read"
+        );
     }
 
     /// A handoff's folder must reach the app through `seqd mcp` (this client) as it does from an in-process harness;
