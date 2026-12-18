@@ -1,4 +1,4 @@
-// The window's notices in the real app, light and dark, at one window size: three coding threads that finish at once,
+// The window's notices in the real app, light and dark, at one window size: four coding threads that finish at once,
 // one that stops to ask, Archive with its Undo, an error in the composer, a narrow window and a folded sidebar. An
 // isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile). Shots land in
 // target/proof/desktop/notices/shots/ (NOTICES_SHOTS overrides the folder, so two builds can be shot side by side).
@@ -95,10 +95,12 @@ try {
     await page.setViewportSize(wide);
     await setTheme(theme);
     await clearToasts();
-    // Three threads that end together, none of them open: the burst.
+    // Four threads that end together, none of them open: the burst. The last runs in Ask mode, so its next turn can
+    // stop to ask.
     const names = ["Fix the login redirect", "Tidy the header styles", "Add a test for empty sections"];
     for (const n of names) await send(n + " " + theme);
-    made += names.length;
+    const planning = await send("Plan the database migration " + theme, "default");
+    made += names.length + 1;
     await click("Refresh");
     await rows.nth(made - 1).waitFor();
     // Running first, then done: the window reads home on each change.
@@ -110,10 +112,11 @@ try {
     writeFileSync(asks, JSON.stringify([["AskUserQuestion", { questions: [{ question: "Which database should the migration target?",
       header: "Database", multiSelect: false, options: [{ label: "Postgres", description: "The production database" },
         { label: "SQLite", description: "The local test database" }] }] }]]));
-    await send("Plan the database migration " + theme, "default");
-    made += 1;
-    await click("Refresh");
-    await page.waitForTimeout(3500);
+    // A thread the window has already read stops to ask: news only says what moved since the last read.
+    await call("send", { thread_id: planning, worktree: false, provider: "claude", model, effort: "medium",
+      text: "Which database should it target? " + theme });
+    await toasts.filter({ hasText: /needs? you/i }).first().waitFor();
+    await page.waitForTimeout(450);
     await shot("needs-you-" + theme);
     writeFileSync(asks, "[]");
     await clearToasts();
@@ -143,7 +146,10 @@ try {
     await page.getByText("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.").first().waitFor();
     await page.waitForTimeout(450);
     await shot("composer-error-" + theme);
+    // The next edit clears it.
+    await page.locator("textarea").fill("x");
     await page.locator("textarea").fill("");
+    await page.locator(".composerAlert").waitFor({ state: "detached" });
     await clearToasts();
     // The sidebar folded, and a notice.
     await click("Toggle sidebar");
