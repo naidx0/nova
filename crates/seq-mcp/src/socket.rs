@@ -909,6 +909,31 @@ pub async fn serve_socket(path: &Path, h: Arc<dyn Harness>) -> std::io::Result<(
     serve_listener(sequence_core::ipc::bind(path)?, h).await
 }
 
+// macOS defaults to 8 KiB. Ask for a full reply line, falling back to a smaller buffer on
+// kernels with a lower socket limit. If neither fits, the held write still fails closed.
+#[cfg(target_os = "macos")]
+fn prepare_connector_reply(w: &sequence_core::ipc::ReplyWriter) {
+    use std::os::fd::AsRawFd;
+    for size in [
+        sequence_core::ipc::REQUEST_LINE_MAX as libc::c_int,
+        256 * 1024,
+    ] {
+        // SAFETY: w owns the socket throughout the call and size is a live int of the given length.
+        let rc = unsafe {
+            libc::setsockopt(
+                w.as_ref().as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                std::ptr::from_ref(&size).cast(),
+                std::mem::size_of_val(&size) as libc::socklen_t,
+            )
+        };
+        if rc == 0 {
+            break;
+        }
+    }
+}
+
 /// Serve a listener already bound by a caller that needs to know when the endpoint is ready.
 pub async fn serve_listener(
     l: sequence_core::ipc::Listener,
@@ -935,6 +960,10 @@ pub async fn serve_listener(
                 // A cancelled tool closes its connection. Release the run lease and
                 // subscription on EOF or listener shutdown even if nobody answers.
                 Ok(v) if v["op"] == "wait_card" || v["op"] == "connector_elicit" => {
+                    #[cfg(target_os = "macos")]
+                    if v["op"] == "connector_elicit" {
+                        prepare_connector_reply(&w);
+                    }
                     tokio::select! {
                         biased;
                         _ = shutdown.changed() => return,

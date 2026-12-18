@@ -8,6 +8,12 @@ use tokio::io::{AsyncRead, AsyncWrite};
 pub type Reader = Box<dyn AsyncRead + Send + Unpin>;
 pub type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 
+// Keep the accepted Unix socket accessible for per-request send buffer sizing.
+#[cfg(unix)]
+pub type ReplyWriter = tokio::net::unix::OwnedWriteHalf;
+#[cfg(not(unix))]
+pub type ReplyWriter = Writer;
+
 #[cfg(any(not(unix), test))]
 mod tcp {
     use super::{token_ok, Reader, Writer, TOKEN_WAIT};
@@ -276,11 +282,11 @@ impl Incoming {
     /// Validate the connection and return its reader and writer halves.
     /// On Unix domain sockets this completes immediately; on loopback TCP it checks the client's
     /// first line against the listener's per-process token.
-    pub async fn authenticate(self) -> std::io::Result<(Reader, Writer)> {
+    pub async fn authenticate(self) -> std::io::Result<(Reader, ReplyWriter)> {
         #[cfg(unix)]
         {
             let (r, w) = self.stream.into_split();
-            Ok((Box::new(r), Box::new(w)))
+            Ok((Box::new(r), w))
         }
         #[cfg(not(unix))]
         {
