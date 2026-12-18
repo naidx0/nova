@@ -156,28 +156,6 @@ impl Api {
             .unwrap_or(c))
     }
 
-    /// Give an HTTP connector the headers its server wants ([`cx::set_headers`]), then count its tools again: a server on
-    /// plain http that answered 401 takes its key so, as it cannot sign in.
-    pub async fn connector_headers(
-        &self,
-        id: String,
-        launch_rev: String,
-        instance: Option<String>,
-        secrets: Vec<SecretValue>,
-    ) -> R<Connector> {
-        {
-            let s = lock(&self.store);
-            cx::set_headers(&s, &Vault, &id, &launch_rev, instance.as_deref(), &secrets)?;
-            forget_401(&s, &id);
-        }
-        changed(self);
-        let _ = count(self, &id).await;
-        lock(&self.store)
-            .connector(&id)
-            .map_err(e)?
-            .ok_or_else(|| "That connector is gone.".into())
-    }
-
     /// How connector `id`'s server starts (Show command), read from the credential store now and kept nowhere else:
     /// its command line, or its whole address. A store that does not give it says why.
     pub fn connector_launch(&self, id: String) -> R<cx::Spec> {

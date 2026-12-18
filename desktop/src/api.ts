@@ -550,7 +550,7 @@ export type Connector = {
   /** The command's file name, or the address's scheme and host: all the list keeps of how it starts. */
   program?: string;
   host?: string;
-  /** Moves whenever how it starts changes (`connector_headers` checks it). */
+  /** Which save of how it starts the row names (the wrapper's `--rev`). */
   launch_rev?: string;
   /** Why it cannot start: the credential store did not give how it starts. */
   keychain?: string;
@@ -1210,10 +1210,6 @@ export interface DesktopRpc {
     { tools: string[]; error?: string | null; sign_in: boolean },
   ];
   connector_launch: [{ id: string }, Spec];
-  connector_headers: [
-    { id: string; launch_rev: string; instance: string | null; secrets: Array<{ key: string; place: "header"; value: string }> },
-    Connector,
-  ];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [

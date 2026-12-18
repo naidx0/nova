@@ -3224,7 +3224,6 @@ in its errors.
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
 | `connector_launch` | `{ id }` | `{ command?, args?, url? }`: Show command (Hide puts it away), its launch spec read from the credential store now and kept nowhere; an error says why when the store does not give it |
-| `connector_headers` | `{ id, launch_rev, instance, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers replaced only if its `launch_rev` (its address) and creation ID still match the opened sheet. New HTTP connectors carry a unique `instance` string. Send null for older rows (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
 | `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, program?, host?, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |

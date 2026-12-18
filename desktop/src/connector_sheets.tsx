@@ -256,45 +256,6 @@ export function ShowCommand({ ask, lineClass = "mono muted" }: { ask: () => Prom
   );
 }
 
-/** A saved address's headers, for a server that wants a key and cannot sign in (plain http): kept in place of the ones
- * it had, the row's id and who has it unchanged. */
-export function SetHeaders({ c: row, close, saved }: { c: Data; close: () => void; saved: () => void }) {
-  const [c] = useState(row);
-  const [rows, set] = useState<Pair[]>([{ key: "", value: "" }]);
-  const [busy, work] = useState(false);
-  const [problem, report] = useState("");
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const bad = checkDraft({ name: c.name, kind: "http", command: "", url: c.host || "", env: [], headers: rows }, []);
-    if (bad) return report(bad);
-    const pairs = filled(rows);
-    if (!pairs.length) return report("Enter the header the server wants.");
-    work(true);
-    try {
-      const secrets = pairs.map((p) => ({ key: p.key.trim(), place: "header" as const, value: p.value }));
-      await rpc("connector_headers", { id: c.id, launch_rev: c.launch_rev || "", instance: c.instance ?? null, secrets });
-      saved();
-    } catch (err) {
-      report(why(err));
-    } finally {
-      work(false);
-    }
-  }
-  return (
-    <Sheet label={"Headers for " + c.name} close={close} busy={busy} onSubmit={submit}>
-      <p>Its server wants a sign-in, and sign-in needs https. Give it the header it takes instead, such as its API key.</p>
-      <span className="mono muted truncate">{c.host}</span>
-      <Pairs title="Headers" noun="Header" rows={rows} set={(next) => (set(next), report(""))} />
-      <small className="muted">Values are kept in this computer's credential store, never in a file.</small>
-      {problem && <p className="red" role="alert">{problem}</p>}
-      <div className="connActions">
-        <button type="button" className="sq" disabled={busy} onClick={close}>Cancel</button>
-        <button className="sq solid" disabled={busy}>{busy ? "Saving" : "Save headers"}</button>
-      </div>
-    </Sheet>
-  );
-}
-
 function Result({ tried, testing, plain }: { plain: boolean; tried?: Tried; testing: boolean }) {
   if (testing)
     return (

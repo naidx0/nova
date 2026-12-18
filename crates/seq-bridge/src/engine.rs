@@ -233,12 +233,6 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "github_sign_in_cancel" => json!(seq_shell::github_app::here::open_cancel()),
         "connector_test" => json!(block_on(api.connector_test(get(p, "id")?))?),
         "connector_launch" => json!(api.connector_launch(get(p, "id")?)?),
-        "connector_headers" => json!(block_on(api.connector_headers(
-            get(p, "id")?,
-            get(p, "launch_rev")?,
-            get(p, "instance")?,
-            get(p, "secrets")?
-        ))?),
         "connector_try" => json!(block_on(
             api.connector_try(get(p, "draft")?, get(p, "secrets")?)
         )?),

@@ -1492,12 +1492,7 @@ pub fn add(
     secrets: &[SecretValue],
 ) -> Result<Connector, String> {
     let all = store.connectors().map_err(|e| e.to_string())?;
-    let mut c = validate(d, secrets, &all)?;
-    // Slugs and even millisecond timestamps can repeat across a remove and re-add.
-    if c.kind == Kind::Http {
-        c.extra
-            .insert("instance".into(), json!(crate::ids::new_id().compact_hex()));
-    }
+    let c = validate(d, secrets, &all)?;
     forget_sign_in(vault, &c)?;
     for (i, s) in secrets.iter().enumerate() {
         if let Err(e) = vault.put(&c.id, &s.key, &s.value) {
@@ -1519,61 +1514,6 @@ pub fn add(
         .connector(&c.id)
         .map_err(|e| e.to_string())?
         .unwrap_or(c))
-}
-
-/// Give HTTP connector `id` these headers in place of the ones it kept: each value into the credential store under its
-/// id, a header it no longer has deleted from there; its id, who has it, its grant and its sign-in stay. The checks are
-/// [`validate`]'s (names, values, the sign-in's refresh name). A server that wants a header and cannot sign in (plain
-/// http) is set up so. Only for the row the sheet opened: its address (`launch_rev`, which moves with it) and its
-/// creation (`instance`) still the same.
-pub fn set_headers(
-    store: &Store,
-    vault: &dyn Secrets,
-    id: &str,
-    launch_rev: &str,
-    instance: Option<&str>,
-    secrets: &[SecretValue],
-) -> Result<Connector, String> {
-    let mut c = store
-        .connector(id)
-        .map_err(|e| e.to_string())?
-        .ok_or("That connector is gone.")?;
-    if c.launch_rev != launch_rev
-        || c.keychain.is_some()
-        || c.extra.get("instance").and_then(Value::as_str) != instance
-    {
-        return Err("This server changed. Open its headers again.".into());
-    }
-    if c.kind != Kind::Http || secrets.iter().any(|s| s.place != Place::Header) {
-        return Err("Headers are for HTTP servers; a command gets environment variables.".into());
-    }
-    let others: Vec<Connector> = store
-        .connectors()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|o| o.id != c.id)
-        .collect();
-    let d = Draft {
-        name: c.name.clone(),
-        kind: Kind::Http,
-        command: String::new(),
-        args: vec![],
-        url: c.url.clone(),
-    };
-    let checked = validate(&d, secrets, &others)?;
-    for s in secrets {
-        vault
-            .put(&c.id, &s.key, &s.value)
-            .map_err(|e| format!("The credential store did not keep {}: {e}", s.key))?;
-    }
-    for old in &c.secrets {
-        if !checked.secrets.iter().any(|k| k.key == old.key) {
-            vault.delete(&c.id, &old.key)?;
-        }
-    }
-    c.secrets = checked.secrets;
-    store.put_connector(&c).map_err(|e| e.to_string())?;
-    Ok(c)
 }
 
 /// The key an HTTP connector's sign-in token is kept under (`Sequence connector/<id>/Authorization`, the header).
