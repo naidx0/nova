@@ -57,18 +57,6 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
                     .map_err(|err| err.message)?
             )
         }
-        "start_pilot_task" => {
-            let events = api.events.clone();
-            let pilot: String = get(p, "pilot")?;
-            let root = crate::files::folder(api, p)?;
-            json!(block_on(api.start_pilot_task(
-                pilot.clone(),
-                root.to_string_lossy().into_owned(),
-                get(p, "draft")?,
-                vec![],
-                move || events.emit("pilots://accepted", json!({"id":pilot}))
-            ))?)
-        }
         "pilot_set" => json!(api
             .pilot_set(s(p, "id")?, &p["pilot"])
             .map_err(|err| err.message)?),

@@ -170,3 +170,30 @@ fn a_connector_call_reads_with_the_connectors_name() {
         "control: a tool off the Web search list reads by the row's name"
     );
 }
+
+/// An agent that renames or settles a thread says so in the chat (Codex and ACP read `mcp_call_phrase`), never "Read a
+/// thread", the phrase every action without its own fell to.
+#[test]
+fn the_thread_tool_says_when_it_renames_or_settles() {
+    assert_eq!(
+        mcp_call_phrase(
+            "seq",
+            "thread",
+            &json!({"action": "rename", "title": "Drone RL benchmark"})
+        ),
+        ("Renamed a thread".into(), "Drone RL benchmark".into())
+    );
+    assert_eq!(
+        mcp_call_phrase(
+            "seq",
+            "thread",
+            &json!({"action": "settle", "thread_id": 2})
+        )
+        .0,
+        "Settled a thread"
+    );
+    assert_eq!(
+        mcp_call_phrase("seq", "thread", &json!({"action": "read"})).0,
+        "Read a thread"
+    );
+}

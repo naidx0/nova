@@ -1151,6 +1151,11 @@ pub fn mcp_call_phrase(server: &str, tool: &str, args: &Value) -> (String, Strin
                 "list" => ("Listed threads".into(), String::new()),
                 "message" => ("Messaged a thread".into(), String::new()),
                 "archive" => ("Archived a thread".into(), String::new()),
+                "rename" => (
+                    "Renamed a thread".into(),
+                    g("title").chars().take(80).collect(),
+                ),
+                "settle" => ("Settled a thread".into(), String::new()),
                 _ => ("Read a thread".into(), String::new()),
             },
             "teammate_memory" => teammate_memory_phrase(args),

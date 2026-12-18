@@ -312,6 +312,9 @@ test("steps, settlement, accounts, devices and usage reach just their subscriber
   await check("machines", "remote_jobs");
   store.dispatch("thread://renamed", { thread_id: 2 });
   await check("home");
+  // An agent settles a thread (harness `thread settle`): its row moves to Settled and its open view reads again.
+  store.dispatch("thread://settled", { thread_id: 1, settled: true });
+  await check("home", "detail/1");
 });
 
 test("slow approval reads publish during continuous background writes, with one trailing read", async (t) => {
