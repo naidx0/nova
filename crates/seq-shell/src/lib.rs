@@ -66,6 +66,7 @@ pub mod provider_install;
 pub mod provider_status;
 pub mod providers;
 pub mod receipt;
+pub mod review;
 pub mod routines;
 pub mod savelog;
 pub mod services;

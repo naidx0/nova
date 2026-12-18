@@ -16,9 +16,6 @@ pub(crate) struct EventsPollCounts {
     pub(crate) parked: AtomicU64,
 }
 
-/// How much of a worktree's patch the `worktree` tool's diff returns to a lead.
-pub const WORKTREE_PATCH_MAX: usize = 16 * 1024;
-
 /// A writing side thread's worktree as the UI shows it (`thread://spawned`, `thread://report`, `thread://worktree`):
 /// its branch, and while it is there its folder and the lines it adds and removes against the merge base.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -151,7 +148,7 @@ impl Live {
     }
 
     /// Side thread `tid`'s worktree as recorded, while it is still there.
-    pub(super) fn worktree_of(&self, tid: i64) -> Result<worktree::Worktree, String> {
+    pub(crate) fn worktree_of(&self, tid: i64) -> Result<worktree::Worktree, String> {
         let (dir, from) = self
             .store
             .guard()
@@ -1108,7 +1105,7 @@ impl Live {
         }
     }
 
-    /// One action on side thread `tid`'s worktree, for its lead's `worktree` tool and the app's commands: `diff` (the
+    /// One action on side thread `tid`'s worktree, for the desktop and the lead's `worktree` tool: `diff` (desktop only, the
     /// patch cut at `patch_max`), `commit` (`message`), `merge` (the project's push and merge gates on the result, each
     /// run kept in the gate history; merged, the worktree and its branch are removed) or `discard` (over uncommitted
     /// changes only with `force`, the person's). Refused while the thread is still working, except a diff. Blocking.

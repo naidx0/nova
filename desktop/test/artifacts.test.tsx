@@ -66,7 +66,7 @@ test("an artifact opened from the Artifacts page keeps its title and its source"
 // The pane's actions load with the first artifact: a prerender waits for them.
 const pane = async (panel: Record<string, unknown>) => {
   const { prelude } = await prerenderToNodeStream(
-    <bench.Workbench scope={{}} panel={panel as any} open={none} changes={[]} prefs={api.initial as any} save={none}
+    <bench.Workbench working={false} scope={{}} panel={panel as any} open={none} changes={[]} prefs={api.initial as any} save={none}
       hidden rev={0} traces={[]} />,
   );
   let html = "";

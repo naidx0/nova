@@ -678,6 +678,11 @@ async fn a_read_only_run_may_message_only_its_own_side_threads() {
         ),
         Ok(again) => panic!("a later read only turn messaged r1's finished child: {again}"),
     }
+    // A review holds the start reservation while it snapshots the change.
+    let snapshot = live.run_ids.reserve_start(tid).unwrap();
+    let why = h.thread_message(&at("r1"), tid, "race").await.unwrap_err();
+    assert!(why.to_string().contains("already starting"), "{why}");
+    drop(snapshot);
     // r1 may continue its own.
     let again = h.thread_message(&at("r1"), tid, "go").await.unwrap();
     assert_eq!(sequence_core::team::task_thread(&again), Some(tid));

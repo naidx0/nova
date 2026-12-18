@@ -1,4 +1,4 @@
-//! The `worktree` tool (polish 3.1, decision D2): a lead reviews and lands a writing sub-agent's work, done in its
+//! The `worktree` tool (polish 3.1, decision D2): a lead lands a writing sub-agent's work, done in its
 //! own git worktree. Listed only for a lead whose project is a git repository; the model can never force a discard.
 use rmcp::model::{CallToolRequestParams, ClientConfig};
 use rmcp::{ClientHandler, ServiceExt};
@@ -170,6 +170,37 @@ async fn the_worktree_tool_is_listed_only_for_a_lead_in_a_git_project() {
     assert!(names(&over).await.contains(&"worktree".to_string()));
 }
 
+/// Reviews and patches are desktop-only, even for a writable lead with a Git project.
+#[tokio::test]
+async fn the_harness_neither_lists_nor_dispatches_reviews_or_patches() {
+    let host = Arc::new(Host {
+        caps: git_lead(),
+        ..Host::default()
+    });
+    let c = client(host.clone(), 0).await;
+    let tools = c.list_all_tools().await.unwrap();
+    let worktree = tools.iter().find(|t| t.name == "worktree").unwrap();
+    let listed = serde_json::to_string(worktree).unwrap();
+    let names_action = |name: &str| {
+        listed
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == name)
+    };
+    assert!(names_action("commit") && names_action("merge") && names_action("discard"));
+    for action in ["review", "review_read", "diff"] {
+        assert!(
+            !tools
+                .iter()
+                .any(|t| t.name == action || t.name == format!("worktree_{action}")),
+            "{action}"
+        );
+        assert!(!names_action(action), "{listed}");
+        let (ok, v) = call(&c, "worktree", json!({"action": action, "thread_id": 5})).await;
+        assert!(!ok, "{action}: {v}");
+    }
+    assert!(host.calls.lock().unwrap().is_empty());
+}
+
 /// Each action reaches the host as the caller, over the socket too; a wrong action or a commit with no message is
 /// refused before the host is asked; the schema offers no way to force a discard (only the person can).
 #[tokio::test]
@@ -187,10 +218,10 @@ async fn the_worktree_tool_reaches_the_host_and_cannot_force() {
         "the model must not be offered a forced discard: {schema}"
     );
     let desc = tool.description.clone().unwrap_or_default();
-    for action in ["diff", "commit", "merge", "discard"] {
+    for action in ["commit", "merge", "discard"] {
         assert!(desc.contains(action), "{desc}");
     }
-    for action in ["diff", "merge", "discard"] {
+    for action in ["merge", "discard"] {
         let (ok, v) = call(&c, "worktree", json!({"action": action, "thread_id": 5})).await;
         assert!(ok, "{v}");
         assert_eq!(v["action"], action);
@@ -214,13 +245,13 @@ async fn the_worktree_tool_reaches_the_host_and_cannot_force() {
     assert!(!ok && v.to_string().contains("message"), "{v}");
     let (ok, v) = call(&c, "worktree", json!({"action": "push", "thread_id": 5})).await;
     assert!(
-        !ok && v.to_string().contains("diff, commit, merge or discard"),
+        !ok && v.to_string().contains("commit, merge or discard"),
         "{v}"
     );
     let calls = host.calls.lock().unwrap().clone();
     let actions: Vec<&str> = calls.iter().map(|(_, a)| a.action.as_str()).collect();
-    assert_eq!(actions, ["diff", "merge", "discard", "discard", "commit"]);
-    assert_eq!(calls[4].1.message.as_deref(), Some("Add notes"));
+    assert_eq!(actions, ["merge", "discard", "discard", "commit"]);
+    assert_eq!(calls[3].1.message.as_deref(), Some("Add notes"));
     assert!(calls
         .iter()
         .all(|(who, a)| who.run_id == "run-d0" && a.thread_id == 5));
@@ -285,7 +316,12 @@ async fn the_worktree_tool_reaches_the_host_and_cannot_force() {
         }
     }
     let bare = client(Arc::new(Bare), 0).await;
-    let (ok, v) = call(&bare, "worktree", json!({"action": "diff", "thread_id": 1})).await;
+    let (ok, v) = call(
+        &bare,
+        "worktree",
+        json!({"action": "merge", "thread_id": 1}),
+    )
+    .await;
     assert!(!ok && v.to_string().contains("worktree"), "{v}");
 }
 

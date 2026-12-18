@@ -68,6 +68,9 @@ pub fn transport_args_for(
         spec.codes_elsewhere,
     );
     // One token each: an empty argument can be lost through a Windows `.cmd` launcher.
+    if spec.ephemeral {
+        a.push("--no-session-persistence".into());
+    }
     if spec.text_only {
         a.push("--tools=".into());
         a.push("--strict-mcp-config".into());
@@ -2477,6 +2480,19 @@ mod tests {
         spec.text_only = true;
         let a = transport_args_for(&spec, None, false, None);
         assert!(none.iter().all(|f| a.contains(&f.to_string())), "{a:?}");
+    }
+
+    #[test]
+    fn a_review_session_is_ephemeral() {
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        let private = |s: &SessionSpec| {
+            transport_args_for(s, None, false, None)
+                .iter()
+                .any(|a| a == "--no-session-persistence")
+        };
+        assert!(!private(&spec));
+        spec.ephemeral = true;
+        assert!(private(&spec));
     }
 
     /// Partial messages are asked for on every stream-json session.

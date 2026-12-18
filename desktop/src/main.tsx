@@ -1752,6 +1752,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 panel,
                 scope,
                 teachProject: project,
+                working: running,
                 open,
                 save,
                 prefs: { ...prefs, theme },

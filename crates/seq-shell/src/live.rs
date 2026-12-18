@@ -318,6 +318,9 @@ pub struct Live {
     pub worktree_made: std::sync::OnceLock<WorktreeMade>,
     /// Side threads whose turn runs on another of the person's computers (17d), by task id.
     remote: Mutex<HashMap<String, RemoteSide>>,
+    pub(crate) review_slots: Arc<sequence_core::agent_slots::AgentSlots>,
+    /// Cancellation handles by parent, held from the snapshot through publication.
+    pub(crate) reviews: Mutex<HashMap<i64, crate::review::ActiveReview>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
     /// CLI is ever started or asked for its status.
     detect: Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>,
@@ -886,6 +889,12 @@ impl Live {
             guest_preview: Default::default(),
             actions: Default::default(),
             worktree_made: Default::default(),
+            review_slots: if cfg!(test) {
+                sequence_core::agent_slots::AgentSlots::new(sequence_core::agent_slots::MIN_CAP)
+            } else {
+                sequence_core::agent_slots::global().clone()
+            },
+            reviews: Mutex::default(),
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
