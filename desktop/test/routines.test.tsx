@@ -160,7 +160,9 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
   assert.match(html, /role="switch"[^>]*aria-checked="true"/);
   assert.match(html, /aria-label="Run history"/);
   assert.match(html, /class="routineState Failed"><b>Failed<\/b>/);
-  assert.ok(html.includes("Build broke"));
+  // A pending question does not make the previous failure note safe to display.
+  assert.doesNotMatch(html, /Build broke/);
+  assert.ok(html.includes("This run failed. Open the thread for details."));
   const off = renderToStaticMarkup(
     <r.RoutineItem row={{ ...row, needs_you: null, routine: { ...row.routine, enabled: false } } as any} now={Date.now()} open={false}
       toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
