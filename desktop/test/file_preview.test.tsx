@@ -712,3 +712,24 @@ if (process.platform === "win32") test("the Windows Shell enumerates actual text
   assert.ok(apps.length > 0);
   for (const app of apps) assert.ok(app.id && app.name);
 });
+
+test("output paths accept Windows drive spelling and verified short names, never a sibling or redirect", () => {
+  const root = "C:\\Users\\Runner Admin\\Temp";
+  const path = root + "\\Notes.md";
+  const short = "C:\\Users\\RUNNER~1\\Temp";
+  const real = (p: string) => p.replace(short, root).replace(/^c:\\users/i, "C:\\Users").replace("notes.md", "Notes.md");
+  const identity = () => ({ dev: 1n, ino: 42n, isSymbolicLink: () => false });
+  const resolve = (dir: string, name: string, read = real, stat = identity) =>
+    host.outputPaths({ root: dir, path: name }, "win32", read, stat);
+  assert.deepEqual(resolve("\\\\?\\" + root.replace("C:\\Users", "c:\\users"), path.replace("Notes", "notes")), { root, path });
+  assert.deepEqual(resolve(short, short + "\\Notes.md"), { root, path });
+  assert.throws(() => resolve(short, path, real, () => ({ ...identity(), isSymbolicLink: () => true })));
+  assert.throws(() => resolve(short, path, real, (p?: string) => ({ ...identity(), ino: p?.includes("~") ? 4n : 7n })));
+  for (const bad of [root + "2\\Notes.md", root + "\\..\\Notes.md", "D:\\Notes.md", "\\\\?\\UNC\\host\\share\\notes.md"])
+    assert.throws(() => resolve(root, bad), /Outside the output folder/);
+  assert.throws(() => resolve(root, path, p => p === path ? root + "\\Different.md" : p));
+  const local = { root: "/tmp/work", path: "/tmp/work/notes.md" };
+  assert.deepEqual(host.outputPaths(local, "darwin", (p: string) => p), local);
+  assert.throws(() => host.outputPaths(local, "darwin", (p: string) => p.toUpperCase()));
+  assert.throws(() => host.outputPaths({ ...local, path: "/tmp/work2/notes.md" }, "darwin", (p: string) => p));
+});

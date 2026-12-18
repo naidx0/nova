@@ -4,7 +4,7 @@ const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpath
 const { mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const { pathToFileURL } = require("node:url");
-const { join, isAbsolute, relative } = require("node:path");
+const { join, posix, win32 } = require("node:path");
 
 // Device widths in CSS pixels. Desktop fills the pane.
 const VIEWPORTS = { desktop: 0, tablet: 768, phone: 390 };
@@ -240,18 +240,45 @@ async function checkedFile(found, dispatch) {
   }
 }
 
+// Rust returns ordinary drive paths. Only accept an expanded 8.3 component when both names
+// identify the same entry without following a junction or symlink.
+function outputPaths(file, platform = process.platform, real = realpathSync.native, stat = lstatSync) {
+  const windows = platform === "win32";
+  const paths = windows ? win32 : posix;
+  const outside = Error("Outside the output folder");
+  const plain = (name) => {
+    if (windows) {
+      name = name.replace(/^\\\\\?\\/, "");
+      if (!/^[a-z]:\\/i.test(name)) throw outside;
+    }
+    if (!paths.isAbsolute(name) || name.split(/[\\/]/).includes("..")) throw outside;
+    return name;
+  };
+  const checked = (input) => {
+    const name = plain(input);
+    const resolved = plain(real(name));
+    if (name === resolved) return resolved;
+    if (!windows) throw outside;
+    const parts = name.split("\\"), actual = resolved.split("\\");
+    if (parts.length !== actual.length) throw outside;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].toLowerCase() === actual[i].toLowerCase()) continue;
+      if (!/~\d+(?:\.[^.]+)?$/.test(parts[i])) throw outside;
+      const entry = (names) => stat(names.slice(0, i + 1).join("\\"), { bigint: true });
+      const a = entry(parts), b = entry(actual);
+      if (a.isSymbolicLink() || b.isSymbolicLink() || !a.ino || a.dev !== b.dev || a.ino !== b.ino) throw outside;
+    }
+    return resolved;
+  };
+  const root = checked(file.root), path = checked(file.path);
+  const below = paths.relative(root, path);
+  if (!below || paths.isAbsolute(below) || /^\.\.(?:[\\/]|$)/.test(below)) throw outside;
+  return { ...file, root, path };
+}
+
 // Only stored ids cross IPC. Resolve afresh even after a system chooser or app lookup.
 async function outputAction(ref, action, app, request, os) {
-  const resolve = async () => {
-    const file = await request("output_file", ref);
-    const { root, path } = file;
-    const below = relative(root, path);
-    if (!isAbsolute(root) || !isAbsolute(path) || !below || isAbsolute(below) ||
-        /^(?:\.\.)(?:[\\/]|$)/.test(below) || path.split(/[\\/]/).includes("..") ||
-        realpathSync.native(root) !== root || realpathSync.native(path) !== path)
-      throw Error("Outside the output folder");
-    return file;
-  };
+  const resolve = async () => outputPaths(await request("output_file", ref));
   let file = await resolve();
   const { path } = file;
   const policy = async () => os.policy([file.root, ...await os.roots()]);
@@ -314,5 +341,5 @@ async function writePage(html, root = tmpdir()) {
 
 module.exports = {
   VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
-  admits, writeDocument, systemOpen, outputAction,
+  admits, writeDocument, systemOpen, outputAction, outputPaths,
 };
