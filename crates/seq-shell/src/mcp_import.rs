@@ -572,17 +572,21 @@ pub fn mark_across(scans: &mut [Scan]) {
     }
 }
 
+fn digest_key(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<[u8; 32]> {
+    let mut key = [0; 32];
+    let _ = fill(&mut key);
+    Some(key)
+}
+
 /// A server's entry as read, bound to this run of the app: a keyed hash (HMAC-SHA-256 under a key made at start) of
 /// its name, command line, address, secret plan and values. The page holds it and sends it back with an import, which
 /// then goes ahead only for the entry the person looked at. The key keeps a value from being guessed from it.
 fn digest(source: Source, e: &Entry) -> String {
     use hmac::{Hmac, Mac};
-    static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    let key = KEY.get_or_init(|| {
-        let mut k = [0u8; 32];
-        let _ = getrandom::fill(&mut k);
-        k
-    });
+    static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+    let Some(key) = KEY.get_or_init(|| digest_key(getrandom::fill)) else {
+        return String::new();
+    };
     let Ok(mut m) = Hmac::<sha2::Sha256>::new_from_slice(key) else {
         return String::new();
     };
@@ -1595,6 +1599,258 @@ mod tests {
         assert!(!["planted", "entered", "abcdefghijklmnopqrst", "[hidden]"]
             .iter()
             .any(|v| kept.contains(v)));
+    }
+
+    #[test]
+    fn failed_randomness_cannot_supply_an_import_key() {
+        assert!(digest_key(getrandom::fill).is_some());
+        assert!(digest_key(|_| Err(getrandom::Error::UNSUPPORTED)).is_none());
+    }
+
+    #[test]
+    fn credential_matrix_covers_add_test_import_and_the_catalog() {
+        const MUST_PASS: &[&[&str]] = &[
+            &[
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-sequential-thinking",
+            ],
+            &["npx", "-y", "@executeautomation/playwright-mcp-server"],
+            &[
+                "docker",
+                "run",
+                "-i",
+                "--rm",
+                "-e",
+                "GITHUB_PERSONAL_ACCESS_TOKEN",
+                "ghcr.io/github/github-mcp-server",
+            ],
+            &["python", "-m", "mcp_server_fetch"],
+            &["node", "-r", "dotenv/config", "server.js"],
+            &["deno", "run", "-A", "x"],
+            &[
+                "uvx",
+                "--from",
+                "git+https://github.com/o/r@0123456789abcdef0123456789abcdef01234567",
+            ],
+            &[
+                "docker",
+                "run",
+                "image@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            ],
+            &["uvx", "postgres-mcp", "--access-mode=unrestricted"],
+            &["mcp-proxy", "--no-auth", "--port", "8080"],
+            &["server", "-f", "sample", "--path", "/a/b"],
+            &["server", "--keyboard", "x", "--path", "x", "--compass", "x"],
+            &[
+                "server",
+                "--header",
+                "Content-Type: application/json",
+                r#"{"keyboard":"x"}"#,
+            ],
+            &["https://example.test/mcp?monkey=1#path=docs"],
+        ];
+        const MUST_CATCH: &[&[&str]] = &[
+            &["--apitoken", "x"],
+            &["--authtoken", "x"],
+            &["--accesstoken", "x"],
+            &["--dbpassword", "x"],
+            &["--dbpass", "x"],
+            &["--clientsecret", "x"],
+            &["--privatekey", "x"],
+            &["--passphrase", "x"],
+            &["--jwt", "x"],
+            &["PGPASSWORD=x"],
+            &["--api.key", "x"],
+            &["-Dapi.token=x"],
+            &["--header", "Authorization: Basic dXNlcjpwYXNz"],
+            &["--header", "X-API-Key: short"],
+            &[r#"{"token":"x"}"#],
+            &[r#"[{"nested":{"dbpassword":"x"}}]"#],
+            &["-phunter2"],
+            &["-v", "--password", "Winter2024!"],
+            &["-v", "-t", "hunter2"],
+            &["-e", "GITHUB_PERSONAL_ACCESS_TOKEN=x"],
+            &["https://example.test/mcp?api%5Fkey="],
+            &["https://example.test/mcp?%74oken="],
+            &["https://example.test/mcp;token="],
+            &["https://example.test/mcp#token="],
+            &["https://example.test/mcp?mode=a;%74oken=x"],
+            &["https://example.test/mcp?x=%67hp_demo"],
+            &["https://sample@example.test/mcp"],
+            &["--url=https://example.test/?token=x"],
+            &["--ToKeN=x"],
+            &["API_KEY=x"],
+            &["--token", "/a/b"],
+            &["--info", "aB9DeFgH_jKlmNopqRst"],
+        ];
+        let mut servers = serde_json::Map::new();
+        let mut expected = BTreeMap::new();
+        let mut push = |name: String, command: &str, args: &[&str], url: &str, pass| {
+            servers.insert(
+                name.clone(),
+                serde_json::json!({"command":command,"args":args,"url":url}),
+            );
+            expected.insert(name, pass);
+        };
+        for k in crate::connectors::CATALOG {
+            push(k.id.into(), k.command, k.args, k.url, true);
+        }
+        for (pass, rows) in [(true, MUST_PASS), (false, MUST_CATCH)] {
+            for (i, row) in rows.iter().enumerate() {
+                let name = format!("{}-{i}", if pass { "pass" } else { "catch" });
+                if row[0].starts_with("https://") {
+                    push(name, "", &[], row[0], pass);
+                } else if pass {
+                    push(name, row[0], &row[1..], "", pass);
+                } else {
+                    push(name, "server", row, "", pass);
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let file = serde_json::json!({"mcpServers":servers}).to_string();
+        std::fs::write(&path, &file).unwrap();
+        let env = env_of(&[]);
+        let preview = scan(Source::Claude, &path, &env, &[]);
+        assert_eq!(preview.servers.len(), expected.len());
+        let mut failures = vec![];
+        for e in parse_claude(&file, &env).unwrap() {
+            let original = e.found;
+            let f = preview
+                .servers
+                .iter()
+                .find(|f| f.name == original.name)
+                .unwrap();
+            // Add and Test both run this validation before writing a row or starting a process.
+            let valid = cx::validate(&draft(&original), &[], &[]).is_ok();
+            let unchanged = f.skip.is_none()
+                && f.secrets.is_empty()
+                && f.command == original.command
+                && f.args == original.args
+                && f.url == original.url;
+            let skipped = f.skip.as_deref() == Some(INLINE_REASON)
+                && f.command.is_empty()
+                && f.args.is_empty()
+                && f.url.is_empty()
+                && f.secrets.is_empty();
+            if !(if expected[&f.name] {
+                valid && unchanged
+            } else {
+                !valid && skipped
+            }) {
+                failures.push((f.name.clone(), valid, unchanged, skipped));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "(case, valid, unchanged, skipped): {failures:?}"
+        );
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &expected.keys().cloned().collect::<Vec<_>>(),
+            &looked(Source::Claude, &path, &env),
+            &Typed::new(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.skipped.len(), MUST_CATCH.len());
+        assert_eq!(
+            got.added.len(),
+            MUST_PASS.len() + crate::connectors::CATALOG.len()
+        );
+        for c in got.added {
+            let f = preview.servers.iter().find(|f| f.name == c.name).unwrap();
+            assert_eq!((&c.command, &c.args, &c.url), (&f.command, &f.args, &f.url));
+        }
+        assert!(vault.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn consecutive_flags_cannot_expose_a_password_and_env_values_still_require_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        let file = serde_json::json!({"mcpServers":{
+            "verbose":{"command":"server","args":["-v","--password","Winter2024!"]},
+            "short":{"command":"server","args":["-v","-t","hunter2"]},
+            "env":{"command":"server","env":{"PGPASSWORD":"planted"}}
+        }});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let env = env_of(&[]);
+        let s = scan(Source::Claude, &path, &env, &[]);
+        let preview = crate::json_to_string(&s).unwrap();
+        for value in ["Winter2024!", "hunter2", "planted"] {
+            assert!(
+                !preview.contains(value),
+                "a file value escaped into scan JSON"
+            );
+        }
+        assert_eq!(plan(&s, "env"), [("PGPASSWORD", "enter", None)]);
+        let store = Store::memory_db().unwrap();
+        let vault = cx::MemSecrets::default();
+        let got = import(
+            &store,
+            &vault,
+            Source::Claude,
+            &path,
+            &env,
+            &["verbose".into(), "short".into(), "env".into()],
+            &looked(Source::Claude, &path, &env),
+            &Typed::from([(
+                "env".into(),
+                BTreeMap::from([("PGPASSWORD".into(), "entered".into())]),
+            )]),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(got.skipped.len(), 2);
+        assert!(got.skipped.iter().all(|s| s.reason == INLINE_REASON));
+        let kept = store.connectors().unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "env");
+        assert!(kept[0].args.is_empty());
+        assert_eq!(
+            vault.0.lock().unwrap().values().collect::<Vec<_>>(),
+            ["entered"]
+        );
+    }
+
+    #[test]
+    fn cross_file_duplicates_use_the_original_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_of(&[]);
+        let mut scans = vec![];
+        for (name, arg) in [("one", "first"), ("two", "second"), ("three", "first")] {
+            let path = dir.path().join(name);
+            std::fs::write(
+                &path,
+                serde_json::json!({"mcpServers":{(name):{"command":"server","args":[arg]}}})
+                    .to_string(),
+            )
+            .unwrap();
+            let mut preview = scan(Source::Cursor, &path, &env, &[]);
+            // Different values can have identical previews, and a display change cannot change identity.
+            preview.servers[0].args = vec![if name == "three" {
+                "different"
+            } else {
+                "preview"
+            }
+            .into()];
+            scans.push(preview);
+        }
+        mark_across(&mut scans);
+        assert_eq!(scans[1].servers[0].skip, None);
+        assert_eq!(
+            scans[2].servers[0].skip.as_deref(),
+            Some("Same server as one in Cursor.")
+        );
     }
 
     #[test]
