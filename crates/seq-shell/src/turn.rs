@@ -1093,7 +1093,7 @@ async fn start_checked_turn(
         })
     };
     if listed {
-        match app.run_route(thread_id) {
+        match app.turn_route(thread_id, teammate.as_deref())? {
             route
                 if resume.is_some() && !matches!(route, crate::peers::devices::RunRoute::Local) =>
             {

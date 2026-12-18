@@ -1612,7 +1612,7 @@ impl Api {
         let friend = origin.as_ref().is_some_and(|o| o.friend);
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
-        match self.run_route(thread_id) {
+        match self.turn_route(thread_id, teammate.as_deref())? {
             crate::peers::devices::RunRoute::Machine(_)
             | crate::peers::devices::RunRoute::Device(_)
                 if friend =>
