@@ -233,6 +233,61 @@ async fn remove_profile(p: &Path) {
     }
 }
 
+/// Unix, at app start: end the browsers an earlier app left on its throwaway profiles under `root` (it died before it
+/// could end them, and a browser left running can take the person's link opens) and remove those profiles. A profile
+/// `profile-<pid>-<n>` belongs to the app with process id `pid`; only a process whose user data folder is such a profile,
+/// and whose app is gone, is signalled, so the person's own browser and the browsers of an app still running are not.
+/// Windows needs none of this: a launch's job ends with the app that holds it.
+#[cfg(unix)]
+pub fn reap_orphans(root: &Path) {
+    let me = std::process::id();
+    // The app named by a profile folder `profile-<pid>-<n>` is gone (never this one; a pid now someone else's counts as live).
+    let gone = |name: &str| {
+        let app = name
+            .strip_prefix("profile-")
+            .and_then(|r| r.split_once('-'))
+            .filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|(p, _)| p.parse::<u32>().ok());
+        app.is_some_and(|p| {
+            p != me
+                && unsafe { libc::kill(p as i32, 0) } == -1
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        })
+    };
+    let flag = format!("--user-data-dir={}", root.join("profile-").display());
+    let mut ps = std::process::Command::new("ps");
+    ps.args(["-A", "-ww", "-o", "pid=,command="]);
+    sequence_core::process::hide_console(&mut ps);
+    // Without the process list nothing is touched: a profile may still be in use.
+    let Some(listed) = ps.output().ok().filter(|o| o.status.success()) else {
+        return;
+    };
+    let mut ended = vec![];
+    for line in String::from_utf8_lossy(&listed.stdout).lines() {
+        let Some((pid, cmd)) = line.trim_start().split_once(' ') else {
+            continue;
+        };
+        let (Ok(pid), Some(at)) = (pid.parse::<i32>(), cmd.find(&flag)) else {
+            continue;
+        };
+        let rest = &cmd[at + flag.len()..];
+        let id = &rest[..rest.find(' ').unwrap_or(rest.len())];
+        if gone(&format!("profile-{id}")) {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            ended.push(pid);
+        }
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until && ended.iter().any(|&p| unsafe { libc::kill(p, 0) } == 0) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if gone(&e.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 pub struct ChromeDriver {
     data: PathBuf,
     exe: Option<PathBuf>,
@@ -832,6 +887,79 @@ mod tests {
         let left = p.exists();
         let _ = std::fs::set_permissions(&held, mode(0o700));
         assert!(!left, "the profile was left behind");
+    }
+
+    /// A browser left on a throwaway profile by an app that is gone is ended and its profile removed; one whose app still
+    /// runs, and the person's own browser, are left alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_browser_whose_app_died_is_ended_and_no_other() {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Child, Command};
+        struct Kill(Vec<Child>);
+        impl Drop for Kill {
+            fn drop(&mut self) {
+                for c in &mut self.0 {
+                    unsafe { libc::killpg(c.id() as i32, libc::SIGKILL) };
+                    let _ = c.wait();
+                }
+            }
+        }
+        // Stands in for a browser: a process with `dir` as its user data folder.
+        let browser = |dir: &Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            let mut c = Command::new("/bin/sh");
+            c.arg("-c")
+                .arg("while :; do sleep 1; done")
+                .arg("fake-chrome")
+                .arg("--headless=new")
+                .arg(format!("--user-data-dir={}", dir.display()))
+                .process_group(0);
+            sequence_core::process::hide_console(&mut c);
+            c.spawn().unwrap()
+        };
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("browser");
+        let mut gone = Command::new("true");
+        sequence_core::process::hide_console(&mut gone);
+        let mut gone = gone.spawn().unwrap();
+        gone.wait().unwrap();
+        let mut app = Command::new("sleep");
+        app.arg("30").process_group(0);
+        sequence_core::process::hide_console(&mut app);
+        let app = app.spawn().unwrap();
+        let orphan_dir = root.join(format!("profile-{}-1", gone.id()));
+        let kept_dir = root.join(format!("profile-{}-1", app.id()));
+        let theirs_dir = data.path().join("home").join("Chrome");
+        let mut procs = Kill(vec![
+            browser(&orphan_dir),
+            browser(&kept_dir),
+            browser(&theirs_dir),
+            app,
+        ]);
+
+        let r = root.clone();
+        let reaper = std::thread::spawn(move || reap_orphans(&r));
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut ended = false;
+        while !ended && Instant::now() < until {
+            ended = procs.0[0].try_wait().unwrap().is_some();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        reaper.join().unwrap();
+
+        assert!(ended, "the browser of an app that is gone still runs");
+        assert!(!orphan_dir.exists(), "its profile was left behind");
+        assert!(
+            procs.0[1].try_wait().unwrap().is_none(),
+            "a browser whose app still runs was ended"
+        );
+        assert!(kept_dir.exists(), "a running app's profile was removed");
+        assert!(
+            procs.0[2].try_wait().unwrap().is_none(),
+            "the person's own browser was ended"
+        );
+        assert!(theirs_dir.exists());
     }
 
     #[test]

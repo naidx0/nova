@@ -31,6 +31,11 @@ impl BrowserHub {
     /// A browser whose questions go to `hub` as tool `browser` ([`asked_by`]).
     pub fn new(data: PathBuf, hub: Arc<ApprovalHub>) -> BrowserHub {
         sweep_imported_cookies(&data);
+        #[cfg(unix)]
+        {
+            let root = data.join("browser");
+            std::thread::spawn(move || chrome::reap_orphans(&root));
+        }
         let d = data.clone();
         let driver = ChromeDriver::new(data.clone(), move || source(&d));
         BrowserHub {
