@@ -123,8 +123,13 @@ pub struct Book {
 
 impl Default for Book {
     fn default() -> Self {
+        // Revisions start at the clock's microseconds, so a restarted engine's views outrank any an open panel kept
+        // from the one before (far more microseconds pass than changes are made).
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_micros() as u64);
         Self {
-            next: 0,
+            next: now,
             prs: HashMap::new(),
             wait: MERGE_WAIT,
         }
@@ -414,6 +419,20 @@ mod tests {
             idle < merging && merging < unknown && unknown < refused && refused < cleared,
             "{idle} {merging} {unknown} {refused} {cleared}"
         );
+    }
+
+    /// A panel kept an old engine's higher revision and ignored a restarted engine's views: a new book starts above
+    /// every revision an earlier one gave.
+    #[test]
+    fn a_new_book_starts_above_an_earlier_books_revisions() {
+        let mut old = Book::default();
+        for _ in 0..3 {
+            read(&mut old, Some(seen(A)));
+        }
+        let before = old.view(URL, Some(A))["rev"].as_u64().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        let new = Book::default().view(URL, Some(A))["rev"].as_u64().unwrap();
+        assert!(new > before, "{new} > {before}");
     }
 
     /// The confirmation offered only the repository default: any method the repository allows merges, and the view
