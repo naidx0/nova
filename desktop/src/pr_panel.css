@@ -1,5 +1,5 @@
 /* The Pull request tool (pr_panel.tsx): the request's title and branches, one word for whether it can merge, then
-   Merge, Checks, Review, Participants and the watch, each a flat card a --space-12 from the next. Tokens only, so
+   Checks, Review, Participants and the watch, each a flat card a --space-12 from the next. Tokens only, so
    light and dark follow theme.css; the panel's own sizes below are made of them. */
 .prPanel {
   --pr-hair: calc(var(--space-4) / 2);
@@ -84,11 +84,19 @@
 }
 .prState {
   display: flex;
-  flex-direction: column;
-  gap: var(--pr-hair);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
   padding: var(--space-10) var(--space-12);
   border-radius: var(--r-xs);
   background: var(--s1);
+}
+.prState > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pr-hair);
+  min-width: 0;
 }
 .prState b {
   font-size: var(--f14);
@@ -276,32 +284,14 @@
   font-size: var(--f11);
   border-radius: 50%;
 }
-.prMergeOptions:has(.menu) {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-}
-.prMergeOptions .menu {
-  grid-area: 2 / 1 / auto / -1;
-  position: static;
-  margin-right: auto;
-  transform-origin: left top;
-  max-width: calc(var(--space-16) * 15);
-}
-.prMergeOptions:has(button:disabled), .prSwitch:has(button:disabled) {
+.prSwitch:has(button:disabled) {
   cursor: not-allowed;
   color: var(--quiet);
 }
-.prMergeOptions button:disabled, .prSwitch > button:disabled {
+.prSwitch > button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
   color: var(--quiet);
-}
-.prMergeOptions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8) var(--space-16);
-  padding: var(--space-4) var(--space-8);
 }
 .prSwitch {
   display: flex;
@@ -313,27 +303,6 @@
 }
 .prSwitch > button {
   flex: none;
-}
-.prButtons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-8);
-  padding: var(--space-6) var(--space-8) 0;
-}
-.prConfirm {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  margin: var(--space-8) var(--space-8) 0;
-}
-.prConfirm p {
-  margin: 0;
-  color: var(--t1);
-  font-size: var(--f12);
-  line-height: 1.5;
-}
-.prConfirm .prButtons {
-  padding: var(--space-6) 0 0;
 }
 .prError {
   margin: var(--space-6) var(--space-8) 0;

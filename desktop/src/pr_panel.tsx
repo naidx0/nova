@@ -1,10 +1,9 @@
-// The Pull request tool: a thread's request with its checks, reviews and merge, and the watch that fixes it
+// The Pull request tool: a thread's request with its checks, reviews and the watch that fixes it
 // (docs/CORE-API.md, "The PR panel"). Its own chunk: nothing here loads until the tool opens.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   rpc,
   reason,
-  type MergeMethod,
   type Mergeability,
   type PrCheck,
   type PrDetail,
@@ -13,7 +12,6 @@ import {
   type PrWatch,
 } from "./api";
 import { AlertCircle, Check, CheckCircle, ChevronRight, Avatar, ExternalLink, GitPullRequest, RefreshCw, Ring, Shimmer, Warning, X } from "./icons";
-import { SelectPill } from "./select_pill";
 import "./pr_panel.css";
 
 export const POLL_MIN = 15_000;
@@ -32,14 +30,12 @@ export function print(d: PrPanelData) {
   const detail = d.detail && "threads" in d.detail ? d.detail : undefined;
   return JSON.stringify([
     s.state, s.head_sha, s.mergeability, s.review, s.check_rows?.map((c) => c.state),
-    detail?.threads.map((t) => t.comments.length), detail?.reviews.length, detail?.queued, d.watch.watching, d.watch.log.at(-1),
+    detail?.threads.map((t) => t.comments.length), detail?.reviews.length, d.watch.watching, d.watch.log.at(-1),
   ]);
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const short = (sha: string) => sha.slice(0, 7);
-const methodNames: Record<MergeMethod, string> = { merge: "Merge commit", squash: "Squash and merge", rebase: "Rebase and merge" };
-const methodSays: Record<MergeMethod, string> = { merge: "with a merge commit", squash: "as one squashed commit", rebase: "rebased onto it" };
 const reviewWords: Record<string, string> = {
   APPROVED: "Approved",
   CHANGES_REQUESTED: "Changes requested",
@@ -187,78 +183,6 @@ function Reviews({ status, detail }: { status: PrStatus; detail: PrDetail | { er
   );
 }
 
-function Merge({ status, detail, settings, busy, submit, clearError }: {
-  status: PrStatus;
-  detail?: PrDetail;
-  settings?: PrDetail;
-  busy: boolean;
-  submit: (method: MergeMethod, drop: boolean) => void;
-  clearError: () => void;
-}) {
-  const methods = settings?.methods.length ? settings.methods : (["merge"] as MergeMethod[]);
-  const [method, pick] = useState<MergeMethod>(settings?.default_method ?? methods[0]);
-  const [question, ask] = useState<{ initial: boolean; drop: boolean }>();
-  const ready = status.mergeability === "ready";
-  // A failed read says nothing about a change to the default the person saw.
-  if (question && (!ready || (detail && detail.delete_branch !== question.initial))) ask(undefined);
-  useEffect(() => {
-    if (settings) pick((m) => (settings.methods.includes(m) ? m : settings.default_method));
-  }, [settings?.methods.join()]);
-  return (
-    <section className="prSection" aria-label="Merge">
-      <h4><span>Merge</span></h4>
-      <div className="prMergeOptions">
-        {methods.length > 1 ? (
-          <SelectPill inline label="Merge method" value={method} disabled={busy || !ready}
-            options={methods.map((m) => ({ value: m, label: methodNames[m] }))} onChange={(v) => pick(v as MergeMethod)} />
-        ) : (
-          <span className="prQuiet">{methodNames[method]}</span>
-        )}
-      </div>
-      {busy ? (
-        <div className="prButtons">
-          <button type="button" className="sq solid" disabled>Merging...</button>
-        </div>
-      ) : question ? (
-        <div className="prConfirm" role="group" aria-label="Confirm merge">
-          <p>
-            Merge #{status.number} into <span className="mono">{status.base}</span> {methodSays[method]}, at{" "}
-            <span className="mono">{short(status.head_sha)}</span>?
-          </p>
-          <label className="prSwitch">
-            <button type="button" role="switch" aria-checked={question.drop} aria-label="Delete the branch on GitHub"
-              onClick={() => ask({ ...question, drop: !question.drop })}>
-              <i />
-            </button>
-            Delete branch
-          </label>
-          <div className="prButtons">
-            <button type="button" className="sq solid" disabled={!ready || !settings} onClick={() => {
-              ask(undefined);
-              submit(method, question.drop);
-            }}>
-              Merge
-            </button>
-            <button type="button" className="sq" onClick={() => ask(undefined)}>Cancel</button>
-          </div>
-        </div>
-      ) : (
-        <div className="prButtons">
-          <button type="button" className="sq solid" disabled={!ready}
-            title={ready ? undefined : `${stateWord(status)[0]}: ${stateNote(status)}`} onClick={() => {
-              const initial = detail?.delete_branch ?? false;
-              clearError();
-              ask({ initial, drop: initial });
-            }}>
-            <GitPullRequest />
-            Merge pull request
-          </button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; thread: number; done: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -305,48 +229,12 @@ function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; 
   );
 }
 
-/** A command requests a read. Only a later successful read for its exact target can enable Merge again. */
 export function PrView({ data, thread, refresh }: {
   data?: PrPanelData;
   thread: number;
   refresh: () => void;
 }) {
-  const status = data?.status;
   const detail = data?.detail && "threads" in data.detail ? data.detail : undefined;
-  const target = status && "head_sha" in status
-    ? JSON.stringify([thread, status.url, status.head_sha, status.base]) : "";
-  const [snapshot, remember] = useState<{ target: string; status: PrStatus; detail: PrDetail }>();
-  const current = useRef(target);
-  const [pending, setPending] = useState<string[]>([]);
-  const running = useRef(new Set<string>());
-  const [error, setError] = useState<{ target: string; message: string }>();
-  useLayoutEffect(() => {
-    current.current = target;
-    if (!detail || !status || !("head_sha" in status)) return;
-    remember({ target, status, detail });
-    // A poll that returns while the command is running cannot confirm its outcome.
-    if (!running.current.has(target)) {
-      setPending(previous => previous.includes(target) ? previous.filter(t => t !== target) : previous);
-    }
-  }, [data, target]);
-  const previous = snapshot?.target === target ? snapshot : undefined;
-  const settings = detail ?? previous?.detail;
-  const busy = pending.includes(target);
-  async function submit(method: MergeMethod, drop: boolean) {
-    if (!status || !("head_sha" in status) || busy) return;
-    running.current.add(target);
-    setPending(previous => [...previous, target]);
-    try {
-      await rpc("pr_merge", {
-        thread_id: thread, url: status.url, head: status.head_sha, base: status.base, method, delete_branch: drop,
-      });
-    } catch (e) {
-      if (current.current === target) setError({ target, message: reason(e) });
-    } finally {
-      running.current.delete(target);
-      refresh();
-    }
-  }
   if (!data) return <div className="prEmpty"><Ring /><b>Reading the pull request...</b></div>;
   const s = data.status;
   if (s.state === "none")
@@ -354,7 +242,7 @@ export function PrView({ data, thread, refresh }: {
       <div className="prEmpty">
         <GitPullRequest />
         <b>No pull request yet</b>
-        <p>When this thread's agent opens one, it shows here with its checks, reviews and a Merge button.</p>
+        <p>When this thread's agent opens one, it shows here with its checks and reviews.</p>
       </div>
     );
   if (s.state === "unknown")
@@ -363,7 +251,7 @@ export function PrView({ data, thread, refresh }: {
         <div className="prEmpty">
           <Warning />
           <b>GitHub could not be read</b>
-          <p>{s.why.startsWith("gh is not signed in") ? "GitHub CLI isn't signed in" : s.why.replace(/\.+$/, "")}. Nothing merges and the watch sends nothing until it can.</p>
+          <p>{s.why.startsWith("gh is not signed in") ? "GitHub CLI isn't signed in" : s.why.replace(/\.+$/, "")}. The watch sends nothing until GitHub is reachable.</p>
           <button type="button" className="sq" onClick={() => refresh()}>
             <RefreshCw />
             Try again
@@ -372,18 +260,11 @@ export function PrView({ data, thread, refresh }: {
         {data.watch.watching && <Watch watch={data.watch} thread={thread} done={refresh} />}
       </>
     );
-  // An incomplete read may revoke readiness but cannot grant it.
-  const decision = !detail && s.mergeability === "ready" && previous ? previous.status : s;
-  const [word, tone] = stateWord(decision);
+  const [word, tone] = stateWord(s);
   const live = s.state === "open" || s.state === "draft";
-  const queued = live && !busy && settings?.queued;
-  const refused = live && !queued && error?.target === target && error.message;
-  const merging = live && busy;
-  const message = refused || (merging ? "Checking the merge status."
-    : queued ? "Waiting for GitHub to merge this request."
-    : decision.mergeability === "conflicts" ? <><span className="mono">{s.head}</span> conflicts with <span className="mono">{s.base}</span></>
+  const message = s.mergeability === "conflicts" ? <><span className="mono">{s.head}</span> conflicts with <span className="mono">{s.base}</span></>
     : s.mergeability === "merged" ? <>Merged into <span className="mono">{s.base}</span></>
-    : stateNote(decision));
+    : stateNote(s);
   return (
     <>
       <div className="prHead">
@@ -404,12 +285,19 @@ export function PrView({ data, thread, refresh }: {
           </span>
         </div>
       </div>
-      <div className="prState" data-tone={refused ? "bad" : merging || queued ? "wait" : tone}>
-        <b>{refused ? "Merge refused" : merging ? "Waiting on GitHub" : queued ? "Queued" : word}</b>
-        {message && <span role={refused ? "alert" : undefined}>{message}</span>}
+      <div className="prState" data-tone={tone}>
+        <div>
+          <b>{word}</b>
+          {message && <span>{message}</span>}
+        </div>
+        {live && (
+          <button type="button" className="sq solid" disabled={s.mergeability !== "ready" || !s.url}
+            onClick={() => open(s.url)}>
+            <ExternalLink />
+            Merge on GitHub
+          </button>
+        )}
       </div>
-      {live && !queued && <Merge key={target} status={decision} detail={detail} settings={settings} busy={busy}
-        submit={submit} clearError={() => setError(undefined)} />}
       <Checks key={s.head_sha} status={s} thread={thread} />
       <Reviews status={s} detail={data.detail} />
       {!!detail?.participants.length && (
@@ -435,7 +323,6 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   const id = Number(thread);
   const generation = useRef(0);
   const [data, setData] = useState<PrPanelData>();
-  const active = useRef(false);
   const wait = useRef(POLL_MIN);
   const last = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -459,14 +346,13 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
     const now = print(got);
     const next = nextPoll(wait.current, now !== last.current, got.status.state);
     last.current = now;
-    setData({ ...got });
+    setData(got);
     if (again) return void read();
     if (next == null || away()) return;
     wait.current = next;
     timer.current = setTimeout(() => void read(), next);
   }, [id, hidden]);
   useEffect(() => {
-    active.current = !hidden;
     const cancel = () => {
       generation.current++;
       reading.current = "no";
@@ -486,7 +372,6 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
         void read();
     });
     return () => {
-      active.current = false;
       cancel();
       document.removeEventListener("visibilitychange", shown);
       off();
@@ -496,10 +381,6 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   return (
     <div className="scroll prPanel">
       <PrView data={data} thread={id} refresh={() => {
-        if (!active.current) return;
-        // Retire any poll started before the command finished.
-        generation.current++;
-        reading.current = "no";
         wait.current = POLL_MIN;
         void read();
       }} />

@@ -1,6 +1,6 @@
 // The Pull request tool in the real app, light and dark: a coding thread whose agent opened a request, read through a
 // fake gh (tests/fixtures/fake-bins/fake-gh-pr) the run rewrites between shots. Ready, checks failing with a log open,
-// waiting, conflicts, fork, queued, blocked by a review, watched and fixing, the merge's confirmation, merged, GitHub unreachable
+// waiting, conflicts, fork, blocked by a review, watched and fixing, merged, GitHub unreachable
 // and no request. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile, no network). Shots land
 // in target/proof/desktop/pr/shots/.
 //
@@ -58,8 +58,6 @@ const thread = (id, path, line, who, body, more = {}) => ({
   ...more,
 });
 const graphql = (threads = [], reviews = []) => ({ data: { repository: {
-  mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true, deleteBranchOnMerge: true,
-  viewerDefaultMergeMethod: "SQUASH",
   pullRequest: {
     participants: { nodes: [{ login: "mara-lind" }, { login: "tomas-ek" }, { login: "priya-raman" }] },
     reviews: { nodes: reviews }, reviewThreads: { nodes: threads },
@@ -82,7 +80,7 @@ const LOG = [
   "Error: Process completed with exit code 1.",
 ].join("\n");
 const setWorld = (over = {}) =>
-  writeFileSync(ghWorld, JSON.stringify({ auth: true, view: view(), graphql: graphql(), perms: { "tomas-ek": "write", "priya-raman": "write" }, logs: { 2: LOG }, merge: null, ...over }));
+  writeFileSync(ghWorld, JSON.stringify({ auth: true, view: view(), graphql: graphql(), perms: { "tomas-ek": "write", "priya-raman": "write" }, logs: { 2: LOG }, ...over }));
 setWorld({ view: null });
 
 const project = join(world, "Shop");
@@ -167,6 +165,10 @@ try {
 
     setWorld({ graphql: graphql([], []) });
     await showing("Ready to merge");
+    const action = panel.getByRole("button", { name: "Merge on GitHub" });
+    assert.ok(await action.isEnabled());
+    const box = await action.boundingBox();
+    assert.ok(box && box.width >= 150 && box.height >= 44);
     await shot(`ready-${theme}`);
 
     setWorld({ view: view({ isCrossRepository: true, headRepositoryOwner: { login: "team" }, headRepository: { name: "shop" } }) });
@@ -202,14 +204,6 @@ try {
     });
     await showing("Blocked");
     await shot(`blocked-${theme}`);
-
-    setWorld({ graphql: graphql([], []) });
-    await showing("Ready to merge");
-    await panel.getByRole("button", { name: "Merge pull request" }).click();
-    await panel.getByRole("group", { name: "Confirm merge" }).waitFor();
-    await page.waitForTimeout(250);
-    await shot(`confirm-${theme}`);
-    await panel.getByRole("group", { name: "Confirm merge" }).getByRole("button", { name: "Cancel" }).click();
   }
 
   const reviewers = ["core-shop", "tests-shop", "tax-shop", "web-shop"];
@@ -272,20 +266,10 @@ try {
   }
   await panel.getByRole("switch", { name: "Watch this PR and fix" }).click();
 
-  // The merge queue accepts the shown head. Only a later merged read settles the thread.
-  setWorld({ merge_queue: true });
-  await showing("Ready to merge");
-  await panel.getByRole("button", { name: "Merge pull request" }).click();
-  await panel.getByRole("group", { name: "Confirm merge" }).getByRole("button", { name: "Merge", exact: true }).click();
-  await panel.getByText("Queued", { exact: true }).waitFor();
-  for (const theme of ["light", "dark"]) {
-    await setTheme(theme);
-    await page.waitForTimeout(300);
-    await shot(`queued-${theme}`);
-  }
+  // GitHub reports the result of a merge made outside the app.
   setWorld({ view: view({ state: "MERGED" }) });
   await showing("Merged");
-  assert.equal(await panel.getByText("Queued", { exact: true }).count(), 0);
+  assert.equal(await panel.getByRole("button", { name: "Merge on GitHub" }).count(), 0);
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await page.waitForTimeout(300);
@@ -294,7 +278,7 @@ try {
   const { readFileSync } = await import("node:fs");
   const calls = readFileSync(ghWorld + ".log", "utf8").split(/\r?\n/);
   const merges = calls.filter((l) => l.startsWith("pr merge"));
-  assert.deepEqual(merges, [`pr merge ${URL} --squash --match-head-commit ${HEAD} --delete-branch --repo github.com/acme/shop`]);
+  assert.deepEqual(merges, []);
   writeFileSync(join(evidence, "gh-calls.txt"), calls.join("\n"));
   console.log("Verified the Pull request tool in", evidence);
 } catch (err) {
