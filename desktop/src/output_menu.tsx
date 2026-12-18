@@ -17,6 +17,11 @@ export function OutputCard({ file, name, preview, className, as: Tag = "div", ch
   const label = "File actions for " + name;
   const trigger = file && (
     <button type="button" className="artAct" data-trigger aria-label={label} title="File actions"
+      onMouseDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.focus({ preventScroll: true });
+      }}
       aria-haspopup="menu" aria-expanded={!!at} onClick={(e) => show(at ? undefined : under(e.currentTarget))}>
       <Ellipsis />
     </button>
@@ -75,7 +80,7 @@ function Actions({ file, at, close, preview, label }: {
   const item = (action: OutputAction, title: string) =>
     <Item role="menuitem" disabled={!ready} label={title} onClick={() => pick(action)} />;
   return (
-    <Menu key={apps ? "apps" : state} role="menu" label={apps ? "Open With" : label}
+    <Menu key={apps ? "apps" : state} role="menu" dismissOnScroll="input" label={apps ? "Open With" : label}
       className="outputMenu" at={at} close={close}>
       {apps ? <>
         {apps.map(({ id, name }) => (

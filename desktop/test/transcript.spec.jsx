@@ -460,6 +460,50 @@ test.each(["darwin", "win32"])("output menu on %s uses the card identity and key
   delete window.nova.platform;
 });
 
+test.each(["right-click", "trigger"])("a partial card keeps its position and menu on %s", async opening => {
+  const lookup = Promise.withResolvers();
+  window.nova.call.mockImplementation(async method => method === "output_file" ? lookup.promise : '{"ok":true}');
+  await previews("Draft");
+  const pane = host.querySelector(".transcript");
+  const card = pane.querySelector(".inlineFile");
+  const trigger = card.querySelector('[aria-haspopup="menu"]');
+  const menu = () => document.querySelector(".outputMenu");
+  // Only the header fits above the bottom of the viewport. Model browser focus scrolling in jsdom.
+  pane.scrollTop = 120;
+  const top = pane.clientHeight - 24;
+  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 320, 160));
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(296, top, 24, 24));
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (options) {
+    if (!options?.preventScroll && (card.contains(this) || this.closest(".outputMenu"))) pane.scrollTop += 136;
+    focus.call(this, options);
+  });
+  await act(async () => {
+    if (opening === "right-click") {
+      card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 16, clientY: top + 10 }));
+    } else {
+      if (trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))) trigger.focus();
+      trigger.click();
+    }
+  });
+  expect(menu().textContent).toContain("Checking file…");
+  expect(pane.scrollTop).toBe(120);
+  // The scroll that exposed the card can be delivered after the menu has opened.
+  await act(async () => pane.dispatchEvent(new Event("scroll")));
+  await act(async () => lookup.resolve({ opens: true }));
+  expect(menu()?.querySelector('[aria-label="Copy file"]')?.disabled).toBe(false);
+  expect(pane.scrollTop).toBe(120);
+  await act(async () => pane.dispatchEvent(new Event("scroll")));
+  expect(menu()).toBeTruthy();
+  await act(async () => pane.dispatchEvent(opening === "trigger"
+    ? new WheelEvent("wheel", { bubbles: true, deltaY: 60 })
+    : new Event("touchmove", { bubbles: true })));
+  expect(menu()).toBeNull();
+  await act(async () => trigger.click());
+  await act(async () => pane.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "PageDown" })));
+  expect(menu()).toBeNull();
+});
+
 test("dismissing Open With while handlers load cancels the chooser", async () => {
   const handlers = Promise.withResolvers();
   window.nova.outputAction = vi.fn(() => handlers.promise);
