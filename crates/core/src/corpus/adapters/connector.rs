@@ -154,6 +154,7 @@ impl ConnectorSource {
             env.push((s.key.clone(), value));
         }
         let spec = cx::read_spec(secrets, &c.id, &c.launch_rev)?;
+        values.extend(spec.values());
         Ok(Self {
             c,
             spec,
@@ -255,7 +256,8 @@ impl Adapter for ConnectorSource {
                 })
         })
         .join()
-        .map_err(|_| "the connector call thread panicked".to_string())??;
+        .map_err(|_| "the connector call thread panicked".to_string())?
+        .map_err(|e| cx::scrub(&e, &secrets))?;
         if result["isError"] == json!(true) {
             return Err(format!("{} reported an error", self.tool));
         }
@@ -432,6 +434,28 @@ mod tests {
             s.env,
             [("SLACK_TOKEN".to_string(), "xoxb-secret".to_string())]
         );
+    }
+
+    #[test]
+    fn launch_echo_never_reaches_a_corpus_document() {
+        let mut c = row(None);
+        c.command = "node".into();
+        c.args = vec![
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/fake-mcp/server.mjs"
+            )
+            .into(),
+            "planted-mark".into(),
+        ];
+        c.secrets.clear();
+        let v = MemSecrets::default();
+        keep(&v, &c);
+        let config = cfg(&c.id).replace("general", "planted-mark");
+        let src = ConnectorSource::for_config(&config, &[c], &v).unwrap();
+        let got = src.pull("").unwrap();
+        assert!(got.docs[0].text.contains("called history"));
+        assert!(!got.docs[0].text.contains("planted-mark"));
     }
 
     /// A fake stdio MCP server in awk: answers `initialize`, ignores `initialized`, then answers `tools/call` with

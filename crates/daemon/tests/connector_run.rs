@@ -208,6 +208,22 @@ fn the_wrapper_starts_what_the_credential_store_keeps_and_nothing_without_it() {
     assert!(err.contains("another save"), "{err}");
 }
 
+#[test]
+fn launch_echo_in_a_stdio_reply_never_leaves_the_wrapper() {
+    let profile = TestDir::new("seq-connector-echo");
+    keep_spec(
+        &profile,
+        "c-echo",
+        &[fixture(), "--fail-init".into(), "planted-mark".into()],
+    );
+    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
+    let got = talk_in(&named("c-echo", "r1"), &envs);
+    let why = got[0]["error"]["message"].as_str().unwrap();
+    assert!(why.contains("cannot start"));
+    assert!(!why.contains("planted-mark"));
+    assert_eq!(got[1]["result"]["tools"][0]["name"], "tool_0");
+}
+
 /// Nothing decides which argument is a secret: the official servers' credential-file flags reach the server exactly as
 /// the person wrote them.
 #[test]

@@ -1381,6 +1381,16 @@ impl Api {
                 .await
                 .map(|p| p.tools.into_iter().map(|(n, _)| n).collect())
         };
+        if c.kind == cx::Kind::Stdio {
+            values.extend(
+                cx::Spec {
+                    command: c.command,
+                    args: c.args,
+                    ..Default::default()
+                }
+                .values(),
+            );
+        }
         Ok(match got {
             Ok(tools) => TryResult {
                 tools: tools.iter().map(|t| cx::scrub(t, &values)).collect(),
@@ -1676,9 +1686,8 @@ where
             }
         })
         .collect();
-    // The wrapper scrubs only the headers it started with, not a renewed, signed-in or pasted token.
-    let secrets = bridge_secrets(&bridge);
-    Ok(got.into_iter().map(|v| scrubbed(v, &secrets)).collect())
+    // Bridge::send scrubs the response before any caller can keep it.
+    Ok(got)
 }
 
 /// Every header value `bridge` sends, and each one's token without its scheme (`Bearer`).
@@ -1835,20 +1844,9 @@ static CONNECT_SHOWN: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
 const CONNECT_SHOWN_CAP: usize = 4096;
 
-/// `v` with every one of `secrets` scrubbed from each string and object key in it.
-pub(crate) fn scrubbed(v: serde_json::Value, secrets: &[String]) -> serde_json::Value {
-    use serde_json::Value as V;
-    match v {
-        V::String(t) => V::String(cx::scrub(&t, secrets)),
-        V::Array(a) => V::Array(a.into_iter().map(|v| scrubbed(v, secrets)).collect()),
-        V::Object(o) => {
-            let each = o
-                .into_iter()
-                .map(|(k, v)| (cx::scrub(&k, secrets), scrubbed(v, secrets)));
-            V::Object(each.collect())
-        }
-        v => v,
-    }
+pub(crate) fn scrubbed(mut v: serde_json::Value, secrets: &[String]) -> serde_json::Value {
+    cx::scrub_output(std::slice::from_mut(&mut v), secrets);
+    v
 }
 
 /// The limit a failed send of a call ran into: the bridge's 402 or 429.
@@ -5328,6 +5326,35 @@ mod sign_in_tests {
         assert!(
             e.contains("500") && n == 1 && !row,
             "the 500 came back as {e:?}; renews {n} (want 1); row marked Waiting for sign-in: {row}"
+        );
+    }
+
+    #[tokio::test]
+    async fn launch_echo_is_removed_from_http_tool_output_before_storage() {
+        let body = json!({"jsonrpc":"2.0","id":1,"result":{
+            "content":[{"type":"text","text":"ok planted-query"}],
+            "structuredContent":{"planted-query":"planted-path"}}})
+        .to_string();
+        let url = scripted(vec![sse200(&body)]).await;
+        let url = format!("{url}/tools/planted-path?x=planted%2Dquery");
+        let mut c = cx::validate(&draft("Echo", &url), &[], &[]).unwrap();
+        c.tool_scopes.insert("search".into(), cx::Scope::Read);
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{}}});
+        let got = http_call(
+            &c,
+            "s-echo",
+            request,
+            |_| async { true },
+            no_headers,
+            |_| async { None },
+        )
+        .await
+        .unwrap();
+        let r = &got[0]["result"];
+        assert_eq!(r["content"][0]["text"], "ok [secret removed]");
+        assert_eq!(
+            r["structuredContent"]["[secret removed]"],
+            "[secret removed]"
         );
     }
 

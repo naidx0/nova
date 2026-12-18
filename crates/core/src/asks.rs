@@ -891,6 +891,10 @@ pub fn elicit_form(params: &Value, message: &str) -> Option<(Vec<Asked>, Value)>
 /// A piece whose percent escapes do not decode to text, or a form the card cannot draw, is `true` too. A value under 4
 /// bytes is not searched: it cannot hold a secret, and `-y` or `npx` would decline ordinary questions.
 pub fn elicit_reveals(params: &Value, values: &[String]) -> bool {
+    elicit_reveals_forms(params, &crate::connectors::secret_forms(values))
+}
+
+pub(crate) fn elicit_reveals_forms(params: &Value, values: &[String]) -> bool {
     let message = params["message"].as_str().unwrap_or_default();
     let Some((fields, input)) = elicit_form(params, message) else {
         return true;
@@ -917,16 +921,10 @@ pub fn elicit_reveals(params: &Value, values: &[String]) -> bool {
         kept.extend(f.choices.iter().map(|(_, v)| scalar(v)));
         kept.extend(schema.get("default").map(scalar));
     }
-    let values: Vec<String> = values
-        .iter()
-        .filter(|v| v.len() >= 4)
-        .map(|v| v.to_lowercase())
-        .collect();
     // Each piece as written and decoded, both in lower case; `None` when its escapes do not decode.
     let read = |t: &str| {
-        let t = t.to_lowercase();
-        let d = crate::connectors::percent_decode(&t).ok()?;
-        Some((d.unwrap_or_else(|| t.clone()), t))
+        let d = crate::connectors::percent_decode(t).ok()?;
+        Some((d.as_deref().unwrap_or(t).to_lowercase(), t.to_lowercase()))
     };
     let mut texts = vec![];
     for pieces in [&shown, &described] {

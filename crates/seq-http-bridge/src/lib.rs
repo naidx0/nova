@@ -309,12 +309,35 @@ impl Bridge {
 
     /// Send one JSON-RPC message (or batch); returns the messages the server answered with (empty for 202).
     pub async fn send(&self, msg: &Value) -> Result<Vec<Value>, String> {
+        let headers = lock(&self.headers).clone();
+        remember(&mut lock(&self.sent), values(&headers));
+        let mut secrets: Vec<_> = values(&headers).collect();
+        let mut replies = self.request(msg, headers).await?;
+        if !replies.is_empty() {
+            // Include this request even if other calls have since rotated it out of the history.
+            secrets.extend(self.secrets());
+            let bare: Vec<_> = secrets
+                .iter()
+                .filter_map(|s| s.split_once(' ').map(|(_, v)| v.trim().to_owned()))
+                .collect();
+            secrets.extend(bare);
+            secrets.extend(
+                sequence_core::connectors::Spec {
+                    url: self.url.to_string(),
+                    ..Default::default()
+                }
+                .values(),
+            );
+            sequence_core::connectors::scrub_output(&mut replies, &secrets);
+        }
+        Ok(replies)
+    }
+
+    async fn request(&self, msg: &Value, headers: HeaderMap) -> Result<Vec<Value>, String> {
         let want = msg
             .get("id")
             .filter(|_| msg.get("method").is_some())
             .cloned();
-        let headers = lock(&self.headers).clone();
-        remember(&mut lock(&self.sent), values(&headers));
         let mut req = self
             .client
             .post(self.url.clone())
