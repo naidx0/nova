@@ -397,10 +397,10 @@ impl Live {
         let (at, gh_path) = (dir.clone(), path.clone());
         let discovering = reply.is_some();
         // A panel read feeds the merge book: its ticket is taken before GitHub is asked, so a slower read lands nothing.
+        // A good read lands under the URL GitHub names (a request found by its branch has none stored yet).
         let merge_read = panel
             .is_some()
-            .then(|| url.clone().map(|u| (u, self.pr_merges.guard().ticket())))
-            .flatten();
+            .then(|| (url.clone(), self.pr_merges.guard().ticket()));
         let read = crate::rt::spawn_blocking(move || {
             if let Some((reply, turn)) = reply {
                 let (target, number) =
@@ -478,7 +478,7 @@ impl Live {
                 } else {
                     None
                 };
-                if let Some((_, ticket)) = &merge_read {
+                if let Some((_, ticket)) = merge_read.as_ref().filter(|_| !st.url.is_empty()) {
                     let seen = detail.as_ref().and_then(|d| d.as_ref().ok()).map(|d| {
                         crate::pr_merge::Seen {
                             head: st.head_sha.clone(),
@@ -507,14 +507,14 @@ impl Live {
             Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
             Ok(Err(e)) => {
                 self.pr_watch_unread(tid);
-                if let Some((url, ticket)) = &merge_read {
+                if let Some((Some(url), ticket)) = &merge_read {
                     self.pr_merge_read(tid, url, *ticket, None);
                 }
                 json!({ "state": "unknown", "why": e })
             }
             Err(e) => {
                 self.pr_watch_unread(tid);
-                if let Some((url, ticket)) = &merge_read {
+                if let Some((Some(url), ticket)) = &merge_read {
                     self.pr_merge_read(tid, url, *ticket, None);
                 }
                 json!({ "state": "unknown", "why": e.to_string() })
