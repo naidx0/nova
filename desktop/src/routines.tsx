@@ -253,7 +253,12 @@ function StateTag({ state, go }: { state: State; go: (page: string, id?: string)
   );
 }
 
-const FAILED_RUN = "This run failed. Open the thread for details.";
+const FAILED_START = "This run failed to start.";
+
+function historyNote(run: RoutineRun) {
+  if (run.status !== "failed") return run.note;
+  return run.thread_id ? "This run failed. Open the thread for details." : FAILED_START;
+}
 
 function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: string) => void }) {
   if (!runs.length) return <p className="routineHistory muted">No runs yet.</p>;
@@ -272,7 +277,7 @@ function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: str
               <b>{run.status === "skipped" ? "Skipped" : state.words}</b>
             </span>
             <span className="muted tabular-nums">{took(run)}</span>
-            <span className="routineNote">{run.status === "failed" ? FAILED_RUN : run.note}</span>
+            <span className="routineNote">{historyNote(run)}</span>
             {run.thread_id ? (
               <button type="button" className="sq row" onClick={() => go("Thread", String(run.thread_id))}>
                 Open
@@ -388,7 +393,7 @@ export function RoutineItem({
       </div>
       {runReason && <p id={runReasonId} className="muted routineNotice">{runReason}</p>}
       {r.notice && <p className="muted routineNotice">{r.notice}</p>}
-      {failedStart && !error && !open && <p className="routineError">{FAILED_RUN}</p>}
+      {failedStart && !error && !open && <p className="routineError">{FAILED_START}</p>}
       {ask && (
         <div className="routineAsk" role="group" aria-label="Waits for you">
           <span>

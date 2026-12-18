@@ -288,7 +288,8 @@ test("the collapsed row shows a failed launch and what delays the next run", () 
     const text = html.replace(/<[^>]+>/g, "");
     // Failure notes are untrusted even when the start did not create a thread.
     assert.ok(!html.includes(note));
-    assert.ok(text.includes("This run failed. Open the thread for details."));
+    assert.ok(text.includes("This run failed to start."));
+    assert.doesNotMatch(text, /Open the thread/);
     assert.ok(text.includes(words));
     assert.doesNotMatch(text, /Next Now|Waiting for you/);
   }
@@ -392,8 +393,12 @@ test("failed runs show fixed copy once, without notes or tooltips, even with no 
     for (const [open, thread] of [[false, null], [true, null], [true, 7]] as const) {
       const html = historyRow(note, "failed", open, thread);
       assert.doesNotMatch(html, /req_456|usage limit|Added|Claude AI|1893456000|raw provider data|folder is missing|\|/);
-      assert.equal(html.split("This run failed. Open the thread for details.").length, 2);
-      if (open) assert.match(html, /<span class="routineNote">This run failed. Open the thread for details.<\/span>/);
+      // A failed start has no thread to open, so only direct people to a thread when Open is available.
+      const message = thread ? "This run failed. Open the thread for details." : "This run failed to start.";
+      assert.equal(html.split(message).length, 2);
+      assert.equal(html.includes(">Open</button>"), !!thread);
+      assert.equal(html.includes("Open the thread"), !!thread);
+      if (open) assert.ok(html.includes(`<span class="routineNote">${message}</span>`));
     }
   }
 });
