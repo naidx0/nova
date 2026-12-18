@@ -2145,7 +2145,9 @@ PATH="$SEQ_REAL_PATH" exec git "$@"
     )
     .unwrap();
     std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let child = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    hide_console(&mut command);
+    let child = command
         .arg("a_failed_patch_cannot_be_reviewed_as_a_partial_diff")
         .env("SEQ_PATCH_TEST_DIR", work)
         .env("SEQ_REAL_PATH", std::env::var_os("PATH").unwrap())
