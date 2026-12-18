@@ -25,7 +25,7 @@ import {
   Terminal,
   X,
 } from "./icons";
-import { errorTime, notify } from "./message_base";
+import { notice } from "./message_base";
 
 // One-click project actions: the Actions menu in a thread's header, the runs the engine reports, and the setup a new
 // worktree asks for. Each run's output draws in the Terminal tool (action_runs.tsx), which loads with it, not with
@@ -152,8 +152,7 @@ export async function start(scope: ProjectScope, name: string, open: (p: Panel) 
   }
 }
 export function failed(what: string, err: unknown) {
-  const why = reason(err);
-  notify((toast) => toast.error(what, { description: why, duration: errorTime(why) }));
+  notice.background("fail", [what, reason(err)].filter(Boolean).join(": "));
 }
 
 // The Actions control in a coding thread's header: every action the project offers, what its last run did, and the
@@ -295,23 +294,19 @@ export function Approve({ action, run, close }: { action: ProjectAction; run: ()
   );
 }
 
-// A new worktree's project asks for its setup and the person has not said yes to that command yet: show it, with a Run.
+// A new worktree's project asks for its setup and the person has not said yes to that command yet: a notice that
+// needs them. Its Open only reads what the action runs now (`actions.list`) and shows it in the Approve dialog, the
+// command in full; nothing runs until the dialog's Run, even a command trusted since.
 export function askSetup(p: { thread?: string; folder?: string; name?: string; command?: string }) {
   if (!p.thread || !p.folder || !p.name || !p.command) return;
-  const { thread, folder, name, command } = p;
-  notify((toast) =>
-    toast("Set up the new worktree?", {
-      description: command,
-      duration: 30000,
-      action: {
-        label: "Run",
-        // The yes is to the command this toast shows: one the project changed since asks again.
-        onClick: () =>
-          void rpc("actions.run", { thread, name, approve: true, command }).then(
-            (answer) => ("approve" in answer ? asked({ scope: { thread }, folder, action: answer.approve }) : seen([answer])),
-            (err) => failed("Could not run " + name, err),
-          ),
+  const { thread, folder, name } = p;
+  notice.needsYou("needs-you", "Set up the new worktree?", () =>
+    void rpc("actions.list", { thread }).then(
+      (list) => {
+        const action = list.actions.find((a) => a.name === name);
+        if (action) asked({ scope: { thread }, folder, action });
+        else failed("Could not find " + name, "The project no longer offers it.");
       },
-    }),
-  );
+      (err) => failed("Could not read " + name, err),
+    ));
 }

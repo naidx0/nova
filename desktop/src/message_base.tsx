@@ -1,30 +1,80 @@
 // What the window draws and reads at launch, before the transcript's renderers (message.tsx) load: the contexts
-// they read, the toaster, the offline banner over a thread and two small formatters. message.tsx says them again.
+// they read, the notices, the offline banner over a thread and two small formatters. message.tsx says them again.
 import type { Data } from "./api";
 import { createContext, useEffect, useState } from "react";
-// The window's one toaster (sonner): Settle and Archive with Undo, copies, limit hits and a Pilot that finished. It
-// loads after the first paint; a notice raised before it is up waits for it, so none is lost.
+// The window's notices (toaster.tsx), and the only way to them: Undo after Settle, Archive or an import, a thread or a
+// room that needs the person, and what went wrong out of their sight. One at a time, one line, in place of the
+// thread's title in the top bar. The toaster loads after the first paint; a notice raised before it is up waits for
+// it, so none is lost.
 let sonner: typeof import("./toaster") | undefined;
 let up = () => {};
 const mounted = new Promise<void>((resolve) => (up = resolve));
 export const loadToasts = () => import("./toaster").then((m) => (sonner = m));
-export type Toast = typeof import("sonner").toast;
-export function notify(show: (toast: Toast) => void) {
-  void Promise.all([loadToasts(), mounted]).then(() => show(sonner!.toast));
-}
 // How long a notice stays: two seconds and a quarter-second a word, at most fifteen.
 export const toastTime = (...text: (string | undefined)[]) =>
   Math.min(15000, 2000 + 240 * text.join(" ").trim().split(/\s+/).filter(Boolean).length);
 // An error stays twice as long, and at least eight seconds.
 export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 * toastTime(...text));
+// A notice with a button stays long enough to reach it.
+const actionTime = (text: string) => Math.max(6000, toastTime(text));
+// Asks within this gap of each other read as one notice (workbench.tsx gather).
+export const noticeGap = 4000;
+// Every show and every withdrawal waits for the toaster in turn.
+const whenUp = (fn: () => void) => void Promise.all([loadToasts(), mounted]).then(fn);
+// Away from the window no notice shows, an error included: what must not be missed is state on its own screen.
+const away = () => typeof document === "undefined" || !document.hasFocus();
+let made = 0;
+// The raise of each notice not yet published, and the sonner id each one shows as. Every show has its own sonner id,
+// so a new one is never taken by the last one's dismissal; a newer raise or a withdrawal before publishing cancels it.
+const waiting = new Map<string, number>();
+const showing = new Map<string, string>();
+type Kind = import("./toaster").Kind;
+function raise(kind: Kind, id: string, text: string, duration: number, action?: { label: string; onClick: () => void }, gone?: () => void) {
+  if (away()) return;
+  const n = ++made;
+  waiting.set(id, n);
+  whenUp(() => {
+    if (waiting.get(id) !== n) return;
+    waiting.delete(id);
+    // Focus may have gone while it waited its turn.
+    if (away()) return;
+    const key = id + "/" + n;
+    showing.set(id, key);
+    sonner!.show(kind, key, text, duration, action, gone);
+  });
+}
+export const notice = {
+  undo: (id: string, text: string, undo: () => void) => raise("undo", id, text, actionTime(text), { label: "Undo", onClick: undo }),
+  needsYou: (id: string, text: string, open: () => void) =>
+    raise("needsYou", id, text, actionTime(text), { label: "Open", onClick: open }),
+  // `gone`: it closed, by its time or the person.
+  background: (id: string, text: string, gone?: () => void) => raise("background", id, text, errorTime(text), undefined, gone),
+};
+// The notice `id` no longer holds: it leaves, or is never published if it has not been yet.
+export function withdraw(id: string) {
+  waiting.delete(id);
+  whenUp(() => {
+    const key = showing.get(id);
+    if (key) sonner!.hide(key);
+  });
+}
 export function Toasts({ theme }: { theme: "light" | "dark" }) {
   const [ready, set] = useState(!!sonner);
   useEffect(() => {
     if (!ready) void loadToasts().then(() => set(true));
     else up();
   }, [ready]);
+  // The window losing focus takes every notice away, and any still waiting its turn.
+  useEffect(() => {
+    const gone = () => {
+      waiting.clear();
+      sonner?.hideAll();
+    };
+    window.addEventListener("blur", gone);
+    return () => window.removeEventListener("blur", gone);
+  }, []);
   if (!sonner) return null;
-  return <sonner.Toaster theme={theme} gap={14} {...sonner.toaster} />;
+  return <sonner.Toaster theme={theme} {...sonner.toaster} />;
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});
