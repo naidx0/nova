@@ -36,6 +36,32 @@ test("tokens.json is theme.css's light and dark tokens, exactly", () => {
   assert.notDeepEqual(TOKENS.dark, drifted);
 });
 
+/** The custom properties `text` declares more than once, in order of their second declaration. */
+function twice(text, pattern) {
+  const seen = new Set(), out = [];
+  for (const [, name] of text.matchAll(pattern)) {
+    if (seen.has(name)) out.push(name);
+    seen.add(name);
+  }
+  return out;
+}
+
+test("no theme block or tokens.json section declares a token twice: the later one would win unseen", () => {
+  const css = (selector) => {
+    const start = CSS.indexOf(`\n${selector} {`);
+    return CSS.slice(start, CSS.indexOf("\n}", start)).replace(/\/\*[\s\S]*?\*\//g, "");
+  };
+  const declared = /^\s*(--[\w-]+):/gm;
+  const json = read("docs/brand/v2/tokens.json");
+  const section = (name) => json.slice(json.indexOf(`"${name}": {`), json.indexOf("}", json.indexOf(`"${name}": {`)));
+  const keyed = /^\s*"(--[\w-]+)":/gm;
+  for (const [where, text, pattern] of [[":root", css(":root"), declared], ["dark", css(':root[data-theme="dark"]'), declared],
+    ["tokens.json light", section("light"), keyed], ["tokens.json dark", section("dark"), keyed]])
+    assert.deepEqual(twice(text, pattern), [], `${where} declares these twice`);
+  // Negative control: a planted second declaration is caught.
+  assert.deepEqual(twice(":root {\n  --plan: #6e56cf;\n  --f12: 12px;\n  --plan: #000000;\n", declared), ["--plan"]);
+});
+
 test("the book's Pilots are bots.json's ten shapes and ten colour classes theme.css draws", () => {
   const shapes = JSON.parse(read("desktop/src/bots.json")).shapes.map((s) => s.id);
   assert.equal(shapes.length, 10);
