@@ -1788,7 +1788,7 @@ pub struct PrStatus {
     /// Who opened it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub author: String,
-    /// It comes from another repository (a fork): its branch and checks are not this repository's.
+    /// The head belongs to a fork or gh did not establish that it belongs to the base repository.
     pub cross_repo: bool,
     /// The repository its branch is in, `owner/name`; empty when gh names none.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -1863,7 +1863,7 @@ pub fn pr_list_signed(
     if !signed_in(&bin)? {
         return Err("gh is not signed in".into());
     }
-    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,additions,deletions,createdAt,updatedAt,author,headRefName,baseRefName,reviewDecision,latestReviews,statusCheckRollup";
+    const FIELDS: &str = "number,title,url,state,isDraft,mergeable,additions,deletions,createdAt,updatedAt,author,headRefName,baseRefName,reviewDecision,latestReviews,statusCheckRollup,isCrossRepository,headRepository,headRepositoryOwner";
     let out = gh_at(
         &bin,
         repo,
@@ -1937,11 +1937,21 @@ fn pr_of_json(v: &serde_json::Value) -> PrStatus {
                 .collect()
         })
         .unwrap_or_default();
+    let url = str_at("url");
+    let owner = v["headRepositoryOwner"]["login"]
+        .as_str()
+        .unwrap_or_default();
+    let name = v["headRepository"]["name"].as_str().unwrap_or_default();
+    // An absent fork flag cannot establish ownership, even on a same-named branch.
+    let same_repo = v["isCrossRepository"].as_bool() == Some(false)
+        && pr_url_parts(&url).is_some_and(|(_, base_owner, base_name, _)| {
+            owner.eq_ignore_ascii_case(base_owner) && name.eq_ignore_ascii_case(base_name)
+        });
     PrStatus {
         state: state.into(),
         number: v["number"].as_u64().unwrap_or_default(),
         title: str_at("title"),
-        url: str_at("url"),
+        url,
         head: str_at("headRefName"),
         head_sha: str_at("headRefOid"),
         base: str_at("baseRefName"),
@@ -1957,13 +1967,11 @@ fn pr_of_json(v: &serde_json::Value) -> PrStatus {
         body: str_at("body"),
         author: v["author"]["login"].as_str().unwrap_or_default().into(),
         updated_at: str_at("updatedAt"),
-        cross_repo: v["isCrossRepository"] == true,
-        head_repo: match (
-            v["headRepositoryOwner"]["login"].as_str(),
-            v["headRepository"]["name"].as_str(),
-        ) {
-            (Some(o), Some(n)) if !o.is_empty() && !n.is_empty() => format!("{o}/{n}"),
-            _ => String::new(),
+        cross_repo: !same_repo,
+        head_repo: if owner.is_empty() || name.is_empty() {
+            String::new()
+        } else {
+            format!("{owner}/{name}")
         },
     }
 }

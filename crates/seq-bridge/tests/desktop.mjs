@@ -725,6 +725,7 @@ test("PR panel, job log and reviewed merge round trip through desktop IPC", asyn
   writeFileSync(world, JSON.stringify({
     view: { number: 9, url, state: "OPEN", headRefOid: head, headRefName: "cart", baseRefName: "main",
       mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isCrossRepository: false,
+      headRepositoryOwner: { login: "acme" }, headRepository: { name: "shop" },
       statusCheckRollup: [{ name: "build", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: job }] },
     graphql: { data: { repository: { squashMergeAllowed: true, viewerDefaultMergeMethod: "SQUASH",
       pullRequest: { reviews: { nodes: [] }, reviewThreads: { nodes: [] }, participants: { nodes: [] } } } } },
@@ -744,6 +745,7 @@ test("PR panel, job log and reviewed merge round trip through desktop IPC", asyn
   const panel = await call("thread_pr_panel", { thread_id });
   assert.equal(panel.status.url, url);
   assert.equal(panel.status.head_sha, head);
+  assert.equal(panel.status.cross_repo, false);
   assert.equal(panel.status.mergeability, "ready");
   assert.deepEqual(panel.status.check_rows, [{ name: "build", state: "pass", url: job }]);
   assert.deepEqual(panel.detail.methods, ["squash"]);

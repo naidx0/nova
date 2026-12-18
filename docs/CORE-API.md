@@ -1706,7 +1706,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
   `pending`), mergeable, merge_state (gh's `mergeStateStatus`), review, reviews: [{author, state, body}], created_at,
   body, cross_repo, head_repo?, mergeability}` (`updated_at` is filled only by a `pr list` row; `cross_repo` is true for
-  a request from another repository, a fork, and `head_repo` is the `owner/name` its branch is in). `mergeability` is the one word the PR panel
+  a fork or an unverified head repository. A same-repository head needs an explicit false fork flag and a head owner
+  and name matching the PR URL, ignoring case. `head_repo` is the `owner/name` its branch is in). `mergeability` is the one word the PR panel
   draws, first match wins: `merged`, `closed`, `draft`, `conflicts` (`mergeable` CONFLICTING), `checks_failing` (a check
   failed), `waiting` (a check is pending or GitHub has not worked out whether it can merge), `blocked` (a review is
   required or asked for changes, or `merge_state` is BLOCKED or BEHIND), else `ready`. `{state:"none"}` when the

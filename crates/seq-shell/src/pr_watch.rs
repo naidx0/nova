@@ -423,12 +423,8 @@ impl Live {
             if st["state"] == "none" {
                 return Err(format!("Thread {tid} has no pull request to watch."));
             }
-            if st["cross_repo"] == true {
-                return Err(
-                    "This pull request comes from a fork. Its checks and branch are not this repository's, so Nova \
-                     does not send its agent fixes for it."
-                        .into(),
-                );
+            if st["cross_repo"].as_bool() != Some(false) {
+                return Err("Nova cannot watch a fork or a pull request whose head repository is unverified.".into());
             }
         }
         {

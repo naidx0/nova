@@ -46,6 +46,7 @@ const run = (name, conclusion, n) =>
 const view = (more = {}) => ({
   number: 42, title: "Keep the cart total when a coupon expires", url: URL, state: "OPEN", isDraft: false,
   mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", additions: 128, deletions: 17, createdAt: "2026-12-16T09:12:00Z",
+  isCrossRepository: false, headRepositoryOwner: { login: "acme" }, headRepository: { name: "shop" },
   author: { login: "mara-lind" }, headRefName: "seq/cart-total", headRefOid: HEAD, baseRefName: "main",
   reviewDecision: "APPROVED", latestReviews: [], body: "",
   statusCheckRollup: [run("build", "SUCCESS", 1), run("unit tests", "SUCCESS", 2), run("lint", "SUCCESS", 3), run("e2e", "SUCCESS", 4)],

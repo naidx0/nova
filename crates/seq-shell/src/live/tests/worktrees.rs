@@ -556,7 +556,7 @@ async fn a_watched_pr_is_told_once_per_verdict_and_fixed_at_most_three_times() {
     let project = wt_project(&dir);
     let view = |state: &str, mergeable: &str, test: &str| {
         format!(
-            r#"{{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"{state}","isDraft":false,"mergeable":"{mergeable}","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"","body":"","statusCheckRollup":[{{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}},{{"name":"test","status":"COMPLETED","conclusion":"{test}"}}]}}"#
+            r#"{{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"{state}","isCrossRepository":false,"headRepositoryOwner":{{"login":"o"}},"headRepository":{{"name":"r"}},"isDraft":false,"mergeable":"{mergeable}","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"","body":"","statusCheckRollup":[{{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}},{{"name":"test","status":"COMPLETED","conclusion":"{test}"}}]}}"#
         )
     };
     let (_bin, path) = fake_gh_view(&dir, &view("OPEN", "MERGEABLE", "FAILURE"), None);
