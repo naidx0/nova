@@ -3916,6 +3916,10 @@ card's Build it is the only control; replying in the chat changes the plan first
 A second pair of eyes on a coding thread's changes before they are merged. A review runs on the agent and model the
 person picks (by default another agent than the writer, else another of its models). Only the owner's desktop can
 start or cancel a review. Claude and Codex run read-only in a direct ephemeral session without harness tools.
+Claude receives only `Read,Glob,Grep` through `--tools` with user hooks and auto-memory disabled. Codex uses its
+read-only sandbox with `features.hooks=false` and `notify=[]`. These per-run settings leave the CLI config files alone.
+An explicit reviewer model replaces the account default while retaining the account's endpoint and routing.
+If the vault cannot supply a required key, the session fails before launch.
 The session takes an agent slot, resolves the parent's account and checks that the parent still exists and runs
 locally in the same project before launching. It creates no thread, messages, run log or sync identity.
 Nova holds the prompt, patch and reply in memory. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
@@ -3970,7 +3974,7 @@ provider IDs that Nova can hold to reads. The picker offers only visible agents 
 |---|---|---|
 | `code_review` | `{thread}` | reads it |
 | `code_review.start` | `{thread, provider?, model?, effort?}` | starts a review. Refused while a review runs or a thread turn is starting or working, when the thread has no changes or no git folder, and when the agent is not here or cannot run read only |
-| `code_review.cancel` | `{thread}` | requests cancellation even while waiting for a slot. The completion event reports the final state. Earlier findings stand. |
+| `code_review.cancel` | `{thread}` | requests cancellation during the snapshot, while waiting for a slot or during the review. During the snapshot the state reads `running` and cancellation stops Git before releasing the writer. The completion event reports the final state. Earlier findings stand. |
 | `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the agent the thread runs on now, on its model and effort (`Store::thread_side`; no model recorded: that agent's default), under that agent's saved permission mode, then marks them `fixing`. Refused while the thread's agent or a review is working |
 | `code_review.dismiss` | `{thread, ids}` | marks them `dismissed` |
 

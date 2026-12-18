@@ -47,8 +47,8 @@ struct Change {
     files: Vec<String>,
 }
 
-/// Whether Nova itself holds `provider`'s runs to reads: Claude starts without its shell and edit tools and asks the hub
-/// for every other call, and Codex runs in its read only sandbox. An ACP agent keeps its own settings and MCP servers,
+/// Claude gets only Read, Glob and Grep. Codex runs in its read-only sandbox.
+/// An ACP agent keeps its own settings and MCP servers,
 /// which may grant a write Nova never sees asked, and Pi asks nothing, so neither is held.
 pub(crate) fn holds_reads(provider: &str) -> bool {
     matches!(
@@ -118,6 +118,11 @@ fn idle(s: &sequence_core::Store, thread: i64) -> R<()> {
     Ok(())
 }
 
+pub(crate) struct ActiveReview {
+    reviewer: Reviewer,
+    cancel: tokio::sync::watch::Sender<bool>,
+}
+
 impl Live {
     fn reviewers(&self) -> Vec<String> {
         self.cli_kinds()
@@ -134,7 +139,17 @@ impl Live {
     }
 
     fn review_view(&self, thread: i64) -> Result<View, String> {
-        let r = review::load(&self.store.guard(), thread)?;
+        let r = {
+            let s = self.store.guard();
+            let mut r = review::load(&s, thread)?;
+            // The snapshot is cancellable before there is a scope to persist.
+            if let Some(active) = self.reviews.guard().get(&thread) {
+                r.state = State::Running;
+                r.reviewer = Some(active.reviewer.clone());
+                r.error = None;
+            }
+            r
+        };
         let reviewers = self.reviewers();
         Ok(View {
             review: r,
@@ -245,12 +260,20 @@ impl Live {
             if reviews.contains_key(&thread) {
                 return Err(RUNNING.into());
             }
-            reviews.insert(thread, cancel);
+            reviews.insert(
+                thread,
+                ActiveReview {
+                    reviewer: reviewer.clone(),
+                    cancel,
+                },
+            );
         }
+        self.emit_review(thread);
         match self.begin_review(thread, reviewer, stop).await {
             Ok(()) => self.review_view(thread),
             Err(why) => {
                 self.reviews.guard().remove(&thread);
+                self.emit_review(thread);
                 Err(why)
             }
         }
@@ -263,9 +286,26 @@ impl Live {
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> Result<(), String> {
         let live = self.clone();
-        let change = crate::rt::spawn_blocking(move || live.change_of(thread))
-            .await
-            .map_err(|e| e.to_string())??;
+        let cancel = stop.clone();
+        let change = crate::rt::spawn_blocking(move || {
+            sequence_core::process::cancellable(cancel, || live.change_of(thread))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if *stop.borrow() {
+            {
+                let s = self.store.guard();
+                let mut r = review::load(&s, thread)?;
+                r.state = State::Cancelled;
+                r.error = None;
+                r.at_ms = crate::routines::now_ms();
+                review::save(&s, thread, &r)?;
+                self.reviews.guard().remove(&thread);
+            }
+            self.emit_review(thread);
+            return Ok(());
+        }
+        let change = change?;
         let (prompt, earlier) = {
             let s = self.store.guard();
             let mut r = review::load(&s, thread)?;
@@ -330,7 +370,7 @@ impl Live {
         let agent = &reviewer.provider;
         let program = self.program_for(agent).ok_or(NO_REVIEWER)?;
         let (account, args) = self
-            .review_account(thread, agent)
+            .review_account(thread, agent, reviewer.model.is_some())
             .map_err(|_| "The review account could not be opened.")?;
         {
             let s = self.store.guard();
@@ -355,8 +395,13 @@ impl Live {
         spec.codes_elsewhere = true;
         spec.mcp_strict = true;
         if agent == "claude" {
-            spec.args.push("--strict-mcp-config".into());
-            spec.setup_tools = Some(vec!["Read".into(), "Glob".into(), "Grep".into()]);
+            spec.args
+                .extend(["--strict-mcp-config", "--tools", "Read,Glob,Grep"].map(String::from));
+            spec.settings =
+                Some(json!({"disableAllHooks":true, "autoMemoryEnabled":false}).to_string());
+        } else if agent == "codex" {
+            spec.args
+                .extend(["-c", "features.hooks=false", "-c", "notify=[]"].map(String::from));
         }
         spec.keepalive.push(Arc::new(slot));
         let mut session = seq_providers::open(spec).await.map_err(|_| NOT_FINISHED)?;
@@ -395,7 +440,7 @@ impl Live {
                 .reviews
                 .guard()
                 .remove(&thread)
-                .is_some_and(|tx| *tx.borrow());
+                .is_some_and(|active| *active.cancel.borrow());
             match review::load(&s, thread) {
                 Ok(mut r) if r.state == State::Running => {
                     let now = crate::routines::now_ms();
@@ -436,8 +481,8 @@ impl Api {
     /// Stop the review independently of any turn in the parent.
     pub fn code_review_cancel(&self, thread: i64) -> R<View> {
         let live = crate::live_of(self)?;
-        if let Some(cancel) = live.reviews.guard().get(&thread) {
-            cancel.send_replace(true);
+        if let Some(active) = live.reviews.guard().get(&thread) {
+            active.cancel.send_replace(true);
         }
         live.review_view(thread)
     }

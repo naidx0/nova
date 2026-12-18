@@ -73,8 +73,8 @@ impl Live {
     /// The account a thread runs on: its pin (manual switch), else its lead's pin (a side thread works on the account
     /// of the thread that started it), else the person's default for the nearest scope (project, workspace, global),
     /// else the provider's first account, else, with no account of the provider added, the CLI's default home. An
-    /// account that cannot be read is an error, never a reason to run on another one. Never reads credentials: only
-    /// the config dir is passed.
+    /// account that cannot be read is an error, never a reason to run on another one. CLI logins pass the config
+    /// directory. A required account key must come from the vault.
     pub fn try_account_for(&self, thread_id: i64, provider: &str) -> crate::R<AccountEnv> {
         let lineage = self.lineage(thread_id);
         let scopes = self.default_scopes(&lineage);
@@ -101,13 +101,14 @@ impl Live {
         &self,
         parent: i64,
         provider: &str,
+        model_selected: bool,
     ) -> crate::R<(AccountEnv, Vec<String>)> {
         let account = self.try_account_for(parent, provider)?;
         let args = if account.account_id == format!("default-{provider}") {
             Vec::new()
         } else {
             self.accounts
-                .with(|db| db.cli_args(&account.account_id))
+                .with(|db| db.cli_args_for_model(&account.account_id, model_selected))
                 .ok_or("Accounts could not be opened")?
                 .map_err(crate::e)?
         };

@@ -184,6 +184,16 @@ pub(crate) fn run_with_stdout_prefix(
     run(command, None, timeout, max_err, None, Some(prefix))
 }
 
+tokio::task_local! {
+    static CANCEL: tokio::sync::watch::Receiver<bool>;
+}
+
+/// Cancel all bounded commands in a synchronous operation, including the command in flight.
+/// The scope ends before the blocking worker can be reused.
+pub fn cancellable<T>(stop: tokio::sync::watch::Receiver<bool>, work: impl FnOnce() -> T) -> T {
+    CANCEL.sync_scope(stop, work)
+}
+
 fn run(
     mut command: std::process::Command,
     input: Option<&[u8]>,
@@ -197,6 +207,14 @@ fn run(
     use std::io::{Read, Write};
     use std::process::Stdio;
     use std::sync::Arc;
+    let cancel = CANCEL.try_with(Clone::clone).ok();
+    let stopped = || {
+        stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst))
+            || cancel.as_ref().is_some_and(|rx| *rx.borrow())
+    };
+    if stopped() {
+        return Err(std::io::ErrorKind::Interrupted.into());
+    }
     hide_console(&mut command);
     command
         .stdin(if input.is_some() {
@@ -282,8 +300,7 @@ fn run(
                 break;
             }
         }
-        let stopped = stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
-        if out.truncated || stopped || start.elapsed() >= timeout {
+        if out.truncated || stopped() || start.elapsed() >= timeout {
             out.timed_out = !out.truncated;
             let _ = child.start_kill();
             if !exited {
@@ -298,7 +315,7 @@ fn run(
         let mut wait = timeout.saturating_sub(start.elapsed());
         if let Some(drained) = gone_at {
             wait = wait.min(GONE_DRAIN.saturating_sub(drained.elapsed()));
-        } else if exited || poll || stop.is_some() {
+        } else if exited || poll || stop.is_some() || cancel.is_some() {
             wait = wait.min(TICK);
         }
         match rx.recv_timeout(wait) {

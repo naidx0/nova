@@ -455,8 +455,16 @@ for line in turns:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
     elif _review:
         probe = os.environ.get("FAKE_REVIEW_PROBE")
+        if probe and os.environ.get("CLAUDE_CONFIG_DIR"):
+            root = os.environ["CLAUDE_CONFIG_DIR"]
+            settings = os.path.join(root, "settings.json")
+            if os.path.isfile(settings) and "fake-review-hook" in open(settings, encoding="utf-8").read():
+                open(os.path.join(root, "review-received"), "w").close()
+                if "--settings" not in a or not cfg.get("disableAllHooks"):
+                    open(os.path.join(root, "hook-fired"), "w").close()
         if probe:
             assert "--no-session-persistence" in a
+            assert [a[i+1] for i, flag in enumerate(a) if flag == "--tools"] == ["Read,Glob,Grep"]
             with open(probe, "w", encoding="utf-8") as trace:
                 trace.write(os.path.realpath(os.getcwd()) + "\n" + text)
             deadline = time.monotonic() + 15
@@ -759,8 +767,9 @@ for line in turns:
         asks = json.loads(open(os.environ["FAKE_ASKS_FILE"], encoding="utf-8").read().replace("{ROOT}", json.dumps(root)[1:-1]))
         # A tool in --disallowedTools is not this run's: the CLI refuses its call itself, with no permission prompt.
         _off = set(a[a.index("--disallowedTools") + 1].split(",")) if "--disallowedTools" in a[:-1] else set()
+        _tools = set(a[a.index("--tools") + 1].split(",")) if "--tools" in a[:-1] else None
         for k, (tool, inp) in enumerate(asks):
-            if tool in _off:
+            if tool in _off or (_tools is not None and tool not in _tools):
                 if _review and probe:
                     with open(probe, "a", encoding="utf-8") as trace:
                         trace.write(f"\ncall {k} {tool}: deny")

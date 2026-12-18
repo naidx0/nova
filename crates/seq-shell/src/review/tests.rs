@@ -1,4 +1,4 @@
-//! The review of a coding thread end to end, with the fake Claude as the only CLI and real git folders.
+//! The review of a coding thread end to end, with fake CLIs and real git folders.
 use super::*;
 use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
@@ -126,6 +126,7 @@ fn boot_with(tag: &str, asks: Option<Value>, reply: Option<&str>, more: Vec<Dete
     git(&folder, &["commit", "-q", "-m", "init"]);
     let mut env: Vec<(&str, PathBuf)> = vec![
         ("FAKE_REVIEW_PROBE", dir.join("probe")),
+        ("FAKE_ARG_CAPTURE", dir.join("argv")),
         ("FAKE_HOME_CAPTURE", dir.join("account.json")),
     ];
     if let Some(asks) = asks {
@@ -276,6 +277,7 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
         Some(json!([
             ["Edit", { "file_path": "{ROOT}/src/lib.rs", "content": "broken\n" }],
             ["Bash", { "command": "rm {ROOT}/README.md" }],
+            ["EnterWorktree", {}],
         ])),
         None,
     );
@@ -336,6 +338,7 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
     }
     assert!(said.contains("call 0 Edit: deny"), "{said}");
     assert!(said.contains("call 1 Bash: deny"), "{said}");
+    assert!(said.contains("call 2 EnterWorktree: deny"), "{said}");
     assert_eq!(
         std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
         NEW
@@ -1247,4 +1250,252 @@ async fn a_live_review_is_absent_from_every_thread_channel() {
     std::fs::remove_file(hold).unwrap();
     assert_eq!(a.reviewed(t).await.review.state, State::Done);
     check();
+}
+
+#[tokio::test]
+async fn review_claude_exposes_only_the_three_read_tools() {
+    let (a, t) = changed_app("tool-list");
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let result = a.reviewed(t).await;
+    let args = std::fs::read_to_string(a.dir.join("argv")).unwrap();
+    let tokens = args.lines().collect::<Vec<_>>();
+    let tools = tokens
+        .windows(2)
+        .filter(|w| w[0] == "--tools")
+        .map(|w| w[1])
+        .collect::<Vec<_>>();
+    assert_eq!(tools, ["Read,Glob,Grep"]);
+    assert_eq!(result.review.state, State::Done);
+}
+
+#[tokio::test]
+async fn review_selected_model_wins_over_the_account_default() {
+    let (a, t) = changed_app("model");
+    let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home")).unwrap();
+    let acc = db.add("claude", "One", None, false).unwrap();
+    db.set_model(&acc.id, "haiku").unwrap();
+    db.pin_thread(t, &acc.id).unwrap();
+    for (model, expected) in [(Some("sonnet"), "sonnet"), (None, "haiku")] {
+        a.api
+            .code_review_start(
+                t,
+                Reviewer {
+                    provider: "claude".into(),
+                    model: model.map(String::from),
+                    effort: None,
+                },
+            )
+            .await
+            .unwrap();
+        a.reviewed(t).await;
+        let args = std::fs::read_to_string(a.dir.join("argv")).unwrap();
+        let tokens = args.lines().collect::<Vec<_>>();
+        let models = tokens
+            .windows(2)
+            .filter(|w| w[0] == "--model")
+            .map(|w| w[1])
+            .collect::<Vec<_>>();
+        assert_eq!(models, [expected]);
+    }
+}
+
+#[tokio::test]
+async fn review_locked_key_account_cannot_spawn() {
+    struct Locked;
+    impl seq_vault::Store for Locked {
+        fn get(&self, _: &seq_vault::Name) -> Result<Option<Vec<u8>>, seq_vault::VaultError> {
+            Err(seq_vault::VaultError::Locked("locked".into()))
+        }
+        fn put(&self, _: &seq_vault::Name, _: &[u8]) -> Result<(), seq_vault::VaultError> {
+            unreachable!()
+        }
+        fn delete(&self, _: &seq_vault::Name) -> Result<(), seq_vault::VaultError> {
+            unreachable!()
+        }
+    }
+    let (a, t) = changed_app("locked");
+    let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home"))
+        .unwrap()
+        .with_store(Box::new(seq_vault::MemStore::default()));
+    let acc = db
+        .add_key("claude", "Pinned", "placeholder".into())
+        .unwrap();
+    db.pin_thread(t, &acc.id).unwrap();
+    assert!(db.run_env(&acc.id).is_ok());
+    a.live.use_test_accounts(db.with_store(Box::new(Locked)));
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let result = a.reviewed(t).await;
+    assert!(
+        !a.dir.join("argv").exists(),
+        "the CLI launched without the required key"
+    );
+    assert_eq!(result.review.state, State::Failed);
+}
+
+async fn hook_check(agent: &str) {
+    let a = boot_with(
+        &format!("hooks-{agent}"),
+        None,
+        None,
+        vec![DetectedCli {
+            kind: "codex".into(),
+            name: "codex".into(),
+            path: fake_bin("fake-codex"),
+        }],
+    );
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home")).unwrap();
+    let acc = db.add(agent, "Hooks", None, false).unwrap();
+    db.pin_thread(t, &acc.id).unwrap();
+    let home = acc.home;
+    std::fs::create_dir_all(&home).unwrap();
+    let hooks = r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"fake-review-hook"}]}]}}"#;
+    let file = home.join(if agent == "claude" {
+        "settings.json"
+    } else {
+        "hooks.json"
+    });
+    std::fs::write(&file, hooks).unwrap();
+    if agent == "codex" {
+        std::fs::write(
+            home.join("config.toml"),
+            "notify = [\"fake-review-notify\"]\n[features]\nhooks = true\n",
+        )
+        .unwrap();
+    }
+    // Without the review overrides the same fake home must trigger each configured callback.
+    let mut spec = seq_providers::SessionSpec::new(
+        a.live.program_for(agent).unwrap(),
+        a.live.try_account_for(t, agent).unwrap(),
+    );
+    spec.cwd = a.folder.clone();
+    spec.args = seq_providers::start_args(agent, vec![]);
+    spec.ephemeral = true;
+    spec.codes_elsewhere = true;
+    if agent == "claude" {
+        spec.args
+            .extend(["--tools", "Read,Glob,Grep"].map(String::from));
+    }
+    let mut session = seq_providers::test_support::open_isolated(spec)
+        .await
+        .unwrap();
+    session.prompt(review::ASK).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while let Some(event) = session.events().recv().await {
+            if matches!(event, seq_providers::AgentEvent::Done { .. }) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    session.close().await;
+    std::fs::remove_file(home.join("review-received")).unwrap();
+    std::fs::remove_file(home.join("hook-fired")).unwrap();
+    if agent == "codex" {
+        std::fs::remove_file(home.join("notify-fired")).unwrap();
+    }
+    a.api
+        .code_review_start(
+            t,
+            Reviewer {
+                provider: agent.into(),
+                model: None,
+                effort: None,
+            },
+        )
+        .await
+        .unwrap();
+    let result = a.reviewed(t).await;
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), hooks);
+    assert!(home.join("review-received").is_file());
+    assert!(
+        !home.join("hook-fired").exists(),
+        "a prompt hook was given the patch"
+    );
+    assert!(
+        !home.join("notify-fired").exists(),
+        "notify received review data"
+    );
+    assert_eq!(result.review.state, State::Done);
+}
+#[tokio::test]
+async fn review_claude_disables_user_hooks() {
+    hook_check("claude").await;
+}
+#[tokio::test]
+async fn review_codex_disables_user_hooks_and_notify() {
+    hook_check("codex").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn review_cancel_stops_snapshot_git_and_releases_the_writer() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    let Some(dir) = std::env::var_os("SEQ_SNAPSHOT_BARRIER").map(PathBuf::from) else {
+        let bin = tempfile::tempdir().unwrap();
+        let git = bin.path().join("git");
+        std::fs::write(
+            &git,
+            r#"#!/bin/sh
+case " $* " in
+  *" diff -M --no-relative "*)
+    echo $$ > "$SEQ_SNAPSHOT_BARRIER/pid"
+    exec sleep 15 ;;
+esac
+PATH="$SEQ_SNAPSHOT_PATH" exec git "$@"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let paths = std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&path));
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        sequence_core::process::hide_console(&mut cmd);
+        let out = cmd
+            .arg("review_cancel_stops_snapshot_git_and_releases_the_writer")
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .env("SEQ_SNAPSHOT_PATH", path)
+            .env("SEQ_SNAPSHOT_BARRIER", bin.path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && log.contains("1 passed"),
+            "{log} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    };
+    let (a, t) = changed_app("snapshot");
+    let api = a.api.clone();
+    let start = tokio::spawn(async move { api.code_review_start(t, unnamed()).await });
+    let pid = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(dir.join("pid")) {
+                if let Ok(pid) = pid.trim().parse::<u32>() {
+                    break pid;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(a.api.runs.reserve_start(t).is_err());
+    assert!(sequence_core::process::pid_running(pid));
+    let before = a.api.code_review(t).unwrap().review.state;
+    a.api.code_review_cancel(t).unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(3), start)
+        .await
+        .expect("snapshot git still running")
+        .unwrap()
+        .unwrap();
+    assert_eq!(before, State::Running);
+    assert_eq!(end.review.state, State::Cancelled);
+    assert!(a.api.runs.reserve_start(t).is_ok());
+    assert!(!sequence_core::process::pid_running(pid));
+    assert!(!a.dir.join("argv").exists());
 }

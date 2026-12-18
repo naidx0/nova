@@ -320,7 +320,7 @@ pub struct Live {
     remote: Mutex<HashMap<String, RemoteSide>>,
     pub(crate) review_slots: Arc<sequence_core::agent_slots::AgentSlots>,
     /// Cancellation handles by parent, held from the snapshot through publication.
-    pub(crate) reviews: Mutex<HashMap<i64, tokio::sync::watch::Sender<bool>>>,
+    pub(crate) reviews: Mutex<HashMap<i64, crate::review::ActiveReview>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
     /// CLI is ever started or asked for its status.
     detect: Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>,
