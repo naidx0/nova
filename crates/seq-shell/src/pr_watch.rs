@@ -652,16 +652,16 @@ impl Live {
         else {
             return;
         };
-        let how = start.map_or("queued", |run| {
-            run();
-            "started"
-        });
         if let Some(n) = &decided.note {
             if let Err(e) = s.add_message(tid, "system", "system", n) {
                 eprintln!("PR watch {tid} note failed: {e}");
             }
         }
         drop(s);
+        let how = start.map_or("queued", |run| {
+            run();
+            "started"
+        });
         self.emit_watch(tid, st, &decided, Some(how), fixes, tries);
     }
 
@@ -726,6 +726,7 @@ impl Live {
             .queue_transaction(|| self.prepare_turn(&s, tid, text, who, mode, origin))
             .inspect_err(|e| eprintln!("Thread {tid} dispatch failed: {e}"))
             .ok()?;
+        drop(s);
         Some(start.map_or("queued", |run| {
             run();
             "started"
