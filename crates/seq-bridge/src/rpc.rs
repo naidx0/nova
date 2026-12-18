@@ -497,7 +497,8 @@ pub fn dispatch(
             .filter(|c| c.extra.get("plugin").is_some_and(|v| v["id"].is_string()))
             .collect::<Vec<_>>()),
         "routines" => {
-            json!({"pilots":api.teammates_list(s("space").ok())?,"state":api.routines_state(),"approvals":api.routine_approvals()?,"runs":api.routine_runs(None,None)?})
+            json!({"pilots":api.teammates_list(s("space").ok())?,"state":api.routines_state(),"approvals":api.routine_approvals()?,"runs":api.routine_runs(None,None)?,
+                "rows":api.routines_overview(s("space").ok())?,"templates":sequence_core::routine_templates::all()})
         }
         "routine.toggle" => {
             let pilot = s("id")?;
