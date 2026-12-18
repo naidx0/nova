@@ -1,6 +1,7 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Scan } from "../src/connector_sheets";
@@ -116,12 +117,22 @@ test("the import picks: each importable server, and what must be entered before 
   ];
   const picked = sheets.importable(scans);
   assert.deepEqual([...picked].sort(), ["claude/g1", "vscode/f1"]);
+  // A rescan can remove a server, skip it or change its digest. Keep only the surviving picks.
+  const earlier = new Set(["claude/g0", "claude/o1", "vscode/f1", "cursor/gone"]);
+  assert.deepEqual([...sheets.importable(scans, earlier)], ["vscode/f1"]);
   assert.equal(
     sheets.missingValue(scans, picked, {}),
     "Enter GITHUB_TOKEN for github, or leave github out.",
   );
   assert.equal(sheets.missingValue(scans, picked, { "claude/g1": { GITHUB_TOKEN: "t" } }), null);
   assert.equal(sheets.missingValue(scans, new Set(["vscode/f1"]), {}), null);
+});
+
+test("the connector status dot follows the spacing scale in both dimensions", () => {
+  const css = readFileSync(new URL("../src/pages_v2.css", import.meta.url), "utf8");
+  const dot = css.match(/\.serverStatus::before\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(dot, /width:\s*var\(--space-6\)/);
+  assert.match(dot, /height:\s*var\(--space-6\)/);
 });
 
 test("each installed server says what its server last answered, with the one thing to do about it", () => {

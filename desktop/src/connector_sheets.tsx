@@ -310,8 +310,9 @@ type Values = Record<string, Record<string, string>>;
 const pick = (source: string, f: Found) => source + "/" + f.digest;
 
 /** Every server a scan offers (no reason to leave it out), bound to its source and reviewed digest. */
-export function importable(scans: Scan[]): Set<string> {
-  return new Set(scans.flatMap((s) => s.servers.filter((f) => !f.skip).map((f) => pick(s.source, f))));
+export function importable(scans: Scan[], previous?: Set<string>): Set<string> {
+  const offered = scans.flatMap((s) => s.servers.filter((f) => !f.skip && f.digest).map((f) => pick(s.source, f)));
+  return new Set(previous ? offered.filter((key) => previous.has(key)) : offered);
 }
 
 /** The first value a picked server still needs entered, in words, or null when every one is there. */
@@ -346,7 +347,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
       .then((s) => {
         const list = s as Scan[];
         load(list);
-        if (initial) choose(importable(list));
+        choose((old) => importable(list, initial ? undefined : old));
       })
       .catch((e) => fail(why(e)));
   useEffect(() => void scan(true), []);

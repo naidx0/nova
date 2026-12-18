@@ -1335,8 +1335,8 @@ button.connectCopy {
 }
 .serverStatus::before {
   content: "";
-  width: 6px;
-  height: 6px;
+  width: var(--space-6);
+  height: var(--space-6);
   border-radius: 50%;
   background: currentColor;
 }
