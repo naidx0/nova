@@ -784,6 +784,8 @@ async fn a_nested_projects_review_reads_from_the_top_and_keeps_its_folders_place
     std::fs::write(pkg.join("app.rs"), OLD).unwrap();
     git(&a.folder, &["add", "."]);
     git(&a.folder, &["commit", "-q", "-m", "pkg"]);
+    std::fs::write(a.folder.join("README.md"), "sibling change").unwrap();
+    std::fs::write(a.folder.join("src/.env"), "outside marker").unwrap();
     std::fs::write(pkg.join("app.rs"), NEW).unwrap();
     check_nested(&a, &pkg).await;
     #[cfg(unix)]
@@ -808,6 +810,10 @@ async fn check_nested(a: &App, folder: &Path) {
     };
     let started = a.api.code_review_start(t, unnamed()).await.unwrap();
     assert_eq!(started.review.within, "pkg");
+    assert_eq!(
+        started.review.scope.as_deref(),
+        Some("1 file changed, +1 -1, 1 uncommitted on main")
+    );
     let v = a.reviewed(t).await;
     assert_eq!(v.review.state, State::Done, "{:?}", v.review.error);
     assert_eq!(
@@ -815,6 +821,12 @@ async fn check_nested(a: &App, folder: &Path) {
         "from the repository root"
     );
     let run = v.review.run_thread.unwrap();
+    let said = a.said(run);
+    assert!(said.contains("+++ b/pkg/app.rs"), "{said}");
+    for outside in ["README.md", "src/.env", "sibling change", "outside marker"] {
+        assert!(!said.contains(outside), "{said}");
+    }
+    assert!(v.review.findings.iter().all(|f| f.file == "pkg/app.rs"));
     let side = a.store.lock().unwrap().thread(run).unwrap().unwrap();
     assert_eq!(
         std::fs::canonicalize(side.project.unwrap()).unwrap(),
@@ -956,4 +968,46 @@ async fn a_reviews_threads_are_never_sent_to_a_linked_computer() {
         before,
         "no side thread was made for a linked computer"
     );
+}
+
+#[tokio::test]
+async fn fix_selected_refuses_a_finding_outside_the_threads_folder() {
+    let a = boot("outside", None, None);
+    let pkg = a.folder.join("src");
+    let t = a
+        .store
+        .lock()
+        .unwrap()
+        .create_thread_as(
+            "Nested",
+            "claude",
+            None,
+            "chat",
+            Some(&pkg.to_string_lossy()),
+        )
+        .unwrap();
+    std::fs::write(pkg.join("lib.rs"), NEW).unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let mut v = a.reviewed(t).await.review;
+    assert_eq!(v.findings[0].file, "src/lib.rs");
+    v.findings[1].file = "README.md".into();
+    review::save(&a.store.lock().unwrap(), t, &v).unwrap();
+    let err = a
+        .api
+        .code_review_fix(t, vec!["f1".into(), "f2".into()])
+        .unwrap_err();
+    assert!(err.contains("outside"), "{err}");
+    assert_eq!(a.api.code_review(t).unwrap().review, v);
+    assert!(!a.said(t).contains("Fix these findings"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(a.folder.join("README.md"), pkg.join("outside")).unwrap();
+        v.findings[1].file = "src/outside".into();
+        review::save(&a.store.lock().unwrap(), t, &v).unwrap();
+        assert!(a
+            .api
+            .code_review_fix(t, vec!["f2".into()])
+            .unwrap_err()
+            .contains("outside"));
+    }
 }

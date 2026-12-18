@@ -2415,8 +2415,28 @@ impl Harness for AppHarness {
             .map_err(HarnessError::NoTeam)?;
         // A code review of the side thread's changes (`crate::review`): `review` starts one on the reviewer it would
         // suggest the person, which only reads; `review_read` answers where it stands and what it found.
+        let allowed_top = if matches!(args.action.as_str(), "review" | "review_read")
+            && self.0.hub.is_friend(&caller.run_id)
+        {
+            // The reviewer reads from the repository root, even for a thread in a subfolder.
+            let root = self.0.hub.run_root(&caller.run_id);
+            let folder = crate::review::runs_here(&self.0.store.guard(), args.thread_id)
+                .map_err(HarnessError::Failed)?
+                .ok_or_else(|| HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()))?;
+            let top = crate::rt::spawn_blocking(move || {
+                sequence_core::worktree::toplevel(Path::new(&folder))
+                    .ok()
+                    .filter(|top| friend_may_work_in(root.as_deref(), Some(top)))
+            })
+            .await
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .ok_or_else(|| HarnessError::Failed(FRIEND_FOLDER_REFUSED.into()))?;
+            Some(top)
+        } else {
+            None
+        };
         let review = match args.action.as_str() {
-            "review_read" => Some(self.0.review_view(args.thread_id)),
+            "review_read" => Some(self.0.review_view(args.thread_id, allowed_top.as_deref())),
             "review" => {
                 self.owner_allows(caller, || self.side_ask(lead, args.thread_id, "review"))
                     .await?;
@@ -2425,7 +2445,11 @@ impl Harness for AppHarness {
                     model: None,
                     effort: None,
                 };
-                Some(self.0.review_start(args.thread_id, anyone).await)
+                Some(
+                    self.0
+                        .review_start(args.thread_id, anyone, allowed_top.as_deref())
+                        .await,
+                )
             }
             _ => None,
         };
@@ -2762,7 +2786,7 @@ pub(super) fn plain_path(p: &Path) -> PathBuf {
 }
 
 /// Why a friend's run may not hand work to a folder.
-pub(super) const FRIEND_FOLDER_REFUSED: &str =
+pub(crate) const FRIEND_FOLDER_REFUSED: &str =
     "A friend's run hands work only to this chat's folder or a folder inside it.";
 
 /// Why a friend's run may not hand work to a Pilot on a linked computer: that computer would take it as the person's own.

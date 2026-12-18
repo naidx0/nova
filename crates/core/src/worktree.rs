@@ -496,7 +496,7 @@ fn is_link(m: &std::fs::Metadata) -> bool {
 
 /// Refuse `path` when a folder between `root` (not included) and it is a symbolic link or a junction (a reparse point),
 /// so a worktree is never made in, or removed through, a folder that points somewhere else.
-fn refuse_links(root: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn refuse_links(root: &Path, path: &Path) -> Result<(), String> {
     let rel = path
         .strip_prefix(root)
         .map_err(|_| format!("{} is outside the data folder", path.display()))?;
@@ -647,7 +647,11 @@ fn changed(dir: &Path, untracked: bool) -> Result<Vec<String>, String> {
     } else {
         "--untracked-files=no"
     };
-    let out = git(dir, &["status", "--porcelain=v1", "-z", which], SLOW)?;
+    let out = git(
+        dir,
+        &["status", "--porcelain=v1", "-z", which, "--", "."],
+        SLOW,
+    )?;
     if !out.success() {
         return Err(format!("git status failed: {}", said(&out)));
     }
@@ -1068,7 +1072,7 @@ fn temp_index(dir: &Path) -> Result<TempIndex, String> {
     }
     let out = git_with(
         dir,
-        &["add", "-A", "-N"],
+        &["add", "-A", "-N", "--", "."],
         SLOW,
         &[("GIT_INDEX_FILE", &copy)],
         OUT_MAX,
@@ -1134,20 +1138,18 @@ fn changes_since(dir: &Path, base: &str, patch_max: usize) -> Result<Changes, St
     let open: HashSet<String> = uncommitted(dir)?.into_iter().collect();
     let index = temp_index(dir)?;
     let env: [(&str, &Path); 1] = [("GIT_INDEX_FILE", &index.0)];
-    let numstat = git_with(
-        dir,
-        &["diff", "--numstat", "-z", "-M", base],
-        SLOW,
-        &env,
-        OUT_MAX,
-    )?;
-    let status = git_with(
-        dir,
-        &["diff", "--name-status", "-z", "-M", base],
-        SLOW,
-        &env,
-        OUT_MAX,
-    )?;
+    // Keep repository-relative names even when diff.relative is set, but only inspect this folder.
+    let stat = |kind: &str| {
+        git_with(
+            dir,
+            &["diff", kind, "-z", "-M", "--no-relative", base, "--", "."],
+            SLOW,
+            &env,
+            OUT_MAX,
+        )
+    };
+    let numstat = stat("--numstat")?;
+    let status = stat("--name-status")?;
     if !numstat.success() || !status.success() {
         return Err(format!("git diff failed: {}", said(&numstat)));
     }
@@ -1195,7 +1197,13 @@ fn changes_since(dir: &Path, base: &str, patch_max: usize) -> Result<Changes, St
     let (patch, patch_truncated) = if patch_max == 0 {
         (String::new(), false)
     } else {
-        let out = git_with(dir, &["diff", "-M", base], SLOW, &env, patch_max)?;
+        let out = git_with(
+            dir,
+            &["diff", "-M", "--no-relative", base, "--", "."],
+            SLOW,
+            &env,
+            patch_max,
+        )?;
         (
             String::from_utf8_lossy(&out.stdout).into_owned(),
             out.truncated,

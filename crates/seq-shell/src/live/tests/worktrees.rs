@@ -1732,6 +1732,15 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
         run_id: "rv-friend".into(),
         depth: 0,
     };
+    let root = live
+        .store
+        .lock()
+        .unwrap()
+        .thread_worktree(child)
+        .unwrap()
+        .unwrap()
+        .0;
+    live.hub.set_run_root("rv-friend", PathBuf::from(&root));
     let wanted = wt_args("review", child, None);
     let ask = h.worktree(&friend, &wanted);
     let answer = async {
@@ -1749,5 +1758,57 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
         .await
         .unwrap();
     assert_eq!(after["run_thread"], run, "no new review: {after}");
+    // An owner's yes permits a review in the shared root. A narrower grant cannot read it or start another.
+    let pkg = project.join("pkg");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(pkg.join("app.rs"), "change").unwrap();
+    let nested = live
+        .store
+        .lock()
+        .unwrap()
+        .create_thread_as(
+            "nested",
+            "codex",
+            Some(lead),
+            "chat",
+            Some(&pkg.to_string_lossy()),
+        )
+        .unwrap();
+    live.hub.set_run_root("rv-friend", project.clone());
+    let wanted = wt_args("review", nested, None);
+    let allow = async {
+        let q = app._asks.recv().await.unwrap();
+        live.hub
+            .respond(&q.id, sequence_core::approval::Decision::Allow);
+    };
+    let (started, ()) = tokio::join!(h.worktree(&friend, &wanted), allow);
+    assert_eq!(started.unwrap()["state"], "running");
+    let read = wt_args("review_read", nested, None);
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let view = h.worktree(&friend, &read).await.unwrap();
+            if view["state"] != "running" {
+                assert_eq!(view["state"], "done", "{view}");
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    live.hub.set_run_root("rv-friend", pkg);
+    for args in [&read, &wanted] {
+        let err = h.worktree(&friend, args).await.unwrap_err().to_string();
+        assert!(err.contains(FRIEND_FOLDER_REFUSED), "{err}");
+    }
+    // Moving the thread into the grant must not expose a review made outside it.
+    live.store
+        .lock()
+        .unwrap()
+        .set_thread_project(nested, Some(&root))
+        .unwrap();
+    live.hub.set_run_root("rv-friend", root.into());
+    let err = h.worktree(&friend, &read).await.unwrap_err().to_string();
+    assert!(err.contains(FRIEND_FOLDER_REFUSED), "{err}");
     let _ = std::fs::remove_dir_all(dir);
 }

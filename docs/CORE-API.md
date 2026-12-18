@@ -3802,7 +3802,7 @@ there: Claude and Codex. An ACP agent keeps its own settings and MCP servers, an
 never opens in or under a review's side thread. Nor is any of those threads sent to a linked computer, whose agent Nova
 cannot hold (`review::seat`): Run here refuses to pin one there, and every ask of a linked computer (a pinned turn, a
 Pilot placed there, a delegate to one) refuses one before anything is made or sent. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
-uncommitted and new files; a thread without a worktree, its folder's changes against `HEAD`, new files named to read),
+uncommitted and new files; a thread without a worktree, only changes inside its folder against `HEAD`, including new files),
 cut at 48 KB with every changed file named to read, and the files the diff touches. Only a thread that runs on this
 computer is reviewed (`review::runs_here`, before any diff): a copy of another computer's thread or a shared guest's
 (`thread_files::local_folder`), a side thread sent to a linked computer (its receipt, or the destination kept after it is
@@ -3811,7 +3811,8 @@ path; a store that cannot say refuses too.
 The reviewer runs at the repository's top, where the diff's paths are, also for a thread whose folder sits inside its
 repository; the review keeps that folder's place as `within` (`"packages/app"`, absent at the top), and the app opens a
 finding's file from the thread's folder by taking `within/` off its path (a file outside that folder is shown, not
-opened).
+opened). Fix selected checks every chosen path against the thread's current folder and refuses the whole selection
+if any path leaves it or crosses a link.
 
 The reviewer is told to answer with one fenced json block of this shape (`sequence_core::review::Reply`):
 
@@ -3865,7 +3866,8 @@ Each change emits `review://changed` `{thread}`. A lead asks for one of its side
 tool `worktree {action: "review", thread_id}`, on the reviewer `code_review.start` would suggest, and reads it with
 `{action: "review_read", thread_id}`, which answers the review as above. A read only run may read one, not start one.
 Starting one is judged as `commit` and `merge` are (`approval::harness_asks_owner`): a friend's run waits for the owner's
-yes on a card naming the thread, and the owner's own run goes on at once (full auto).
+yes on a card naming the thread, and the owner's own run goes on at once (full auto). A friend's run may start or
+read a review only when the repository root is inside the folder shared with that run.
 The desktop draws it as the thread's Review tool (`desktop/src/review_panel.tsx`, its own chunk), opened from Review on
 the Changes tool.
 

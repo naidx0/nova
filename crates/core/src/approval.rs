@@ -99,7 +99,7 @@ pub const COMPUTER_TOOL: &str = "computer";
 
 /// The harness's own ask before a run someone else started (a friend's or guest's prompt, a paired computer) writes to
 /// its channel's coding threads: `{action, thread_id?, title, prompt?, archived?}`, the action one of message, stop,
-/// archive, handoff, delegate, commit, merge or discard. Judged destructive, so that run asks the owner in every mode; the
+/// archive, handoff, delegate, review, commit, merge or discard. Judged destructive, so that run asks the owner in every mode; the
 /// owner's own run is never asked.
 pub const THREAD_TOOL: &str = "thread";
 

@@ -2154,3 +2154,20 @@ fn a_folder_diff_is_its_uncommitted_and_new_files_against_head() {
     std::fs::remove_file(work.join("notes.txt")).unwrap();
     assert!(worktree::folder_diff(&work, 1024).unwrap().files.is_empty());
 }
+
+#[test]
+fn a_nested_folder_diff_counts_only_its_files_with_repository_paths() {
+    let t = Tmp::new("nested-diff");
+    let work = repo(&t);
+    let dir = work.join("pkg");
+    out(&work, &["config", "diff.relative", "true"]);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("inside.rs"), "inside\n").unwrap();
+    std::fs::write(work.join("README.md"), "outside\n").unwrap();
+    std::fs::write(work.join(".env"), "outside\n").unwrap();
+    let d = worktree::folder_diff(&dir, 64 * 1024).unwrap();
+    assert_eq!(d.stat, "1 file changed, +1 -0, 1 uncommitted");
+    assert_eq!(d.files[0].path, "pkg/inside.rs");
+    assert!(d.files[0].uncommitted);
+    assert!(d.patch.contains("+inside") && !d.patch.contains("outside"));
+}

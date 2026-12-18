@@ -259,6 +259,26 @@ fn repo_path(raw: &str) -> Option<String> {
         .then(|| parts.join("/"))
 }
 
+/// A stored finding must still be inside the thread's current folder, even if a link has replaced a file.
+pub fn check_files(folder: &std::path::Path, chosen: &[&Finding]) -> Result<(), String> {
+    let within = crate::worktree::subdir(folder)?;
+    for f in chosen {
+        let path = std::path::Path::new(&f.file);
+        if repo_path(&f.file).as_ref() != Some(&f.file)
+            || !path.strip_prefix(&within).is_ok_and(|rel| {
+                !rel.as_os_str().is_empty()
+                    && crate::worktree::refuse_links(folder, &folder.join(rel)).is_ok()
+            })
+        {
+            return Err(format!(
+                "Finding {} points outside this thread's folder.",
+                f.id
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What the reviewer reads: the change's summary, its patch (cut at the size asked for when `cut`) and every file it
 /// touches.
 pub struct Scope<'a> {
