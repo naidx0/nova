@@ -475,6 +475,10 @@ async function inToaster(run: (w: {
       focus: (on) => void (focused = on),
     });
   } finally {
+    // Sonner removes a dismissed notice a moment later: let it, while this window is still the one React reaches.
+    (await import("sonner")).toast.dismiss();
+    for (let i = 0; i < 40 && host.querySelector("[data-sonner-toast]"); i++)
+      await React.act(() => new Promise<void>((r) => setTimeout(r, 50)));
     await React.act(() => root.unmount());
     dom.window.close();
     Object.assign(g, saved);
