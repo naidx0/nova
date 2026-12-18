@@ -411,3 +411,100 @@ test("expanded auto-fix instructions have a visible boundary before the reply", 
   assert.match(prompt, /background: var\(--s1\)/);
   assert.match(prompt, /box-shadow: inset 0 0 0 var\(--hairline\) var\(--line\)/);
 });
+
+test("a changed repository default invalidates even an explicitly restored delete choice", async () => {
+  const data = { status: status(), detail: { ...detail, delete_branch: true }, watch };
+  const view = await mount(data);
+  const toggle = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]')!;
+  const requests: boolean[] = [];
+  g.novaCall = async (_: string, args: { delete_branch: boolean }) => {
+    requests.push(args.delete_branch);
+    return data.status;
+  };
+  try {
+    await view.click("Merge pull request");
+    assert.equal(toggle().getAttribute("aria-checked"), "true");
+    for (const value of ["false", "true"]) {
+      await React.act(async () => toggle().click());
+      assert.equal(toggle().getAttribute("aria-checked"), value);
+    }
+    await view.show({ ...data, detail: { error: "offline" } });
+    assert.ok(view.button("Merge"));
+    await view.show({ ...data, detail });
+    assert.ok(!view.button("Merge"), "the changed default requires a new confirmation");
+    assert.deepEqual(requests, []);
+    await view.click("Merge pull request");
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+    await view.click("Merge");
+    assert.deepEqual(requests, [false]);
+  } finally {
+    await view.done();
+  }
+});
+
+test("cancel discards the delete choice and merging sends only the open choice", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  const toggle = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]')!;
+  const sent: boolean[] = [];
+  g.novaCall = async (_: string, args: { delete_branch: boolean }) => {
+    sent.push(args.delete_branch);
+    return data.status;
+  };
+  try {
+    await view.click("Merge pull request");
+    await React.act(async () => toggle().click());
+    await view.click("Cancel");
+    await view.click("Merge pull request");
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+    await React.act(async () => toggle().click());
+    await view.click("Merge");
+    assert.deepEqual(sent, [true]);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a queued merge survives failed details until GitHub reports an ejection", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  g.novaCall = async () => data.status;
+  try {
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    await view.show({ ...data, detail: { error: "offline" } });
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    assert.ok(!view.button("Merge pull request"));
+    await view.show({ ...data, detail: { ...detail, queued: false } });
+    assert.ok(view.button("Merge pull request"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("an older poll cannot eject a just queued merge before a fresh details read", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  let reads = 0;
+  let complete!: (value: PrPanelData) => void;
+  g.novaCall = async (method: string) => {
+    if (method === "pr_merge") return data.status;
+    if (++reads === 2) return new Promise<PrPanelData>(resolve => { complete = resolve; });
+    return reads === 3 ? { ...data, detail: { error: "offline" } } : data;
+  };
+  const poll = () => React.act(async () => { g.document.dispatchEvent(new g.window.Event("visibilitychange")); });
+  try {
+    await view.panel("4");
+    await view.click("Merge pull request");
+    await poll();
+    await view.click("Merge");
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    await React.act(async () => complete(data));
+    assert.equal(reads, 3);
+    assert.ok(!view.button("Merge pull request"));
+    await poll();
+    assert.ok(view.button("Merge pull request"));
+  } finally {
+    await view.done();
+  }
+});
