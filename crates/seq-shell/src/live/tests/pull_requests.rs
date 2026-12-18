@@ -1692,10 +1692,13 @@ async fn a_reopened_panel_sends_no_second_merge_for_the_same_head() {
     w["merge_wait"] = json!(1);
     gh.set(w);
     let shown = live.thread_pr_panel(tid, gh.path.clone()).await;
+    let boot = shown["merge"]["boot_id"].as_str().unwrap();
+    assert!(!boot.is_empty());
     assert_eq!(
         shown["merge"],
         json!({ "state": "idle", "url": URL, "head": HEAD_A, "can_merge": true, "method": "squash",
-                "methods": ["squash"], "delete_branch": true, "merge_queue": false, "rev": shown["merge"]["rev"] })
+                "methods": ["squash"], "delete_branch": true, "merge_queue": false,
+                "boot_id": boot, "rev": shown["merge"]["rev"] })
     );
     let first = live
         .pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
@@ -1707,6 +1710,8 @@ async fn a_reopened_panel_sends_no_second_merge_for_the_same_head() {
     assert_eq!(reopened["merge"]["state"], "merging");
     assert_eq!(reopened["merge"]["can_merge"], false);
     // Each carrier's view is ordered: the reply is newer than the read before it, the read after newer still.
+    assert_eq!(first["boot_id"], boot);
+    assert_eq!(reopened["merge"]["boot_id"], boot);
     let rev = |v: &Value| v["rev"].as_u64().unwrap();
     assert!(rev(&shown["merge"]) < rev(&first) && rev(&first) < rev(&reopened["merge"]));
     let again = live
@@ -1735,7 +1740,10 @@ async fn a_reopened_panel_sends_no_second_merge_for_the_same_head() {
         .unwrap()
         .iter()
         .filter(|e| e["thread_id"] == tid && e["url"] == URL)
-        .map(|e| e["merge"]["state"].clone())
+        .map(|e| {
+            assert_eq!(e["merge"]["boot_id"], boot);
+            e["merge"]["state"].clone()
+        })
         .collect();
     assert!(states.contains(&json!("merging")), "{states:?}");
     assert_eq!(states.last(), Some(&json!("merged")), "{states:?}");
