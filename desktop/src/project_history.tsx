@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { reason, rpc, subscribe, type Data, type HistoryItem, type Imported } from "./api";
 
-type Folder = { path: string; name: string; count: number; at: number };
+export function seenKeys(items: HistoryItem[]) {
+  return [...new Set(items.flatMap(i => [i.key, i.key.split(":")[0] + ":" + i.file]))];
+}
+
+type Folder = { sensitive?: boolean; path: string; name: string; count: number; at: number };
 export function projects(items: HistoryItem[]) {
   const folders = new Map<string, Folder>();
-  for (const { path, at } of items) {
-    const folder = folders.get(path) ?? { path, name: path.split(/[\\/]/).filter(Boolean).at(-1) || path, count: 0, at };
+  for (const { path, at, sensitive } of items) {
+    const folder = folders.get(path) ?? { path, sensitive, name: path.split(/[\\/]/).filter(Boolean).at(-1) || path, count: 0, at };
     folder.count++;
     folder.at = Math.max(folder.at, at);
     folders.set(path, folder);
@@ -20,12 +24,13 @@ export function ProjectList({ folders, excluded, toggle }: {
   toggle: (path: string) => void;
 }) {
   return <div className="scroll historyList">
-    {folders.map(({ path, name, count, at }) => (
+    {folders.map(({ path, name, count, at, sensitive }) => (
       <label key={path}>
         <input type="checkbox" checked={!excluded.has(path)} onChange={() => toggle(path)} />
         <span className="min-w-0">
           <strong className="block truncate">{name}</strong>
           <code title={path}>{path}</code>
+          {sensitive && <small>Root or home folder. Select only if you recognize this project.</small>}
         </span>
         <span className="text-right num whitespace-nowrap">
           {count} {count === 1 ? "thread" : "threads"}
@@ -36,10 +41,14 @@ export function ProjectList({ folders, excluded, toggle }: {
   </div>;
 }
 
-export default function HistorySheet({ first, close, finish }: {
+export default function HistorySheet({ first, visible, ready, background, reopen, close, finish }: {
   first: boolean;
+  visible: boolean;
+  ready: () => void;
+  background: () => void;
+  reopen: () => void;
   close: () => void;
-  finish: (thread: string | null, note: string) => void;
+  finish: (thread: string | null, note: string, batch: string | null) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<HistoryItem[]>([]);
@@ -48,10 +57,10 @@ export default function HistorySheet({ first, close, finish }: {
   const [loading, load] = useState(true);
   const [error, fail] = useState("");
   const [progress, update] = useState<{done:number; total:number}>();
-  const [hidden, hide] = useState(false);
+  const [oversized, countOversized] = useState(0);
   const folders = projects(items);
   const count = folders.length - excluded.size;
-  const visible = !hidden && (!first || items.length > 0);
+
   useEffect(() => {
     if (visible) dialog.current?.showModal();
     else dialog.current?.close();
@@ -65,12 +74,16 @@ export default function HistorySheet({ first, close, finish }: {
     load(true);
     fail("");
     try {
-      const page = await rpc("history.list", { seen: items.map(i => i.key) });
-      if (first && !items.length && !page.items.length) return await dismiss();
+      const page = await rpc("history.list", { seen: seenKeys(items) });
+      if (first && !items.length && !page.items.length && !page.oversized) return await dismiss();
+      const known = new Set(items.map(i => i.path));
+      exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.path)).map(i => i.path)]));
+      countOversized(page.oversized || 0);
       setItems([...items, ...page.items]);
       setMore(page.more);
+      if (first && !items.length) ready();
     } catch (e) {
-      if (first && !items.length) close();
+      if (first && !items.length && !dialog.current?.open) close();
       else fail(reason(e));
     } finally {
       load(false);
@@ -83,26 +96,30 @@ export default function HistorySheet({ first, close, finish }: {
     const stop = subscribe("history://progress", update);
     fail("");
     try {
-      const { added, failed, thread } = await rpc("history.import", { items: selected });
+      const { added, failed, thread, batch } = await rpc("history.import", { items: selected });
       const open = dialog.current?.open;
       await dismiss();
       const note = added ? `Imported ${added} ${added === 1 ? "thread" : "threads"}` : "No new threads";
-      finish(open ? thread : null, failed ? note + ". Couldn’t read " + failed + "." : note);
+      finish(open ? thread : null, failed ? note + ". Couldn’t read " + failed + "." : note, batch);
     } catch (e) {
-      hide(false);
+      reopen();
       fail(reason(e));
       update(undefined);
     } finally {
       stop();
     }
   }
-  const cancel = () => progress ? hide(true) : void dismiss().catch(e => fail(reason(e)));
+  const cancel = () => progress ? background() : void dismiss().catch(e => fail(reason(e)));
   return <dialog ref={dialog} className="updateSheet historySheet" aria-labelledby="historyTitle"
     onCancel={e => { e.preventDefault(); cancel(); }} onKeyDown={e => e.stopPropagation()}>
     <div className="updateJump">
       <b id="historyTitle">Bring in your work from Claude Code and Codex</b>
     </div>
-    <p>Choose projects to add as read-only conversations on this computer.</p>
+    <div>
+      <p>Choose projects to add as read-only conversations on this computer.</p>
+      {oversized > 0 && <p>{oversized} {oversized === 1 ? "transcript" : "transcripts"} over 32 MB skipped.</p>}
+      {error && <p role="alert">{error}</p>}
+    </div>
     {folders.length > 0 && <ProjectList folders={folders} excluded={excluded} toggle={path => {
       if (progress) return;
       const next = new Set(excluded);
@@ -110,7 +127,6 @@ export default function HistorySheet({ first, close, finish }: {
       else next.add(path);
       exclude(next);
     }} />}
-    {error && <p role="alert">{error}</p>}
     <div className="updateFoot">
       {progress ? <>
         <span role="status" className="num">Importing {progress.done} of {progress.total} threads…</span>
@@ -152,7 +168,7 @@ export function ImportedThread({ source, messages, start }: {
     <div className="measure updateFoot historyFoot">
       <div className="min-w-0">
         <strong>Imported from {source.provider === "claude" ? "Claude Code" : "Codex"}</strong>
-        <small className="block truncate">Read-only{source.model && " / " + source.model}</small>
+        <small className="block truncate">Read-only{source.model && <span className="ml-2">{source.model}</span>}</small>
       </div>
       <button className="sq solid ml-auto" onClick={() => start(summary(messages))}>Continue in a new thread</button>
     </div>

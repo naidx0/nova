@@ -780,16 +780,35 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
-  const [historySheet, showHistory] = useState<"first" | "settings">();
+  const [historySheet, showHistory] = useState<"scan" | "quiet" | "visible" | "background">();
+  const firstImport = useRef(false);
+  const inSettings = useRef(false);
+  inSettings.current = !!popup;
   useEffect(() => {
     if (!snapshots.data || home.projects.length || home.workbench.threads.length || text || popup || thread || page !== "New thread") return;
     let active = true;
-    const version = draftVersion.current;
+    const version = draftVersion.current, visit = place.current.visit;
     void rpc("first_run").then(({ done }) => {
-      if (active && !done && draftVersion.current === version) showHistory(h => h || "first");
+      if (!active || done) return;
+      firstImport.current = true;
+      showHistory(h => h || "scan");
+      // A visit changes even when the person navigates away and back before discovery finishes.
+      offerHistory.current = () => {
+        const quiet = inSettings.current || version !== draftVersion.current || visit !== place.current.visit;
+        showHistory(h => h === "scan" ? quiet ? "quiet" : "visible" : h);
+      };
     }, () => {});
     return () => { active = false; };
   }, [!!snapshots.data]);
+  const offerHistory = useRef(() => {});
+  function undoImport(batch: string) {
+    void rpc("history.undo", { batch }).then(({ threads }) => {
+      if (threads.includes(opened.current || "")) now.current.go("New thread");
+      for (const id of threads) queries.forget(id);
+      queries.refresh(["history.batches", "home", "activity", "archived_threads"]);
+      notify(toast => toast.dismiss(batch));
+    }, e => report(reason(e)));
+  }
   const [spaceId, selectSpace] = useState<string>();
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
   const [multi, multiplayer] = useState(false);
@@ -2203,6 +2222,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </button>
           )}
           <div className="grow" />
+          {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("visible")}>
+            Import your Claude Code and Codex threads
+          </button>}
           {!!children.length && (
             <Suspense fallback={null}>
               <SideThreads agents={children} pending={home.pending} open={open} />
@@ -2832,11 +2854,17 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       )}
       {historySheet && (
         <Suspense fallback={null}>
-          <HistorySheet first={historySheet === "first"} close={() => showHistory(undefined)}
-            finish={(id, note) => {
+          <HistorySheet first={firstImport.current} visible={historySheet === "visible"}
+            ready={() => offerHistory.current()} background={() => showHistory("background")}
+            reopen={() => showHistory("visible")}
+            close={() => { firstImport.current = false; showHistory(undefined); }}
+            finish={(id, note, batch) => {
               refreshThread(id || undefined);
+              queries.refresh(["history.batches"]);
               if (id) now.current.go("Thread", id);
-              notify(toast => toast.info(note));
+              notify(toast => toast.info(note, batch ? {
+                id: batch, action: { label: "Undo", onClick: () => undoImport(batch) },
+              } : {}));
             }} />
         </Suspense>
       )}
@@ -2855,7 +2883,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               home,
               machines,
               start: settingsAt,
-              importProjects: () => { menu(""); showHistory("settings"); },
+              importProjects: () => { menu(""); showHistory("visible"); },
+              undoImport,
               close: () => menu(""),
               refresh: () => queries.refresh(["models", "usage", "access"]),
             }}

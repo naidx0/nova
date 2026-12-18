@@ -40,7 +40,13 @@ test("imported messages stay escaped, with a bounded draft and no active content
   const html = renderToStaticMarkup(<ImportedThread source={{provider:"claude",model:"sonnet"}} messages={messages} start={()=>{}} />);
   assert.match(html, /Imported from Claude Code/);
   assert.match(html, /sonnet/);
+  assert.doesNotMatch(html,/Read-only \/ /);
   assert.match(html, /&lt;img/);
   assert.doesNotMatch(html, /<(img|a |script|textarea)/);
   assert.match(html, /Continue in a new thread/);
+});
+
+test("older pages skip the file name as well as the vendor id",async () => {
+  const {seenKeys} = await import("../src/project_history");
+  assert.deepEqual(seenKeys([{key:"codex:abc",file:"rollout-abc",path:"/one",at:1}]),["codex:abc","codex:rollout-abc"]);
 });

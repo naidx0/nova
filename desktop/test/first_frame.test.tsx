@@ -41,6 +41,21 @@ before(async () => {
       const threads = await engine;
       if (op === "first_run") return { done: !!global.skipped };
       if (op === "first_run_set_done") { global.skipped = args.done; return null; }
+      if (op === "history.batches") return global.batches || [];
+      if (op === "history.undo") {
+        global.undone = args.batch;
+        global.batches = [];
+        return {removed: 1, threads: ["12"]};
+      }
+      if (op === "history.import") return new Promise(resolve => global.completeImport = () => {
+        global.batches = [{batch: "abc", count: 1, at: 1700000000000}];
+        resolve({added:1, skipped:0, failed:0, thread:null, batch:"abc"});
+      });
+      if (op === "history.list" && global.holdScan) return new Promise(resolve => global.finishScan = () => {
+        global.holdScan = false;
+        resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",at:1000},
+          {key:"claude:id",file:"id",path:"/",sensitive:true,at:1000}], more:false, oversized:3});
+      });
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", at: 1000 }], more: false };
       if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
@@ -448,4 +463,43 @@ test("an empty first frame offers local work once and Skip leaves the composer e
   assert.equal(await app.evaluate(() => (globalThis as any).skipped), true);
   assert.equal(await box.inputValue(), "");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("a late history scan leaves typing alone and the offer reopens the same import", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.holdScan = true;
+    engine.startEngine();
+  });
+  await app.evaluate(async () => {
+    while (!(globalThis as any).finishScan) await new Promise(r=>setTimeout(r,20));
+  });
+  await box.fill("keep this draft");
+  await app.evaluate(() => (globalThis as any).finishScan());
+  await page.getByRole("button", {name:"Import your Claude Code and Codex threads"}).click();
+  const dialog = page.getByRole("dialog");
+  assert.equal(await dialog.getByRole("checkbox",{checked:true}).count(),1);
+  assert.equal(await dialog.getByRole("checkbox",{checked:false}).count(),1);
+  assert.match(await dialog.innerText(), /3 .*32 MB/);
+  assert.match(await dialog.innerText(), /check|choose|select/i);
+  await dialog.getByText("Import 1 project").click();
+  const background = dialog.getByText("Run in background");
+  await background.click();
+  const settings = async () => {
+    await page.getByTitle("Settings", {exact:true}).click();
+    await page.locator(".sheet nav button").filter({hasText:"General"}).click();
+  };
+  await settings();
+  await page.getByText("Import projects",{exact:true}).click();
+  await background.waitFor();
+  await background.click();
+  await app.evaluate(() => (globalThis as any).completeImport());
+  await page.getByText("Undo",{exact:true}).waitFor();
+  await settings();
+  await page.locator(".sheet").getByRole("button",{name:/Undo/}).click();
+  await page.locator(".sheet").getByRole("button",{name:/Undo/}).waitFor({state:"detached"});
+  assert.equal(await app.evaluate(() => (globalThis as any).undone),"abc");
+  assert.equal(await box.inputValue(),"keep this draft");
 });

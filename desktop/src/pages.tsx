@@ -5316,6 +5316,7 @@ export function Settings({
   home,
   machines,
   importProjects,
+  undoImport,
   start = "Appearance",
 }: {
   prefs: Prefs;
@@ -5331,10 +5332,12 @@ export function Settings({
   home: Home;
   machines: Data[];
   importProjects?: () => void;
+  undoImport?: (batch: string) => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
   const [tab, set] = useState(start);
+  const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
     thread,
@@ -5414,6 +5417,12 @@ export function Settings({
                 {importProjects && <Row title="Project history" note="Bring in conversations from Claude Code and Codex">
                   <button className="sq row" onClick={importProjects}>Import projects</button>
                 </Row>}
+                {undoImport && batches.data?.map(({batch, count, at}) =>
+                  <Row key={batch} title={`Imported ${count} ${count === 1 ? "thread" : "threads"}`}
+                    note={new Date(at).toLocaleString()}>
+                    <button className="sq row" onClick={() => undoImport(batch)}>Undo import</button>
+                  </Row>
+                )}
                 <Row
                   title="Favorite models"
                   note="Star a model in the picker to keep it at the top"
