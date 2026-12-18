@@ -646,6 +646,7 @@ impl seq_mcp::Harness for Answering {
             seq_mcp::TokenScope::Connector {
                 run_id: run_id.into(),
                 connector_id: "c-track".into(),
+                rev: "r1".into(),
             },
         ))
     }
