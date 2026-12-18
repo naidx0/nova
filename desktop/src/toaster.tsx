@@ -2,7 +2,7 @@
 // launch. It holds one notice at a time: a one-line pill that stands in for the thread's title in the top bar, so it
 // covers no control and moves nothing. Each is the update sheet's glass (theme.css .toast).
 // Only message_base.tsx `notice` reaches it.
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Toaster, toast, type ToasterProps } from "sonner";
 import { AlertCircle, X, glyph } from "./icons";
@@ -13,14 +13,14 @@ export { Toaster };
 const XCircle = glyph(
   "M165.66,101.66,139.31,128l26.35,26.34a8,8,0,0,1-11.32,11.32L128,139.31l-26.34,26.35a8,8,0,0,1-11.32-11.32L116.69,128,90.34,101.66a8,8,0,0,1,11.32-11.32L128,116.69l26.34-26.35a8,8,0,0,1,11.32,11.32ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z",
 );
-// Phosphor Regular arrow-u-up-left: Undo's glyph, worn only where the notice is its glyph alone (theme.css).
+// Phosphor Regular arrow-u-up-left: Undo's shape, worn by its action where the notice is its glyph alone (Act).
 const UndoArrow = glyph(
   "M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z",
 );
 export type Kind = "undo" | "needsYou" | "background";
-// What each kind wears: Undo is the plain line (its glyph shows only with no room for the line); a person needed, the
-// Needs you glyph in violet; what went wrong out of sight, the Failed glyph.
-export const looks = { undo: <UndoArrow />, needsYou: <AlertCircle />, background: <XCircle /> } as const;
+// What each kind wears: Undo is the plain line; a person needed, the Needs you glyph in violet; what went wrong out of
+// sight, the Failed glyph.
+export const looks = { undo: undefined, needsYou: <AlertCircle />, background: <XCircle /> } as const;
 export const toaster = {
   position: "bottom-left",
   visibleToasts: 1,
@@ -43,91 +43,108 @@ export const toaster = {
 export function show(kind: Kind, key: string, text: string, duration: number, action?: Action,
   gone?: () => void) {
   for (const t of toast.getToasts()) if (t.id !== key) toast.dismiss(t.id);
-  toast(<Line text={text} id={key} kind={kind} action={action} />, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
+  const at = view();
+  toast(<Line text={text} kind={kind} at={at} />, {
+    id: key, className: kind, icon: looks[kind], duration, onDismiss: gone, onAutoClose: gone,
+    action: action && <Act kind={kind} action={action} id={key} at={at} />,
+  });
 }
 export const hide = (key: string) => toast.dismiss(key);
 export const hideAll = () => void toast.dismiss();
 type Action = { label: string; onClick: () => void };
+// Whether a notice is its glyph alone: one measure (Line) that its action reads, so the two never disagree.
+type View = { get: () => boolean; set: (glyph: boolean) => void; subscribe: (fn: () => void) => () => void };
+function view(): View {
+  let glyph = false;
+  const subs = new Set<() => void>();
+  return {
+    get: () => glyph,
+    set: (now) => {
+      if (now === glyph) return;
+      glyph = now;
+      for (const fn of subs) fn();
+    },
+    subscribe: (fn) => (subs.add(fn), () => void subs.delete(fn)),
+  };
+}
+// The shape an action wears where the notice is its glyph alone: Undo's arrow, or Needs you's bubble.
+const marks: Record<Kind, React.ReactNode> = { undo: <UndoArrow />, needsYou: <AlertCircle />, background: <XCircle /> };
+// The notice's one action, right after its line: the same button at every width, never moved or hidden. With room it
+// says its word; as a glyph it wears its shape, its word its name and tooltip.
+function Act({ kind, action, id, at }: { kind: Kind; action: Action; id: string; at: View }) {
+  const glyph = useSyncExternalStore(at.subscribe, at.get);
+  return (
+    <button className="sq row toastAction" aria-label={action.label} title={glyph ? action.label : undefined}
+      onClick={() => { action.onClick(); toast.dismiss(id); }}>
+      {glyph ? marks[kind] : action.label}
+    </button>
+  );
+}
 // The word a focused notice says before its own (BRAND.md glyphs): what went wrong is Failed. Undo's and a person
 // needed's words already say what they are.
 const said = { undo: "", needsYou: "", background: "Failed" } as const;
 // The notice's line, which the live region reads whole. Cut short, or shown as its glyph alone where the title's box
-// has no room, its whole text opens in a sheet below the bar while the notice has focus (Tab), the pointer or a click;
-// as a glyph the sheet also holds its action. The sheet reaches no further than the chat pane, measured again as the
-// window changes, and Esc closes it wherever focus is, giving focus back to the notice if the sheet held it.
-function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind; action?: Action }) {
-  const at = useRef<HTMLSpanElement>(null);
+// has no room, its whole text opens in a sheet below the bar while the notice holds focus or the pointer, or after a
+// click. The sheet holds words only, and reaches no further than the chat pane; both are measured again as the window
+// changes. Esc closes it wherever focus is.
+function Line({ text, kind, at }: { text: string; kind: Kind; at: View }) {
+  const ref = useRef<HTMLSpanElement>(null);
   const [pill, find] = useState<HTMLElement | null>(null);
-  const [sheet, show] = useState<{ room?: number; glyph: boolean } | null>(null);
-  // Focus handed back by Esc does not open the sheet again.
-  const hush = useRef(false);
-  useEffect(() => {
-    const el = at.current?.closest<HTMLElement>("[data-sonner-toast]");
-    if (!el) return;
-    find(el);
-    el.setAttribute("aria-label", said[kind] ? said[kind] + ": " + text : text);
-    let closing = 0;
-    const on = () => {
-      window.clearTimeout(closing);
-      if (hush.current) return;
-      const now = measure(el);
-      if (now) show(now);
+  const [sheet, show] = useState<{ room?: number } | null>(null);
+  useLayoutEffect(() => find(ref.current?.closest<HTMLElement>("[data-sonner-toast]") ?? null), []);
+  // Its name follows its words, shown again under the same id too.
+  useEffect(() => pill?.setAttribute("aria-label", said[kind] ? said[kind] + ": " + text : text), [pill, text, kind]);
+  useLayoutEffect(() => {
+    if (!pill) return;
+    // Held by focus, the pointer or a click; Esc lets go.
+    let held = false, closing = 0;
+    const again = () => {
+      const now = measure(pill);
+      at.set(now.glyph);
+      pill.toggleAttribute("data-glyph", now.glyph);
+      show(held && (now.glyph || now.cut) ? { room: now.room } : null);
     };
-    // The pointer leaving closes it a moment later, unless it comes back to the notice or its sheet on the way (from a
-    // glyph it crosses the bar to Undo) or the notice holds focus: a click or Tab opened it to be used.
+    const hold = () => {
+      window.clearTimeout(closing);
+      held = true;
+      again();
+    };
+    const free = () => {
+      held = false;
+      again();
+    };
+    // The pointer leaving closes it a moment later, unless it comes back to the notice or its sheet, or the notice
+    // holds focus.
     const away = () => {
       window.clearTimeout(closing);
-      closing = window.setTimeout(() => !el.contains(document.activeElement) && show(null), leaveDelay);
+      closing = window.setTimeout(() => !pill.contains(document.activeElement) && free(), leaveDelay);
     };
-    const left = (e: Event) => !el.contains((e as FocusEvent).relatedTarget as Node | null) && show(null);
-    const events: [string, (e: Event) => void][] = [["mouseenter", on], ["mouseleave", away], ["focusin", on], ["focusout", left], ["click", on]];
-    for (const [name, fn] of events) el.addEventListener(name, fn);
+    const left = (e: Event) => !pill.contains((e as FocusEvent).relatedTarget as Node | null) && free();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && held && free();
+    const events: [string, (e: Event) => void][] = [["mouseenter", hold], ["mouseleave", away], ["focusin", hold], ["focusout", left], ["click", hold]];
+    for (const [name, fn] of events) pill.addEventListener(name, fn);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", again);
+    const watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(again);
+    const pane = document.querySelector(".pane.center");
+    if (pane) watch?.observe(pane);
+    if (pill.parentElement) watch?.observe(pill.parentElement);
+    again();
     return () => {
       window.clearTimeout(closing);
-      for (const [name, fn] of events) el.removeEventListener(name, fn);
-    };
-  }, []);
-  // The notice may change form as the window does: glyph mode, the sheet and where the action is come from one
-  // measure, so the action is in one place at every width. Held by focus or the pointer, the sheet opens again on the
-  // way back into glyph mode, so Undo stays in reach.
-  useEffect(() => {
-    if (!pill) return;
-    const again = () => show((now) => (now || pill.contains(document.activeElement) || pill.matches(":hover") ? measure(pill) : null));
-    const pane = document.querySelector(".pane.center");
-    const watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(again);
-    if (pane) watch?.observe(pane);
-    watch?.observe(pill);
-    window.addEventListener("resize", again);
-    return () => {
+      for (const [name, fn] of events) pill.removeEventListener(name, fn);
+      document.removeEventListener("keydown", key);
       window.removeEventListener("resize", again);
       watch?.disconnect();
     };
-  }, [pill]);
-  const open = !!sheet;
-  useEffect(() => {
-    if (!open || !pill) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      show(null);
-      if (pill.contains(document.activeElement) && document.activeElement !== pill) {
-        hush.current = true;
-        pill.focus();
-        hush.current = false;
-      }
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [open, pill]);
+  }, [pill, at]);
   return (
-    <span ref={at} title={text}>
+    <span ref={ref} title={text}>
       {text}
       {pill && sheet && createPortal(
         <div className="toastFull" style={sheet.room === undefined ? undefined : ({ "--sheet-room": sheet.room + "px" } as CSSProperties)}>
           <i className="toastGap" />
           <span aria-hidden="true">{text}</span>
-          {sheet.glyph && action && (
-            <button className="sq row toastAction" onClick={() => { action.onClick(); toast.dismiss(id); }}>{action.label}</button>
-          )}
         </div>,
         pill,
       )}
@@ -136,14 +153,13 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
 }
 // How long the sheet waits after the pointer leaves before it closes.
 export const leaveDelay = 400;
-// What the sheet is now: open while the notice is its glyph alone (no room for its line in the title's box, so its
-// action moves into the sheet) or its line is cut short; null while the line reads whole. `room` runs from where the
-// notice starts to the chat pane's right edge: as far as the sheet may reach.
+// What the notice is now. A glyph where its dock (the toaster, as wide as the title's box allows) is under 160 px;
+// cut where its line, beside its action, ends in an ellipsis. `room` runs from where the notice starts to the chat
+// pane's right edge: as far as the sheet may reach.
 function measure(pill: HTMLElement) {
-  const at = pill.getBoundingClientRect();
-  const glyph = at.width < 160;
+  const glyph = (pill.parentElement ?? pill).getBoundingClientRect().width < 160;
   const line = pill.querySelector(".toastTitle");
-  if (!glyph && !(line && line.scrollWidth > line.clientWidth)) return null;
+  const cut = !!line && line.scrollWidth > line.clientWidth;
   const pane = document.querySelector(".pane.center")?.getBoundingClientRect();
-  return { room: pane && Math.round(pane.right - at.left), glyph };
+  return { glyph, cut, room: pane && Math.round(pane.right - pill.getBoundingClientRect().left) };
 }

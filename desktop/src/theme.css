@@ -5999,10 +5999,6 @@ header .tb.actionsButton[data-state="failed"] > svg {
   width: 14px;
   height: 14px;
 }
-/* Undo is the plain line: its glyph shows only where the notice is its glyph alone (below). */
-.toast.undo .toastIcon {
-  display: none;
-}
 .toast.needsYou .toastIcon {
   color: var(--plan);
 }
@@ -6082,35 +6078,48 @@ header .tb.actionsButton[data-state="failed"] > svg {
 }
 /* A title's box too narrow for the line (a 760 px window with the sidebar open, or 940 px beside a 440 px sidebar)
    shows the notice as its glyph alone, 28 px at most, focusable: focus, the pointer or a click opens its whole text
-   and its action below the bar (toaster.tsx Line). The line stays in the live region, out of sight. */
-@container (max-width: 159px) {
-  .noticeSlot [data-sonner-toast][data-y-position] {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    width: min(28px, 100cqw);
-    padding: 0;
-  }
-  .noticeSlot [data-sonner-toast][data-y-position] .toastIcon {
-    display: flex;
-  }
-  .noticeSlot [data-sonner-toast][data-y-position] .toastBody {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .noticeSlot [data-sonner-toast][data-y-position] > :is(button.toastAction, button.toastClose) {
-    display: none;
-  }
+   below the bar (toaster.tsx Line). Only the script decides when (data-glyph), so no width rule here can disagree
+   with it. A notice with an action is that action, in its shape, the same button as with room; one without wears its
+   kind's glyph. The line stays in the live region, out of sight. */
+.noticeSlot [data-sonner-toast][data-glyph] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  width: min(28px, 100cqw);
+  padding: 0;
+}
+.noticeSlot [data-sonner-toast][data-glyph] .toastBody {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.noticeSlot [data-sonner-toast][data-glyph] .toastClose {
+  display: none;
+}
+.noticeSlot [data-sonner-toast][data-glyph]:has(> button.toastAction) .toastIcon {
+  display: none;
+}
+.noticeSlot [data-sonner-toast][data-glyph] button.toastAction {
+  grid-column: 1;
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+}
+.noticeSlot [data-sonner-toast][data-glyph] button.toastAction svg {
+  width: 14px;
+  height: 14px;
+}
+.noticeSlot [data-sonner-toast].needsYou[data-glyph] button.toastAction svg {
+  color: var(--plan);
 }
 /* The bar drags the window; the notice alone takes the pointer, so it holds under it and opens its whole text. */
 .noticeSlot [data-sonner-toast] {
   -webkit-app-region: no-drag;
 }
 /* A line cut short, or a glyph alone, whole, just under the bar while the notice has focus, the pointer or a click
-   (toaster.tsx Line); as a glyph, with its action. It reaches no further than the chat pane (--sheet-room, from the
-   notice's start to the pane's right edge), so it never lies over the tools pane. */
+   (toaster.tsx Line): its words only, never its action. It reaches no further than the chat pane (--sheet-room, from
+   the notice's start to the pane's right edge), so it never lies over the tools pane. */
 .toastFull {
   position: absolute;
   top: calc(100% + var(--space-10) + var(--space-4));
@@ -6132,7 +6141,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
   overflow-wrap: anywhere;
 }
 /* The gap between the notice and its sheet belongs to the sheet (toaster.tsx Line), so the pointer crosses it from
-   the glyph to Undo without leaving. Part of it lies in the bar, which drags the window: it and the sheet take the
+   the notice to the sheet without leaving. Part of it lies in the bar, which drags the window: it and the sheet take the
    pointer, or the window would. */
 .toastFull,
 .toastGap {
