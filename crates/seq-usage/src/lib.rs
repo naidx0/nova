@@ -2008,6 +2008,16 @@ impl Usage {
         Ok(rows)
     }
 
+    /// Historical Nova runs, including requests where the log arrived first and adopted the run's class.
+    pub fn nova_sessions(&self) -> Result<Vec<String>> {
+        let mut stmt = self.db.prepare(
+            "SELECT DISTINCT provider || ':' || session_id FROM usage_events
+            WHERE session_id <> '' AND (source='run' OR task_class<>'unknown')",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Insert one event of our own run (`AgentEvent::Usage`) with `source: run`. Returns false when
     /// it was a duplicate or the same request is already counted from the CLI's log.
     pub fn insert_run(&self, r: RunUsage) -> Result<bool> {

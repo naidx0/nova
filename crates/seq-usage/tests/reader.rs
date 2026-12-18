@@ -177,3 +177,13 @@ fn project_history_does_not_switch_rollout_identity() {
         ("first", "first")
     );
 }
+
+#[test]
+fn project_history_recognizes_runs_from_before_import_was_available() {
+    let d = scratch("old-runs");
+    let w = Usage::open(d.join("usage.db"), tz()).unwrap();
+    w.insert_run(row(T0, 5)).unwrap();
+    assert_eq!(w.nova_sessions().unwrap(), [format!("claude:s-{T0}")]);
+    drop(w);
+    std::fs::remove_dir_all(d).unwrap();
+}
