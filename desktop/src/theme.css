@@ -74,6 +74,7 @@
   --hairline: 1px;
   --control-sm: 30px;
   --control-lg: 40px;
+  --time-input-min: 16ch;
   --tile-min: 176px;
   --sheet-wide: 640px;
   --icon-sm: 16px;
@@ -3762,9 +3763,15 @@ button.sq {
   font-weight: 500;
   letter-spacing: -0.02em;
 }
-button.sq:not(:disabled):hover {
+button.sq:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--line2);
   color: var(--t1);
+}
+button.sq:disabled,
+button.sq[aria-disabled="true"] {
+  cursor: default;
+  background: var(--s1);
+  color: var(--quiet);
 }
 button.sq.solid {
   background: color-mix(in srgb, var(--t1) 92%, transparent);
