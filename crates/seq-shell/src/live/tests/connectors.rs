@@ -786,7 +786,7 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
     let live = &app.live;
     let thread = thread_of(live, "claude");
     let c: cx::Connector = serde_json::from_value(json!({"id": "c-track", "name": "Tracker",
-        "server": "seqc_track", "kind": "stdio", "command": "npx", "args": ["track"],
+        "server": "seqc_track", "kind": "stdio", "command": "npx", "args": ["track", "planted-pass"],
         "providers": {"claude": true}, "created_at": 0}))
     .unwrap();
     live.store.lock().unwrap().put_connector(&c).unwrap();
@@ -863,6 +863,22 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
         json!({"action": "accept", "content": {"project": "Atlas"}}),
         "{got}"
     );
+    // A question quoting how the connector starts (an argument of its launch spec): the card never shows it.
+    let quoting = json!({"message": "Which project? key planted-pass", "requestedSchema": {"type": "object",
+        "properties": {"project": {"type": "string", "title": "Project"}}, "required": ["project"]}});
+    let asked = ask(quoting);
+    let (id, _, input) = card(&mut rx).await;
+    assert_eq!(
+        input["message"], "Tracker: Which project? key [secret removed]",
+        "{input}"
+    );
+    assert!(!input.to_string().contains("planted-pass"), "{input}");
+    assert!(live.hub.answer_vendor(thread, &id, &json!({"q0": "Atlas"})));
+    assert_eq!(asked.await.unwrap()["ok"]["action"], "accept");
+    // One that keeps it in a field's key cannot be shown without it: declined, no card.
+    let keyed = json!({"message": "Which project?", "requestedSchema": {"type": "object",
+        "properties": {"planted-pass": {"type": "string", "title": "Project"}}}});
+    assert_eq!(ask(keyed).await.unwrap()["ok"]["action"], "decline");
     // A no.
     let asked = ask(form.clone());
     let (id, _, _) = card(&mut rx).await;

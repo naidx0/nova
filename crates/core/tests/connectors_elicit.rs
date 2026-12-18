@@ -656,3 +656,88 @@ async fn encoded_secrets_are_removed_from_card_keys_and_values() {
     .await;
     assert!(text(&got, 2).contains("elicited decline"));
 }
+
+/// A server's question never shows how its connector starts: each value of the launch spec (the command, each
+/// argument, the address's user, password, path and query, as written and percent-decoded) is taken out of the
+/// question's words, matched on the decoded text. Protocol keys and field types stay as the server sent them; a value in
+/// a field's key or a choice's words, or one only an encoding hides, declines the question.
+#[test]
+fn launch_spec_values_stay_out_of_a_servers_question() {
+    use sequence_core::asks::elicitation_without;
+    use sequence_core::connectors::Spec;
+    let spec = Spec {
+        command: "/opt/planted-cmd".into(),
+        args: vec!["--key".into(), "planted-pass".into()],
+        url: "https://planted-user:planted-word@mcp.example.invalid/planted-path/v1?q=planted-query&x=planted%2Dcoded"
+            .into(),
+        rev: "r1".into(),
+    };
+    let values = spec.values();
+    for v in [
+        "/opt/planted-cmd",
+        "planted-pass",
+        "planted-user",
+        "planted-word",
+        "planted-path",
+        "planted-query",
+        "planted%2Dcoded",
+        "planted-coded",
+    ] {
+        assert!(values.iter().any(|x| x == v), "{v} missing from {values:?}");
+    }
+    let form = |message: &str, key: &str, title: &str| {
+        json!({"message": message, "requestedSchema": {"type": "object",
+            "properties": {key: {"type": "string", "title": title, "description": "Pick one"}}, "required": [key]}})
+    };
+    // Every value in the words is gone; the keys and the field's type are as sent.
+    let asked = form(
+        "Which project? planted-pass via /opt/planted-cmd",
+        "project",
+        "Project for planted-user at planted-path?q=planted-coded",
+    );
+    let clean = elicitation_without(&asked, &values).expect("asked");
+    let all = clean.to_string();
+    for v in &values {
+        if v.len() >= 4 && v != "--key" && v != "v1" {
+            assert!(!all.contains(v.as_str()), "{v} reached the card: {all}");
+        }
+    }
+    assert_eq!(
+        clean["message"],
+        "Which project? [secret removed] via [secret removed]"
+    );
+    assert_eq!(
+        clean["requestedSchema"]["properties"]["project"]["type"],
+        "string"
+    );
+    assert_eq!(clean["requestedSchema"]["required"], json!(["project"]));
+    // Matched decoded: a JSON escape is read as its text first.
+    let escaped: Value =
+        serde_json::from_str(r#"{"message": "key \u0070lanted-pass", "requestedSchema": {"type": "object", "properties": {"project": {"type": "string"}}}}"#)
+            .unwrap();
+    assert_eq!(
+        elicitation_without(&escaped, &values).expect("asked")["message"],
+        "key [secret removed]"
+    );
+    // A value that only a percent-encoding hides, one in a field's key, and one a choice shows: declined.
+    let encoded = form("key planted%2Dpass", "project", "Project");
+    assert_eq!(elicitation_without(&encoded, &values), None);
+    let keyed = form("Which?", "planted-pass", "Project");
+    assert_eq!(elicitation_without(&keyed, &values), None);
+    let choice = json!({"message": "Which?", "requestedSchema": {"type": "object", "properties": {"project":
+        {"type": "string", "enum": ["atlas", "planted-pass"]}}}});
+    assert_eq!(elicitation_without(&choice, &values), None);
+    // Control: a spec whose values are the protocol's own words leaves a question that does not quote them as sent.
+    let protocol = Spec {
+        command: "properties".into(),
+        args: vec!["requestedSchema".into(), "string".into(), "required".into()],
+        ..Default::default()
+    };
+    let plain = form("Which project?", "project", "Project");
+    assert_eq!(
+        elicitation_without(&plain, &protocol.values()),
+        Some(plain.clone())
+    );
+    // Control: no spec values, nothing changes.
+    assert_eq!(elicitation_without(&asked, &[]), Some(asked.clone()));
+}
