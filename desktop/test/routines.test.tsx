@@ -1,7 +1,7 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // The area imports stylesheets, which only the bundler reads: here each is an empty module. The bridge is a stub that
@@ -178,7 +178,7 @@ test("a routine row says who, when, next, how it went and what waits on you, wit
   assert.match(meta(undefined, true), />Only looks</);
   assert.doesNotMatch(meta("work", false), />Only looks</);
   assert.match(meta("work", true), />Only looks</, "a work routine of a Read only Pilot only looks");
-  assert.match(off, /<button[^>]*disabled=""[^>]*title="Turn it on to run it"/);
+  assert.match(off, /<button[^>]*aria-disabled="true"[^>]*aria-describedby="[^"]+"/);
   assert.doesNotMatch(off, /Run history/);
 });
 
@@ -224,11 +224,11 @@ test("a Read only Pilot's routine only looks: the editor turns off Can make chan
       refresh={() => {}} form={() => {}} />,
   );
   const locked = editor("read_only");
-  assert.match(locked, /<button[^>]*disabled=""[^>]*>Can make changes</);
-  assert.match(locked, /disabled=""[^>]*>Can make changes<svg[^>]*aria-hidden="true"/);
+  assert.match(locked, /<button[^>]*aria-disabled="true"[^>]*>Can make changes</);
+  assert.match(locked, /aria-disabled="true"[^>]*>Can make changes<svg[^>]*aria-hidden="true"/);
   assert.ok(locked.replace(/<[^>]+>/g, "").includes("Scout is Read only, so its routine only looks."));
   const open = editor("ask_first");
-  assert.doesNotMatch(open, /<button[^>]*disabled=""[^>]*>Can make changes</);
+  assert.doesNotMatch(open, /<button[^>]*aria-disabled="true"[^>]*>Can make changes</);
   assert.doesNotMatch(open, /is Read only/);
 });
 
@@ -343,8 +343,8 @@ test("the routine sheet, templates, rows and history use theme measurements", as
 test("disabled Run now has a quiet foreground and surface", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../src/theme.css", import.meta.url), "utf8");
-  assert.match(css, /button\.sq:not\(:disabled\):hover\s*\{[^}]*color: var\(--t1\)/);
-  const disabled = css.match(/button\.sq:disabled\s*\{([^}]*)\}/)?.[1] || "";
+  assert.match(css, /button\.sq:not\(:disabled\):not\(\[aria-disabled="true"\]\):hover\s*\{[^}]*color: var\(--t1\)/);
+  const disabled = css.match(/button\.sq:disabled,\s*button\.sq\[aria-disabled="true"\]\s*\{([^}]*)\}/)?.[1] || "";
   assert.match(disabled, /color: var\(--quiet\)/);
   assert.match(disabled, /background: var\(--s1\)/);
 });
@@ -353,7 +353,7 @@ test("disabled access segments stay quiet even under the pointer", async () => {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(new URL("../src/pages_v2.css", import.meta.url), "utf8");
   assert.match(css, /\.segs button\[aria-pressed="true"\]\s*\{[^}]*color: var\(--t1\)/);
-  const disabled = css.match(/\.segs button:disabled\s*\{([^}]*)\}/)?.[1] || "";
+  const disabled = css.match(/\.segs button:disabled,\s*:root \.segs button\[aria-disabled="true"\]\s*\{([^}]*)\}/)?.[1] || "";
   assert.match(disabled, /color: var\(--quiet\)/);
   assert.match(disabled, /background: transparent/);
 });
@@ -409,3 +409,58 @@ test("the instructions own their validation and the trigger covers hours as well
   assert.match(html, />Repeating</);
   assert.match(html, /type="time"[^>]*aria-label="Time of day"/);
 });
+
+// These actions stay in the tab order so keyboard users can discover why they are unavailable.
+for (const control of ["Run now", "Can make changes"]) {
+  test(control + " stays focusable, explains the restriction and ignores activation", async () => {
+    const { JSDOM } = createRequire(import.meta.url)("jsdom");
+    const dom = new JSDOM("<main></main>", { url: "https://example.test" });
+    const { document } = dom.window as Window;
+    const host = document.querySelector("main")!;
+    const previous = { window: g.window, document: g.document, getComputedStyle: g.getComputedStyle, IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT };
+    const calls: string[] = [];
+    const nova = { ...g.nova, call: async (method: string) => { calls.push(method); return null; } };
+    Object.assign(g, { window: Object.assign(dom.window, { nova }), document, getComputedStyle: dom.window.getComputedStyle, IS_REACT_ACT_ENVIRONMENT: true });
+    const { createRoot } = await import("react-dom/client");
+    const root = createRoot(host);
+    const button = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === control)!;
+    const render = (state: "off" | "running" | "available") => React.act(async () => {
+      const pilot = { id: "atlas", name: "Atlas", permission: state === "available" ? "ask_first" : "read_only",
+        routine: routine({ enabled: state !== "off", every_minutes: 60, access: "read" }) };
+      const row = { ...pilot, pilot: "Atlas", title: "Checks", runs: state === "running" ? [run({ status: "running" })] : [] };
+      root.render(control === "Run now"
+        ? <r.RoutineItem row={row as any} now={0} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />
+        : <r.RoutineEditor edit="Edit routine" home={{ projects: [], pilots: [pilot] } as any} pilot={pilot as any}
+            refresh={() => {}} form={() => {}} />);
+    });
+    try {
+      const blocked = control === "Run now" ? ["off", "running"] as const : ["off"] as const;
+      for (const state of blocked) {
+        await render(state);
+        const action = button();
+        action.focus();
+        assert.ok(document.activeElement === action);
+        assert.equal(action.tabIndex, 0);
+        assert.equal(action.getAttribute("aria-disabled"), "true");
+        assert.equal(action.hasAttribute("title"), false);
+        const description = document.getElementById(action.getAttribute("aria-describedby") || "");
+        assert.ok(description && !description.closest('[hidden], [aria-hidden="true"]'));
+        assert.match(description.textContent || "", control !== "Run now" ? /Atlas is Read only/ : state === "off" ? /Turn it on/ : /running/);
+        await React.act(async () => action.click());
+        assert.ok(!calls.includes("routine_run_now"));
+      }
+      // Unlock the same draft to reveal any change hidden by the Pilot's restriction.
+      await render("available");
+      assert.notEqual(button().getAttribute("aria-disabled"), "true");
+      assert.equal(button().hasAttribute("aria-describedby"), false);
+      if (control === "Can make changes") assert.equal(button().getAttribute("aria-pressed"), "false");
+      await React.act(async () => button().click());
+      if (control === "Run now") assert.equal(calls.filter((m) => m === "routine_run_now").length, 1);
+      else assert.equal(button().getAttribute("aria-pressed"), "true");
+    } finally {
+      await React.act(async () => root.unmount());
+      Object.assign(g, previous);
+      dom.window.close();
+    }
+  });
+}
