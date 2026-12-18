@@ -2715,6 +2715,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {planMenu}
                   </Footer></Suspense>
                 )}
+                {/* The sidebar folded: beside the composer, or under it in a window too narrow for the gutter. */}
+                {(!sidebar || folded) && notices}
                 {newThread && (
                   <div className="starters">
                     {starters.map(({ icon: Icon, name, note, prompt }) => (
@@ -2736,7 +2738,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 )}
               </div>
               </>}
-              {(!sidebar || folded) && notices}
+              {/* A guest of a shared thread has no composer: the chat's corner. */}
+              {(!sidebar || folded) && shared === "member" && notices}
             </div>
           ) : (
             <Suspense fallback={null}>

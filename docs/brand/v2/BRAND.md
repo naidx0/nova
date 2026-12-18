@@ -472,8 +472,8 @@ Never recolour it with an accent, stretch it or add effects.
   lines; its whole text is the line's title.
 - It sits where it covers no work: over the sidebar's foot, 8 px in from its edges, as wide as the sidebar less
   16 px. With the sidebar folded it sits in the chat's bottom-left gutter, level with the composer's foot and 12 px
-  clear of it, at most 280 px; a gutter too narrow puts it just under the composer. Never over the transcript or the
-  composer.
+  clear of it, at most 280 px. A gutter too narrow for it puts it in the flow under the composer, as tall as the
+  notice, so the transcript makes room. Never over the transcript or the composer.
 - Undo is the plain line. A person needed wears the Needs you glyph in violet, the only violet notice; what went wrong
   wears Failed in `--bad`. An action (Undo, Open) is a washed row action at the line's end, and the kit's ghost close
   button follows it.
@@ -496,7 +496,7 @@ Never recolour it with an accent, stretch it or add effects.
 | Coming in | `[data-sonner-toast].toast` | `transition: transform var(--t-sheet) var(--easeout), opacity var(--t-sheet) var(--easeout)` |
 | Going | `[data-sonner-toast].toast[data-removed="true"]` | `transition-duration: var(--t-menu)` |
 | Over the sidebar's foot | `.sidebar [data-sonner-toaster][data-sonner-theme]` | `left: 8px`, `right: 8px`, `bottom: 8px` |
-| Beside the composer | `.pane.center .chat [data-sonner-toaster][data-sonner-theme]` | `left: 12px`, `bottom: anchor(--composer bottom, 12px)`, 12 px clear of `anchor(--composer left)` |
+| Beside the composer | `.pane.center .composerArea [data-sonner-toaster][data-sonner-theme]` | `right: calc(100% + 12px)`, `bottom: anchor(--composer bottom, 0px)`, `width: min(280px, calc((100cqw - 100%) / 2 - 24px))` |
 | An inline error | `[role="alert"]` | `color: var(--del-text)` |
 
 ### Anti-patterns

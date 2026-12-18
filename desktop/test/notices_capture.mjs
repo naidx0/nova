@@ -77,6 +77,22 @@ try {
     await page.mouse.move(640, 300);
   };
   const toasts = page.locator("[data-sonner-toast]");
+  // The notice covers neither the composer nor the transcript, and stays in the window: their rects do not meet.
+  const clear = async (pill, where) => {
+    const look = await pill.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const rect = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+      const over = (r) => !!r && !(r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom);
+      const at = (r) => r && [r.left, r.top, r.right, r.bottom].map(Math.round);
+      const composer = rect(".composerArea > .composer"), transcript = rect(".transcript");
+      return {
+        box: at(box), composer: at(composer), transcript: at(transcript),
+        clash: [over(composer) && "composer", over(transcript) && "transcript",
+          (box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) && "window"].filter(Boolean),
+      };
+    });
+    if (look.clash.length) throw Error("the notice covers the " + look.clash.join(" and ") + " (" + where + "): " + JSON.stringify(look));
+  };
   const clearToasts = async () => {
     for (const close of await page.getByRole("button", { name: "Dismiss", exact: true }).all()) await close.click().catch(() => {});
     await toasts.first().waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
@@ -164,11 +180,33 @@ try {
     await click("Toggle sidebar");
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     await page.waitForTimeout(500);
+    await clear(toasts.filter({ hasText: "Archived" }).first(), "folded, 1280 px");
     await shot("collapsed-" + theme);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await click("Toggle sidebar");
     await page.waitForTimeout(500);
     await clearToasts();
+    // Folded and narrow together, at two widths, with a one-line and a two-line error: the notice covers neither the
+    // composer nor the transcript, and stays in the window.
+    for (const width of [760, 1100]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const [lines, text] of [["one", "The engine stopped answering."],
+        ["two", "Could not open the page: the preview server on port 4321 refused the connection twice."]]) {
+        await clearToasts();
+        await page.evaluate((t) => void Promise.reject(new Error(t)), text);
+        const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
+        await pill.waitFor();
+        await page.waitForTimeout(450);
+        await clear(pill, width + " px, " + lines + " line");
+        // At most two lines show: the title's box is no taller than two of them.
+        const title = await pill.locator(".toastTitle").evaluate((el) => [el.getBoundingClientRect().height, parseFloat(getComputedStyle(el).lineHeight)]);
+        if (title[0] > 2 * title[1] + 1) throw Error("the notice shows more than two lines: " + JSON.stringify(title));
+        await shot("folded-" + width + "-" + lines + "-" + theme);
+      }
+    }
+    await clearToasts();
+    await page.setViewportSize(wide);
+    await click("Toggle sidebar");
+    await page.waitForTimeout(500);
   }
   console.log("Shot the notices in", shots);
 } catch (err) {

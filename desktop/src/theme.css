@@ -5969,12 +5969,15 @@ header .tb.actionsButton[data-state="failed"] > svg {
   text-overflow: ellipsis;
   line-height: 26px;
 }
-/* What went wrong is read in up to two lines; the whole of it is the line's title. */
+/* What went wrong is read in up to two lines; the whole of it is the line's title. The room around them is the
+   pill's, so a third line never shows inside the title's own padding. */
+.toast.background {
+  padding-block: 5px;
+}
 .toast.background .toastTitle {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  padding-block: 5px;
   white-space: normal;
   line-height: 16px;
   overflow-wrap: anywhere;
@@ -6033,22 +6036,24 @@ header .tb.actionsButton[data-state="failed"] > svg {
   bottom: 12px;
   width: 280px;
 }
-/* The sidebar folded: in the chat's bottom-left gutter, level with the composer's foot and 12 px clear of it, at most
-   280 px. */
-.pane.center .chat [data-sonner-toaster][data-sonner-theme] {
-  left: 12px;
-  right: max(calc(anchor(--composer left, 100%) + 12px), calc(100% - 292px));
-  bottom: anchor(--composer bottom, 12px);
-  width: auto;
+/* The sidebar folded: in the chat's bottom-left gutter beside the composer, level with its foot and 12 px clear of it,
+   at most 280 px. The toaster sits in the composer's area (main.tsx), 100% its width; 100cqw is the chat's. */
+.pane.center .composerArea [data-sonner-toaster][data-sonner-theme] {
+  left: auto;
+  right: calc(100% + 12px);
+  bottom: anchor(--composer bottom, 0px);
+  width: min(280px, calc((100cqw - 100%) / 2 - 24px));
 }
-/* A gutter too narrow for it: just under the composer, over the line beneath it, never over the transcript. */
+/* A gutter too narrow for it: in the flow under the composer, as tall as the notice in front, so the transcript makes
+   room for it and nothing is covered. */
 @container (max-width: 1143px) {
-  .pane.center .chat [data-sonner-toaster][data-sonner-theme][data-y-position] {
-    left: anchor(--composer left, 12px);
+  .pane.center .composerArea [data-sonner-toaster][data-sonner-theme][data-y-position] {
+    position: relative;
     right: auto;
-    top: calc(anchor(--composer bottom, 100%) + 2px);
     bottom: auto;
-    width: min(280px, 50cqw);
+    width: min(280px, 100%);
+    height: var(--front-toast-height);
+    margin-top: 6px;
   }
 }
 

@@ -205,17 +205,18 @@ test("a notice sits where it covers no work: the sidebar's foot, else beside or 
   assert.equal(dock["container-type"], "inline-size");
   const side = sets(".sidebar [data-sonner-toaster][data-sonner-theme]");
   assert.deepEqual([side.left, side.right, side.bottom], ["8px", "8px", "8px"], "as wide as the sidebar less 16 px");
-  // The first rule for it, outside the narrow-gutter container query below.
-  const beside = Object.fromEntries(css.match(/\.pane\.center \.chat \[data-sonner-toaster\]\[data-sonner-theme\] \{([^}]*)\}/)![1]
-    .split(";").map((d) => d.split(/:(.*)/s).map((x) => x.trim())).filter(([k]) => k));
-  assert.equal(beside.bottom, "anchor(--composer bottom, 12px)", "level with the composer's foot");
-  assert.match(beside.right, /anchor\(--composer left, 100%\) \+ 12px/, "12 px clear of the composer");
+  const beside = sets(".pane.center .composerArea [data-sonner-toaster][data-sonner-theme]");
+  assert.equal(beside.bottom, "anchor(--composer bottom, 0px)", "level with the composer's foot");
+  assert.equal(beside.right, "calc(100% + 12px)", "12 px clear of the composer, in its gutter");
+  assert.equal(beside.width, "min(280px, calc((100cqw - 100%) / 2 - 24px))", "never wider than the gutter allows");
   assert.equal(sets(".composerArea > .composer")["anchor-name"], "--composer", "the anchor is the composer's box");
-  assert.match(css, /@container \(max-width: 1143px\) \{\s*\.pane\.center \.chat \[data-sonner-toaster\]\[data-sonner-theme\]\[data-y-position\] \{[^}]*top: calc\(anchor\(--composer bottom, 100%\) \+ 2px\)/,
-    "a gutter too narrow puts it under the composer, not over it");
+  const narrow = css.match(/@container \(max-width: 1143px\) \{\s*\.pane\.center \.composerArea \[data-sonner-toaster\]\[data-sonner-theme\]\[data-y-position\] \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(narrow, /position: relative;/, "a gutter too narrow puts it in the flow under the composer");
+  assert.match(narrow, /height: var\(--front-toast-height\);/, "as tall as the notice in front, so the transcript makes room");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.match(main, /\{!folded && notices\}\s*<\/aside>/, "in the sidebar while it is open");
-  assert.match(main, /\{\(!sidebar \|\| folded\) && notices\}/, "beside the composer when it is folded");
+  assert.match(main, /<\/Footer><\/Suspense>\s*\)\}\s*\{\/\*[^*]*\*\/\}\s*\{\(!sidebar \|\| folded\) && notices\}/,
+    "in the composer's area when it is folded");
 });
 
 test("an error out of its place is the background notice, and the composer's own errors stay under it", () => {
