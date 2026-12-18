@@ -670,14 +670,15 @@ const ready = async (over: Record<string, unknown>) => {
   return html.replace(/<!--[^]*?-->/g, "");
 };
 
-test("Add a routine: who, what, and when with presets, Save over Cancel", async () => {
+// Repeating also covers hourly presets. Both routine forms now use the square primary action.
+test("Add a routine: who, what, and when with presets, Create routine after Cancel", async () => {
   const html = await ready({ page: "Routines", edit: "Add routine" });
   assert.match(html, /aria-label="New routine"/);
-  for (const name of ["At a time", "Every few minutes", "On an event", "Mon", "Fri", "Only look", "Can make changes",
+  for (const name of ["At a time", "Repeating", "On an event", "Mon", "Fri", "Only look", "Can make changes",
     "Run once when it wakes", "Skip it"])
     assert.match(html, new RegExp(">" + name + "<"));
   assert.match(html, /Every weekday at 09:00\./);
-  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="primary"[^>]*>Create routine</);
+  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="sq solid"[^>]*>Create routine</);
 });
 
 test("an interval routine offers the 15 min, Hourly and Every 4 hours presets", async () => {
@@ -692,7 +693,7 @@ test("an interval routine offers the 15 min, Hourly and Every 4 hours presets", 
   assert.match(html, /aria-pressed="true">Hourly</);
   assert.match(html, /aria-pressed="false">Every 4 hours</);
   assert.match(html, /Every hour\./);
-  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="primary"[^>]*>Save</);
+  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="sq solid"[^>]*>Save</);
 });
 
 test("a Pilot's page offers Add routine, or its routine with Edit and the switch", async () => {
