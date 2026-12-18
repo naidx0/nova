@@ -415,7 +415,7 @@ fn argument_has_secret(arg: &str) -> bool {
         return true;
     }
     if let Some((header, value)) = arg.split_once(':') {
-        if !value.starts_with("//") && (named_secret(header) || looks_secret("", value.trim())) {
+        if named_secret(header) || (!value.starts_with("//") && looks_secret("", value.trim())) {
             return true;
         }
     }
@@ -457,11 +457,6 @@ fn command_has_secret(command: &str, args: &[String]) -> bool {
         {
             return true;
         }
-        if let Some(value) = joined {
-            if argument_has_secret(value) {
-                return true;
-            }
-        }
         if let Some(rest) = arg.strip_prefix("-p").or_else(|| arg.strip_prefix("-t")) {
             let value = if rest.is_empty() {
                 next.unwrap_or_default()
@@ -471,6 +466,10 @@ fn command_has_secret(command: &str, args: &[String]) -> bool {
             if short_secret(value) || argument_has_secret(value) {
                 return true;
             }
+        }
+        // Resolve an assigned path on its own. A URL's '=' belongs to its query.
+        if let Some(value) = joined.filter(|_| valid_key(name)) {
+            return argument_has_secret(lead) || argument_has_secret(value);
         }
         argument_has_secret(arg)
     })
