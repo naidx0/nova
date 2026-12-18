@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { testCheckout, recordHold, longJob, holdKey, LONG_HOLD_S, lightEnv, heavyHeld, holdTarget, cargoTests, cargoIncomplete, cargoTestCheck, cargoTestFacts, nextestSummary, nodeTests, sceneCompare, unexpectedScenes, packagesFor, listeners, portHolder, NOT_PROVED, main, wantCheck, needsHeavySlot, clippyNote, flagError, stepClass, deriveTimeouts, LIMIT_FLOOR_MS, LIMIT_CEIL_MS, warmTarget, pruneTargets, reclaimSlots, withSccache, cargoTestStart, redRerunCommands, pruneStaleObjects, healStaleOutputs, healTarget, claimReportId, healPool, Run, testCommand, classifyReds, knownRedFile, readKnownRed, recordKnownRed, waitForRam, vmStatAvailableMb, freeRamMb, MIN_FREE_MB, baseRunEnv, stepTimeouts, treeKey, pathsHash, readLedger, appendLedger, runClass, classifyRuns, statsFor, statsMain, samePass, warnIdentical, ledgerEntry, withDevVenv, runTiers, finish, awakeTimer, nextestReds, redFilter, redRunArgs, lastReds, liveReds, repeatReds } from "./verify.mjs";
 import { BIG_CHECKS } from "./batch.mjs";
-import { allScriptTests } from "./verify.mjs";
+import { allScriptTests, toolTestFiles } from "./verify.mjs";
 import { buildContext, plan } from "./touched.mjs";
 
 const tmp = (name) => fs.mkdtempSync(path.join(os.tmpdir(), name));
@@ -2489,4 +2489,24 @@ test("a gate that runs every script test runs the Nova Connect Worker's too, as 
   for (const f of worker) assert.ok(files.includes(`deploy/nova-connect/test/${f}`), `every script test includes the Worker's ${f}`);
   assert.ok(files.includes("scripts/verify.test.mjs"), "control: the scripts' own tests stay");
   assert.ok(!files.some((f) => f.endsWith("fakes.mjs")), "a helper is not a test");
+});
+
+test("broad tool checks need the anatomy kit only when testing anatomy", (t) => {
+  const root = fs.realpathSync(tmp("verify-tools-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const write = (f) => {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.writeFileSync(path.join(root, f), "");
+  };
+  const anatomy = "tools/anatomy/anatomy-figures.test.mjs", other = "tools/example/example.test.mjs";
+  write(anatomy);
+  write(other);
+  const notes = [];
+  assert.deepEqual(toolTestFiles(root, [".gitleaks.toml"], {}, notes), [other]);
+  assert.match(notes.join(" "), /anatomy.*ANATOMY_KIT/);
+  const all = [anatomy, other];
+  assert.deepEqual(toolTestFiles(root, ["tools/anatomy/anatomy-figures.mjs"], {}, []), all);
+  assert.deepEqual(toolTestFiles(root, [], { ANATOMY_KIT: "/explicit/kit.mjs" }, []), all);
+  write(".agents/skills/anatomy/kit/iso-kit.mjs");
+  assert.deepEqual(toolTestFiles(root, [], {}, []), all);
 });

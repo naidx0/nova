@@ -306,6 +306,22 @@ function trapsIn(src) {
       Array.from({ length: lineOf(end) - lineOf(f.index) }, (_, k) => lineOf(f.index) + k + 1));
   }
 
+  // Equality macros borrow both operands. An array passed to an ordinary call can require ownership.
+  for (const a of m.matchAll(/\b(?:debug_)?assert_(?:eq|ne)!\s*\(/g)) {
+    let start = a.index + a[0].length;
+    for (let arg = 0; arg < 2; arg++) {
+      let end = start;
+      while (end < m.length && !",)".includes(m[end])) {
+        end = "([{".includes(m[end]) ? closing(m, end) : end + 1;
+      }
+      const c = /^\s*\[\s*([A-Za-z_][\w.]*)\.clone\(\)\s*,?\s*\]\s*$/.exec(m.slice(start, end));
+      if (c) add(start + c[0].indexOf("["), "clippy::cloned_ref_to_slice_refs", "cloned_ref_to_slice_refs",
+        `the assertion borrows [${c[1]}.clone()]: use std::slice::from_ref(&${c[1]})`);
+      if (m[end] !== ",") break;
+      start = end + 1;
+    }
+  }
+
   for (const c of m.matchAll(/&\[\s*([A-Za-z_][\w.]*)\.clone\(\)\s*\]/g)) {
     // clippy leaves a value a `move` closure owns alone: the clone there is what keeps the closure reusable.
     if (around(c.index).some((b) => /\bmove\s*\|/.test(b.header))) continue;

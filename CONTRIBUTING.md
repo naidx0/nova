@@ -86,7 +86,8 @@ push to `main` runs every job.
 
 Not run on GitHub, each by name:
 
-- `tools/anatomy`'s test imports a kit that is not in this tree.
+- `tools/anatomy`'s test imports a kit outside this tree. Set `ANATOMY_KIT` to the absolute path of `iso-kit.mjs`.
+  Without the kit, broad local checks report the omission. Changes under `tools/anatomy/` still require its test.
 - `tools/poke`'s tests skip everywhere but macOS, and no macOS job runs them: `node --test tools/poke/*.test.mjs` on a
   Mac.
 - The site's `browser.test.mjs` reads parts of the landing that load late before they arrive on the slower runner. It
@@ -100,7 +101,9 @@ the check itself.
 Nova ships on macOS and Windows. The jobs above that run on a Linux runner (changes, lint, scripts, rust, secrets)
 check code every platform uses.
 
-Before you push, run `node scripts/verify.mjs touched`: it runs only the checks and tests your diff reaches (the rules are in `scripts/touched.mjs`), one at a time, and writes a report with the reason for every skip. On macOS it skips clippy (CI runs it; `--clippy` forces it). It is not a second CI; push and let the pull request's jobs gate. `cargo install cargo-nextest` once if you have not. While you
+Before you push, run `node scripts/verify.mjs touched --checks small --base <verified-main-sha>`. This runs the
+affected checks (including guards) and leaves the Rust and desktop suites to CI. Omit `--checks small` to include
+those suites locally when selected. On macOS, add `--clippy` to run clippy locally too. `cargo install cargo-nextest` once if you have not. While you
 work, one package or one test is quicker: `cargo nextest run -p <package> <test name>`, or `node --test
 scripts/verify.test.mjs` for one script.
 
