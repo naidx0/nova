@@ -267,6 +267,12 @@ function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; 
   );
 }
 
+/** Where the engine's merge of the shown head stands; anything but an open request is idle. */
+function mergePhase(s: PrStatus, m: PrMerge | null) {
+  const live = s.state === "open" || s.state === "draft";
+  return live && m?.url === s.url && m.head === s.head_sha ? m.state : "idle";
+}
+
 /** The request's word and its actions: the engine's merge state for the shown head when it is not idle, else
  * whether GitHub says it can merge. Merge opens a confirmation bound to the request, head, base, method and branch
  * default it opened on: a read that changes any of them, or whether it can merge, closes it. */
@@ -286,7 +292,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   const [error, setError] = useState<string>();
   const live = s.state === "open" || s.state === "draft";
   const mine = m?.url === s.url && m.head === s.head_sha ? m : null;
-  const phase = live ? mine?.state ?? "idle" : "idle";
+  const phase = mergePhase(s, m);
   // No method GitHub reported means no merge from here, whatever else the engine said.
   const unsaid = phase === "idle" && !!mine && mine.method === null;
   const can = phase === "idle" && !!mine?.can_merge && !unsaid && !sending;
@@ -376,10 +382,18 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
             <span className="mono">{short(mine.head)}</span>?
           </p>
           {mine.methods.length > 1 && (
-            <div className="prMethods" role="radiogroup" aria-label="Merge method">
+            <div className="prMethods" role="radiogroup" aria-label="Merge method" onKeyDown={(e) => {
+              const at = mine.methods.indexOf(ask.method), n = mine.methods.length;
+              const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: n - 1 }[e.key];
+              if (to === undefined) return;
+              e.preventDefault();
+              const k = mine.methods[(to + n) % n];
+              setAsk({ ...ask, method: k });
+              e.currentTarget.querySelector<HTMLElement>(`[data-method="${k}"]`)?.focus();
+            }}>
               {mine.methods.map((k) => (
-                <button key={k} type="button" role="radio" aria-checked={ask.method === k}
-                  onClick={() => setAsk({ ...ask, method: k })}>
+                <button key={k} type="button" role="radio" aria-checked={ask.method === k} data-method={k}
+                  tabIndex={ask.method === k ? 0 : -1} onClick={() => setAsk({ ...ask, method: k })}>
                   {methodName[k]}
                 </button>
               ))}
@@ -473,10 +487,13 @@ export function PrView({ data, thread, refresh, onMerge = () => {} }: {
             <b>Details could not be read</b>
             <span>{failed.replace(/\.+$/, "")}. Merge waits for a read that works.</span>
           </div>
-          <button type="button" className="sq" onClick={() => refresh()}>
-            <RefreshCw />
-            Refresh
-          </button>
+          {/* A merge it cannot confirm already offers Refresh above: one read, one button. */}
+          {!["refused", "unknown"].includes(mergePhase(s, data.merge ?? null)) && (
+            <button type="button" className="sq" onClick={() => refresh()}>
+              <RefreshCw />
+              Refresh
+            </button>
+          )}
         </div>
       )}
       <Checks key={s.head_sha} status={s} thread={thread} />
