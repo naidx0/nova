@@ -68,18 +68,27 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
     el.setAttribute("aria-label", said[kind] ? said[kind] + ": " + text : text);
     const line = el.querySelector(".toastTitle");
     const glyph = () => el.getBoundingClientRect().width < 160;
+    let closing = 0;
     const on = () => {
+      window.clearTimeout(closing);
       if (hush.current) return;
       const small = glyph();
       if (!small && !(line && line.scrollWidth > line.clientWidth)) return;
       show({ room: room(el), glyph: small });
     };
-    // The pointer leaving closes it unless the notice holds focus: a click or Tab opened it to be used.
-    const away = () => !el.contains(document.activeElement) && show(null);
+    // The pointer leaving closes it a moment later, unless it comes back to the notice or its sheet on the way (from a
+    // glyph it crosses the bar to Undo) or the notice holds focus: a click or Tab opened it to be used.
+    const away = () => {
+      window.clearTimeout(closing);
+      closing = window.setTimeout(() => !el.contains(document.activeElement) && show(null), leaveDelay);
+    };
     const left = (e: Event) => !el.contains((e as FocusEvent).relatedTarget as Node | null) && show(null);
     const events: [string, (e: Event) => void][] = [["mouseenter", on], ["mouseleave", away], ["focusin", on], ["focusout", left], ["click", on]];
     for (const [name, fn] of events) el.addEventListener(name, fn);
-    return () => { for (const [name, fn] of events) el.removeEventListener(name, fn); };
+    return () => {
+      window.clearTimeout(closing);
+      for (const [name, fn] of events) el.removeEventListener(name, fn);
+    };
   }, []);
   const open = !!sheet;
   useEffect(() => {
@@ -121,6 +130,8 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
     </span>
   );
 }
+// How long the sheet waits after the pointer leaves before it closes.
+export const leaveDelay = 400;
 // From where the notice starts to the chat pane's right edge: as far as its sheet may reach.
 function room(pill: HTMLElement) {
   const pane = document.querySelector(".pane.center")?.getBoundingClientRect();

@@ -539,6 +539,7 @@ test("the window losing focus takes the notice in front away", () => inToaster(a
 
 test("a line cut short opens its whole text below the bar on focus or hover, and Esc closes it", () => inToaster(async ({ host, settle, dom }) => {
   const { notice } = await import("../src/message_base");
+  const { leaveDelay } = await import("../src/toaster");
   // jsdom lays nothing out: the title reads as cut short when it says so.
   let cut = true;
   const proto = dom.window.HTMLElement.prototype;
@@ -572,8 +573,16 @@ test("a line cut short opens its whole text below the bar on focus or hover, and
   // Esc closes it wherever focus is, here the page's body, and stops listening once it has.
   await React.act(async () => void dom.window.document.body.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   assert.equal(full(), null, "Esc from anywhere closes a sheet the pointer opened");
+  // The pointer leaving closes it a moment later, unless it comes back first (on its way from a glyph to Undo).
   await fire("mouseenter");
   await fire("mouseleave");
+  await settle(leaveDelay / 2);
+  await fire("mouseenter");
+  await settle(leaveDelay);
+  assert.equal(sheetText(), text, "it came back in time: still open");
+  await fire("mouseleave");
+  assert.equal(sheetText(), text, "not at once");
+  await settle(leaveDelay + 100);
   assert.equal(full(), null);
   cut = false;
   await fire("mouseenter");
