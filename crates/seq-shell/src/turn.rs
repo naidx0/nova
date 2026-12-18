@@ -2068,7 +2068,7 @@ async fn start_checked_turn(
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
             let runs = app.runs.clone();
-            let tail = lv.turn_tail(thread_id);
+            let tail = lv.turn_tail(thread_id, &run_id);
             crate::rt::spawn(async move {
                 let run_guard = run_guard;
                 let id = run_id.clone();

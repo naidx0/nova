@@ -810,6 +810,63 @@ async fn two_sends_at_once_each_settle_their_own_handoff() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A send waits for an ended turn of its thread to write what it reads, never for a turn beside it still streaming.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_send_does_not_wait_for_a_turn_still_streaming_beside_an_ended_one() {
+    let dir = scratch("seq-handoff-beside");
+    let (_live, api) = boot(&dir);
+    let t = thread(&api, &dir);
+    // The first turn stops at its first words until released: it streams on, its exit not stored.
+    let streaming = Arc::new(Hold::default());
+    start(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "fix the failing alpha test",
+        streaming.at(|ev| matches!(ev, AgentEvent::Text { .. })),
+    )
+    .await
+    .unwrap();
+    wait_for("the first turn to stream", || streaming.reached()).await;
+    // A second turn beside it ends, so the thread reads as ended.
+    send(
+        &api,
+        &dir,
+        t,
+        "claude",
+        Some("opus"),
+        "explain bravo settings?",
+    )
+    .await
+    .unwrap();
+    let third = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        start(
+            &api,
+            &dir,
+            t,
+            "claude",
+            Some("opus"),
+            "review charlie changes",
+            Arc::new(|_| false),
+        ),
+    )
+    .await;
+    streaming.release();
+    assert!(
+        third.is_ok(),
+        "the send waited for the turn still streaming"
+    );
+    third.unwrap().unwrap();
+    wait_for("every turn to end", || {
+        rows(&api, t).iter().filter(|m| m.kind == "exit").count() == 3
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_handoff_that_cannot_be_built_once_open_leaves_the_ledger_and_the_next_send_plans_it_again(
 ) {

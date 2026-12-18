@@ -142,31 +142,39 @@ impl Live {
         }
     }
 
-    /// A chat turn of `thread_id` begins. Its exit marks the thread ended before its task writes what the next turn reads
-    /// (the seat failover moved the thread to, the warm session it parks): until the guard drops, a turn that starts on the
-    /// thread once it reads as ended waits ([`Live::after_ended_turns`]).
-    pub(crate) fn turn_tail(self: &Arc<Self>, thread_id: i64) -> TurnTail {
-        *self.tails.guard().entry(thread_id).or_default() += 1;
+    /// A chat turn of `thread_id` begins as `run_id`. Its exit marks the thread ended before its task writes what the
+    /// next turn reads (the seat failover moved the thread to, the warm session it parks): until the guard drops, a turn
+    /// that starts on the thread once that exit is stored waits ([`Live::after_ended_turns`]).
+    pub(crate) fn turn_tail(self: &Arc<Self>, thread_id: i64, run_id: &str) -> TurnTail {
+        self.tails
+            .guard()
+            .entry(thread_id)
+            .or_default()
+            .push(run_id.to_string());
         TurnTail {
             live: self.clone(),
             thread_id,
+            run_id: run_id.to_string(),
         }
     }
 
-    /// Wait while `thread_id` reads as ended and a turn of it has not yet written its tail ([`Live::turn_tail`]). A thread
-    /// that still reads as working is not waited for: a send to it goes on as before.
+    /// Wait while a turn of `thread_id` has its exit stored and has not yet written its tail ([`Live::turn_tail`]). A
+    /// turn still streaming is not waited for: a send beside it goes on as before. A store that cannot say counts as
+    /// exited; the wait still ends with the turn's tail.
     pub(crate) async fn after_ended_turns(&self, thread_id: i64) {
         loop {
             let done = self.tails_done.notified();
             tokio::pin!(done);
             done.as_mut().enable();
-            if !self.tails.guard().contains_key(&thread_id) {
+            let Some(runs) = self.tails.guard().get(&thread_id).cloned() else {
                 return;
-            }
-            let working = (self.store.guard().thread(thread_id).ok().flatten())
-                .and_then(|t| ThreadStatus::parse(&t.status))
-                .is_some_and(ThreadStatus::is_working);
-            if working {
+            };
+            let exited = {
+                let store = self.store.guard();
+                runs.iter()
+                    .any(|run| store.run_exited(thread_id, run).unwrap_or(true))
+            };
+            if !exited {
                 return;
             }
             done.await;
@@ -391,15 +399,18 @@ impl Drop for Unclaimed<'_> {
 pub(crate) struct TurnTail {
     live: Arc<Live>,
     thread_id: i64,
+    run_id: String,
 }
 
 impl Drop for TurnTail {
     fn drop(&mut self) {
         {
             let mut tails = self.live.tails.guard();
-            if let Some(n) = tails.get_mut(&self.thread_id) {
-                *n -= 1;
-                if *n == 0 {
+            if let Some(runs) = tails.get_mut(&self.thread_id) {
+                if let Some(at) = runs.iter().position(|r| *r == self.run_id) {
+                    runs.swap_remove(at);
+                }
+                if runs.is_empty() {
                     tails.remove(&self.thread_id);
                 }
             }

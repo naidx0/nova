@@ -337,9 +337,9 @@ pub struct Live {
     pub(crate) alwayson: Arc<Notify>,
     /// Wakes background service loops when relevant state changes instead of polling at idle.
     pub(crate) resume_wake: Arc<Notify>,
-    /// Chat turns, by thread, whose task has not yet written what the thread's next turn reads ([`Live::turn_tail`]);
-    /// `tails_done` wakes the turns waiting for them.
-    tails: Mutex<HashMap<i64, usize>>,
+    /// The runs of each thread's chat turns whose task has not yet written what the thread's next turn reads
+    /// ([`Live::turn_tail`]); `tails_done` wakes the turns waiting for them.
+    tails: Mutex<HashMap<i64, Vec<String>>>,
     tails_done: Notify,
     /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
     /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
