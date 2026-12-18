@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, failure, pages } = createRequire(import.meta.url)("../preview.cjs");
+const { VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, failure, pages, needsOwnBrowser } = createRequire(import.meta.url)("../preview.cjs");
 
 test("Desktop fills the pane; Tablet and Phone sit centred at their width, never wider than the pane", () => {
   const pane = { x: 600, y: 90, width: 700, height: 500 };
@@ -307,4 +307,24 @@ test("the host opens pages through the private writer and locks both sessions th
   assert.doesNotMatch(main, /nova-artifacts/);
   assert.match(main, /lock\(session\.defaultSession, entry\)/);
   assert.match(main, /lock\(sandbox\)/);
+});
+
+// The preview is a sandbox with every permission denied and no passkey prompt, so a passkey page there waits forever.
+test("a sign-in page that wants a passkey is one the person finishes in their own browser", () => {
+  for (const url of [
+    "https://accounts.google.com/v3/signin/challenge/pk?continue=x",
+    "https://github.com/login/oauth/authorize?client_id=x",
+    "https://github.com/sessions/two-factor/webauthn",
+    "https://appleid.apple.com/auth/authorize",
+    "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+  ]) assert.equal(needsOwnBrowser(url), true, url);
+  for (const url of [
+    "http://localhost:3000/login",
+    "https://github.com/acme/app/pull/1",
+    "https://github.com/login-help",
+    "https://accounts.google.com.evil.test/signin",
+    "http://accounts.google.com/signin",
+    "not a url",
+    "",
+  ]) assert.equal(needsOwnBrowser(url), false, url);
 });

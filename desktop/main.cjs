@@ -25,7 +25,7 @@ const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
 const {
-  fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
+  fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl, needsOwnBrowser,
   admits, writeDocument, systemOpen, outputAction,
 } = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
@@ -364,6 +364,13 @@ async function preview(spec) {
       failedTarget = "";
       if (win && !win.isDestroyed() && url)
         win.webContents.send("event", { topic: "preview.url", url });
+      // The page the person came from is where they start again in their own browser (its address, never the sign-in's).
+      if (win && !win.isDestroyed())
+        win.webContents.send("event", {
+          topic: "preview.signin",
+          url: needsOwnBrowser(nextUrl) ? previewDisplayUrl(nextUrl) : "",
+          from: previewDisplayUrl(opened) ?? "",
+        });
     };
     contents.on("did-navigate", (event, nextUrl) => {
       if (pane?.webContents === contents) reportUrl(event, nextUrl);

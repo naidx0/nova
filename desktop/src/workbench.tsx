@@ -28,6 +28,7 @@ import {
   CheckCircle,
   Plus,
   RefreshCw,
+  ExternalLink,
   ArrowRight,
   BotIcon,
   Play,
@@ -226,6 +227,22 @@ export function LoadFailed({ failure, retry }: { failure: Failure; retry: () => 
       <button type="button" onClick={retry}>
         <RefreshCw />
         <span>Retry</span>
+      </button>
+    </div>
+  );
+}
+// A sign-in page that wants a passkey: the preview has no passkey prompt, so it says so and offers the person's own
+// browser, opened on the page they came from (never the sign-in's address, which carries the login's one-time state).
+export function SignInNote({ signin, open }: { signin: { url: string; from: string }; open: (href: string) => void }) {
+  const href = signin.from || signin.url;
+  return (
+    <div className="previewNote" role="status">
+      <span>
+        {(URL.parse(signin.url)?.hostname || "This page") + " may ask for a passkey, which the preview cannot use. Sign in with your own browser instead."}
+      </span>
+      <button type="button" onClick={() => open(href)}>
+        <ExternalLink />
+        <span>Open in browser</span>
       </button>
     </div>
   );
@@ -440,6 +457,8 @@ export function Browser({
   const [drawer, showDrawer] = useState(false);
   const [teaching, showTeach] = useState<boolean>();
   const [failed, fail] = useState<Failure>();
+  // A sign-in page the preview cannot finish (a passkey needs the person's own browser), and the page it began on.
+  const [signin, askSignin] = useState<{ url: string; from: string }>();
   const width = useRef(viewport);
   width.current = viewport;
   const resync = useRef<() => void>(undefined);
@@ -453,6 +472,7 @@ export function Browser({
   useEffect(() => go(start), [start]);
   // Every load starts clear; the host says again if it fails.
   useEffect(() => fail(undefined), [html, url, trail.load]);
+  useEffect(() => askSignin(undefined), [html, trail.load]);
   useEffect(() => {
     if (hidden || (!url && !page)) return;
     const sync = () => {
@@ -506,6 +526,9 @@ export function Browser({
       } else if (ev.topic === "preview.console") {
         const { errors = 0, warnings = 0, total = 0 } = ev as Partial<Counts>;
         count({ errors, warnings, total });
+      } else if (ev.topic === "preview.signin") {
+        const { url: at = "", from = "" } = ev as { url?: string; from?: string };
+        askSignin(at ? { url: String(at), from: String(from) } : undefined);
       } else if (ev.topic === "preview.failed") {
         const { url: at = "", description = "" } = ev as Partial<Failure>;
         fail({ url: String(at), description: String(description) });
@@ -557,6 +580,9 @@ export function Browser({
             if (!teaching) showDrawer(false);
             showTeach(!teaching);
           }} />} />
+      )}
+      {!page && signin && (
+        <SignInNote signin={signin} open={(href) => void window.nova.openExternal(href).catch(() => {})} />
       )}
       <div className="viewport" ref={host} data-device={!page && viewport !== "desktop" ? viewport : undefined}>
         {!url && !page && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
