@@ -100,5 +100,9 @@ div.connResult {
   font-weight: 400;
 }
 .connLine {
+  display: block;
   overflow-wrap: anywhere;
+}
+button.connShow {
+  padding: 0;
 }

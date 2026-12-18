@@ -315,10 +315,12 @@ pub fn boot(store_dir: &Path, data: &Path, home: PathBuf, peers: Peers) -> R<Arc
     let db = store_dir.join("sequence.db");
     let store = Arc::new(Mutex::new(Store::open(&db).map_err(|e| e.to_string())?));
     crate::connectors::use_keychain();
-    sequence_core::connectors::move_launch_specs(&store.lock().unwrap())?;
-    sequence_core::connectors::flip_interim_grants(&store.lock().unwrap())
-        .map_err(|e| e.to_string())?;
-    sequence_core::connectors::flip_old_agents(&store.lock().unwrap())?;
+    {
+        let s = store.lock().unwrap();
+        sequence_core::connectors::move_launch_specs(&s)?;
+        sequence_core::connectors::flip_interim_grants(&s).map_err(|e| e.to_string())?;
+        sequence_core::connectors::flip_old_agents(&s)?;
+    }
     let mode = sequence_core::router::load(&data.join("agent-settings.json")).permission;
     let (hub, mut asks) = ApprovalHub::new(mode);
     crate::rt::spawn(async move { while asks.recv().await.is_some() {} });

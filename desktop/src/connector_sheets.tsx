@@ -234,13 +234,13 @@ export function AddServer({ name = "", taken, close, added }: {
 
 /** How a server starts, shown only when the person asks: its whole command line or address, read now (from the
  * credential store, or the other app's file) and kept nowhere. */
-export function ShowCommand({ ask }: { ask: () => Promise<Spec> }) {
+export function ShowCommand({ ask, lineClass = "mono muted" }: { ask: () => Promise<Spec>; lineClass?: string }) {
   const [line, setLine] = useState<string | null>(null);
   const [problem, report] = useState("");
-  if (line !== null) return <span className="mono muted connLine">{line}</span>;
+  if (line !== null) return <span className={lineClass + " connLine"}>{line}</span>;
   return (
     <span>
-      <button type="button" className="link" onClick={() =>
+      <button type="button" className="link connShow" onClick={() =>
         ask().then((s) => setLine(s.url || [s.command, ...(s.args || [])].join(" ")), (e) => report(why(e)))}>
         Show command
       </button>
@@ -450,7 +450,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
                   <b>{f.name}</b>
                 </label>
                 <span className="mono muted truncate">{where}</span>
-                <ShowCommand ask={() => rpc("connectors_import_show", { source: s.source, name: f.name, digest: f.digest })} />
+                {!f.skip && <ShowCommand ask={() => rpc("connectors_import_show", { source: s.source, name: f.name, digest: f.digest })} />}
                 {f.skip && <span className="muted">{f.skip}</span>}
                 {!f.skip && f.secrets.map((p) =>
                   p.keep === "enter" ? (

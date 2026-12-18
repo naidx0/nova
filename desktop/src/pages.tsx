@@ -1848,7 +1848,7 @@ export function Connectors({
                       <p className="serverAddress truncate">{where}</p>
                       {!c.keychain && (
                         <Suspense fallback={null}>
-                          <ShowCommand ask={() => rpc("connector_launch", { id: c.id })} />
+                          <ShowCommand lineClass="serverAddress" ask={() => rpc("connector_launch", { id: c.id })} />
                         </Suspense>
                       )}
                       <p>

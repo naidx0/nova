@@ -26,7 +26,7 @@
 4 crates/seq-shell/src/login_pty.rs
 4 crates/seq-shell/src/memsources.rs
 4 crates/seq-shell/src/naming.rs
-2 crates/seq-shell/src/node.rs
+1 crates/seq-shell/src/node.rs
 4 crates/seq-shell/src/oauth.rs
 4 crates/seq-shell/src/peers/blob_store.rs
 18 crates/seq-shell/src/peers/commands.rs

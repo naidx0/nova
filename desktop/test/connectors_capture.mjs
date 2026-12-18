@@ -106,15 +106,16 @@ try {
   );
   await both("add-empty");
   await field("name").fill("Calendar");
+  // A credential on the command line is taken as written (it is kept in the credential store); this one names no
+  // command on this computer, and the error does not repeat its arguments.
   await field("command").fill("calendar-mcp --clientsecret example");
-  const refusal = "Its command line holds a credential. Pass it in an environment variable instead.";
   await sheet.getByRole("button", { name: "Test connection" }).click();
-  await sheet.getByText(refusal, { exact: true }).waitFor();
-  await field("command").fill("calendar-mcp --clientsecret=example");
-  await sheet.getByRole("button", { name: "Add server" }).click();
-  assert.equal(await sheet.getByRole("alert").innerText(), refusal);
-  assert.equal((await call("tools", {})).installed.length, 0, "a refused command saves nothing");
-  await both("add-inline-refused");
+  await sheet.locator(".connResult.red").waitFor();
+  const said = await sheet.locator(".connResult.red").innerText();
+  assert.match(said, /did not start/);
+  assert.ok(!said.includes("clientsecret"), said);
+  assert.equal((await call("tools", {})).installed.length, 0, "a test saves nothing");
+  await both("add-inline-taken");
   await field("name").fill("Notes");
   await field("command").fill(`node "${fake}" --tools 3`);
   await sheet.getByRole("button", { name: "Add variable" }).click();
@@ -190,9 +191,11 @@ try {
   await row("Locked").getByText("Off for every agent").waitFor({ timeout: 30000 });
   await both("rows-acted");
 
-  // A row shows its command's file name; Show command reads the whole line from the credential store when asked.
-  await row("Broken").getByRole("button", { name: "Show command" }).click();
-  await row("Broken").getByText("no-such-server-cmd", { exact: true }).waitFor();
+  // A row shows its address's host only; Show command reads the whole address from the credential store when asked.
+  assert.equal(await row("Locked").getByText(url, { exact: true }).count(), 0);
+  await row("Locked").getByRole("button", { name: "Show command" }).click();
+  await row("Locked").getByText(url, { exact: true }).waitFor();
+  await both("rows-shown");
 
   // Import: what each app's file lists by file name or host, a token copied unseen, a duplicate across files marked.
   await head.getByRole("button", { name: "Import" }).click();
@@ -206,7 +209,7 @@ try {
   assert.match(await imports.getByRole("region", { name: "VS Code" }).innerText(), /Same server as notes in Claude Desktop\./);
   assert.match(await imports.getByRole("region", { name: "Claude Code" }).innerText(), /TRACKER_TOKEN copied/);
   await both("import-preview");
-  const calendar = imports.locator(".connFound").filter({ has: imports.getByRole("checkbox", { name: "calendar" }) });
+  const calendar = imports.locator(".connFound").filter({ has: page.getByRole("checkbox", { name: "calendar" }) });
   await calendar.getByRole("button", { name: "Show command" }).click();
   await calendar.getByText("calendar-mcp --clientsecret example", { exact: true }).waitFor();
   await both("import-shown");
