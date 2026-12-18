@@ -9066,6 +9066,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn expired_watch_is_skipped_before_taking_a_mode() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.queue_add_in(
+            t,
+            "expired",
+            Some("PR watch"),
+            Some(crate::approval::Mode::Skip),
+            None,
+        )
+        .unwrap();
+        s.queue_add(t, "mine").unwrap();
+        assert_eq!(
+            s.queue_take_next_with_origin(t).unwrap().unwrap().0.text,
+            "mine"
+        );
+        assert_eq!(s.take_next_mode(t), None);
+    }
+
     /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
     /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
     /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.

@@ -9,8 +9,95 @@ use crate::members::Role;
 use crate::store::{Store, Thread};
 use crate::threadstatus::ThreadStatus;
 use rusqlite::{params, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// Who the fix turns are from, on the stored prompt and the queue.
+pub const PR_WATCH_WHO: &str = "PR watch";
+/// The things a watch did that its row keeps, newest last.
+const LOG_MAX: usize = 10;
+
+/// A watch's row (`kv` `thread.pr_watch.<id>`; empty when unwatched). Rows from before `head` and the rest read with
+/// those empty.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrWatch {
+    pub verdict: Option<String>,
+    /// Follow-ups sent in this watch.
+    pub fixes: u32,
+    /// The head commit `tries` counts for.
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub tries: u32,
+    pub previous: std::collections::BTreeMap<String, u32>,
+    /// The ids of the review comments and reviews already sent.
+    #[serde(default)]
+    pub sent: Vec<String>,
+    /// The head `perms` were asked for: who can push is asked again after a push.
+    pub perms_head: String,
+    /// Who can push to the repository, as GitHub's permission check answered for `perms_head`.
+    pub perms: Vec<(String, bool)>,
+    #[serde(default)]
+    pub log: Vec<PrWatchEntry>,
+}
+
+/// One thing a watch did, for the panel's "Watching PR...".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrWatchEntry {
+    pub at: i64,
+    pub text: String,
+}
+
+impl PrWatch {
+    pub fn did(&mut self, at: i64, text: String) {
+        if self.log.last().is_some_and(|d| d.text == text) {
+            return;
+        }
+        self.log.push(PrWatchEntry { at, text });
+        let over = self.log.len().saturating_sub(LOG_MAX);
+        self.log.drain(..over);
+    }
+
+    /// Whether `login` can push, as GitHub answered for `head`; `None` when it was not asked for this head.
+    pub fn can_push(&self, head: &str, login: &str) -> Option<bool> {
+        if self.perms_head != head {
+            return None;
+        }
+        self.perms
+            .iter()
+            .find(|(l, _)| l == login)
+            .map(|(_, can)| *can)
+    }
+
+    /// GitHub's `answers` for `head`: a new head forgets what was answered for the last.
+    pub fn knew(&mut self, head: &str, answers: &[(String, bool)]) {
+        if self.perms_head != head {
+            self.perms_head = head.to_string();
+            self.perms.clear();
+        }
+        for (login, can) in answers {
+            if self.can_push(head, login).is_none() {
+                self.perms.push((login.clone(), *can));
+            }
+        }
+    }
+}
+
+impl Store {
+    pub fn pr_watch(&self, tid: i64) -> Result<Option<PrWatch>, ApiError> {
+        Ok(self
+            .kv(&format!("thread.pr_watch.{tid}"))?
+            .and_then(|row| crate::json_from_str(&row).ok()))
+    }
+
+    pub fn pr_fix_wanted(&self, tid: i64) -> bool {
+        self.pr_watch(tid).is_ok_and(|watch| watch.is_some())
+            && self
+                .session_pr_state(tid)
+                .is_ok_and(|state| !matches!(state.as_deref(), Some("merged" | "closed")))
+    }
+}
 
 /// `runs_on` for a session that runs here; a session on a linked computer names it instead.
 pub const RUNS_LOCAL: &str = "this computer";

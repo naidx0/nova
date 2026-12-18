@@ -21,11 +21,6 @@ use std::sync::{Arc, LazyLock};
 
 type C<T> = Result<T, ApiError>;
 
-fn wanted(s: &sequence_core::Store, item: &QueueItem) -> bool {
-    item.who.as_deref() != Some(crate::pr_watch::WHO)
-        || crate::pr_watch::fix_wanted(s, item.thread_id)
-}
-
 /// The most turns one Auto send runs, its own included (T56).
 pub const AUTO_TURNS: u32 = 5;
 /// The most turns [`Api::queue_send_unattended`] sends for a closed chat in one go.
@@ -607,12 +602,7 @@ impl Api {
 
     pub fn queue_take_next(&self, thread_id: i64) -> C<Option<QueueItem>> {
         let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        while let Some(item) = s.queue_take_next(thread_id)? {
-            if wanted(&s, &item) {
-                return Ok(Some(item));
-            }
-        }
-        Ok(None)
+        s.queue_take_next(thread_id)
     }
 
     /// A message sent while the thread's turn runs (T56, docs SHELL-API.md "queue_send"): queued; Steer also puts it
@@ -689,10 +679,7 @@ impl Api {
     /// still runs, and when there is nothing to send.
     pub fn queue_after_turn(&self, thread_id: i64, last_reply: &str) -> C<Option<NextSend>> {
         let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        while let Some((q, origin)) = s.queue_take_next_with_origin(thread_id)? {
-            if !wanted(&s, &q) {
-                continue;
-            }
+        if let Some((q, origin)) = s.queue_take_next_with_origin(thread_id)? {
             return Ok(Some(NextSend {
                 text: q.text,
                 auto: false,

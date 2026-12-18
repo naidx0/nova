@@ -5,17 +5,14 @@
 //! follow-up turn with the failing check's log or the comment and where it points, at most [`FIX_TURNS`] per head
 //! commit. The watch never merges, and every follow-up says to push a new commit, never to force-push. Landed ends it.
 use crate::live::{Guard, Live};
+use sequence_core::sessions::PrWatch as Watch;
+pub use sequence_core::sessions::PR_WATCH_WHO as WHO;
 use sequence_core::store::ThreadStatus;
 use sequence_core::worktree::{self, PrCheck, PrComment, PrDetail, PrStatus};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// Follow-up turns one watch sends for one head commit before it only reports; a new push starts the count again.
 pub const FIX_TURNS: u32 = 3;
-/// Who the fix turns are from, on the stored prompt and the queue.
-pub const WHO: &str = "PR watch";
-/// The things a watch did that its row keeps, newest last.
-const LOG_MAX: usize = 10;
 /// The most bytes of a failing check's log a follow-up quotes: its end, where the failure is.
 const LOG_TAIL: usize = 4 * 1024;
 /// Why a request from a fork is never fixed by the watch: its checks and branch are someone else's.
@@ -26,17 +23,10 @@ fn key(tid: i64) -> String {
 }
 
 fn watch_in(s: &sequence_core::Store, tid: i64) -> Option<Watch> {
-    let row = s
-        .kv(&key(tid))
+    s.pr_watch(tid)
         .inspect_err(|e| eprintln!("PR watch {tid} read failed: {e}"))
-        .ok()??;
-    crate::json_from_str(&row).ok()
-}
-
-pub(crate) fn fix_wanted(s: &sequence_core::Store, tid: i64) -> bool {
-    watch_in(s, tid).is_some()
-        && s.session_pr_state(tid)
-            .is_ok_and(|state| !matches!(state.as_deref(), Some("merged" | "closed")))
+        .ok()
+        .flatten()
 }
 
 /// Thread `.1`'s watch step is running; dropping it lets the next one run.
@@ -45,73 +35,6 @@ struct Stepping<'a>(&'a Live, i64);
 impl Drop for Stepping<'_> {
     fn drop(&mut self) {
         self.0.pr_steps.guard().remove(&self.1);
-    }
-}
-
-/// A watch's row (`kv` `thread.pr_watch.<id>`; empty when unwatched). Rows from before `head` and the rest read with
-/// those empty.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct Watch {
-    verdict: Option<String>,
-    /// Follow-ups sent in this watch.
-    fixes: u32,
-    /// The head commit `tries` counts for.
-    #[serde(default)]
-    head: String,
-    #[serde(default)]
-    tries: u32,
-    previous: std::collections::BTreeMap<String, u32>,
-    /// The ids of the review comments and reviews already sent.
-    #[serde(default)]
-    sent: Vec<String>,
-    /// The head `perms` were asked for: who can push is asked again after a push.
-    perms_head: String,
-    /// Who can push to the repository, as GitHub's permission check answered for `perms_head`.
-    perms: Vec<(String, bool)>,
-    #[serde(default)]
-    log: Vec<Did>,
-}
-
-/// One thing a watch did, for the panel's "Watching PR...".
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Did {
-    at: i64,
-    text: String,
-}
-
-impl Watch {
-    fn did(&mut self, at: i64, text: String) {
-        if self.log.last().is_some_and(|d| d.text == text) {
-            return;
-        }
-        self.log.push(Did { at, text });
-        let over = self.log.len().saturating_sub(LOG_MAX);
-        self.log.drain(..over);
-    }
-
-    /// Whether `login` can push, as GitHub answered for `head`; `None` when it was not asked for this head.
-    fn can_push(&self, head: &str, login: &str) -> Option<bool> {
-        if self.perms_head != head {
-            return None;
-        }
-        self.perms
-            .iter()
-            .find(|(l, _)| l == login)
-            .map(|(_, can)| *can)
-    }
-
-    /// GitHub's `answers` for `head`: a new head forgets what was answered for the last.
-    fn knew(&mut self, head: &str, answers: &[(String, bool)]) {
-        if self.perms_head != head {
-            self.perms_head = head.to_string();
-            self.perms.clear();
-        }
-        for (login, can) in answers {
-            if self.can_push(head, login).is_none() {
-                self.perms.push((login.clone(), *can));
-            }
-        }
     }
 }
 
@@ -632,7 +555,7 @@ impl Live {
         );
         let s = self.store.guard();
         let result = s.queue_transaction(|| {
-            if !fix_wanted(&s, tid) {
+            if !s.pr_fix_wanted(tid) {
                 return Ok(None);
             }
             let Some(w) = watch_in(&s, tid) else {
