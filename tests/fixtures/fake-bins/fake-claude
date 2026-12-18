@@ -458,7 +458,12 @@ for line in turns:
         # each severity on the first file the diff names, or, asked again about earlier findings, every earlier P1 and
         # P2 resolved and nothing new: the P3 is what is left.
         if os.environ.get("FAKE_REVIEW_FILE"):
-            _reply = open(os.environ["FAKE_REVIEW_FILE"], encoding="utf-8").read()
+            path = os.environ["FAKE_REVIEW_FILE"]
+            # The capture releases the reply once both themes show the running review.
+            deadline = time.monotonic() + 60
+            while os.path.exists(path + ".hold") and time.monotonic() < deadline:
+                time.sleep(0.05)
+            _reply = open(path, encoding="utf-8").read()
         else:
             _files = _re.findall(r"^\+\+\+ b/(\S+)", text, _re.M) or ["README.md"]
             _earlier = _re.findall(r"^- (f\d+) \[(P\d)\]", text, _re.M)

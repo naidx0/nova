@@ -742,6 +742,21 @@ try {
   // The suggested reviewer is another agent than the writer's (Claude here); this review picks Claude's own model.
   assert.notEqual(await review.locator(".model").innerText(), "No reviewer");
   await snap("review-idle");
+  // With no available reviewer the panel cannot send a request, even with a saved suggestion.
+  const toggleReviewers = async () => {
+    await click("Settings");
+    await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
+    for (const id of ["claude", "codex"]) {
+      await page.locator(`.sheet .providerCard[data-provider="${id}"]`).click();
+      await page.locator(`.sheet .providerPanel[data-provider="${id}"]`).getByLabel(/ in the model picker$/).first().click();
+    }
+    await click("Close settings");
+  };
+  await toggleReviewers();
+  await review.getByText("No reviewer", { exact: true }).waitFor();
+  assert.ok(await review.getByRole("button", { name: "Review changes" }).isDisabled());
+  await snap("review-offline");
+  await toggleReviewers();
   await review.locator(".model").click();
   if (await page.locator(".picker .pickModel").count()) await page.locator(".picker .pickModel").click();
   await page.locator(".picker .pickProvider").filter({ has: page.locator("h4", { hasText: "Claude" }) })
@@ -749,7 +764,23 @@ try {
   // The picker stays open for the effort; its trigger closes it.
   await review.locator(".model").click();
   await page.locator(".picker").waitFor({ state: "detached" });
+  const findingsReply = readFileSync(reviewReply, "utf8");
+  const again = review.getByRole("button", { name: "Review again" });
+  writeFileSync(reviewReply, "I could not finish the review.");
+  writeFileSync(reviewReply + ".hold", "");
   await review.getByRole("button", { name: "Review changes" }).click();
+  await review.locator(".reviewState").waitFor();
+  assert.ok(await again.isDisabled());
+  await snap("review-running");
+  rmSync(reviewReply + ".hold");
+  await review.locator(".reviewError").waitFor();
+  await snap("review-failed");
+  writeFileSync(reviewReply, JSON.stringify({ findings: [] }));
+  await again.click();
+  await review.locator(".reviewClean").waitFor();
+  await snap("review-nothing-left");
+  writeFileSync(reviewReply, findingsReply);
+  await again.click();
   await review.locator(".finding").nth(2).waitFor();
   assert.deepEqual(await review.locator(".finding > .sev").allInnerTexts(), ["P1", "P2", "P3"]);
   // The scope is the folder's uncommitted change against HEAD, the files the earlier steps left included.
@@ -767,6 +798,21 @@ try {
   await page.locator(".transcript article").nth(answered).waitFor();
   await page.locator(".working").waitFor({ state: "detached" });
   await snap("review-fixing");
+  const longPath = "src/navigation/" + "workspace-navigation-section-with-an-optional-title-".repeat(3) + "fallback.ts";
+  writeFileSync(reviewReply, JSON.stringify({
+    findings: [{
+      severity: "P2", title: "A section with no title drops the workspace name from the navigation bar after a refresh",
+      why: "The fallback runs when the section is empty, but a section made of spaces reaches the title formatter first. The next refresh then replaces the workspace name with a blank label.",
+      file: longPath, start: 108, end: 114, fix: "Trim the section before choosing the fallback and cover a title made of spaces in the navigation test.",
+    }],
+    resolved: ["f1", "f2", "f3"],
+  }));
+  await again.click();
+  const longPlace = review.getByRole("button", { name: longPath + ":108-114" });
+  await longPlace.waitFor();
+  assert.ok(await longPlace.evaluate(el => getComputedStyle(el).overflowWrap === "anywhere" && el.scrollWidth <= el.clientWidth));
+  assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await snap("review-long-text");
   // A finding's place opens its file at that line in Files.
   await review.getByRole("button", { name: "navigation.test.ts:3" }).click();
   await page.locator(".benchPane[data-tool=Files] .cm-content").waitFor();
