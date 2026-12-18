@@ -4,8 +4,8 @@
 //!
 //! Every panel read takes a ticket before it asks GitHub; an answer applies only when no newer read or change has
 //! landed, so a slow read for an old head never overwrites a newer one. Each change also raises the book's revision,
-//! and every view carries it (`rev`): whichever carrier brings a view (a panel read, the merge reply or an event), the
-//! panel keeps the one with the highest revision, so a late answer never draws an older state.
+//! and every view carries the book's boot ID and revision. The panel compares revisions only for the same boot,
+//! URL and head, so a late answer never draws an older state over a newer one.
 use sequence_core::worktree::MergeMethod;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -116,6 +116,7 @@ struct Pr {
 /// Every request's merge, by URL then head.
 #[derive(Debug)]
 pub struct Book {
+    boot_id: String,
     next: u64,
     prs: HashMap<String, Pr>,
     pub wait: Duration,
@@ -123,13 +124,11 @@ pub struct Book {
 
 impl Default for Book {
     fn default() -> Self {
-        // Revisions start at the clock's microseconds, so a restarted engine's views outrank any an open panel kept
-        // from the one before (far more microseconds pass than changes are made).
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_micros() as u64);
+        let mut id = [0; 16];
+        getrandom::fill(&mut id).expect("the OS random source");
         Self {
-            next: now,
+            boot_id: format!("{:032x}", u128::from_le_bytes(id)),
+            next: 0,
             prs: HashMap::new(),
             wait: MERGE_WAIT,
         }
@@ -300,7 +299,7 @@ impl Book {
     }
 
     /// What the panel draws for `url` at `head` (the newest read's head when `None`): `{state, reason?, url, head,
-    /// can_merge, method, methods, delete_branch, merge_queue, rev}`. `can_merge` only when the book would start a
+    /// can_merge, method, methods, delete_branch, merge_queue, boot_id, rev}`. `can_merge` only when the book would start a
     /// merge now; `method` is the repository default and `methods` every method it allows, any of which may be asked.
     pub fn view(&self, url: &str, head: Option<&str>) -> Value {
         let pr = self.prs.get(url);
@@ -330,6 +329,7 @@ impl Book {
             "methods": seen.map_or(&[][..], |(_, s)| &s.methods[..]),
             "delete_branch": seen.is_some_and(|(_, s)| s.delete_branch),
             "merge_queue": seen.is_some_and(|(_, s)| s.merge_queue),
+            "boot_id": self.boot_id,
             "rev": self.next,
         });
         if let Phase::Refused(why) = phase {
@@ -421,18 +421,20 @@ mod tests {
         );
     }
 
-    /// A panel kept an old engine's higher revision and ignored a restarted engine's views: a new book starts above
-    /// every revision an earlier one gave.
+    /// A restarted engine can have a lower clock. Only revisions within the same boot are comparable.
     #[test]
-    fn a_new_book_starts_above_an_earlier_books_revisions() {
+    fn a_new_book_has_a_fresh_boot_id_and_restarts_its_counter() {
         let mut old = Book::default();
-        for _ in 0..3 {
-            read(&mut old, Some(seen(A)));
-        }
-        let before = old.view(URL, Some(A))["rev"].as_u64().unwrap();
-        std::thread::sleep(Duration::from_millis(2));
-        let new = Book::default().view(URL, Some(A))["rev"].as_u64().unwrap();
-        assert!(new > before, "{new} > {before}");
+        let initial = old.view(URL, Some(A));
+        read(&mut old, Some(seen(A)));
+        old.start(URL, &ask(A)).unwrap();
+        let merging = old.view(URL, Some(A));
+        let new = Book::default().view(URL, Some(A));
+        assert!(!initial["boot_id"].as_str().unwrap().is_empty());
+        assert_eq!(initial["boot_id"], merging["boot_id"]);
+        assert_ne!(new["boot_id"], merging["boot_id"]);
+        assert_eq!(new["rev"], 0);
+        assert!(merging["rev"].as_u64().unwrap() > 0);
     }
 
     /// The confirmation offered only the repository default: any method the repository allows merges, and the view

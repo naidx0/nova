@@ -274,8 +274,10 @@ try {
     await panel.getByRole("button", { name: "Cancel", exact: true }).click();
 
     // A required merge queue: gh would refuse --delete-branch, so the question offers no switch.
-    setWorld({ view: view({ headRefOid: sha(20 + i) }), merge_queue: true, merge_wait: 4 });
-    await showing("Ready to merge");
+    // Both pushes say Ready to merge. Wait for the new diff count before confirming this head.
+    setWorld({ view: view({ headRefOid: sha(20 + i), additions: 129 }), merge_queue: true, merge_wait: 4 });
+    await showing("+129");
+    await word("Ready to merge");
     await confirm();
     assert.equal(await panel.getByRole("switch", { name: "Delete the branch on GitHub" }).count(), 0);
     await merge();
@@ -315,9 +317,10 @@ try {
 
     // GitHub took a merge but could not be read to confirm it, and then only its status comes back: neither is a good
     // read, so the merge stays unconfirmed, with Refresh.
-    const held = view({ headRefOid: sha(70 + i) });
+    const held = view({ headRefOid: sha(70 + i), additions: 130 });
     setWorld({ view: held, merge_queue: true, merge_wait: 4 });
-    await showing("Ready to merge");
+    await showing("+130");
+    await word("Ready to merge");
     await confirm();
     await merge();
     await word("Merging");

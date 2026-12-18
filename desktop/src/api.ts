@@ -369,7 +369,8 @@ export type PrMerge = {
   method: MergeMethod | null;
   /** Every method the repository allows, as GitHub reported them: the person may confirm any of them. */
   methods: MergeMethod[];
-  /** The book's revision, rising with every change: the panel keeps the highest it has seen. */
+  /** Revisions are comparable only within one engine boot, request and head. */
+  boot_id: string;
   rev: number;
   /** The repository deletes merged branches itself. */
   delete_branch: boolean;

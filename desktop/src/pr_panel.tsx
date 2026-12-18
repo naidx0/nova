@@ -41,15 +41,16 @@ export function print(d: PrPanelData) {
 /** `data` with the engine's `merge` for `url` when it is about the head the panel shows (or GitHub cannot be read
  * and it is about the panel's own request): an answer for another head or request changes nothing. */
 export function withMerge(data: PrPanelData | undefined, url: string, merge: PrMerge): PrPanelData | undefined {
-  if (!data) return data;
+  // Only the serialized panel reads establish a boot. A late event or reply cannot switch it back.
+  if (!data || merge.url !== url || data.merge?.boot_id !== merge.boot_id) return data;
   const s = data.status;
   const shown = "head_sha" in s ? s.url === url && s.head_sha === merge.head
     : s.state === "unknown" && data.merge?.url === url && data.merge.head === merge.head;
   return shown && !older(data.merge, merge) ? { ...data, merge } : data;
 }
 
-/** The engine's `merge` is older than the one kept for its request: its revision (`rev`) is lower. */
-const older = (kept: PrMerge | null | undefined, m: PrMerge) => !!kept && kept.url === m.url && m.rev < kept.rev;
+const older = (kept: PrMerge | null | undefined, m: PrMerge) =>
+  !!kept && kept.boot_id === m.boot_id && kept.url === m.url && kept.head === m.head && m.rev < kept.rev;
 
 /** A panel read, keeping the `merge` the panel holds when the read's is older: a poll the engine answered before a
  * merge started never draws idle over it. */
@@ -269,7 +270,7 @@ function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; 
 /** Where the engine's merge of the shown head stands; anything but an open request is idle. */
 function mergePhase(s: PrStatus, m: PrMerge | null) {
   const live = s.state === "open" || s.state === "draft";
-  return live && m?.head === s.head_sha ? m.state : "idle";
+  return live && m?.url === s.url && m.head === s.head_sha ? m.state : "idle";
 }
 
 /** The request's word and its actions: the engine's merge state for the shown head when it is not idle, else
@@ -290,7 +291,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const live = s.state === "open" || s.state === "draft";
-  const mine = m?.head === s.head_sha ? m : null;
+  const mine = m?.url === s.url && m.head === s.head_sha ? m : null;
   const phase = mergePhase(s, m);
   // No method GitHub reported means no merge from here, whatever else the engine said.
   const unsaid = phase === "idle" && !!mine && mine.method === null;
@@ -477,7 +478,8 @@ export function PrView({ data, thread, refresh, onMerge = () => {} }: {
           </span>
         </div>
       </div>
-      <MergeBlock s={s} m={data.merge ?? null} thread={thread} refresh={refresh} onMerge={onMerge} />
+      <MergeBlock key={JSON.stringify([data.merge?.boot_id, s.url, s.head_sha])}
+        s={s} m={data.merge ?? null} thread={thread} refresh={refresh} onMerge={onMerge} />
       {failed && (
         <div className="prNotice" role="alert">
           <Warning />
@@ -518,6 +520,7 @@ export function PrPanel({ thread, hidden }: { thread?: string; hidden: boolean }
 function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   const id = Number(thread);
   const generation = useRef(0);
+  const boot = useRef<string>(undefined);
   const [data, setData] = useState<PrPanelData>();
   const active = useRef(false);
   const wait = useRef(POLL_MIN);
@@ -543,6 +546,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
     const now = print(got);
     const next = nextPoll(wait.current, now !== last.current, got.status.state);
     last.current = now;
+    boot.current = got.merge?.boot_id;
     setData((kept) => newest(kept, got));
     if (again) return void read();
     if (next == null || away()) return;
@@ -568,6 +572,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
     const off = window.nova.listen(({ topic, payload }) => {
       if (String(payload?.thread_id) !== thread || away()) return;
       if (topic === "thread://pr_merge") {
+        if (boot.current && payload.merge.boot_id !== boot.current) return void read();
         setData((d) => withMerge(d, payload.url, payload.merge));
         if (payload.merge?.state === "merged" || payload.merge?.state === "queued") void read();
       } else if (topic === "thread://pr_watch" || topic === "thread://worktree") void read();

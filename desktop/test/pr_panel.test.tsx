@@ -45,7 +45,7 @@ const HEAD = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 const HEAD_B = "b".repeat(40);
 const merge = (more: Partial<PrMerge> = {}): PrMerge =>
   ({ state: "idle", url: "https://github.com/acme/shop/pull/9", head: HEAD, can_merge: true, method: "squash",
-    methods: ["squash"], delete_branch: false, merge_queue: false, rev: 1, ...more });
+    methods: ["squash"], delete_branch: false, merge_queue: false, boot_id: "first", rev: 1, ...more });
 const draw = (data: PrPanelData) =>
   renderToStaticMarkup(<PrView data={data} thread={4} refresh={() => {}} />);
 
@@ -375,6 +375,7 @@ test("the panel leads with the engine's merge state for the shown head and offer
   assert.ok(offered(merge()) && !offered(merge()).includes("disabled"));
   assert.ok(offered(merge({ can_merge: false })).includes("disabled"), "the engine did not offer it");
   assert.ok(offered(null).includes("disabled"), "no engine state, no merge");
+  assert.ok(offered(merge({ url: status().url + "0" })).includes("disabled"), "another request offers nothing here");
   assert.ok(offered(merge({ head: HEAD_B })).includes("disabled"), "another head's state offers nothing here");
 });
 
@@ -526,6 +527,7 @@ test("a late answer for an old head never overwrites the head the panel shows", 
     await React.act(async () => confirm.click());
     shown = data(HEAD_B);
     await tell("thread://pr_watch", { thread_id: 4 });
+    assert.equal(pressed(view.host, "Merge")?.disabled, false, "the pending call belongs to the old head");
     await React.act(async () => reply(late));
     await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: late });
     assert.ok(!view.host.textContent.includes("Merge refused"), view.host.textContent);
@@ -583,6 +585,46 @@ async function live(t: TestContext, first: PrPanelData) {
 }
 const pressed = (host: Element, text: string) =>
   [...host.querySelectorAll("button")].find((b) => b.textContent === text) as HTMLButtonElement | undefined;
+
+test("a poll for a new head offers Merge even after a higher revision for the old head", async (t) => {
+  const { view, reads } = await live(t, { status: status(), detail, watch });
+  try {
+    await React.act(async () => reads[0]({ status: status(), detail, watch, merge: merge({ rev: 10 }) }));
+    await tell("thread://pr_watch", { thread_id: 4 });
+    const late = merge({ state: "merging", can_merge: false, rev: 12 });
+    await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: late });
+    await React.act(async () => reads[1]({ status: status({ head_sha: HEAD_B }), detail, watch,
+      merge: merge({ head: HEAD_B, rev: 11 }) }));
+    assert.equal(pressed(view.host, "Merge")?.disabled, false);
+    await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: { ...late, rev: 13 } });
+    assert.equal(pressed(view.host, "Merge")?.disabled, false);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a fresh engine's lower counter clears Merging and a delayed old reply cannot restore it", async (t) => {
+  const { view, reads, merges } = await live(t, { status: status(), detail, watch });
+  try {
+    await React.act(async () => reads[0]({ status: status(), detail, watch, merge: merge({ rev: 10 }) }));
+    await view.click("Merge");
+    await React.act(async () => pressed(view.host.querySelector(".prConfirm")!, "Merge")!.click());
+    const late = merge({ state: "merging", can_merge: false, rev: 12 });
+    await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: late });
+    assert.match(view.host.textContent, /Merging/);
+    await tell("thread://pr_watch", { thread_id: 4 });
+    await React.act(async () => reads[1]({ status: status(), detail, watch, merge: merge({ boot_id: "second" }) }));
+    assert.doesNotMatch(view.host.textContent, /Merging/);
+    assert.equal(pressed(view.host, "Merge")?.disabled, false);
+    await React.act(async () => merges[0](late));
+    assert.equal(pressed(view.host, "Merge")?.disabled, false);
+    await tell("thread://pr_merge", { thread_id: 4, url: status().url, merge: late });
+    assert.equal(reads.length, 3, "an event from another boot prompts a read instead of switching boots");
+    assert.equal(pressed(view.host, "Merge")?.disabled, false);
+  } finally {
+    await view.done();
+  }
+});
 
 test("a poll's idle that lands after the engine said merging never offers Merge again", async (t) => {
   const { view, reads } = await live(t, { status: status(), detail, watch });
