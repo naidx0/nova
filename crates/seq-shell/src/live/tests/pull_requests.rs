@@ -205,6 +205,8 @@ async fn the_panel_reads_each_state_and_reads_nothing_past_an_unreachable_github
     assert_eq!(v["status"]["state"], "unknown", "{v}");
     assert_eq!(v["detail"], Value::Null);
     assert_eq!(gh.calls()[before..], ["auth status".to_string()]);
+    assert!(live.pr_watch_set(tid, true, gh.path.clone()).await.is_err());
+    assert_eq!(live.pr_watch_state(tid)["watching"], false);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
