@@ -12,7 +12,7 @@ import {
 } from "./api";
 import { ActionDialog, Segments, Toggle } from "./pages";
 import { Bot } from "./roster";
-import { ChevronDown, ChevronRight, Play, Plus, Ring } from "./icons";
+import { ChevronDown, ChevronRight, Play, Plus, Ring, Shield } from "./icons";
 import "./routines.css";
 
 const DAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -253,6 +253,15 @@ function StateTag({ state, go }: { state: State; go: (page: string, id?: string)
   );
 }
 
+// Older runs may include partial output and the provider's wire message after a usage limit.
+function routineNote(note: string) {
+  if (!/hit its usage limit and stopped|usage limit reached\|/i.test(note)) return note;
+  const reset = note.match(/usage limit reached\|(\d{10})\b/i);
+  return reset
+    ? "Hit the usage limit. Resets at " + clock(new Date(Number(reset[1]) * 1000)) + "."
+    : "Hit the usage limit.";
+}
+
 function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: string) => void }) {
   if (!runs.length) return <p className="routineHistory muted">No runs yet.</p>;
   return (
@@ -260,6 +269,7 @@ function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: str
       {runs.map((run) => {
         const state = stateOf({ runs: [run], needs_you: null });
         const at = new Date(run.started_at);
+        const note = routineNote(run.note);
         return (
           <li key={run.id}>
             <time dateTime={at.toISOString()} title={at.toLocaleString()}>
@@ -270,8 +280,8 @@ function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: str
               <b>{run.status === "skipped" ? "Skipped" : state.words}</b>
             </span>
             <span className="muted tabular-nums">{took(run)}</span>
-            <span className="routineNote" title={run.note}>
-              {run.note}
+            <span className="routineNote" title={note}>
+              {note}
             </span>
             {run.thread_id ? (
               <button type="button" className="sq row" onClick={() => go("Thread", String(run.thread_id))}>
@@ -308,13 +318,13 @@ export function RoutineItem({
   const act = (p: Promise<unknown>) =>
     p.then(
       () => (fail(""), refresh()),
-      (e) => fail(reason(e)),
+      (e) => fail(routineNote(reason(e))),
     );
   const r = row.routine;
   const state = stateOf(row);
   const last = row.runs.find((x) => x.status !== "skipped");
   const running = last?.status === "running";
-  const failedStart = last?.status === "failed" && !last.thread_id && last.note;
+  const failedStart = last?.status === "failed" && !last.thread_id && routineNote(last.note);
   const waiting = row.waiting_for && {
     answer: "After your reply",
     run: "After this run",
@@ -383,7 +393,7 @@ export function RoutineItem({
         </span>
       </div>
       {r.notice && <p className="muted routineNotice">{r.notice}</p>}
-      {failedStart && !error && <p className="routineError">{failedStart}</p>}
+      {failedStart && !error && !open && <p className="routineError">{failedStart}</p>}
       {ask && (
         <div className="routineAsk" role="group" aria-label="Waits for you">
           <span>
@@ -425,7 +435,7 @@ export function RoutineItem({
         </div>
       )}
       {error && (
-        <p role="alert" className="red routineError">
+        <p role="alert" className="routineError">
           {error}
         </p>
       )}
@@ -493,7 +503,11 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
           {!free.length && <p className="muted">Each Pilot runs one routine. Make a Pilot first.</p>}
         </section>
       )}
-      {!!data?.rows.length && !rows.length && <p className="mt-4 muted">No routines in this view.</p>}
+      {!!data?.rows.length && !rows.length && (
+        <p className="mt-4 muted">
+          {filter === "Off" ? "No routines are off." : filter === "On" ? "No routines are on." : "No routines need you."}
+        </p>
+      )}
       {!!rows.length && (
         <div className="group routineList">
           {rows.map((row) => (
@@ -579,6 +593,8 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
     draftOf(existing || template?.routine, pilot?.id || available[0]?.id || "", project || "", !!existing),
   );
   const hold = data?.state?.hold_hours || 4;
+  const [showPromptError, setShowPromptError] = useState(false);
+  const promptError = d.prompt.trim() ? "" : "Say what it should do each time.";
   const [removing, setRemoving] = useState(edit === "Remove routine");
   const set = (patch: Partial<Draft>) => setDraft((was) => ({ ...was, ...patch }));
   const owner = pilots.find((p) => p.id === d.pilot);
@@ -593,6 +609,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
         title="Remove routine"
         close={() => form("")}
         confirm="Remove"
+        confirmClassName="sq solid"
         tone="danger"
         submit={async () => {
           await rpc("routine", { id: d.pilot, routine: null });
@@ -613,10 +630,10 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
       title={adding ? "New routine" : "Edit routine"}
       close={() => form("")}
       confirm={adding ? "Create routine" : "Save"}
+      confirmClassName="sq solid"
       className="routineSheet"
       disabled={!d.pilot || (adding && !available.some((p) => p.id === d.pilot))}
       submit={async () => {
-        if (!d.prompt.trim()) throw Error("Say what it should do each time.");
         await rpc("routine", { id: d.pilot, routine: routineOf(d) });
         refresh();
       }}
@@ -641,7 +658,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
         <input
           aria-label="Name"
           maxLength={60}
-          placeholder="Morning triage"
+          placeholder="Review pull requests"
           value={d.name}
           onChange={(e) => set({ name: e.target.value })}
         />
@@ -681,10 +698,21 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
           rows={4}
           maxLength={4000}
           aria-label="Instructions"
+          aria-describedby="routine-instructions-error"
+          aria-invalid={showPromptError && !!promptError}
+          ref={(field) => field?.setCustomValidity(promptError)}
+          onInvalid={(e) => {
+            e.preventDefault();
+            setShowPromptError(true);
+            e.currentTarget.focus();
+          }}
           placeholder="Check open pull requests and summarise what needs review"
           value={d.prompt}
           onChange={(e) => set({ prompt: e.target.value })}
         />
+        <small id="routine-instructions-error" role="alert" className="red" hidden={!showPromptError || !promptError}>
+          {showPromptError && promptError}
+        </small>
       </fieldset>
       <fieldset className="sheetStep">
         <legend>Where it works</legend>
@@ -703,7 +731,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
           {(
             [
               ["at", "At a time"],
-              ["every", "Every few minutes"],
+              ["every", "Repeating"],
               ["on", "On an event"],
             ] as const
           ).map(([k, name]) => (
@@ -821,7 +849,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
             disabled={readsOnly}
             onClick={() => set({ access: "work" })}
           >
-            Can make changes
+            Can make changes{readsOnly && <Shield />}
           </button>
         </div>
         <small className="muted">

@@ -3048,6 +3048,7 @@ export function ActionDialog({
   children,
   close,
   confirm,
+  confirmClassName = "primary",
   submit,
   disabled,
   tone,
@@ -3057,6 +3058,7 @@ export function ActionDialog({
   children: React.ReactNode;
   close: () => void;
   confirm: string;
+  confirmClassName?: string;
   submit: (data: Data) => Promise<void>;
   disabled?: boolean;
   tone?: "danger";
@@ -3107,7 +3109,7 @@ export function ActionDialog({
           <button type="button" disabled={busy} onClick={close}>
             Cancel
           </button>
-          <button className={"primary" + (tone ? " " + tone : "")} disabled={busy || disabled}>
+          <button className={confirmClassName + (tone ? " " + tone : "")} disabled={busy || disabled}>
             {busy ? "Saving…" : confirm}
           </button>
         </div>

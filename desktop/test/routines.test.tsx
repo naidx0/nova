@@ -223,6 +223,7 @@ test("a Read only Pilot's routine only looks: the editor turns off Can make chan
   );
   const locked = editor("read_only");
   assert.match(locked, /<button[^>]*disabled=""[^>]*>Can make changes</);
+  assert.match(locked, /disabled=""[^>]*>Can make changes<svg[^>]*aria-hidden="true"/);
   assert.ok(locked.replace(/<[^>]+>/g, "").includes("Scout is Read only, so its routine only looks."));
   const open = editor("ask_first");
   assert.doesNotMatch(open, /<button[^>]*disabled=""[^>]*>Can make changes</);
@@ -331,4 +332,60 @@ test("the routine sheet, templates, rows and history use theme measurements", as
   assert.doesNotMatch("border-top: var(--hairline) solid var(--line)", pixels);
   assert.match(css, /\.routineSheet/);
   assert.doesNotMatch(css, pixels);
+});
+
+test("disabled Run now has a quiet foreground and surface", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../src/theme.css", import.meta.url), "utf8");
+  assert.match(css, /button\.sq:not\(:disabled\):hover\s*\{[^}]*color: var\(--t1\)/);
+  const disabled = css.match(/button\.sq:disabled\s*\{([^}]*)\}/)?.[1] || "";
+  assert.match(disabled, /color: var\(--quiet\)/);
+  assert.match(disabled, /background: var\(--s1\)/);
+});
+
+test("disabled access segments stay quiet even under the pointer", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../src/pages_v2.css", import.meta.url), "utf8");
+  assert.match(css, /\.segs button\[aria-pressed="true"\]\s*\{[^}]*color: var\(--t1\)/);
+  const disabled = css.match(/\.segs button:disabled\s*\{([^}]*)\}/)?.[1] || "";
+  assert.match(disabled, /color: var\(--quiet\)/);
+  assert.match(disabled, /background: transparent/);
+});
+
+test("the routine editor uses the solid square action for both Save and Create", () => {
+  const pilot = { id: "scout", name: "Scout", agent: "claude", role: "" };
+  for (const [edit, caption] of [["Edit routine", "Save"], ["Add routine", "Create routine"]]) {
+    const html = renderToStaticMarkup(
+      <r.RoutineEditor edit={edit} home={{ projects: [], pilots: [pilot] } as any} pilot={pilot as any}
+        refresh={() => {}} form={() => {}} />,
+    );
+    const button = html.match(new RegExp(`<button[^>]*>${caption}</button>`))?.[0] || "";
+    assert.match(button, /class="sq solid"/);
+  }
+});
+
+test("a usage limit reads as a local reset time without raw provider details in the row or history", () => {
+  const show = (note: string, open: boolean) => renderToStaticMarkup(
+    <r.RoutineItem row={{ id: "atlas", pilot: "Atlas", title: "Checks", routine: routine({ every_minutes: 60 }),
+      next_at: null, runs: [run({ status: "failed", note, thread_id: null })] } as any}
+      now={0} open={open} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
+  );
+  const reset = new Date(1893456000000).toLocaleTimeString("en-US", { hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+  for (const open of [false, true]) {
+    const html = show("Added, with a test.\n\nIt hit its usage limit and stopped: Claude AI usage limit reached|1893456000", open);
+    assert.doesNotMatch(html, /Added|Claude AI|1893456000|\|/);
+    assert.ok(html.includes("Hit the usage limit."));
+    assert.ok(html.includes(reset));
+    assert.equal(show("The folder is missing.", open).split(">The folder is missing.<").length, 2);
+    assert.doesNotMatch(show("It hit its usage limit and stopped: raw provider data", open), /raw provider data/);
+  }
+});
+
+test("the instructions own their validation and the trigger covers hours as well as minutes", () => {
+  const html = renderToStaticMarkup(
+    <r.RoutineEditor edit="Add routine" home={{ projects: [], pilots: [] } as any} refresh={() => {}} form={() => {}} />,
+  );
+  assert.match(html, /<textarea[^>]*aria-describedby="routine-instructions-error"/);
+  assert.match(html, />Repeating</);
+  assert.match(html, /type="time"[^>]*aria-label="Time of day"/);
 });

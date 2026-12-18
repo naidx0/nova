@@ -3756,6 +3756,10 @@ button.sq:not(:disabled):hover {
   background: var(--line2);
   color: var(--t1);
 }
+button.sq:disabled {
+  background: var(--s1);
+  color: var(--quiet);
+}
 button.sq.solid {
   background: color-mix(in srgb, var(--t1) 92%, transparent);
   color: var(--bg);
