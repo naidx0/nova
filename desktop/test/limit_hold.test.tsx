@@ -62,8 +62,11 @@ async function openLimit(t: TestContext) {
   t.after(() => app.close());
   const page: Page = await app.firstWindow();
   page.on("pageerror", (error) => t.diagnostic(error.message));
-  page.setDefaultTimeout(3_000);
+  // A cold window keeps Playwright's default bound, as launch and firstWindow do. Its first locator compiles
+  // Playwright's script in a second world, which took a loaded Windows runner past 3 s (#454, #457).
   await page.waitForFunction(() => !!window.limitTest);
+  await page.locator("#root").waitFor({ state: "attached" });
+  page.setDefaultTimeout(3_000);
   return {
     page,
     show: (thread: string, hold?: LimitHold) => page.evaluate(({ thread, hold }) => window.limitTest.show(thread, hold), { thread, hold }),
