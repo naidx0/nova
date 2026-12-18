@@ -1,7 +1,7 @@
 // The Pull request tool in the real app, light and dark: a coding thread whose agent opened a request, read through a
 // fake gh (tests/fixtures/fake-bins/fake-gh-pr) the run rewrites between shots. Ready, checks failing with a log open,
-// waiting, conflicts, fork, blocked by a review, watched and fixing, merged, GitHub unreachable
-// and no request. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile, no network). Shots land
+// waiting, conflicts, fork, blocked by a review, the details unreadable, a merge confirming, merging, queued and
+// refused, watched and fixing, GitHub unreachable, merged in the app and no request. An isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile, no network). Shots land
 // in target/proof/desktop/pr/shots/.
 //
 //   cargo build --locked -p seq-bridge -p sequence-daemon && npm run build --prefix desktop
@@ -38,6 +38,8 @@ else writeFileSync(join(world, "bin", "gh"), `#!/bin/sh\nexec python3 "${fake}" 
 
 const URL = "https://github.com/acme/shop/pull/42";
 const HEAD = "4f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39";
+// Another head commit for each merge scene: the engine holds each merge by head.
+const sha = (n) => HEAD.slice(0, 38) + String(n).padStart(2, "0");
 const job = (n) => `https://github.com/acme/shop/actions/runs/9120/job/${n}`;
 const run = (name, conclusion, n) =>
   conclusion === "PENDING"
@@ -58,6 +60,8 @@ const thread = (id, path, line, who, body, more = {}) => ({
   ...more,
 });
 const graphql = (threads = [], reviews = []) => ({ data: { repository: {
+  mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false,
+  viewerDefaultMergeMethod: "SQUASH", deleteBranchOnMerge: true,
   pullRequest: {
     participants: { nodes: [{ login: "mara-lind" }, { login: "tomas-ek" }, { login: "priya-raman" }] },
     reviews: { nodes: reviews }, reviewThreads: { nodes: threads },
@@ -165,10 +169,12 @@ try {
 
     setWorld({ graphql: graphql([], []) });
     await showing("Ready to merge");
-    const action = panel.getByRole("button", { name: "Merge on GitHub" });
-    assert.ok(await action.isEnabled());
-    const box = await action.boundingBox();
-    assert.ok(box && box.width >= 150 && box.height >= 44);
+    for (const name of ["Merge", "Merge on GitHub"]) {
+      const action = panel.getByRole("button", { name, exact: true });
+      assert.ok(await action.isEnabled(), name);
+      const box = await action.boundingBox();
+      assert.ok(box && box.width >= 150 && box.height >= 44, name);
+    }
     await shot(`ready-${theme}`);
 
     setWorld({ view: view({ isCrossRepository: true, headRepositoryOwner: { login: "team" }, headRepository: { name: "shop" } }) });
@@ -240,6 +246,45 @@ try {
   }
   await panel.evaluate((el) => el.scrollTop = 0);
 
+  // Merging in the app: the engine holds each merge; the panel draws what it says.
+  const word = (text) => panel.locator(".prState b", { hasText: text }).waitFor({ timeout: 20000 });
+  const confirm = async () => {
+    await panel.getByRole("button", { name: "Merge", exact: true }).click();
+    await panel.getByRole("group", { name: "Confirm merge" }).waitFor();
+  };
+  const merge = () => panel.getByRole("group", { name: "Confirm merge" }).getByRole("button", { name: "Merge", exact: true }).click();
+  for (const theme of ["light", "dark"]) {
+    const i = theme === "light" ? 0 : 1;
+    await setTheme(theme);
+    await panel.evaluate((el) => el.scrollTop = 0);
+    setWorld({ view: view({ headRefOid: sha(10 + i) }), graphql: null });
+    await showing("Details could not be read");
+    assert.ok(await panel.getByRole("button", { name: "Merge", exact: true }).isDisabled());
+    await shot(`details-error-${theme}`);
+
+    setWorld({ view: view({ headRefOid: sha(20 + i) }), merge_queue: true, merge_wait: 4 });
+    await showing("Ready to merge");
+    await confirm();
+    assert.equal(await panel.getByRole("switch", { name: "Delete the branch on GitHub" }).getAttribute("aria-checked"), "true");
+    await page.waitForTimeout(250);
+    await shot(`confirming-${theme}`);
+    await merge();
+    await word("Merging");
+    await page.waitForTimeout(300);
+    await shot(`merging-${theme}`);
+    await word("Queued");
+    await page.waitForTimeout(300);
+    await shot(`queued-${theme}`);
+
+    setWorld({ view: view({ headRefOid: sha(30 + i) }), merge: 'GraphQL: Required status check "e2e" is expected. (mergePullRequest)' });
+    await showing("Ready to merge");
+    await confirm();
+    await merge();
+    await word("Merge refused");
+    await page.waitForTimeout(300);
+    await shot(`refused-${theme}`);
+  }
+
   // Watched: a failing check and a review comment go to the agent in one follow-up, and the panel says so.
   setWorld({
     view: view({ reviewDecision: "", statusCheckRollup: [run("build", "SUCCESS", 1), run("unit tests", "FAILURE", 2), run("lint", "SUCCESS", 3), run("e2e", "SUCCESS", 4)] }),
@@ -266,9 +311,12 @@ try {
   }
   await panel.getByRole("switch", { name: "Watch this PR and fix" }).click();
 
-  // GitHub reports the result of a merge made outside the app.
-  setWorld({ view: view({ state: "MERGED" }) });
-  await showing("Merged");
+  // A merge made in the app lands.
+  setWorld({ view: view({ headRefOid: sha(40) }) });
+  await showing("Ready to merge");
+  await confirm();
+  await merge();
+  await word("Merged");
   assert.equal(await panel.getByRole("button", { name: "Merge on GitHub" }).count(), 0);
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
@@ -278,7 +326,8 @@ try {
   const { readFileSync } = await import("node:fs");
   const calls = readFileSync(ghWorld + ".log", "utf8").split(/\r?\n/);
   const merges = calls.filter((l) => l.startsWith("pr merge"));
-  assert.deepEqual(merges, []);
+  const branch = "--delete-branch --repo github.com/acme/shop";
+  assert.deepEqual(merges, [20, 30, 21, 31, 40].map((n) => `pr merge ${URL} --squash --match-head-commit ${sha(n)} ${branch}`));
   writeFileSync(join(evidence, "gh-calls.txt"), calls.join("\n"));
   console.log("Verified the Pull request tool in", evidence);
 } catch (err) {

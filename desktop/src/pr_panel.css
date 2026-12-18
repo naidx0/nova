@@ -1,5 +1,6 @@
-/* The Pull request tool (pr_panel.tsx): the request's title and branches, one word for whether it can merge, then
-   Checks, Review, Participants and the watch, each a flat card a --space-12 from the next. Tokens only, so
+/* The Pull request tool (pr_panel.tsx): the request's title and branches, one word for whether it can merge with its
+   Merge actions and their confirmation, a notice when the details could not be read, then Checks, Review, Participants
+   and the watch, each a flat card a --space-12 from the next. Tokens only, so
    light and dark follow theme.css; the panel's own sizes below are made of them. */
 .prPanel {
   --pr-hair: calc(var(--space-4) / 2);
@@ -103,9 +104,57 @@
   font-weight: 550;
   letter-spacing: -0.01em;
 }
-.prState span {
+.prState > div > b {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.prState > div > span {
   color: var(--t2);
   font-size: var(--f12);
+}
+.prButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.prConfirm, .prNotice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--r-xs);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+.prConfirm p {
+  margin: 0;
+  color: var(--t1);
+  font-size: var(--f13);
+  line-height: 1.5;
+}
+.prNotice {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.prNotice > svg {
+  color: var(--del-text);
+}
+.prNotice > div {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--pr-hair);
+  min-width: min(100%, 24ch);
+}
+.prNotice b {
+  font-weight: 550;
+  color: var(--t1);
+}
+.prNotice span {
+  color: var(--t2);
+  font-size: var(--f12);
+  overflow-wrap: anywhere;
 }
 .prState[data-tone="ok"] b,
 .prState[data-tone="done"] b {
