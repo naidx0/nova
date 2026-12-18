@@ -554,9 +554,10 @@ async fn a_pr_watch_fix_turn_is_refused_computer_use_and_runs_everything_else() 
 async fn a_watched_pr_is_told_once_per_verdict_and_fixed_at_most_three_times() {
     let dir = scratch("pr-watch");
     let project = wt_project(&dir);
+    // These verdict changes all exercise the retry limit on one known commit.
     let view = |state: &str, mergeable: &str, test: &str| {
         format!(
-            r#"{{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"{state}","isCrossRepository":false,"headRepositoryOwner":{{"login":"o"}},"headRepository":{{"name":"r"}},"isDraft":false,"mergeable":"{mergeable}","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"","body":"","statusCheckRollup":[{{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}},{{"name":"test","status":"COMPLETED","conclusion":"{test}"}}]}}"#
+            r#"{{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","isCrossRepository":false,"headRepositoryOwner":{{"login":"o"}},"headRepository":{{"name":"r"}},"isDraft":false,"mergeable":"{mergeable}","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"","body":"","statusCheckRollup":[{{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}},{{"name":"test","status":"COMPLETED","conclusion":"{test}"}}]}}"#
         )
     };
     let (_bin, path) = fake_gh_view(&dir, &view("OPEN", "MERGEABLE", "FAILURE"), None);
