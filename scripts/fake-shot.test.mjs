@@ -17,13 +17,13 @@ const PROMPT = `<sequence>\nYou are Claude Code, working in Sequence Nova. Appro
 const ANSWER = "Header now stays put on scroll.";
 
 /** Runs one fake: `lines` go to stdin, stdout's JSON lines are collected until `done(line)` or the process ends. */
-function run(fake, args, { shot, lines = [], stdin, done = () => false, env = {} }) {
+function run(fake, args, { shot, lines = [], stdin, done = () => false, env = {}, timeout }) {
   return new Promise((ok, no) => {
     const e = { ...process.env, CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
     delete e.FAKE_SHOT;
     delete e.FAKE_CONTEXT_TOKENS;
     Object.assign(e, env, shot ? { FAKE_SHOT: "1" } : {});
-    const p = spawn(PY, [path.join(BINS, fake), ...args], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env: e });
+    const p = spawn(PY, [path.join(BINS, fake), ...args], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env: e, timeout });
     const got = []; let buf = "", raw = "", ended = false;
     const end = () => { if (!ended) { ended = true; p.stdin.end(); } };
     p.on("error", no);
@@ -38,6 +38,18 @@ function run(fake, args, { shot, lines = [], stdin, done = () => false, env = {}
     p.on("close", () => ok({ got, raw }));
     if (stdin !== undefined) { p.stdin.write(stdin); end(); }
     for (const l of lines) p.stdin.write(JSON.stringify(l) + "\n");
+  });
+}
+
+for (const hook of ["USAGE LIMIT", "STUCK"]) {
+  test(`fake-claude: a review quoting ${hook} still answers with findings`, async () => {
+    const text = "You review a code change before it is merged.\n+++ b/cart.js\n" + hook;
+    const { got } = await run("fake-claude", ["-p", "--input-format", "stream-json", "--output-format", "stream-json"], {
+      lines: [{ type: "user", message: { content: [{ type: "text", text }] } }],
+      done: (m) => m.type === "result", timeout: 10000,
+    });
+    assert.ok(got.some((m) => m.message?.content?.some((c) => c.text?.includes('"findings"'))), JSON.stringify(got));
+    assert.equal(got.at(-1).result, "ok");
   });
 }
 

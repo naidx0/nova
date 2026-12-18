@@ -1345,10 +1345,9 @@ async fn a_delegated_writing_child_works_in_its_own_worktree_and_the_lead_merges
         Some(format!("seq/{child}"))
     );
 
-    // The lead reviews the diff, commits, and merges.
-    let d = h
-        .worktree(&caller, &wt_args("diff", child, None))
-        .await
+    // The desktop reads the patch. The lead can only land the changes.
+    let d = live
+        .worktree_action(child, "diff", None, false, 16 * 1024)
         .unwrap();
     assert!(
         d["files"]
@@ -1405,7 +1404,7 @@ async fn a_delegated_writing_child_works_in_its_own_worktree_and_the_lead_merges
     );
     // Only the lead's own side threads, and never from the depth cap.
     let e = h
-        .worktree(&in_plain, &wt_args("diff", child, None))
+        .worktree(&in_plain, &wt_args("merge", child, None))
         .await
         .unwrap_err()
         .to_string();
@@ -1417,7 +1416,7 @@ async fn a_delegated_writing_child_works_in_its_own_worktree_and_the_lead_merges
         depth: seq_mcp::DEFAULT_MAX_DEPTH,
     };
     assert!(matches!(
-        h.worktree(&deep, &wt_args("diff", child, None)).await,
+        h.worktree(&deep, &wt_args("merge", child, None)).await,
         Err(HarnessError::DepthCap(_))
     ));
     let _ = std::fs::remove_dir_all(dir);

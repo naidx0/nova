@@ -1764,6 +1764,11 @@ impl Harness for AppHarness {
         // The check above is repeated with the claim, in one call under the store lock: of two calls that race, one
         // runs the turn and the other is told the thread is working (security review of ux-w17, M1).
         let (noted, prompt_id) = {
+            // A review holds this reservation until its snapshot is complete. The claim then marks the turn queued.
+            let _start = live
+                .run_ids
+                .reserve_start(thread_id)
+                .map_err(|why| HarnessError::NoTeam(why.into()))?;
             let s = live.store.guard();
             let (_, prompt_id) =
                 sequence_core::team::claim_turn_for_run(&s, parent, thread_id, prompt, &run_id)
@@ -2474,24 +2479,23 @@ impl Harness for AppHarness {
         let lead = self.lead_within_depth(caller)?;
         sequence_core::team::owned(&self.0.store.guard(), lead, args.thread_id)
             .map_err(HarnessError::NoTeam)?;
-        if args.action != "diff" {
-            self.owner_allows(caller, || {
-                let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;
-                ask["prompt"] = json!(args.message);
-                Ok(ask)
-            })
-            .await?;
+        // Socket callers can bypass the MCP descriptor. Only worktree writes reach the desktop handler.
+        if !matches!(args.action.as_str(), "commit" | "merge" | "discard") {
+            return Err(HarnessError::Failed(format!(
+                "worktree has no action {:?}",
+                args.action
+            )));
         }
+        self.owner_allows(caller, || {
+            let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;
+            ask["prompt"] = json!(args.message);
+            Ok(ask)
+        })
+        .await?;
         let live = self.0.clone();
         let a = args.clone();
         crate::rt::spawn_blocking(move || {
-            live.worktree_action(
-                a.thread_id,
-                &a.action,
-                a.message.as_deref(),
-                false,
-                WORKTREE_PATCH_MAX,
-            )
+            live.worktree_action(a.thread_id, &a.action, a.message.as_deref(), false, 0)
         })
         .await
         .map_err(|e| HarnessError::Failed(e.to_string()))?

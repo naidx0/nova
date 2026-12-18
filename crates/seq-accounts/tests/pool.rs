@@ -302,6 +302,10 @@ fn a_provider_endpoint_carries_its_name_listed_model_and_wire_api_into_the_spawn
         );
     }
     assert!(!args.iter().any(|x| x.contains("sk-or-x")));
+    let mut routed = args.clone();
+    let index = routed.iter().position(|v| v.starts_with("model=")).unwrap();
+    routed.drain(index - 1..=index);
+    assert_eq!(s.cli_args_for_model(&a.id, true).unwrap(), routed);
     assert!(s
         .run_env(&a.id)
         .unwrap()

@@ -994,6 +994,8 @@ BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT N
 CREATE TRIGGER IF NOT EXISTS routine_runs_kept_ended AFTER INSERT ON routine_runs WHEN new.ended_at IS NOT NULL
 BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL AND id NOT IN (
   SELECT id FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50); END;
+CREATE TABLE IF NOT EXISTS code_reviews(
+  thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, findings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The uid a message written here is logged under, bound when it is written (a streamed reply's to its first row), so
 -- its live event carries it before the log takes it (`memlayers::oplog::THREADS_SCHEMA` binds it, a reply's fold moves
@@ -3957,6 +3959,8 @@ impl Store {
             crate::memlayers::oplog::msg_pending(&tx)?;
         }
         tx.commit()?;
+        // A failed review write must never roll back recovery of interrupted chats.
+        self.fail_running_reviews(None, crate::review::STOPPED)?;
         Ok(orphans.len())
     }
     /// The `app_kv` key a `seqd brief` run keeps its process id under while it drives `thread`.
@@ -5505,6 +5509,35 @@ impl Store {
                 r.get(0)
             })
             .optional()
+    }
+
+    pub(crate) fn review_record(&self, id: i64) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT findings FROM code_reviews WHERE thread_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub(crate) fn review_save(&self, id: i64, data: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO code_reviews(thread_id,findings) VALUES(?1,?2)
+            ON CONFLICT(thread_id) DO UPDATE SET findings=excluded.findings",
+            params![id, data],
+        )?;
+        Ok(())
+    }
+
+    /// Only update the status, preserving the previous findings even if publishing new ones failed.
+    pub(crate) fn fail_running_reviews(&self, thread: Option<i64>, reason: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE code_reviews SET findings=json_set(findings,'$.state','failed','$.error',?2)
+             WHERE (?1 IS NULL OR thread_id=?1) AND json_valid(findings) AND json_extract(findings,'$.state')='running'",
+            params![thread,reason],
+        )?;
+        Ok(())
     }
 
     pub fn thread(&self, id: i64) -> Result<Option<Thread>> {
