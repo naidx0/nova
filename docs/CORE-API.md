@@ -2021,7 +2021,8 @@ and role at the top of its prompt.
   its run under one store lock (`routines::claim`): one that is off or gone, has any run still open (being started, or
   its thread queued, running or waiting on a question), or changed since an approved relaunch was saved starts nothing,
   and a send to another computer is recorded before it is sent. A scheduled or event start also compares the planned
-  hash and last start (`last_routine_start`) under that lock. If either changed, it creates no run record.
+  hash and last start (`last_routine_start`) under that lock. Recording a missed slot uses the same check.
+  A changed version, last start or late-slot policy discards the plan without recording a run.
   A routine that only looks runs as a Read only Pilot's run does
   (`routines::run_mate`). If its Pilot runs elsewhere, a scheduled attempt records one failed run with
   `routines::READ_ONLY_HERE`. A manual attempt returns the same reason without starting a run.

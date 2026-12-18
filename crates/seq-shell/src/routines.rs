@@ -1460,44 +1460,42 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
             .collect()
     };
     for (t, w, last) in plan {
-        match w {
-            Wake::No => {}
-            Wake::Skip => {
-                let hours = live.store.lock().unwrap().brake_hours();
-                let still = live.store.lock().unwrap().routine_running(&t.id);
-                let _ = live.store.lock().unwrap().begin_routine_run(
-                    &t.id,
-                    event.unwrap_or("every"),
-                    "skipped",
-                    &if still {
-                        "Skipped: the last run is still going".to_string()
-                    } else {
-                        format!("Paused: nobody has looked in {hours} hours")
-                    },
-                );
-                let _ = live.events.send(
-                    "routines://run",
-                    serde_json::json!({ "teammate": t.id, "status": "skipped" }),
-                );
-            }
-            Wake::Missed => {
-                let _ = live
-                    .store
-                    .lock()
-                    .expect("core locks do not poison")
-                    .begin_routine_run(&t.id, "late", "missed", MISSED_NOTE);
-                let _ = live.events.send(
-                    "routines://run",
-                    serde_json::json!({ "teammate": t.id, "status": "missed", "note": MISSED_NOTE }),
-                );
-            }
-            Wake::Run(why) => {
-                let plan = Plan {
-                    rev: tm::routine_rev(&t),
-                    last,
-                };
-                let _ = run_with(live, &t, why, Ask::Planned(plan));
-            }
+        apply_wake(live, &t, w, last, event);
+    }
+}
+
+fn apply_wake(live: &Arc<Live>, t: &Teammate, w: Wake, last: Option<i64>, event: Option<&str>) {
+    match w {
+        Wake::No => {}
+        Wake::Skip => {
+            let hours = live.store.lock().unwrap().brake_hours();
+            let still = live.store.lock().unwrap().routine_running(&t.id);
+            let _ = live.store.lock().unwrap().begin_routine_run(
+                &t.id,
+                event.unwrap_or("every"),
+                "skipped",
+                &if still {
+                    "Skipped: the last run is still going".to_string()
+                } else {
+                    format!("Paused: nobody has looked in {hours} hours")
+                },
+            );
+            let _ = live.events.send(
+                "routines://run",
+                serde_json::json!({ "teammate": t.id, "status": "skipped" }),
+            );
+        }
+        Wake::Missed | Wake::Run(_) => {
+            let plan = Plan {
+                rev: tm::routine_rev(t),
+                last,
+            };
+            let (why, ask) = if let Wake::Run(why) = w {
+                (why, Ask::Planned(plan))
+            } else {
+                ("late", Ask::Missed(plan))
+            };
+            let _ = run_with(live, t, why, ask);
         }
     }
 }
@@ -1552,6 +1550,8 @@ enum Ask<'a> {
     Now,
     /// A scheduler pass (the routine's slot came, or an event it wakes on), with what the pass saw.
     Planned(Plan),
+    /// A skipped late slot consumes the same claim as a start.
+    Missed(Plan),
     /// An approved relaunch, saved under this key.
     Resume(&'a str),
 }
@@ -1565,7 +1565,7 @@ struct Plan {
 }
 
 /// The run `why` claims for teammate `id`, read again from the store under the caller's lock: its profile as it runs
-/// (read only when its routine only looks), the routine, and the run record. `None` for a stale plan or a consumed
+/// (read only when its routine only looks), the routine, and the run record. `None` for a missed slot, stale plan or consumed
 /// relaunch. A routine that is off, gone, already running, or changed since an approved relaunch was saved claims nothing.
 fn claim(
     s: &sequence_core::Store,
@@ -1580,16 +1580,20 @@ fn claim(
         .ok_or(OFF_OR_GONE)?;
     let r = t.routine.clone().filter(|r| r.enabled).ok_or(OFF_OR_GONE)?;
     let rev = tm::routine_rev(&t);
-    if let Ask::Planned(plan) = ask {
+    if let Ask::Planned(plan) | Ask::Missed(plan) = ask {
         // An edit or another start won the race, even if that run has already finished.
-        if rev != plan.rev || s.last_routine_start(id) != plan.last {
+        if rev.is_none() || rev != plan.rev || s.last_routine_start(id) != plan.last {
+            return Ok(None);
+        }
+        // A missed-slot preference can change without invalidating an approval.
+        if why == "late" && matches!(ask, Ask::Missed(_)) != (r.missed == Some(tm::Missed::Skip)) {
             return Ok(None);
         }
     }
     if s.routine_running(id) {
         return Err("That routine is already running.".into());
     }
-    if tm::only_looks(&t, &r) && t.device.is_some() {
+    if !matches!(ask, Ask::Missed(_)) && tm::only_looks(&t, &r) && t.device.is_some() {
         // A migration or a later Pilot edit can make a saved routine local-only. Consume the slot once.
         if matches!(ask, Ask::Planned(_)) {
             s.begin_routine_run(id, why, "failed", READ_ONLY_HERE)
@@ -1621,6 +1625,15 @@ fn claim(
                 Some(run) => run,
                 None => return Ok(None),
             }
+        }
+        Ask::Missed(_) => {
+            s.begin_routine_run(id, why, "missed", MISSED_NOTE)
+                .map_err(|e| e.to_string())?;
+            events.emit(
+                "routines://run",
+                serde_json::json!({ "teammate": id, "status": "missed", "note": MISSED_NOTE }),
+            );
+            return Ok(None);
         }
         Ask::Now | Ask::Planned(_) => s
             .start_routine_run(id, why, rev.as_deref())
@@ -3256,5 +3269,27 @@ mod tests {
             assert!(runs[0].ended_at.is_some());
             assert!(!s.routine_running(&t.id));
         }
+    }
+    #[test]
+    fn a_missed_slot_rechecks_the_plan_before_recording_it() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Read);
+        t.routine.as_mut().unwrap().missed = Some(tm::Missed::Skip);
+        let apply = |current: &Teammate| {
+            store.lock().unwrap().put_teammate(current).unwrap();
+            apply_wake(&live, &t, Wake::Missed, None, None);
+            store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap()
+        };
+        let mut off = t.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        assert!(apply(&off).is_empty());
+        let mut edited = t.clone();
+        edited.routine.as_mut().unwrap().prompt = "Different job".into();
+        assert!(apply(&edited).is_empty());
+        let mut catch_up = t.clone();
+        catch_up.routine.as_mut().unwrap().missed = None;
+        assert!(apply(&catch_up).is_empty());
+        assert_eq!(apply(&t)[0].status, "missed");
+        assert_eq!(apply(&t).len(), 1);
     }
 }
