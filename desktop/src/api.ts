@@ -350,7 +350,10 @@ export type PrDetail = {
   threads: { path: string; line: number | null; outdated: boolean; comments: PrComment[] }[];
   reviews: PrComment[];
   participants: string[];
-  method: MergeMethod;
+  /** The repository's method, or null when GitHub did not report one: nothing is merged on a guess. */
+  method: MergeMethod | null;
+  /** Every method the repository allows, as GitHub reported them. */
+  methods: MergeMethod[];
   delete_branch: boolean;
   queued: boolean;
   merge_queue: boolean;
@@ -362,7 +365,8 @@ export type PrMerge = {
   url: string;
   head: string;
   can_merge: boolean;
-  method: MergeMethod;
+  /** Null when GitHub did not report how the repository merges: the engine refuses any merge then. */
+  method: MergeMethod | null;
   /** The repository deletes merged branches itself. */
   delete_branch: boolean;
   /** The base requires a merge queue: gh is never asked to delete the branch. */

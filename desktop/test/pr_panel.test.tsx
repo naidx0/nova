@@ -39,7 +39,7 @@ const watch = { watching: false, verdict: null, fixes: 0, head: "", tries: 0, li
 const detail: PrDetail = {
   threads: [{ path: "src/form.ts", line: 12, outdated: false, comments: [
     { id: "comment:1", author: "rui", body: "Off by one here.", url: "", association: "MEMBER" }] }],
-  reviews: [], participants: ["ana", "rui"], method: "squash", delete_branch: false, queued: false, merge_queue: false,
+  reviews: [], participants: ["ana", "rui"], method: "squash", methods: ["squash"], delete_branch: false, queued: false, merge_queue: false,
 };
 const HEAD = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 const HEAD_B = "b".repeat(40);
@@ -565,6 +565,19 @@ test("the confirmation belongs to one request, head, base and method: the same c
   } finally {
     await view.done();
   }
+});
+
+test("a repository whose merge method GitHub did not report offers no Merge and says why", () => {
+  const unknown: PrDetail = { ...detail, method: null, methods: [] };
+  // The engine refuses with no method known; even a stale can_merge never enables Merge here.
+  for (const can_merge of [false, true]) {
+    const html = draw({ status: status(), detail: unknown, watch, merge: merge({ method: null, can_merge }) });
+    const button = /<button[^>]*class="sq solid"[^>]*>(?:(?!<\/button>).)*Merge<\/button>/.exec(html)?.[0] ?? "";
+    assert.ok(button.includes("disabled"), `can_merge ${can_merge}: Merge is disabled`);
+    assert.ok(html.includes("GitHub did not say how this repository merges"), `can_merge ${can_merge}: the reason`);
+    assert.match(html, /Merge on GitHub/);
+  }
+  assert.doesNotMatch(draw({ status: status(), detail, watch, merge: merge() }), /did not say how/);
 });
 
 test("a repository that deletes merged branches says so, and a required queue offers no switch", () => {

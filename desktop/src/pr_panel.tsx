@@ -272,7 +272,9 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   const live = s.state === "open" || s.state === "draft";
   const mine = m?.head === s.head_sha ? m : null;
   const phase = live ? mine?.state ?? "idle" : "idle";
-  const can = phase === "idle" && !!mine?.can_merge && !sending;
+  // No method GitHub reported means no merge from here, whatever else the engine said.
+  const unsaid = phase === "idle" && !!mine && mine.method === null;
+  const can = phase === "idle" && !!mine?.can_merge && !unsaid && !sending;
   const confirming = !!(ask && mine && can && ask.url === s.url && ask.head === mine.head && ask.base === s.base
     && ask.method === mine.method && ask.seed === mine.delete_branch);
   // Only a repository that leaves its branches alone, with no required queue, lets the person choose.
@@ -312,6 +314,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
     : phase === "queued" ? <>Merges into <span className="mono">{s.base}</span> when GitHub's queue reaches it</>
     : phase === "refused" ? mine?.reason?.replace(/\.+$/, "")
     : phase === "unknown" ? "GitHub did not answer. Refresh to check."
+    : unsaid && s.mergeability === "ready" ? "GitHub did not say how this repository merges. Merge it on GitHub."
     : s.mergeability === "conflicts" ? <><span className="mono">{s.head}</span> conflicts with <span className="mono">{s.base}</span></>
     : s.mergeability === "merged" ? <>Merged into <span className="mono">{s.base}</span></>
     : stateNote(s);
@@ -331,7 +334,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
         {live && !confirming && (phase === "idle" ? (
           <div className="prButtons">
             <button type="button" className="sq solid" disabled={!can}
-              onClick={() => mine && setAsk({
+              onClick={() => mine?.method && setAsk({
                 url: s.url, head: mine.head, base: s.base, method: mine.method, seed: mine.delete_branch, drop: false,
               })}>
               <GitPullRequest />
@@ -352,7 +355,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
       {confirming && ask && mine && (
         <div className="prConfirm" role="group" aria-label="Confirm merge">
           <p>
-            Merge #{s.number} into <span className="mono">{s.base}</span> {methodSays[mine.method]}, at{" "}
+            Merge #{s.number} into <span className="mono">{s.base}</span> {methodSays[ask.method]}, at{" "}
             <span className="mono">{short(mine.head)}</span>?
           </p>
           {mine.delete_branch ? <p className="prQuiet">This repository deletes the branch after merge.</p>
