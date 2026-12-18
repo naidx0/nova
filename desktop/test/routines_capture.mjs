@@ -159,6 +159,21 @@ try {
   assert.equal(by["Triage my inbox"].runs.length, 0);
   await btn(row("Fix failing checks").locator(".routineAsk"), "Decline");
   await row("Fix failing checks").locator(".routineAsk").waitFor({ state: "detached", timeout: 30000 });
+  // A named zone and six days can be wider than the Pilot's details panel.
+  const inbox = by["Triage my inbox"];
+  await call("routine", {
+    id: inbox.id,
+    routine: {
+      ...inbox.routine,
+      at: { time: "08:00", weekdays: [1, 2, 3, 4, 5, 6], tz: "America/Argentina/Buenos_Aires" },
+    },
+  });
+  await click("Refresh");
+  await click("Workspace");
+  await page.getByText("Atlas", { exact: true }).first().click();
+  const details = page.locator(".inspector .toolRow").filter({ hasText: "Buenos Aires" });
+  await details.waitFor();
+  assert.ok(await details.evaluate((el) => el.scrollWidth <= el.clientWidth), "the schedule fits the inspector");
   console.log("Verified the Routines area in", evidence);
 } catch (err) {
   console.error(String(err));

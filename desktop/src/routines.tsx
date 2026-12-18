@@ -536,13 +536,13 @@ export function PilotRoutine({ pilot, edit, refresh }: { pilot: Pilot; edit: (ac
     );
   return (
     <div className="line toolRow py-3">
-      <span className="min-w-0 grow">
+      <div className="routineMain flex-1">
         <b>{r.name || r.prompt.split("\n")[0]}</b>
         <small className="muted routineMeta">
           <span>{whenWords(r)}</span>
           {!r.enabled && <span>Off</span>}
         </small>
-      </span>
+      </div>
       <span className="flex items-center gap-2 shrink-0">
         <button type="button" className="sq row" onClick={() => edit("Edit routine")}>
           Edit

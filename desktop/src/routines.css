@@ -58,8 +58,9 @@
   color: var(--t1);
   white-space: normal;
 }
-.routineMeta {
+.routineMain .routineMeta {
   display: flex;
+  white-space: normal;
   flex-wrap: wrap;
   gap: 0 var(--space-12);
   font-size: var(--f12);
