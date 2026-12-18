@@ -838,7 +838,7 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
     // Dropping the wrapper socket while the card is visible withdraws it from the registry and the chat.
     let abandoned = ask(form.clone());
     let (old, _, _) = card(&mut rx).await;
-    assert_eq!(live.hub.pending_ids(), [old.clone()]);
+    assert_eq!(live.hub.pending_ids(), std::slice::from_ref(&old));
     abandoned.abort();
     assert!(abandoned.await.unwrap_err().is_cancelled());
     let resolved = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
@@ -851,7 +851,7 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
     let asked = ask(form.clone());
     let (id, tool, input) = card(&mut rx).await;
     assert_ne!(old, id);
-    assert_eq!(live.hub.pending_ids(), [id.clone()]);
+    assert_eq!(live.hub.pending_ids(), std::slice::from_ref(&id));
     assert!(!live.hub.answer_vendor(thread, &old, &json!({"q0":"stale"})));
     assert_eq!(tool, "elicitation");
     assert_eq!(input["message"], "Tracker: Which project?", "{input}");
