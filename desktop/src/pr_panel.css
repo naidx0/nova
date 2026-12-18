@@ -118,6 +118,14 @@
   flex-wrap: wrap;
   gap: var(--space-8);
 }
+/* The actions keep one row beside the word, or move under it whole, before the buttons themselves wrap. */
+.prState > .prButtons {
+  flex: 1 0 auto;
+  flex-direction: row;
+  gap: var(--space-8);
+  justify-content: flex-end;
+  max-width: 100%;
+}
 .prConfirm, .prNotice {
   display: flex;
   flex-direction: column;
