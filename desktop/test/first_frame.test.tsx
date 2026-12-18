@@ -47,6 +47,14 @@ before(async () => {
         global.batches = [];
         return {removed: 1, threads: ["12"]};
       }
+      if (op === "history.list" && global.aliasPages) return global.aliasPages.shift();
+      if (op === "history.import" && global.aliasPages) {
+        global.picked = args.items;
+        return {added:args.items.length,failed:0,thread:null,batch:"picked"};
+      }
+      if (op === "detail" && global.importedMessages) return {
+        detail:{thread_id:args.thread}, messages:global.importedMessages, imported:{provider:"claude",model:"test"}
+      };
       if (op === "history.import" && global.failImport) return new Promise((_, reject) => {
         global.completeImport = () => reject(Error("Cannot read transcript"));
       });
@@ -59,12 +67,12 @@ before(async () => {
       if (op === "history.list" && global.holdScan) return new Promise(resolve => global.finishScan = () => {
         global.holdScan = false;
         if (global.emptyScan) return resolve({items:[],more:false,oversized:0});
-        resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",at:1000},
-          {key:"claude:id",file:"id",path:"/",sensitive:true,at:1000}], more:false, oversized:3});
+        resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",resolved:"/work",at:1000},
+          {key:"claude:id",file:"id",path:"/",resolved:"/",sensitive:true,at:1000}], more:false, oversized:3});
       });
       if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
-        ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, at: 1000 })), more:false };
-      if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", at: 1000 }], more: false };
+        ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
+      if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
       if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
@@ -614,10 +622,61 @@ test("a background failure stays in Settings without interrupting typing", async
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   assert.equal(await page.getByRole("dialog").count(),0);
   assert.equal(await box.inputValue(),"still writing");
+  assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
   assert.ok(await box.evaluate(el => el === document.activeElement));
   await page.getByTitle("Settings",{exact:true}).click();
   await page.locator(".sheet nav button").filter({hasText:"General"}).click();
   await page.locator(".sheet").getByText(/Import failed/).waitFor();
+  assert.equal(await page.locator("[data-sonner-toast]").count(), 0);
   await page.getByText("Import projects",{exact:true}).click();
   await page.getByText("Import 1 project").waitFor();
+});
+
+test("when an alias changes between pages, its new sensitive target starts unchecked", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = true;
+    engine.aliasPages = [
+      {items:[{key:"claude:one", file:"one", path:"/alias", resolved:"/studio", at:3000}], more:true},
+      {items:[
+        {key:"codex:two", file:"two", path:"/alias", resolved:"/home/.codex", sensitive:true, at:2000},
+        {key:"codex:three", file:"three", path:"/other", resolved:"/studio", at:1000},
+      ], more:false},
+    ];
+    engine.startEngine();
+  });
+  await page.getByText("Load older threads").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Load older threads").waitFor({state:"detached"});
+  await dialog.getByText(/2 threads/).waitFor();
+  assert.equal(await dialog.getByRole("checkbox", {checked:false}).count(),1);
+  assert.equal(await dialog.getByRole("checkbox", {checked:true}).count(),1);
+  assert.match(await dialog.innerText(), /2 threads/);
+  assert.equal(await dialog.locator("label:has(input:not(:checked)) code").innerText(), "/home/.codex");
+  assert.match(await dialog.innerText(), /Root or home folder/);
+  await dialog.getByText("Import 1 project").click();
+  await dialog.waitFor({state:"detached"});
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).picked.map((i:any) => i.key)),["claude:one","codex:three"]);
+});
+
+test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.importedMessages = [
+      {id:1, role:"user", body:"Which branch?"},
+      {id:2, role:"agent", body:"Use the preview branch."},
+      {id:3, role:"user", body:"Unanswered follow-up"},
+    ];
+    engine.startEngine([{id:"1",title:"Preview",workspace:"Studio",folder:"/studio",status:"Idle",imported:true}]);
+  });
+  await page.locator(".threadLink").getByText("Preview",{exact:true}).click();
+  await page.getByRole("button",{name:"Continue in a new thread"}).click();
+  await box.waitFor();
+  assert.match(await box.inputValue(), /Which branch\?[\s\S]*Use the preview branch/);
+  assert.doesNotMatch(await box.inputValue(), /Unanswered/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });

@@ -15,7 +15,7 @@ test("folders combine both providers, newest first, with counts, date and opt-ou
     { key: "claude:d", file:"d", path: "D:\\work\\Atlas", at: 500 },
   ];
   const folders = projects(items.map(item => ({...item, resolved:item.path})));
-  assert.deepEqual(folders.map(f=>[f.path,f.name,f.count,f.at]),[
+  assert.deepEqual(folders.map(f=>[f.resolved,f.name,f.count,f.at]),[
     ["/one/studio","studio",2,3000],["/two/studio","studio",1,2000],["D:\\work\\Atlas","Atlas",1,500],
   ]);
   const render = (...paths:string[]) => renderToStaticMarkup(
@@ -67,5 +67,6 @@ test("only omitted messages need a history limit notice", () => {
     <ImportedThread source={{provider:"codex",model:"test",truncated}} messages={[]} start={()=>{}} />
   );
   assert.match(render(true),/2,000 most recent messages/);
+  assert.match(render(true), /class="historyLimit"/);
   assert.doesNotMatch(render(false),/2,000/);
 });

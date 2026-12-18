@@ -5,14 +5,15 @@ export function seenKeys(items: HistoryItem[]) {
   return [...new Set(items.flatMap(i => [i.key, i.key.split(":")[0] + ":" + i.file]))];
 }
 
-type Folder = { sensitive?: boolean; path: string; name: string; count: number; at: number };
+type Folder = { sensitive?: boolean; resolved: string; name: string; count: number; at: number };
 export function projects(items: HistoryItem[]) {
   const folders = new Map<string, Folder>();
-  for (const { path, at, sensitive } of items) {
-    const folder = folders.get(path) ?? { path, sensitive, name: path.split(/[\\/]/).filter(Boolean).at(-1) || path, count: 0, at };
+  for (const { resolved, at, sensitive } of items) {
+    const folder = folders.get(resolved) ?? { resolved, sensitive, name: resolved.split(/[\\/]/).filter(Boolean).at(-1) || resolved, count: 0, at };
+    folder.sensitive ||= sensitive;
     folder.count++;
     folder.at = Math.max(folder.at, at);
-    folders.set(path, folder);
+    folders.set(resolved, folder);
   }
   return [...folders.values()].sort((a, b) => b.at - a.at);
 }
@@ -21,15 +22,15 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 export function ProjectList({ folders, excluded, toggle }: {
   folders: Folder[];
   excluded: Set<string>;
-  toggle: (path: string) => void;
+  toggle: (resolved: string) => void;
 }) {
   return <div className="scroll historyList">
-    {folders.map(({ path, name, count, at, sensitive }) => (
-      <label key={path}>
-        <input type="checkbox" checked={!excluded.has(path)} onChange={() => toggle(path)} />
+    {folders.map(({ resolved, name, count, at, sensitive }) => (
+      <label key={resolved}>
+        <input type="checkbox" checked={!excluded.has(resolved)} onChange={() => toggle(resolved)} />
         <span className="min-w-0">
           <strong className="block truncate">{name}</strong>
-          <code title={path}>{path}</code>
+          <code title={resolved}>{resolved}</code>
           {sensitive && <small>Root or home folder. Select only if you recognize this project.</small>}
         </span>
         <span className="text-right num whitespace-nowrap">
@@ -76,8 +77,8 @@ export default function HistorySheet({ first, visible, ready, background, backgr
     try {
       const page = await rpc("history.list", { seen: seenKeys(items) });
       if (first && !dialog.current?.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
-      const known = new Set(items.map(i => i.path));
-      exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.path)).map(i => i.path)]));
+      const known = new Set(items.filter(i => i.sensitive).map(i => i.resolved));
+      exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.resolved)).map(i => i.resolved)]));
       countOversized(page.oversized || 0);
       setItems([...items, ...page.items]);
       setMore(page.more);
@@ -91,7 +92,7 @@ export default function HistorySheet({ first, visible, ready, background, backgr
   }
   useEffect(() => { void scan(); }, []);
   async function bring() {
-    const selected = items.filter(i => !excluded.has(i.path));
+    const selected = items.filter(i => !excluded.has(i.resolved));
     update({ done: 0, total: selected.length });
     const stop = subscribe("history://progress", update);
     fail("");
@@ -131,11 +132,11 @@ export default function HistorySheet({ first, visible, ready, background, backgr
       {oversized > 0 && <p>{oversized} {oversized === 1 ? "transcript" : "transcripts"} over 32 MB skipped.</p>}
       {error && <p role="alert">{error}</p>}
     </div>
-    {folders.length > 0 && <ProjectList folders={folders} excluded={excluded} toggle={path => {
+    {folders.length > 0 && <ProjectList folders={folders} excluded={excluded} toggle={resolved => {
       if (progress) return;
       const next = new Set(excluded);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
+      if (next.has(resolved)) next.delete(resolved);
+      else next.add(resolved);
       exclude(next);
     }} />}
     <div className="updateFoot">
@@ -176,7 +177,7 @@ export function ImportedThread({ source, messages, start }: {
   return <>
     <div className="scroll transcript imported">
       <div className="measure">
-        {source.truncated && <small>Showing the 2,000 most recent messages.</small>}
+        {source.truncated && <span className="historyLimit">Showing the 2,000 most recent messages.</span>}
         {messages.map(m => m.role === "user"
           ? <div className="prompt" key={m.id}>{m.body}</div>
           : <article key={m.id}>{m.body}</article>)}
