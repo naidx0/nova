@@ -399,6 +399,8 @@ pub fn label_for(tool: &str, input: &Value) -> String {
             ("stop", _) => "Stop thread",
             ("archive", Some(Value::Bool(false))) => "Restore thread",
             ("archive", _) => "Archive thread",
+            ("rename", _) => "Rename thread",
+            ("settle", _) => "Settle thread",
             ("handoff", _) => "Hand off to thread",
             ("delegate", _) => "Start thread",
             ("commit", _) => "Commit thread",

@@ -545,6 +545,12 @@ impl Live {
             let tid = s
                 .create_thread_as(&title, &agent, Some(parent), "chat", project.as_deref())
                 .map_err(|e| e.to_string())?;
+            if let Some(dir) = folder
+                .as_deref()
+                .filter(|dir| Some(*dir) != project.as_deref().map(Path::new))
+            {
+                sequence_core::sessions::set_inherited_folder(&s, tid, dir).map_err(crate::e)?;
+            }
             // Its own folder's workspace bars it too: the thread just made for it goes again.
             if let Some(why) = sequence_core::workspace_rules::agent_barred(&s, tid, &agent) {
                 let _ = s.discard_thread(tid);

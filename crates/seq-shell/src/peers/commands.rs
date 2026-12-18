@@ -1784,7 +1784,7 @@ pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunReq
             emit,
             Some(end),
             None,
-            Some(&asked),
+            sequence_core::store::PromptOrigin::Other(Some(&asked)),
             limits,
             device.then_some(&req),
             None,

@@ -23,6 +23,29 @@
 .fileBar .fileMode button {
   white-space: nowrap;
 }
+/* A narrow Files preview needs a row for the path and Back above the two sets of controls. */
+.benchPane[data-tool="Files"] .filePreview {
+  container: file-preview / inline-size;
+}
+@container file-preview (max-width: 310px) {
+  .filePreview .fileBar:has(.fileMode) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    height: auto;
+    row-gap: var(--space-4);
+  }
+  .filePreview .fileBar > .truncate {
+    grid-column: span 2;
+  }
+  .filePreview .fileBar .fileMode {
+    grid-column: 1 / 3;
+    justify-self: start;
+  }
+}
+.benchPane[data-tool="Files"] .fileBar .fileActions {
+  flex-shrink: 0;
+  max-width: 40cqi;
+}
 .fileActions {
   display: flex;
   align-items: center;

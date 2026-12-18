@@ -292,7 +292,7 @@ impl RunCall {
 }
 pub use sequence_core::inbox::InboxView;
 pub use sequence_core::runs::TaskStatus;
-pub use sequence_core::team::{TeamMessage, TeamThread, TeamTranscript};
+pub use sequence_core::team::{EditedThread, TeamMessage, TeamThread, TeamTranscript, ThreadEdit};
 
 pub mod browser;
 mod local;
@@ -870,6 +870,19 @@ pub trait Harness: Send + Sync {
         let _ = (caller, thread_id);
         Err(HarnessError::NoTeam(
             "this harness cannot stop side threads".into(),
+        ))
+    }
+    /// Rename or settle a thread the caller may edit (`team::editable`): its own (`None`), one of its side threads, or
+    /// one the person @-mentioned in this chat. Returns the thread as the sidebar now shows it.
+    async fn thread_edit(
+        &self,
+        caller: &Caller,
+        thread_id: Option<i64>,
+        edit: &ThreadEdit,
+    ) -> Result<EditedThread, HarnessError> {
+        let _ = (caller, thread_id, edit);
+        Err(HarnessError::NoTeam(
+            "this harness cannot rename or settle threads".into(),
         ))
     }
     /// Hand `body` to another agent of the caller's chat (`to` is a thread id), on `stage` when it is not empty. Stored
@@ -1650,22 +1663,20 @@ pub struct AwaitArgs {
 /// and `thread_archive` were).
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ThreadArgs {
-    // list, read, message or archive (the tool description says what each takes).
+    // The action (the tool description says what each takes). The rest are optional without `#[serde(default)]`,
+    // which would only add `"default":null` to every field of the listing.
     pub action: String,
-    #[serde(default)]
     pub thread_id: Option<i64>,
     // message: what the thread does next; it keeps its conversation and model.
-    #[serde(default)]
     pub prompt: Option<String>,
-    /// read limit (default 20)
-    #[serde(default)]
+    // read: how many messages (default 20).
     pub limit: Option<u32>,
     // read: the offset a capped page names (no schema text, so the tool list stays small).
-    #[serde(default)]
     pub offset: Option<u32>,
     // archive: false restores (default true).
-    #[serde(default)]
     pub archived: Option<bool>,
+    // rename: the thread's new title.
+    pub title: Option<String>,
 }
 
 /// `memory`: the shared memory, by action (polish 1.5; what `memory_read` and `memory_write` were).
@@ -1861,7 +1872,8 @@ pub struct TeamArgs {
 pub const THREAD_DUPLICATES: [&str; 2] = ["agent_spawn", "agent_wait"];
 /// The thread server's write tools: a read-only thread scope (`SEQUENCE_THREAD_READ_ONLY`) neither lists them nor
 /// answers a call to one (`tool_check` in the store already refused the write; the list now matches).
-pub const THREAD_WRITES: [&str; 6] = [
+pub const THREAD_WRITES: [&str; 7] = [
+    "agent_spawn",
     "approval_ask",
     "goal_set",
     "settings_change",
@@ -2314,13 +2326,31 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Sub-agent threads. list; read {thread_id, limit?}; message {thread_id, prompt} -> {task_id} for await; archive {thread_id, archived?}; stop {thread_id}."
+        description = "Sub-agent threads. list; read {thread_id, limit?=20}; message {thread_id, prompt} -> {task_id} for await; archive {thread_id, archived?}; stop {thread_id}; rename {title, thread_id?}; settle {thread_id?}: no thread_id is this thread."
     )]
     async fn thread(
         &self,
         Parameters(a): Parameters<ThreadArgs>,
     ) -> Result<CallToolResult, McpError> {
         let action = a.action.trim();
+        let edit = match action {
+            "rename" => match a.title.clone().filter(|t| !t.trim().is_empty()) {
+                Some(title) => Some(ThreadEdit::Rename { title }),
+                None => return err_text("thread rename needs title".into()),
+            },
+            "settle" => Some(ThreadEdit::Settle),
+            _ => None,
+        };
+        if let Some(edit) = edit {
+            return match self
+                .harness
+                .thread_edit(&self.caller, a.thread_id, &edit)
+                .await
+            {
+                Ok(t) => ok_json(serde_json::to_value(t).unwrap_or_default()),
+                Err(e) => err_text(e.to_string()),
+            };
+        }
         let Some(thread_id) = a.thread_id.filter(|_| action != "list") else {
             return match action {
                 "list" => self.threads().await,
@@ -2328,7 +2358,7 @@ impl HarnessServer {
                     err_text(format!("thread {action} needs thread_id"))
                 }
                 other => err_text(format!(
-                    "thread has no action {other:?}: use list, read, message, archive or stop"
+                    "thread has no action {other:?}: use list, read, message, archive, stop, rename or settle"
                 )),
             };
         };
@@ -2360,7 +2390,7 @@ impl HarnessServer {
                 Err(e) => err_text(e.to_string()),
             },
             other => err_text(format!(
-                "thread has no action {other:?}: use list, read, message, archive or stop"
+                "thread has no action {other:?}: use list, read, message, archive, stop, rename or settle"
             )),
         }
     }
@@ -3815,10 +3845,12 @@ mod tool_count {
     /// short sentence: 296 bytes); the other descriptions were already at their floor: 12,996 measured, the cap just
     /// above. Changed contract (project actions): `project_actions` joins the listing with every capability on (an
     /// inline enum, one short sentence: 456 bytes). Like the preview's it defers behind `find_tools`, so no turn's list
-    /// carries it: 13,452 measured, the cap just above.
+    /// carries it: 13,452 measured, the cap just above. `thread` then gained `rename {title, thread_id?}` and
+    /// `settle {thread_id?}` and paid for them: its optional fields lost the `"default":null` an `Option` never needed
+    /// and `limit`'s default moved into the description: 13,440 measured, the cap lowered just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 13_460;
+        const CAP: usize = 13_445;
         let full = super::Caps {
             ask_tools: false,
             browser: true,

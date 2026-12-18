@@ -1,10 +1,10 @@
 import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
+import Markdown, { defaultUrlTransform } from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
 import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
-import { resolveFileRef } from "./file_ref";
+import { linkedFile, resolveFileRef } from "./file_ref";
 // Loaded with the renderer after the first paint, so a remote thread's pictures and artifact opener need no chunk of
 // their own in the launch chunk's list.
 export { default as HostPicture, openArtifact, PastedPicture } from "./turn_files";
@@ -32,16 +32,23 @@ function Code({ children }: React.PropsWithChildren) {
     </div>
   );
 }
-// A web link opens in the Browser tool, a local dev server included; any other link goes nowhere.
+// A web link opens in the Browser tool, a local dev server included; a link to a file of the thread's folder opens it in
+// Files; any other link goes nowhere.
+export function openLink(href: string, follow: (url: string) => void, files: ProjectFileList | null) {
+  if (/^https?:\/\//i.test(href)) return follow(href);
+  const hit = files && linkedFile(href, files.list, files.root);
+  if (hit) files.open(hit.path, hit.line);
+}
 function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }>) {
-  const follow = useContext(Follow);
+  const follow = useContext(Follow),
+    files = useContext(ProjectFiles);
   return (
     <a
       href={href}
       title={href}
       onClick={(e) => {
         e.preventDefault();
-        if (/^https?:\/\//i.test(href)) follow(href);
+        openLink(href, follow, files);
       }}
     >
       <PlainCode.Provider value>{children}</PlainCode.Provider>
@@ -64,6 +71,9 @@ function InlineCode({ className, children }: React.PropsWithChildren<{ className
   if (plain || !files || typeof children !== "string") return <code className={className}>{children}</code>;
   return <FileCode text={children} files={files} />;
 }
+// A `file:` URL or a drive-letter path names a file for Link to open (the window itself never navigates); every other
+// scheme keeps react-markdown's own allow list.
+const keepUrl = (url: string) => (/^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url));
 const plugins = [gfm],
   components = {
     pre: Code,
@@ -179,7 +189,7 @@ export function pieces(block: string, last: boolean, streaming: boolean): Piece[
 }
 const Block = memo(function Block({ text }: { text: string }) {
   return (
-    <Markdown skipHtml remarkPlugins={plugins} components={components}>
+    <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
       {text}
     </Markdown>
   );

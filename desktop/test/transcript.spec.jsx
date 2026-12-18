@@ -203,8 +203,12 @@ async function previews(...titles) {
 test("a broken inline viewer leaves its sibling card and reply mounted", async () => {
   window.nova.call.mockResolvedValue('{"ok":true}');
   await previews("Broken", "Working");
-  expect(host.querySelector('[role="status"]').textContent).toContain("Broken");
-  expect(host.querySelector(".inlineFile .jsonValue").textContent).toContain("true");
+  // Both cards draw after their lazy viewer and its read: one import tick is not always enough when another spec file
+  // runs beside this one, so wait for them.
+  await vi.waitFor(() => {
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Broken");
+    expect(host.querySelector(".inlineFile .jsonValue")?.textContent).toContain("true");
+  });
   expect(host.textContent).toContain("Still here");
 });
 

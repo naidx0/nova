@@ -46,6 +46,7 @@ pub enum V2ThreadStatus {
 /// One top-level thread row projected for the `NovaV2` workbench.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2ThreadRow {
+    pub thread_uid: Option<String>,
     pub id: String,
     /// The project it is filed under: its repository's name when its folder is in a git repository (here, or on the
     /// computer that owns it), the same on every computer; else the folder's name, its workspace, or Main.
@@ -102,6 +103,10 @@ pub struct V2SubagentRow {
     pub stopped: bool,
     /// Ended because its run failed (`done` is true too).
     pub failed: bool,
+    /// It works in its lead's folder on this computer (`sessions::SessionRow::parent_folder`): only then do its file
+    /// links open the lead's Files.
+    #[serde(default)]
+    pub parent_folder: bool,
 }
 
 /// How a thread's subagents stand: every one is counted once, as running (queued and waiting too), stopped,
@@ -253,6 +258,8 @@ pub struct V2ProcessRow {
 /// Live composer prompt submission request from `NovaV2`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct V2PromptRequest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<sequence_core::store::ThreadMention>,
     /// Picker identity. Older callers supplied the model alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -615,6 +622,7 @@ fn build_thread_detail(
             done,
             stopped,
             failed,
+            parent_folder: row.parent_folder,
         });
     }
     let mut subagent_counts = V2SubagentCounts {
@@ -1232,6 +1240,7 @@ impl Api {
                 ),
             };
             threads.push(V2ThreadRow {
+                thread_uid: summary.map(|r| r.room_uid.clone()),
                 id: t.id.to_string(),
                 workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
                 folder: folder.unwrap_or_default(),
@@ -1324,157 +1333,6 @@ impl Api {
 
         let data = self.live.get().map(|l| l.data.clone());
         self.reads(move |s| build_thread_detail(s, data, tid, usage_label, usage_pct, &plan_limits))
-    }
-
-    /// Turn a DM draft into a separate local coding thread. The DM itself stays read-only.
-    pub async fn start_pilot_task(
-        self: &Arc<Self>,
-        pilot: String,
-        folder: String,
-        draft: String,
-        picks: Vec<crate::dm::Pick>,
-        accepted: impl FnOnce() + Send,
-    ) -> R<i64> {
-        let live = self.live.get().ok_or("The run engine is unavailable.")?;
-        let path = std::path::Path::new(&folder);
-        if !path.is_absolute() || !path.is_dir() {
-            return Err("Choose an existing project folder.".into());
-        }
-        let draft = draft.trim();
-        let mut picked = if picks.is_empty() {
-            None
-        } else {
-            if draft.is_empty() {
-                return Err("Write a request for the selected context.".into());
-            }
-            Some(self.prepare_picks(draft, picks).await?)
-        };
-        let (turn, run) = {
-            let s = self.store.lock().map_err(crate::e)?;
-            let mate = s
-                .teammate(&pilot)
-                .map_err(crate::e)?
-                .ok_or("That Pilot is gone.")?;
-            if mate.device.is_some() || mate.pilot.paused {
-                return Err("Choose an active Pilot on this computer.".into());
-            }
-            crate::home::pilot_cap(&s, Some(&live.data), &pilot)?;
-            let dm = crate::dm::open(&s, &mate, None)?;
-            let (mate, pick) = crate::teammates::direct_turn_in(&s, &pilot, Some(dm))?;
-            let recent = s.transcript(dm, 12).map_err(crate::e)?;
-            let source = if draft.is_empty() {
-                &recent
-                    .last()
-                    .ok_or("Write a task or start a conversation first.")?
-                    .body
-            } else {
-                draft
-            };
-            let title = sequence_core::team::task_excerpt(
-                source
-                    .trim()
-                    .lines()
-                    .next()
-                    .unwrap_or("New thread")
-                    .trim_end(),
-                72,
-            );
-            let mut prompt = String::new();
-            if !recent.is_empty() {
-                prompt.push_str("Recent conversation for context:\n");
-                for line in recent {
-                    let who = if line.role == "user" {
-                        "You"
-                    } else {
-                        &mate.name
-                    };
-                    prompt.push_str(&format!(
-                        "{who}: {}\n",
-                        line.body.chars().take(1500).collect::<String>()
-                    ));
-                }
-                prompt.push_str("\nTask: ");
-            }
-            prompt.push_str(if draft.is_empty() {
-                "Carry out the request from our conversation."
-            } else {
-                draft
-            });
-            let display = picked.as_ref().map_or(draft, |p| p.display.as_str());
-            let (thread_id, run) = s
-                .create_pilot_task(dm, (&mate, &pick), &title, display, &folder, &self.runs)
-                .map_err(|e| e.message)?;
-            if let Some(p) = &mut picked {
-                p.display.replace_range(..draft.len(), &prompt);
-            }
-            (
-                crate::Turn {
-                    thread_id,
-                    prompt,
-                    agent: mate.agent,
-                    model: pick.model,
-                    effort: pick.effort,
-                    mode: sequence_core::approval::Mode::Ask,
-                    project: Some(folder),
-                    teammate: Some(pilot),
-                    role: None,
-                    peer: false,
-                    device: false,
-                    unattended: false,
-                    class: seq_usage::RunClass::ChatTurn,
-                },
-                run,
-            )
-        };
-        accepted();
-        let tid = turn.thread_id;
-        let said = turn.prompt.clone();
-        let started = now_ms();
-        let events = self.events.clone();
-        let emit: crate::Emit = Arc::new(move |event| {
-            let _ = events.send(
-                "thread://event",
-                serde_json::json!({"thread_id":tid,"event":event}),
-            );
-            true
-        });
-        let app = self.clone();
-        let end = Box::new(move |_| app.return_pilot_task(tid));
-        if let Err(why) = crate::turn::start_bound_turn(
-            self,
-            turn,
-            emit,
-            Some(end),
-            Some(run),
-            None,
-            None,
-            None,
-            picked,
-        )
-        .await
-        {
-            note_failed_start(self, tid, &said, &why, started);
-            self.return_pilot_task(tid);
-            return Err(why);
-        }
-        Ok(tid)
-    }
-
-    fn return_pilot_task(&self, tid: i64) {
-        let result = self
-            .store
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .finish_pilot_task(tid);
-        match result {
-            Ok(Some(dm)) => {
-                let _ = self
-                    .events
-                    .send("thread://messages", serde_json::json!({"thread_id":dm}));
-            }
-            Ok(None) => {}
-            Err(e) => eprintln!("could not return the Pilot task to its conversation: {e}"),
-        }
     }
 
     /// Submit a live composer prompt, creating a new thread or routing to an existing `thread_id`.
@@ -1759,7 +1617,7 @@ impl Api {
                 crate::rt::spawn(async move {
                     let _start = reservation;
                     let run = app
-                        .run_agent(
+                        .run_agent_as(
                             tid,
                             text_owned,
                             agent,
@@ -1771,6 +1629,10 @@ impl Api {
                             None,
                             None,
                             emit,
+                            false,
+                            None,
+                            None,
+                            &req.mentions,
                         )
                         .await;
                     if let Err(why) = run {
@@ -2436,6 +2298,14 @@ mod tests {
         assert_eq!(row.id, tid.to_string());
         assert_eq!(row.workspace, "nova");
         assert_eq!(row.title, "Fix retry loop");
+        let room = api
+            .store
+            .lock()
+            .unwrap()
+            .room_by_thread_id(tid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.thread_uid.as_ref(), Some(&room.room_uid));
         assert!(row.pinned);
         assert_eq!(row.running_subagents, 1);
 
@@ -2808,6 +2678,7 @@ mod tests {
             crate::new_project::create_in("atlas", tmp.path(), Some(("Test", "test@example.com")))
                 .unwrap();
         let ask = |project: &std::path::Path, worktree: bool| V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: None,
             project: Some(project.to_string_lossy().into_owned()),
@@ -2938,6 +2809,7 @@ mod tests {
             .id
             .clone();
         let sent = api.v2_send_prompt(V2PromptRequest {
+            mentions: vec![],
             provider: Some("codex".into()),
             thread_id: None,
             project: Some("/work/nova".into()),
@@ -2987,6 +2859,7 @@ mod tests {
     fn v2_send_prompt_keeps_the_picked_permission_mode() {
         let api = test_api();
         let ask = |mode: &str| V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id: None,
             project: Some("/work/nova".into()),
@@ -3015,6 +2888,7 @@ mod tests {
         let api = test_api();
         let err = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
@@ -3038,6 +2912,7 @@ mod tests {
         // New thread creation with customer's model, effort, and project.
         let created_id = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
@@ -3063,6 +2938,7 @@ mod tests {
         // Existing thread routing appends to the same thread id.
         let same_id = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: Some(created_id.clone()),
                 project: None,
@@ -3085,6 +2961,7 @@ mod tests {
         // Unknown thread id fails cleanly.
         let err = api
             .v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
                 provider: None,
                 thread_id: Some("999999".into()),
                 project: None,
@@ -3156,6 +3033,7 @@ mod tests {
         api.v2_set_default_model("codex".into(), model.clone(), "high".into())
             .unwrap();
         let req = |thread_id: Option<String>| V2PromptRequest {
+            mentions: vec![],
             provider: None,
             thread_id,
             project: Some("/work/nova".into()),

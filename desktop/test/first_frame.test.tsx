@@ -51,6 +51,7 @@ before(async () => {
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
       if (op === "send") {
+        global.payload = args;
         sends.push(args.text);
         if (args.text === "first") return new Promise((resolve, reject) => {
           global.finish = (ok = true) => ok ? resolve(args.thread_id || "7") : reject(Error("Test refusal"));
@@ -68,7 +69,8 @@ before(async () => {
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
       // A list, as the engine answers it: the Workspace page's Starter Team maps it, and an empty object crashed the
       // page whenever it arrived before a test moved on.
-      if (op === "team_packs") return [];
+      if (op === "team_packs")
+        return [{ id: "review", name: "Review crew", description: "Reviews each change", team_file: { pilots: [] } }];
       return {};
     });
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
@@ -217,12 +219,15 @@ async function hideDefault(t: TestContext) {
   await settings();
   await page.getByRole("button", { name: "Hide Codex from list" }).click();
   await page.getByTitle("Close settings").click();
-  return { page, model, settings };
+  return { app, page, model, settings };
 }
 
 test("Pilot Details, DM and editor offer only visible alternatives to a hidden provider", async t => {
-  const { page, settings } = await hideDefault(t);
+  const { app, page, settings } = await hideDefault(t);
   await page.getByTitle("Workspace", { exact: true }).click();
+  // The Workspace page's Starter Team asks for its packs. Its pack drawn is that answer landed and taken, as it lands
+  // first on a slower computer: an answer that was no list crashed the page there.
+  await page.getByText("Review crew", { exact: true }).waitFor({ timeout: 10_000 });
   await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
   await page.locator(".profile").waitFor();
   const details = page.getByRole("button", { name: "Details", exact: true });
@@ -275,6 +280,31 @@ test("new chats skip a hidden default and guide restoration when every provider 
   assert.match(await model.innerText(), /Two/);
   assert.ok(await page.getByTitle("Send", { exact: true }).isEnabled());
   assert.equal(await page.locator(".composer textarea").inputValue(), "Keep this draft");
+});
+
+test("only a selected thread chip sends its uid, including after a failed send", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine([{
+    id: "2", thread_uid: "stable", title: "Review @thread:7", workspace: "Studio", branch: "main", status: "Idle",
+  }]));
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("settle @rev");
+  await page.locator(".suggest").getByText("Review @thread:7", { exact: true }).click();
+  const chip = page.getByRole("button", { name: "Remove thread Review @thread:7" });
+  assert.equal(await chip.count(), 1);
+  const send = async (n: number) => {
+    await page.getByTitle("Send", { exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>(".composer .send")?.disabled);
+    assert.equal(await app.evaluate(() => (globalThis as any).sends.length), n);
+    return app.evaluate(() => (globalThis as any).payload);
+  };
+  const picked = await send(1);
+  assert.deepEqual(picked.mentions, [{ thread_uid: "stable" }]);
+  assert.match(picked.text, /@thread:2/);
+  await chip.click();
+  await box.fill(picked.text);
+  assert.deepEqual((await send(2)).mentions ?? [], []);
 });
 
 test("moving the caret into an earlier mention after handoff completes it in place", async t => {
