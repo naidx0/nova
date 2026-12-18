@@ -21,6 +21,7 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo};
 use async_trait::async_trait;
 use process_wrap::tokio::ChildWrapper;
+use sequence_core::asks;
 use sequence_core::sync::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -60,143 +61,6 @@ async fn cancel_pending(
             })
             .await;
     }
-}
-
-/// One field of an agent's form elicitation: its key, how it answers, and its choices as (label, value).
-struct Asked {
-    key: String,
-    question: String,
-    kind: &'static str,
-    choices: Vec<(String, serde_json::Value)>,
-}
-
-/// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know).
-fn elicited(params: &serde_json::Value) -> Option<Vec<Asked>> {
-    use serde_json::{json, Value};
-    if params["mode"] != "form" {
-        return None;
-    }
-    let props = params["requestedSchema"]["properties"].as_object()?;
-    let labelled = |list: &Value, key: &str| -> Vec<(String, Value)> {
-        list.as_array()
-            .into_iter()
-            .flatten()
-            .map(|o| {
-                let value = o.get(key).cloned().unwrap_or_else(|| o.clone());
-                let label = o["title"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| value.as_str().map(String::from))
-                    .unwrap_or_default();
-                (label, value)
-            })
-            .collect()
-    };
-    props
-        .iter()
-        .map(|(key, s)| {
-            let question = s["title"]
-                .as_str()
-                .or(s["description"].as_str())
-                .unwrap_or(key)
-                .to_string();
-            let (kind, choices) = match s["type"].as_str()? {
-                "boolean" => (
-                    "toggle",
-                    vec![("Yes".into(), json!(true)), ("No".into(), json!(false))],
-                ),
-                "integer" | "number" => (
-                    if s["type"] == "integer" {
-                        "integer"
-                    } else {
-                        "number"
-                    },
-                    vec![],
-                ),
-                "array" => (
-                    "picks",
-                    if s["items"]["anyOf"].is_array() {
-                        labelled(&s["items"]["anyOf"], "const")
-                    } else {
-                        labelled(&s["items"]["enum"], "")
-                    },
-                ),
-                "string" if s["oneOf"].is_array() => ("pick", labelled(&s["oneOf"], "const")),
-                "string" if s["enum"].is_array() => ("pick", labelled(&s["enum"], "")),
-                "string" => ("text", vec![]),
-                _ => return None,
-            };
-            Some(Asked {
-                key: key.clone(),
-                question,
-                kind,
-                choices,
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .filter(|f| !f.is_empty())
-        .map(|mut fields| {
-            // The schema's properties arrive without their order; its `required` list keeps the agent's.
-            let required: Vec<&str> = params["requestedSchema"]["required"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            fields.sort_by_key(|f| {
-                required
-                    .iter()
-                    .position(|r| *r == f.key)
-                    .unwrap_or(usize::MAX)
-            });
-            fields
-        })
-}
-
-/// The fields as the card's questions (the `elicitation` vendor ask).
-fn elicited_questions(fields: &[Asked], message: &str) -> serde_json::Value {
-    let questions: Vec<serde_json::Value> = fields
-        .iter()
-        .map(|f| {
-            let mut q = serde_json::json!({"id": f.key, "question": f.question});
-            if !f.choices.is_empty() {
-                q["options"] = f
-                    .choices
-                    .iter()
-                    .map(|c| serde_json::json!({"label": c.0}))
-                    .collect();
-                q["multiSelect"] = (f.kind == "picks").into();
-            }
-            q
-        })
-        .collect();
-    serde_json::json!({"message": message, "questions": questions})
-}
-
-/// The card's answers (by question text) as the form's content, or `None` when one is missing or does not fit.
-fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<serde_json::Value> {
-    use serde_json::Value;
-    let v: Value = crate::json_from_str(message?).ok()?;
-    let mut out = serde_json::Map::new();
-    for f in fields {
-        let said = v["answers"][f.question.as_str()].as_str()?;
-        let of = |label: &str| f.choices.iter().find(|c| c.0 == label).map(|c| c.1.clone());
-        let value = match f.kind {
-            "pick" | "toggle" => of(said)?,
-            "picks" => Value::Array(
-                f.choices
-                    .iter()
-                    .filter(|c| said.split(", ").any(|s| s == c.0))
-                    .map(|c| c.1.clone())
-                    .collect(),
-            ),
-            "integer" => said.trim().parse::<i64>().ok()?.into(),
-            "number" => said.trim().parse::<f64>().ok()?.into(),
-            _ => said.into(),
-        };
-        out.insert(f.key.clone(), value);
-    }
-    Some(Value::Object(out))
 }
 
 /// An ACP agent takes a model or effort choice as a config option, not a flag: providers.json marks the
@@ -1826,7 +1690,8 @@ impl AcpSession {
                 )
                 .on_receive_request(
                     async move |req: CreateElicitationRequest, responder, _cx| {
-                        // An agent's form asks the person through our card; anything else is declined at once.
+                        // An agent's form asks the person through our card; anything else (a link, a form no card
+                        // can draw) is declined at once.
                         let params = serde_json::to_value(&req).unwrap_or_default();
                         let respond = move |v: serde_json::Value| {
                             if let Ok(r) = serde_json::from_value::<CreateElicitationResponse>(v) {
@@ -1837,16 +1702,15 @@ impl AcpSession {
                             respond(serde_json::json!({"action": "decline"}));
                             return Ok(());
                         }
-                        let Some(fields) = elicited(&params) else {
+                        let Some((fields, input)) = asks::elicit_form(&params, &req.message) else {
                             respond(serde_json::json!({"action": "decline"}));
                             return Ok(());
                         };
                         let n = ecounter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let id = format!("acp-ask-{n}");
-                        let input = elicited_questions(&fields, &req.message);
                         let answer: Answer = Box::new(move |reply| {
                             respond(match reply {
-                                Some((d, message)) => match elicited_content(&fields, message)
+                                Some((d, message)) => match asks::elicited_content(&fields, message)
                                     .filter(|_| d.allowed())
                                 {
                                     Some(content) => {

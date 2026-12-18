@@ -65,3 +65,17 @@ async fn opening_a_subthread_does_not_ask_in_auto() {
     assert_eq!(got, Decision::Allow);
     assert!(asks.try_recv().is_err(), "no card was asked");
 }
+
+/// A form elicitation's card says what is asked (an ACP agent's message, or "<connector>: <message>" for a connector's
+/// server), never the bare tool name: the card's fields alone do not say who asks or why.
+#[test]
+fn an_elicitation_is_labelled_by_its_message() {
+    let input = json!({"message": "Tracker: Which project?", "questions": [{"id": "project", "question": "Project"}]});
+    assert_eq!(label_for("elicitation", &input), "Tracker: Which project?");
+    let long = json!({"message": "x".repeat(500), "questions": []});
+    assert_eq!(label_for("elicitation", &long).chars().count(), 200);
+    assert_ne!(
+        label_for("elicitation", &json!({"questions": []})),
+        "elicitation"
+    );
+}

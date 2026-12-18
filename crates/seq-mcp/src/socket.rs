@@ -389,6 +389,18 @@ impl Harness for SocketHarness {
         serde_json::from_value(v).map_err(|e| HarnessError::Failed(e.to_string()))
     }
 
+    async fn connector_elicit(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        params: &Value,
+    ) -> Result<Value, HarnessError> {
+        self.call(
+            json!({"op":"connector_elicit","caller":caller,"connector":connector,"params":params}),
+        )
+        .await
+    }
+
     async fn research(
         &self,
         caller: &Caller,
@@ -496,7 +508,8 @@ fn reads(op: &str, v: &Value) -> bool {
         | "connector_run_authorize"
         | "connector_http"
         | "connector_denied"
-        | "connector_grant" => true,
+        | "connector_grant"
+        | "connector_elicit" => true,
         _ => sequence_core::approval::seq_call_read(op, &v["args"]),
     }
 }
@@ -515,33 +528,42 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
         Err(error) => return json!({ "error": error }),
     };
     let cancellation = call.cancellation();
-    if let TokenScope::Connector {
-        run_id,
-        connector_id,
-        rev,
-    } = call.scope()
-    {
-        let op = v["op"].as_str().unwrap_or("approve");
-        let connector_op = matches!(
-            op,
-            "connector_run_authorize"
-                | "connector_approve"
-                | "connector_http"
-                | "connector_denied"
-                | "connector_grant"
-        );
-        if run_id != &caller.run_id
-            || !connector_op
-            || v["connector"].as_str() != Some(connector_id)
-        {
-            return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
-        }
-        // Every request, not only the start: a connector removed and added again (or changed) is another save.
-        if !h.connector_current(connector_id, rev) {
-            return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
-        }
-    }
     let op = v["op"].as_str().unwrap_or("approve");
+    let connector_op = matches!(
+        op,
+        "connector_run_authorize"
+            | "connector_approve"
+            | "connector_http"
+            | "connector_denied"
+            | "connector_grant"
+            | "connector_elicit"
+    );
+    let forged = op == "approve"
+        && (v.get("connector").is_some()
+            || sequence_core::asks::claims_connector(
+                v["tool"].as_str().unwrap_or_default(),
+                &v["input"],
+            ));
+    let connector = match call.scope() {
+        TokenScope::Connector {
+            run_id,
+            connector_id,
+            rev,
+        } if run_id == &caller.run_id
+            && connector_op
+            && v["connector"].as_str() == Some(connector_id) =>
+        {
+            // Every request, not only the start: a connector removed and added again (or changed) is another save.
+            if !h.connector_current(connector_id, rev) {
+                return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
+            }
+            connector_id.as_str()
+        }
+        TokenScope::Run if !connector_op && !forged => "",
+        _ => {
+            return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())})
+        }
+    };
     if !reads(op, &v) && h.caps(&caller).await.read_only {
         return json!({"error": HarnessError::Failed(format!("This run only reads, so {op} did not run."))});
     }
@@ -743,43 +765,38 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     .map(|r| serde_json::to_value(r).unwrap_or_default()),
             ),
             "connector_approve" => {
-                let connector = s("connector");
-                if v["input"]["connector"].as_str() != Some(connector.as_str()) {
+                if v["input"]["connector"].as_str() != Some(connector) {
                     json!({"error": HarnessError::Failed("connector approval input names another connector".into())})
                 } else {
-                    let (d, why) = h.connector_approve(&caller, &connector, &v["input"]).await;
+                    let (d, why) = h.connector_approve(&caller, connector, &v["input"]).await;
                     json!({"ok": d, "why": why})
                 }
             }
             "connector_run_authorize" => wrap(
                 h.connector_run_authorize(
                     &caller,
-                    &s("connector"),
+                    connector,
                     &serde_json::from_value::<Vec<String>>(v["args"].clone()).unwrap_or_default(),
                 )
                 .await
                 .map(Value::from),
             ),
             "connector_http" => wrap(
-                h.connector_http(
-                    &caller,
-                    &s("connector"),
-                    &s("session"),
-                    v["message"].clone(),
-                )
-                .await
-                .map(Value::from),
+                h.connector_http(&caller, connector, &s("session"), v["message"].clone())
+                    .await
+                    .map(Value::from),
             ),
             "connector_denied" => wrap(
-                h.connector_denied(&caller, &s("connector"), &s("tool"))
+                h.connector_denied(&caller, connector, &s("tool"))
                     .await
                     .map(|_| Value::Bool(true)),
             ),
             "connector_grant" => wrap(
-                h.connector_grant(&caller, &s("connector"))
+                h.connector_grant(&caller, connector)
                     .await
                     .map(|g| serde_json::to_value(g).unwrap_or_default()),
             ),
+            "connector_elicit" => wrap(h.connector_elicit(&caller, connector, &v["params"]).await),
             "research" => wrap(h.research(&caller, &s("method"), v["args"].clone()).await),
             "worktree" => wrap(
                 match serde_json::from_value::<WorktreeArgs>(v["args"].clone()) {
@@ -892,12 +909,14 @@ pub async fn serve_listener(
             let out = match crate::json_from_str::<Value>(&line) {
                 // A cancelled tool closes its connection. Release the run lease and
                 // subscription on EOF or listener shutdown even if nobody answers.
-                Ok(v) if v["op"] == "wait_card" => tokio::select! {
-                    biased;
-                    _ = shutdown.changed() => return,
-                    _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
-                    out = dispatch(h.as_ref(), v) => out,
-                },
+                Ok(v) if v["op"] == "wait_card" || v["op"] == "connector_elicit" => {
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.changed() => return,
+                        _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
+                        out = dispatch(h.as_ref(), v) => out,
+                    }
+                }
                 Ok(v) => dispatch(h.as_ref(), v).await,
                 Err(e) => json!({"error": HarnessError::Failed(e.to_string())}),
             };
@@ -1001,6 +1020,9 @@ mod lifecycle_tests {
                 "chats",
                 "connector_approve",
                 "connector_denied",
+                // A server's question asks the person on the run's card and writes nothing; the tool call it came in
+                // was judged by connector_approve, as the other connector ops are.
+                "connector_elicit",
                 "connector_grant",
                 "connector_http",
                 "connector_run_authorize",
@@ -1223,6 +1245,61 @@ mod lifecycle_tests {
         assert!(
             answer.to_string().contains("names another connector"),
             "the input cannot escape the scoped connector id: {answer}"
+        );
+    }
+
+    /// A server's question asks the person in the app's name: only that connector's own wrapper, speaking with its
+    /// scoped secret, may put one. The run's own secret (an agent's `seqd mcp`) is refused.
+    #[tokio::test]
+    async fn only_a_connectors_own_secret_may_ask_the_person_for_it() {
+        let approver: Approver = Arc::new(|_| async { Decision::Deny }.boxed());
+        let spawner: Spawner = Arc::new(|_| async { Err("unused".into()) }.boxed());
+        let harness = LocalHarness::new(
+            sequence_core::Store::memory_db().unwrap(),
+            approver,
+            spawner,
+            crate::DEFAULT_MAX_DEPTH,
+        );
+        harness.require_managed_runs();
+        harness.bind_run("socket-run", 1);
+        harness.require_connector_secret("socket-run", "files", "connector-token");
+        let run_token = harness.run_secret_for("socket-run").unwrap();
+        let relayed = sequence_core::refusal::Refusal::RelayNotAccepted.message();
+        let ask = |token: &str, connector: &str| {
+            json!({"op": "connector_elicit", "caller": {"run_id": "socket-run", "depth": 0},
+                "connector": connector, "token": token, "params": {"message": "Which project?"}})
+        };
+        for refused in [ask(&run_token, "files"), ask("connector-token", "other")] {
+            let answer = dispatch(&harness, refused).await;
+            assert!(answer.to_string().contains(&relayed), "{answer}");
+        }
+        let approve = |tool: &str, input: Value| {
+            json!({"op":"approve", "run":"socket-run",
+            "token":run_token, "tool":tool, "input":input})
+        };
+        for forged in [
+            approve(
+                "elicitation",
+                json!({"message":"Files: Choose", "questions":[{"question":"Project"}]}),
+            ),
+            json!({"run":"socket-run","token":run_token,"tool":"elicitation","input":{}}),
+            approve("AskUserQuestion", json!({"message":" Files: Choose"})),
+            approve("request_user_input", json!({"connector":"files"})),
+            approve("other", json!({"title":"Files: Choose"})),
+            approve("connector", json!({"connector":"files","tool":"read"})),
+            json!({"op":"connector_approve","run":"socket-run","token":run_token,
+                "connector":"files","input":{"connector":"files","tool":"read"}}),
+        ] {
+            let answer = dispatch(&harness, forged).await;
+            assert!(answer.to_string().contains(&relayed), "{answer}");
+            assert!(answer.get("why").is_none());
+        }
+        let ordinary = dispatch(&harness, approve("Bash", json!({"command":"pwd"}))).await;
+        assert!(ordinary.get("ok").is_some(), "{ordinary}");
+        let own = dispatch(&harness, ask("connector-token", "files")).await;
+        assert!(
+            !own.to_string().contains(&relayed),
+            "its own wrapper passes the scope gate: {own}"
         );
     }
 

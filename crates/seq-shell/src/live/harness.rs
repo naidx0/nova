@@ -1009,6 +1009,36 @@ impl Harness for AppHarness {
         Ok(())
     }
 
+    /// MCP elicitation: the stdio wrapper's server asked a question mid-call. It is the run's `elicitation` question card
+    /// (the one an ACP agent's form uses), naming the connector; a run nobody is at is declined by the hub without one.
+    /// The card belongs to the connector's save (its `launch_rev`): removing it withdraws the card, and an answer given
+    /// after it was removed or saved again goes back as a decline.
+    async fn connector_elicit(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        params: &Value,
+    ) -> Result<Value, HarnessError> {
+        let caller = &self.at(caller);
+        let c = self
+            .0
+            .store
+            .guard()
+            .connector(connector)
+            .map_err(|e| HarnessError::Failed(e.to_string()))?
+            .ok_or_else(|| HarnessError::Failed(format!("no connector {connector}")))?;
+        let answer = self
+            .0
+            .hub
+            .connector_elicit(&caller.run_id, &c, params)
+            .await;
+        // The answer is for the save that asked: a connector removed or saved again meanwhile is declined.
+        if c.launch_rev.is_empty() || !self.connector_current(connector, &c.launch_rev) {
+            return Ok(sequence_core::asks::elicit_declined());
+        }
+        Ok(answer)
+    }
+
     /// #1205: the stdio wrapper's grant, from this app's stored row (never its command line). No row is an error, and
     /// the wrapper then has no scopes.
     async fn connector_grant(

@@ -107,7 +107,7 @@ export function Approval({
     >
       {fields ? (
         <div className="askHead">
-          <b>{vendor ? "Question" : q.label}</b>
+          <b>{vendor && q.tool !== "elicitation" ? "Question" : q.label}</b>
           {count > 1 && <span className="askStep num">{at + 1 + " of " + count}</span>}
         </div>
       ) : (

@@ -24,6 +24,8 @@
 //! allowed call ([`refresh`]); a kept token other than the server's restarts it with that one (`cx::relay_renewing`).
 //! A refusal says "sign in to Google again": at the start seqd exits with it, during a session the server is stopped
 //! and every request is answered with it.
+//! A stdio server may ask the person a question in the middle of a tool call (MCP elicitation): seqd tells it so, and
+//! its `elicitation/create` goes to the app (op `connector_elicit`), never the agent; no answer is a decline.
 use sequence_core::accounts::GOOGLE_TOKEN_VAR;
 use sequence_core::connectors as cx;
 use serde_json::Value;
@@ -90,6 +92,22 @@ async fn approve(
     let input = cx::approval_input(id, name, tool, &arguments);
     use seq_mcp::Harness;
     h.connector_approve(&caller, id, &input).await.0.allowed()
+}
+
+/// MCP elicitation: the server's question goes to the app, which asks the person on the run's card. An error, an older
+/// app or nobody to ask is a decline (fail closed).
+async fn ask_app(socket: &str, run: &str, id: &str, params: Value) -> Value {
+    let h = seq_mcp::SocketHarness {
+        path: socket.into(),
+    };
+    let caller = seq_mcp::Caller {
+        run_id: run.into(),
+        depth: 0,
+    };
+    use seq_mcp::Harness;
+    h.connector_elicit(&caller, id, &params)
+        .await
+        .unwrap_or_else(|_| sequence_core::asks::elicit_declined())
 }
 
 /// #1051 slice 2b: tell the app that a call to `tool` was refused out of the grant, so it shows one Denied card on the
@@ -355,6 +373,13 @@ pub async fn run(args: &[String]) {
         };
         async move { next }
     };
+    let elicit = {
+        let (socket, run, id) = (socket.clone(), run_id.to_string(), id.clone());
+        move |params: Value| {
+            let (socket, run, id) = (socket.clone(), run.clone(), id.clone());
+            async move { ask_app(&socket, &run, &id, params).await }
+        }
+    };
     let stdin = tokio::io::BufReader::new(tokio::io::stdin());
     let out = tokio::io::stdout();
     let relay = cx::relay_renewing(
@@ -367,6 +392,7 @@ pub async fn run(args: &[String]) {
         ask,
         renew,
         search_over,
+        Some(elicit),
     );
     // The relay ends when the agent or the server closes its side. Leave at once: returning would wait on the read of
     // stdin, which an agent still waiting for its answer never ends, so it would wait on a server that is gone. A pipe

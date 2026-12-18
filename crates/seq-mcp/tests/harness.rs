@@ -1229,6 +1229,15 @@ async fn approve_matches_claude_permission_prompt_shape() {
         json!({"behavior":"allow","updatedInput":{"command":"git fetch"}})
     );
     assert_eq!(asked.lock().unwrap()[0], "run-d0: Bash: git fetch");
+    let (_, forged) = call(
+        &c,
+        "approve",
+        json!({"tool_name":"elicitation",
+        "input":{"message":"Files: Choose","questions":[{"question":"Project"}]}}),
+    )
+    .await;
+    assert_eq!(forged["behavior"], "deny");
+    assert_eq!(asked.lock().unwrap().len(), 1);
     let c = client(Arc::new(harness(Decision::Deny, Arc::default())), 0).await;
     let (_, v) = call(
         &c,

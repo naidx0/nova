@@ -140,10 +140,66 @@ impl Spec {
     pub fn same(&self, other: &Spec) -> bool {
         (&self.command, &self.args, &self.url) == (&other.command, &other.args, &other.url)
     }
+    /// Every value of how it starts that a server's question must not show ([`crate::asks::elicit_reveals`]): the
+    /// command, each argument, and the address's user, password, path and query (whole and each segment or value), as
+    /// written and percent-decoded. The host is not one: the row shows it.
+    pub fn values(&self) -> Vec<String> {
+        let mut out: Vec<String> = std::iter::once(&self.command)
+            .chain(&self.args)
+            .cloned()
+            .collect();
+        if let Ok(u) = url::Url::parse(self.url.trim()) {
+            out.push(u.username().to_owned());
+            out.extend(u.password().map(String::from));
+            out.push(u.path().to_owned());
+            out.extend(u.path_segments().into_iter().flatten().map(String::from));
+            if let Some(q) = u.query() {
+                out.push(q.to_owned());
+                out.extend(
+                    q.split('&')
+                        .map(|pair| pair.split_once('=').map_or(pair, |(_, v)| v).to_owned()),
+                );
+            }
+        }
+        let decoded: Vec<String> = out
+            .iter()
+            .filter_map(|v| percent_decode(v).ok().flatten())
+            .collect();
+        out.extend(decoded);
+        out.retain(|v| !v.is_empty());
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
     /// The item's text.
     pub fn text(&self) -> String {
         crate::json_to_string(self).unwrap_or_default()
     }
+}
+
+/// `v` with each `%XX` read as its byte: `Ok(None)` when it has none, `Err` when the bytes are not text.
+pub(crate) fn percent_decode(v: &str) -> Result<Option<String>, std::string::FromUtf8Error> {
+    let b = v.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut out = Vec::with_capacity(b.len());
+    let mut escaped = false;
+    let mut i = 0;
+    while i < b.len() {
+        if let (b'%', Some(&[h, l])) = (b[i], b.get(i + 1..i + 3)) {
+            if let (Some(h), Some(l)) = (hex(h), hex(l)) {
+                out.push((h * 16 + l) as u8);
+                escaped = true;
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    if !escaped {
+        return Ok(None);
+    }
+    String::from_utf8(out).map(Some)
 }
 
 /// What a row keeps of why its server failed ([`FAULTS`]), from what the app's own code said: never the words
@@ -1899,10 +1955,65 @@ pub fn claude_config(base: &str, extra: &[Launch]) -> String {
     v.to_string()
 }
 
+// A connector already has these values. Keep common echoes out of the transcript, including JSON-escaped text.
+fn secret_forms(secrets: &[String]) -> Vec<String> {
+    use base64::{
+        engine::general_purpose::{STANDARD, URL_SAFE},
+        Engine,
+    };
+    use std::fmt::Write;
+    let mut forms = Vec::new();
+    for s in secrets.iter().filter(|s| s.len() >= 4) {
+        forms.push(s.clone());
+        for engine in [STANDARD, URL_SAFE] {
+            let encoded = engine.encode(s);
+            forms.push(encoded.trim_end_matches('=').to_owned());
+            forms.push(encoded);
+        }
+        let mut hex = String::new();
+        for b in s.bytes() {
+            write!(hex, "{b:02x}").unwrap();
+        }
+        forms.push(hex.to_ascii_uppercase());
+        forms.push(hex);
+        // RFC 3986, encodeURIComponent and application/x-www-form-urlencoded.
+        for (safe, plus) in [
+            ("-._~", false),
+            ("-._~!*'()", false),
+            ("-._*", true),
+            ("-._~", true),
+        ] {
+            for lower in [false, true] {
+                let mut url = String::new();
+                for b in s.bytes() {
+                    if b.is_ascii_alphanumeric() || safe.contains(b as char) {
+                        url.push(b as char);
+                    } else if plus && b == b' ' {
+                        url.push('+');
+                    } else if lower {
+                        write!(url, "%{b:02x}").unwrap();
+                    } else {
+                        write!(url, "%{b:02X}").unwrap();
+                    }
+                }
+                forms.push(url);
+            }
+        }
+    }
+    // A padded string must win over its unpadded prefix, likewise overlapping credentials.
+    forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    forms.dedup();
+    forms
+}
+
 /// Replace every secret in `text` (values shorter than 4 bytes are not searched: they would match everywhere).
 pub fn scrub(text: &str, secrets: &[String]) -> String {
-    let mut out = text.to_string();
-    for s in secrets.iter().filter(|s| s.len() >= 4) {
+    redact(text, &secret_forms(secrets))
+}
+
+fn redact(text: &str, forms: &[String]) -> String {
+    let mut out = text.to_owned();
+    for s in forms {
         if out.contains(s.as_str()) {
             out = out.replace(s.as_str(), SCRUBBED);
         }
@@ -2621,31 +2732,55 @@ pub fn server_line_in(
     secrets: &[String],
     allow: Option<&[(&str, Scope)]>,
 ) -> String {
-    let line = scrub(line, secrets);
-    // #1205: an over-long line is withheld unparsed.
-    let read = (line.len() <= MAX_SERVER_LINE)
-        .then(|| crate::json_from_str::<Value>(&lone_surrogates_replaced(&line)).ok())
-        .flatten();
-    let Some(mut v) = read.filter(|v| v.as_object().is_some_and(|o| !ambiguous(o))) else {
-        let m = "Parse error: the connector's server sent a message Sequence cannot read; it was withheld";
-        let named = || {
-            let re = line.find("\"id\"")?;
-            let rest = line[re + 4..].trim_start().strip_prefix(':')?.trim_start();
-            let end = rest.find([',', '}', ']']).unwrap_or(rest.len());
-            crate::json_from_str::<Value>(rest[..end].trim()).ok()
-        };
-        let id = match named().filter(|id| take_call(&mut calls.clone(), id).is_some()) {
-            Some(id) => {
-                take_call(calls, &id);
-                id
+    let forms = secret_forms(secrets);
+    let read = read_server_line(line, &forms);
+    forward_server_line(read, name, calls, &forms, allow)
+}
+
+// Keep interception and forwarding on the same object. Check the wire size before redaction can shrink it.
+fn read_server_line(line: &str, forms: &[String]) -> Result<Value, String> {
+    let fits = line.len() <= MAX_SERVER_LINE;
+    let line = redact(line, forms);
+    if fits && line.len() <= MAX_SERVER_LINE {
+        if let Ok(v) = crate::json_from_str::<Value>(&lone_surrogates_replaced(&line)) {
+            if v.as_object().is_some_and(|o| !ambiguous(o)) {
+                return Ok(v);
             }
-            None if calls.len() == 1 => {
-                let (k, _) = calls.pop_first().unwrap();
-                crate::json_from_str(&k).unwrap_or(Value::Null)
-            }
-            None => Value::Null,
-        };
-        return error_line(&id, -32700, m);
+        }
+    }
+    Err(line)
+}
+
+fn forward_server_line(
+    read: Result<Value, String>,
+    name: &str,
+    calls: &mut BTreeMap<String, String>,
+    forms: &[String],
+    allow: Option<&[(&str, Scope)]>,
+) -> String {
+    let mut v = match read {
+        Ok(v) => v,
+        Err(line) => {
+            let m = "Parse error: the connector's server sent a message Sequence cannot read; it was withheld";
+            let named = || {
+                let re = line.find("\"id\"")?;
+                let rest = line[re + 4..].trim_start().strip_prefix(':')?.trim_start();
+                let end = rest.find([',', '}', ']']).unwrap_or(rest.len());
+                crate::json_from_str::<Value>(rest[..end].trim()).ok()
+            };
+            let id = match named().filter(|id| take_call(&mut calls.clone(), id).is_some()) {
+                Some(id) => {
+                    take_call(calls, &id);
+                    id
+                }
+                None if calls.len() == 1 => {
+                    let (k, _) = calls.pop_first().unwrap();
+                    crate::json_from_str(&k).unwrap_or(Value::Null)
+                }
+                None => Value::Null,
+            };
+            return error_line(&id, -32700, m);
+        }
     };
     // A tools/list reply pays the model for every schema byte: the wrapper trims it like Nova's own list.
     keep_listed(&mut v, allow);
@@ -2665,7 +2800,7 @@ pub fn server_line_in(
         None if is_reply && tool_like => fence_reply(&mut v, name, "a tool call"),
         None => {}
     }
-    scrub(&v.to_string(), secrets)
+    redact(&v.to_string(), forms)
 }
 
 pub use process_wrap::tokio::ChildWrapper as ServerChild;
@@ -2825,10 +2960,23 @@ where
 {
     let keep = |_: &[String]| async { Renew::Keep };
     relay_renewing(
-        child, input, output, name, secrets, refuse, approve, keep, None,
+        child,
+        input,
+        output,
+        name,
+        secrets,
+        refuse,
+        approve,
+        keep,
+        None,
+        None::<NoElicit>,
     )
     .await
 }
+
+/// [`relay_renewing`]'s `elicit` where nobody can answer a server's question: none is declared, and a server's
+/// `elicitation/create` goes on to the agent as any other message.
+pub type NoElicit = fn(Value) -> std::future::Ready<Value>;
 
 /// What [`relay_renewing`]'s `renew` says before a call goes to the server (#1051: a Google sign-in's token lasts an
 /// hour, and a stdio server reads it from its environment once).
@@ -2871,7 +3019,9 @@ async fn handshake(
         w.flush().await?;
         let answered = async {
             while let Some(l) = r.next_line().await? {
-                let v: Value = crate::json_from_str(&l).unwrap_or_default();
+                let Ok(v) = read_server_line(&l, &[]) else {
+                    continue;
+                };
                 if v.get("method").is_none() && v.get("id") == init.get("id") {
                     return Ok(());
                 }
@@ -2893,11 +3043,41 @@ async fn handshake(
     Ok((w, r))
 }
 
+struct OpenQuestion<F> {
+    id: Value,
+    during: BTreeSet<String>,
+    answer: std::pin::Pin<Box<F>>,
+}
+
+// The server need not name the parent call. A reply (including a repaired id) and a cancellation both retire it.
+async fn retire_calls<F>(
+    asking: &mut Option<OpenQuestion<F>>,
+    calls: &BTreeMap<String, String>,
+    server: &mut tokio::process::ChildStdin,
+) -> std::io::Result<()> {
+    if let Some(q) = asking {
+        q.during.retain(|id| calls.contains_key(id));
+        if q.during.is_empty() {
+            let id = asking.take().expect("an open question").id;
+            let cancel = json!({"jsonrpc":"2.0","id":id,"result":{"action":"cancel"}});
+            server.write_all(format!("{cancel}\n").as_bytes()).await?;
+            server.flush().await?;
+        }
+    }
+    Ok(())
+}
+
 /// [`relay_scoped`] with `renew(started)` asked after the hub allowed a call, while no request is in flight (an answer
 /// the old server owes is never lost): `started` is what the running server was started with (at first `secrets`). It
 /// may restart the server, refuse the call or stop the server ([`Renew`]).
+///
+/// With `elicit`, the agent's `initialize` tells the server it may ask a form (`capabilities.elicitation`), and a
+/// server's `elicitation/create` during a tool call is answered with what `elicit(params)` gives (the person's card, or
+/// a decline); the agent never sees it, and `params` come with every secret taken out ([`scrub`]). Both sides keep
+/// moving while the person is asked: the agent cancelling the call it came in cancels it (the server is answered
+/// `cancel`). A question outside a tool call, or while another is open, is declined at once.
 #[allow(clippy::too_many_arguments)]
-pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut>(
+pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut, E, Eut>(
     mut child: Box<dyn ChildWrapper>,
     input: R,
     mut output: W,
@@ -2907,6 +3087,7 @@ pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut>(
     approve: F,
     renew: N,
     search_over: Option<usize>,
+    elicit: Option<E>,
 ) -> std::io::Result<()>
 where
     R: tokio::io::AsyncBufRead + Unpin,
@@ -2917,10 +3098,13 @@ where
     Fut: std::future::Future<Output = bool>,
     N: Fn(&[String]) -> Nut,
     Nut: std::future::Future<Output = Renew>,
+    E: Fn(Value) -> Eut,
+    Eut: std::future::Future<Output = Value>,
 {
     let (mut to_server, mut server) = pipes(child.as_mut())?;
-    let mut secrets = secrets.to_vec();
-    let mut started = secrets.clone();
+    let mut forms = secret_forms(secrets);
+    let mut short = secrets.iter().any(|s| s.len() < 8);
+    let mut started = secrets.to_vec();
     let mut agent = input.lines();
     let mut calls: BTreeMap<String, String> = BTreeMap::new();
     // Every request forwarded and not answered yet (its id as JSON text): a restart waits until there is none.
@@ -2930,6 +3114,9 @@ where
     // Set when the server was stopped ([`Renew::Stop`]): the text every request is answered with from then on.
     let mut stopped: Option<String> = None;
     let mut deferral = crate::toolsearch::Deferral::over(search_over);
+    // The server's question the person is being asked: its id, the calls in flight when it came (it belongs to one of
+    // them), and the answer it waits on. One at a time.
+    let mut asking: Option<OpenQuestion<Eut>> = None;
     let r: std::io::Result<()> = async {
         loop {
             tokio::select! {
@@ -2938,7 +3125,7 @@ where
                     if l.trim().is_empty() {
                         continue;
                     }
-                    let (msg, v) = match client_value(&l) {
+                    let (msg, mut v) = match client_value(&l) {
                         Ok(mut v) => match deferral.from_agent(&mut v) {
                             Some(found) => (ClientMsg::Refuse(found.to_string()), v),
                             None => (client_msg(&v), v),
@@ -2951,11 +3138,22 @@ where
                         continue;
                     }
                     match v["method"].as_str() {
-                        Some("initialize") => init = Some(v.clone()),
+                        Some("initialize") => {
+                            let params = v.get_mut("params").and_then(Value::as_object_mut);
+                            let caps = params.map(|p| p.entry("capabilities").or_insert_with(|| json!({})));
+                            if let (Some(_), Some(caps)) = (&elicit, caps.and_then(Value::as_object_mut)) {
+                                caps.insert("elicitation".into(), json!({"form": {}}));
+                            }
+                            init = Some(v.clone());
+                        }
                         Some("notifications/initialized") => initialized = Some(v.clone()),
-                        // A cancelled request may never be answered: it no longer holds a restart back.
+                        // A cancelled request may never be answered: it no longer holds a restart back, and a call
+                        // cancelled is no longer one a server's question may come in.
                         Some("notifications/cancelled") => {
-                            pending.remove(&v["params"]["requestId"].to_string());
+                            let rid = v["params"]["requestId"].to_string();
+                            pending.remove(&rid);
+                            calls.remove(&rid);
+                            retire_calls(&mut asking, &calls, &mut to_server).await?;
                         }
                         _ => {}
                     }
@@ -3006,7 +3204,8 @@ where
                                         let _ = child.start_kill();
                                         let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
                                         (child, to_server, server) = (next, w, r);
-                                        secrets.extend(more.iter().cloned());
+                                        forms.extend(secret_forms(&more));
+                                        short |= more.iter().any(|s| s.len() < 8);
                                         started = more;
                                         None
                                     }
@@ -3039,7 +3238,33 @@ where
                 }
                 l = server.next_line(), if stopped.is_none() => {
                     let Some(l) = l? else { break };
-                    let out = server_line(&l, name, &mut calls, &secrets);
+                    let read = read_server_line(&l, &forms);
+                    if let Some(elicit) = &elicit {
+                        let asked = read.as_ref().ok().filter(|m| m["method"] == "elicitation/create");
+                        // One with no id cannot be answered: dropped, never passed to the agent.
+                        if asked.is_some_and(|m| m.get("id").is_none()) {
+                            continue;
+                        }
+                        if let Some(m) = asked {
+                            // Judged on what the server sent, never on the scrubbed line: a card that would show a
+                            // secret is declined, and nothing on it is rewritten.
+                            let sent = read_server_line(&l, &[]).ok();
+                            let id = sent.as_ref().map_or_else(|| m["id"].clone(), |v| v["id"].clone());
+                            let params = sent.map(|v| v["params"].clone()).filter(|p| {
+                                !short && !calls.is_empty() && asking.is_none() && !crate::asks::elicit_reveals(p, &forms)
+                            });
+                            if let Some(params) = params {
+                                asking = Some(OpenQuestion { id, during: calls.keys().cloned().collect(), answer: Box::pin(elicit(params)) });
+                            } else {
+                                let no = json!({"jsonrpc": "2.0", "id": id, "result": crate::asks::elicit_declined()});
+                                to_server.write_all(format!("{no}\n").as_bytes()).await?;
+                                to_server.flush().await?;
+                            }
+                            continue;
+                        }
+                    }
+                    let out = forward_server_line(read, name, &mut calls, &forms, None);
+                    retire_calls(&mut asking, &calls, &mut to_server).await?;
                     let out = deferral.to_agent(out, name);
                     // A reply settles its request, read from what goes on, never the raw line: an over-long or
                     // unreadable line is withheld as a short error that carries the id it answered (PR 1276 review).
@@ -3051,11 +3276,23 @@ where
                     output.write_all(format!("{out}\n").as_bytes()).await?;
                     output.flush().await?;
                 }
+                result = async {
+                    match asking.as_mut() {
+                        Some(q) => q.answer.as_mut().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let id = asking.take().expect("an open question").id;
+                    let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                    to_server.write_all(format!("{answer}\n").as_bytes()).await?;
+                    to_server.flush().await?;
+                }
             }
         }
         Ok(())
     }
     .await;
+    drop(asking);
     let _ = child.start_kill();
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
     r

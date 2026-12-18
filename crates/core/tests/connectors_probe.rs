@@ -296,6 +296,7 @@ async fn a_stdio_servers_long_list_is_searched_here_and_called_by_name_as_the_re
             },
             |_: &[String]| async { Renew::Keep },
             Some(12_000),
+            None::<sequence_core::connectors::NoElicit>,
         );
         // An agent calls a tool after it has the list: the calls go in once the list's answer is out.
         let (first, then) = (input[..2].join("\n") + "\n", input[2..].join("\n") + "\n");

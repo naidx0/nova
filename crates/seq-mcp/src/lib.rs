@@ -1125,6 +1125,21 @@ pub trait Harness: Send + Sync {
             "this harness has no connectors".into(),
         ))
     }
+    /// MCP elicitation: connector `connector`'s stdio server asked a question in the middle of a tool call (the
+    /// `params` of its `elicitation/create`). The answer is the server's `ElicitResult`: `{"action": "accept",
+    /// "content"}` or a decline. Only the app can ask the person; other harnesses refuse, and `seqd connector-run` then
+    /// declines (fail closed).
+    async fn connector_elicit(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        params: &Value,
+    ) -> Result<Value, HarnessError> {
+        let _ = (caller, connector, params);
+        Err(HarnessError::Failed(
+            "this harness has nobody to ask".into(),
+        ))
+    }
     /// Land a writing sub-agent's work: commit with a message, merge after gates or discard a clean worktree.
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         let _ = (caller, args);
@@ -2203,6 +2218,11 @@ impl HarnessServer {
         &self,
         Parameters(a): Parameters<ApproveArgs>,
     ) -> Result<CallToolResult, McpError> {
+        if sequence_core::asks::claims_connector(&a.tool_name, &a.input) {
+            return ok_json(
+                json!({"behavior":"deny","message":sequence_core::refusal::Refusal::RelayNotAccepted.message()}),
+            );
+        }
         let (d, why) = self
             .harness
             .approve_why(&self.caller, &a.tool_name, &a.input)

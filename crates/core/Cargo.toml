@@ -27,6 +27,7 @@ name = "test_profile_agents"
 path = "tests/test_profile_agents.rs"
 
 [dependencies]
+base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }

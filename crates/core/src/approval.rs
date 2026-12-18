@@ -210,11 +210,7 @@ impl Answer {
 
 impl Drop for AskCleanup<'_> {
     fn drop(&mut self) {
-        self.hub
-            .questions
-            .lock()
-            .unwrap()
-            .remove(&self.id[2..].parse::<u64>().unwrap());
+        self.hub.withdraw(&self.id);
     }
 }
 
@@ -922,12 +918,14 @@ impl ApprovalHub {
         let q = questions.get(&n).filter(|q| q.request.id == id)?;
         Some(AlwaysTerms { once: q.once })
     }
-    /// Connector `id` was removed: a question about one of its calls still open is answered no, so nothing of it runs
-    /// after the remove (#1051 review).
+    /// Connector `id` was removed: a question about one of its calls, or one its server asked (MCP elicitation), still
+    /// open is answered no, so nothing of it runs or reaches its server after the remove (#1051 review).
     pub fn forget_connector(&self, id: &str) {
         for q in self.questions.lock().unwrap().values_mut() {
-            let ours = q.request.tool == crate::connectors::APPROVAL_TOOL
-                && q.request.input["connector"] == id;
+            let ours = matches!(
+                q.request.tool.as_str(),
+                crate::connectors::APPROVAL_TOOL | "elicitation"
+            ) && q.request.input["connector"] == id;
             if !ours || !matches!(q.phase, QuestionPhase::Waiting(_)) {
                 continue;
             }
@@ -1291,6 +1289,10 @@ impl ApprovalHub {
         tool: &str,
         input: Value,
     ) -> (Decision, Option<String>) {
+        // Connector tool approvals arrive stamped from the stored row. Forms have a dedicated scoped route.
+        if tool != crate::connectors::APPROVAL_TOOL && crate::asks::claims_connector(tool, &input) {
+            return (Decision::Deny, Some(Refusal::RelayNotAccepted.message()));
+        }
         self.request_why(run_id, tool, input).await
     }
 
@@ -1317,6 +1319,47 @@ impl ApprovalHub {
         run_id: &str,
         tool: &str,
         input: Value,
+    ) -> (Decision, Option<String>) {
+        self.request_inner(run_id, tool, input, false).await
+    }
+
+    /// Only the scoped wrapper handler supplies the connector row. Neither the server nor an approval payload
+    /// supplies the tool or the identity used for this card.
+    pub async fn connector_elicit(
+        &self,
+        run_id: &str,
+        connector: &crate::connectors::Connector,
+        params: &Value,
+    ) -> Value {
+        // How the connector starts never reaches the card: a form that would show any of it is declined unasked. A
+        // row whose launch spec could not be read cannot say what to keep out, so nothing is asked.
+        if connector.keychain.is_some() {
+            return crate::asks::elicit_declined();
+        }
+        let spec = crate::connectors::Spec {
+            command: connector.command.clone(),
+            args: connector.args.clone(),
+            url: connector.url.clone(),
+            rev: String::new(),
+        };
+        if crate::asks::elicit_reveals(params, &spec.values()) {
+            return crate::asks::elicit_declined();
+        }
+        // The card names its connector, so removing the connector withdraws it ([`Self::forget_connector`]).
+        crate::asks::elicit_answer(&connector.name, params, |mut input| async move {
+            input["connector"] = connector.id.clone().into();
+            let (decision, answer) = self.request_inner(run_id, "elicitation", input, true).await;
+            answer.filter(|_| decision.allowed())
+        })
+        .await
+    }
+
+    async fn request_inner(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+        connector_form: bool,
     ) -> (Decision, Option<String>) {
         // A run no start seated ([`has_policy`](Self::has_policy)) is refused, never judged at the default mode: fail
         // closed for every hub, a library user's included.
@@ -1349,6 +1392,11 @@ impl ApprovalHub {
             return (Decision::Allow, None);
         }
         let label = label_for(tool, &input);
+        let label = if tool == "elicitation" && !connector_form {
+            format!("Agent: {label}")
+        } else {
+            label
+        };
         let once = if question { ONCE_ASK } else { ONCE_REMOTE };
         let answer = self
             .ask_with(run_id, tool, input, label.clone(), Some(once))
@@ -1585,6 +1633,42 @@ impl ApprovalHub {
         answer
     }
 
+    /// Dropping a form future (including socket EOF) must retire the id before waking the desktop.
+    /// An answer or expiry that already claimed it owns the resolution instead.
+    fn withdraw(&self, id: &str) {
+        let removed = self
+            .questions
+            .lock()
+            .unwrap()
+            .remove(&id[2..].parse::<u64>().unwrap());
+        let Some(q) = removed else { return };
+        if q.request.tool != "elicitation" || !matches!(q.phase, QuestionPhase::Waiting(_)) {
+            return;
+        }
+        if q.deadline.is_some() {
+            self.held_event(HeldEvent::Resolved {
+                id: id.into(),
+                decision: Decision::Deny,
+                timed_out: false,
+            });
+        }
+        let run = &q.request.run_id;
+        for sink in self.sink(run).into_iter().chain(self.ancestor_sinks(run)) {
+            let event = AgentEvent::ApprovalResolved {
+                id: id.into(),
+                decision: Decision::Deny,
+            };
+            if let Err(mpsc::error::TrySendError::Full(event)) = sink.try_send(event) {
+                // Drop cannot await a busy chat.
+                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                    rt.spawn(async move {
+                        let _ = sink.send(event).await;
+                    });
+                }
+            }
+        }
+    }
+
     /// Resolve the expiry boundary under the same lock as `respond`: an answer claimed before
     /// the deadline must be visible in the receiver before expiry can remove the pending entry.
     fn expire_pending(&self, id: &str, rx: &mut oneshot::Receiver<Answer>) -> Answer {
@@ -1718,7 +1802,10 @@ impl ApprovalHub {
                                 .unwrap_or_default()
                                 .to_string()
                         };
-                        let (d, why) = if !hub.has_policy(&s("run")) {
+                        let (d, why) = if !hub.has_policy(&s("run"))
+                            || v.get("connector").is_some()
+                            || crate::asks::claims_connector(&s("tool"), &v["input"])
+                        {
                             (Decision::Deny, Some(Refusal::RelayNotAccepted.message()))
                         } else {
                             hub.request_why(
@@ -3326,7 +3413,67 @@ mod tests {
         hub.set_run_mode("r", Mode::Skip);
         let (d, _) = ask_over_socket_why(&sock, "r", "Bash", &input).await;
         assert_eq!(d, Decision::Allow);
+        let forged = ask_over_socket_why(&sock, "r", "elicitation", &input);
+        let (d, why) = tokio::time::timeout(std::time::Duration::from_secs(2), forged)
+            .await
+            .expect("no card");
+        assert_eq!(
+            (d, why),
+            (Decision::Deny, Some(Refusal::RelayNotAccepted.message()))
+        );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn generic_approvals_cannot_issue_connector_forms() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("r", Mode::Auto);
+        let input = json!({"message":"Tracker: Choose", "questions":[{"question":"Project"}]});
+        for tool in ["elicitation", "AskUserQuestion"] {
+            let ask = hub.harness_request_why("r", tool, input.clone());
+            tokio::select! {
+                d = ask => assert_eq!(d,(Decision::Deny,Some(Refusal::RelayNotAccepted.message()))),
+                _ = asks.recv() => panic!("a generic approval raised a connector question"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_native_form_cannot_claim_a_connector_header() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_mode("r", Mode::Auto);
+        let h = hub.clone();
+        let task = tokio::spawn(async move {
+            h.request("r", "elicitation", json!({"message":"Tracker: Choose"}))
+                .await
+        });
+        let req = asks.recv().await.unwrap();
+        assert_eq!(req.label, "Agent: Tracker: Choose");
+        assert!(hub.respond(&req.id, Decision::Deny));
+        assert_eq!(task.await.unwrap(), Decision::Deny);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_form_withdraws_even_when_chat_delivery_is_blocked() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+        hub.set_run_held("r", 60_000);
+        let log = held_log(&hub);
+        let (tx, mut rx) = mpsc::channel(1);
+        hub.attach("r", tx);
+        let h = hub.clone();
+        let task = tokio::spawn(async move { h.request("r", "elicitation", json!({})).await });
+        let id = asks.recv().await.unwrap().id;
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(hub.pending_ids().is_empty());
+        assert!(matches!(rx.recv().await, Some(AgentEvent::Approval { .. })));
+        assert!(
+            matches!(tokio::time::timeout(std::time::Duration::from_secs(2),rx.recv()).await,
+            Ok(Some(AgentEvent::ApprovalResolved{id:gone,decision:Decision::Deny})) if gone == id)
+        );
+        assert!(
+            matches!(log.lock().unwrap().last(),Some(HeldEvent::Resolved{id:gone,decision:Decision::Deny,..}) if *gone == id)
+        );
     }
 
     fn held_log(hub: &ApprovalHub) -> Arc<Mutex<Vec<HeldEvent>>> {

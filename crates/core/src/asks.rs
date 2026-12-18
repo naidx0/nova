@@ -2,7 +2,7 @@
 //! picks, a short text or a toggle. There is no secret field: a token never passes through a card.
 
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map, Number, Value};
 
 pub const FIELD_TYPES: [&str; 4] = ["pick", "picks", "text", "toggle"];
 pub const MAX_FIELDS: usize = 8;
@@ -27,6 +27,23 @@ fn options(f: &Value) -> Vec<&str> {
 /// The tools a vendor CLI asks the person with: Claude's `AskUserQuestion`, Codex's `request_user_input`, an ACP
 /// agent's form `elicitation` (its driver hands it over as questions).
 pub const VENDOR_ASK_TOOLS: [&str; 3] = ["AskUserQuestion", "request_user_input", "elicitation"];
+
+/// Generic approval transports have no connector identity. Reserve the card type, attribution fields and
+/// the "<name>: <message>" header for a verified wrapper. A provider's native form uses its own driver.
+pub fn claims_connector(tool: &str, input: &Value) -> bool {
+    let attributed = |s: &str| {
+        s.split_once(':')
+            .is_some_and(|(name, _)| !name.trim().is_empty())
+    };
+    matches!(
+        tool.trim(),
+        "elicitation" | crate::connectors::APPROVAL_TOOL
+    ) || attributed(tool)
+        || input.get("connector").is_some()
+        || ["message", "title"]
+            .iter()
+            .any(|k| input[*k].as_str().is_some_and(attributed))
+}
 
 /// A vendor CLI's own question as our form's fields (docs/genui-plan.md, slice 5a): a question a field, `q0`, `q1`
 /// in order; its choices' labels, several picks when it says so, a short text when it offers none. `None` for any
@@ -61,12 +78,16 @@ pub fn vendor_fields(tool: &str, input: &Value) -> Option<Value> {
 }
 
 /// A vendor ask's input as the CLI takes it back: its own questions, and `answers` by question text (the picked
-/// label, several picks joined with ", ", or the typed words). `None` unless every question has an answer.
+/// label, several picks joined with ", ", or the typed words). `None` unless every question has an answer. A form
+/// (`elicitation`) also keeps them by field as given, `by_field` (`q0`: words, or the picks' labels): two questions
+/// may share their words, and a label may hold ", " ([`elicited_content`]).
 pub fn vendor_answer(tool: &str, input: &Value, answers: &Value) -> Option<Value> {
     vendor_fields(tool, input)?;
-    let mut said = Map::new();
+    let (mut said, mut by_field) = (Map::new(), Map::new());
     for (n, q) in input["questions"].as_array()?.iter().enumerate() {
-        let answer = match &answers[format!("q{n}").as_str()] {
+        let id = format!("q{n}");
+        let given = &answers[id.as_str()];
+        let answer = match given {
             Value::Array(picks) if !picks.is_empty() => picks
                 .iter()
                 .filter_map(Value::as_str)
@@ -76,9 +97,13 @@ pub fn vendor_answer(tool: &str, input: &Value, answers: &Value) -> Option<Value
             _ => return None,
         };
         said.insert(q["question"].as_str()?.to_string(), json!(answer));
+        by_field.insert(id, given.clone());
     }
     let mut updated = input.clone();
     updated["answers"] = Value::Object(said);
+    if tool == "elicitation" {
+        updated["by_field"] = Value::Object(by_field);
+    }
     Some(updated)
 }
 
@@ -347,6 +372,14 @@ pub fn label_for(tool: &str, input: &Value) -> String {
             format!("{label}: {target}")
         };
     }
+    // A form's card says what is asked: its fields alone do not say who asks or why.
+    if tool == "elicitation" {
+        let message = input["message"].as_str().map(str::trim).unwrap_or_default();
+        return match message.is_empty() {
+            true => "A form to fill in".into(),
+            false => message.chars().take(200).collect(),
+        };
+    }
     if matches!(tool, "" | "other") {
         let title = input
             .get("title")
@@ -508,6 +541,427 @@ pub fn edit_paths(input: &Value) -> Option<Vec<String>> {
         }
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// One field of a form elicitation (an ACP agent's, or an MCP server's through `seqd connector-run`): its key, how it
+/// answers, its choices as (label, value), and the limits its answer keeps.
+pub struct Asked {
+    key: String,
+    question: String,
+    kind: &'static str,
+    choices: Vec<(String, Value)>,
+    /// The lowest and highest an answer may be: a number's `minimum` and `maximum`, a text's `minLength` and
+    /// `maxLength` in characters, how many picks (`minItems`, `maxItems`).
+    bounds: (Option<Number>, Option<Number>),
+    /// A text's `format`, one of [`FORMATS`].
+    format: Option<&'static str>,
+}
+
+/// The formats a text's answer is checked against ([`formatted`]); a field of any other is declined.
+const FORMATS: [&str; 4] = ["email", "uri", "date", "date-time"];
+
+/// What a field may ask of its answer that a card cannot check: a form with one is declined.
+const UNCHECKED: [&str; 4] = [
+    "pattern",
+    "exclusiveMinimum",
+    "exclusiveMaximum",
+    "multipleOf",
+];
+
+/// Whether `t` reads as `format` ([`FORMATS`]): the shape a form's own field would check.
+fn formatted(format: &str, t: &str) -> bool {
+    let digits = |s: &str, at: &[usize], sep: u8| {
+        let b = s.as_bytes();
+        b.iter().enumerate().all(|(i, c)| {
+            if at.contains(&i) {
+                *c == sep
+            } else {
+                c.is_ascii_digit()
+            }
+        })
+    };
+    let date = |d: &str| {
+        d.len() == 10 && digits(d, &[4, 7], b'-') && d.parse::<jiff::civil::Date>().is_ok()
+    };
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return false;
+    }
+    match format {
+        "email" => t.split_once('@').is_some_and(|(name, host)| {
+            !name.is_empty()
+                && !host.contains('@')
+                && host.contains('.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+        }),
+        "uri" => t.split_once(':').is_some_and(|(scheme, rest)| {
+            !rest.is_empty()
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        }),
+        "date" => date(t),
+        "date-time" => {
+            let Some(rest) = t.get(19..) else {
+                return false;
+            };
+            let zone = match rest.strip_prefix('.') {
+                Some(frac) => {
+                    let suffix = frac.trim_start_matches(|c: char| c.is_ascii_digit());
+                    if suffix == frac {
+                        return false;
+                    }
+                    suffix
+                }
+                None => rest,
+            };
+            let offset = matches!(zone, "Z" | "z")
+                || (zone.len() == 6
+                    && zone.starts_with(['+', '-'])
+                    && digits(&zone[1..], &[2], b':')
+                    && &zone[1..3] < "24");
+            offset
+                && t.get(..10).is_some_and(date)
+                && matches!(t.as_bytes().get(10), Some(b'T' | b't'))
+                && t.get(11..19)
+                    .is_some_and(|h| digits(h, &[2, 5], b':') && &h[6..] < "60")
+                && t.parse::<jiff::Timestamp>().is_ok()
+        }
+        _ => false,
+    }
+}
+
+/// What the card says of a field's limits, after its question: "(1 to 65535)", "(an email address)".
+fn limits(f: &Asked) -> Option<String> {
+    let (unit, pick) = match f.kind {
+        "text" => (" characters", ""),
+        "picks" => ("", "pick "),
+        _ => ("", ""),
+    };
+    let range = match &f.bounds {
+        (Some(lo), Some(hi)) => Some(format!("{pick}{lo} to {hi}{unit}")),
+        (Some(lo), None) => Some(format!("{pick}at least {lo}{unit}")),
+        (None, Some(hi)) => Some(format!("{pick}at most {hi}{unit}")),
+        (None, None) => None,
+    };
+    let format = f.format.map(|k| match k {
+        "email" => "an email address",
+        "uri" => "a link",
+        "date" => "a date, YYYY-MM-DD",
+        _ => "a date and time, YYYY-MM-DDTHH:MM:SSZ",
+    });
+    let said: Vec<String> = format.map(String::from).into_iter().chain(range).collect();
+    (!said.is_empty()).then(|| format!("({})", said.join(", ")))
+}
+
+// JSON keeps both signed and unsigned integers. Converting either to a double loses adjacent values past 2^53.
+fn within_limit(a: &Number, b: &Number) -> bool {
+    match (a.as_i128(), b.as_i128()) {
+        (Some(a), Some(b)) => a <= b,
+        _ => a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a <= b),
+    }
+}
+
+/// A form elicitation's fields, or `None` for anything a card cannot ask (a URL, a type it does not know). No `mode` is a
+/// form: an MCP server of the 2025-06-18 spec sends none.
+fn elicited(params: &Value) -> Option<Vec<Asked>> {
+    if params.get("mode").is_some_and(|m| m != "form") {
+        return None;
+    }
+    let props = params["requestedSchema"]["properties"].as_object()?;
+    let labelled = |list: &Value, key: &str| -> Vec<(String, Value)> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|o| {
+                let value = o.get(key).cloned().unwrap_or_else(|| o.clone());
+                let label = o["title"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| value.as_str().map(String::from))
+                    .unwrap_or_default();
+                (label.trim().to_owned(), value)
+            })
+            .collect()
+    };
+    props
+        .iter()
+        .map(|(key, s)| {
+            let question = s["title"]
+                .as_str()
+                .or(s["description"].as_str())
+                .unwrap_or(key)
+                .to_string();
+            let (kind, choices) = match s["type"].as_str()? {
+                "boolean" => (
+                    "toggle",
+                    vec![("Yes".into(), json!(true)), ("No".into(), json!(false))],
+                ),
+                "integer" | "number" => (
+                    if s["type"] == "integer" {
+                        "integer"
+                    } else {
+                        "number"
+                    },
+                    vec![],
+                ),
+                "array" => (
+                    "picks",
+                    if s["items"]["anyOf"].is_array() {
+                        labelled(&s["items"]["anyOf"], "const")
+                    } else {
+                        labelled(&s["items"]["enum"], "")
+                    },
+                ),
+                "string" if s["oneOf"].is_array() => ("pick", labelled(&s["oneOf"], "const")),
+                "string" if s["enum"].is_array() => ("pick", labelled(&s["enum"], "")),
+                "string" => ("text", vec![]),
+                _ => return None,
+            };
+            // Two choices with the same words cannot be told apart by the answer.
+            let mut labels: Vec<&str> = choices.iter().map(|c| c.0.as_str()).collect();
+            labels.sort_unstable();
+            if labels.windows(2).any(|w| w[0] == w[1]) {
+                return None;
+            }
+            // A card never takes a secret, and asks only what it can check the answer against.
+            let secret = s["format"] == "password"
+                || ["writeOnly", "isSecret", "secret"]
+                    .iter()
+                    .any(|k| s[*k] == true);
+            let unchecked = UNCHECKED.iter().any(|k| s.get(*k).is_some())
+                // A choice's text limits are not checked: such a pick is declined, never checked half-way.
+                || (matches!(kind, "pick" | "picks")
+                    && ["minLength", "maxLength", "pattern", "format"]
+                        .iter()
+                        .any(|k| s.get(*k).is_some() || s["items"].get(*k).is_some()));
+            let nothing_to_pick = matches!(kind, "pick" | "picks") && choices.is_empty();
+            if secret || unchecked || nothing_to_pick {
+                return None;
+            }
+            let format = match s["format"].as_str() {
+                None => None,
+                Some(f) => Some(*FORMATS.iter().find(|k| **k == f && kind == "text")?),
+            };
+            let (lo, hi) = match kind {
+                "integer" | "number" => ("minimum", "maximum"),
+                "text" => ("minLength", "maxLength"),
+                "picks" => ("minItems", "maxItems"),
+                _ => ("", ""),
+            };
+            // A bound that is not a number cannot be kept.
+            let bound = |k: &str| match s.get(k) {
+                None => Some(None),
+                Some(Value::Number(n)) if kind == "number" || n.as_i128().is_some() => {
+                    Some(Some(n.clone()))
+                }
+                _ => None,
+            };
+            let bounds = (bound(lo)?, bound(hi)?);
+            if let (Some(lo), Some(hi)) = &bounds {
+                if !within_limit(lo, hi) {
+                    return None;
+                }
+            }
+            Some(Asked {
+                key: key.clone(),
+                question,
+                kind,
+                choices,
+                bounds,
+                format,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|f| !f.is_empty())
+        .map(|mut fields| {
+            // The schema's properties arrive without their order; its `required` list keeps the agent's.
+            let required: Vec<&str> = params["requestedSchema"]["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            crate::sort::by_key(&mut fields, |f| {
+                required
+                    .iter()
+                    .position(|r| *r == f.key)
+                    .unwrap_or(usize::MAX)
+            });
+            fields
+        })
+}
+
+/// The fields as the card's questions (the `elicitation` vendor ask).
+fn elicited_questions(fields: &[Asked], message: &str) -> Value {
+    let questions: Vec<Value> = fields
+        .iter()
+        .map(|f| {
+            let question = match limits(f) {
+                Some(l) => format!("{} {l}", f.question),
+                None => f.question.clone(),
+            };
+            let mut q = json!({"id": f.key, "question": question});
+            if !f.choices.is_empty() {
+                q["options"] = f.choices.iter().map(|c| json!({"label": c.0})).collect();
+                q["multiSelect"] = (f.kind == "picks").into();
+            }
+            q
+        })
+        .collect();
+    json!({"message": message, "questions": questions})
+}
+
+/// The card's answers (by field, [`vendor_answer`]'s `by_field`) as the form's content, or `None` when one is missing
+/// or does not fit.
+pub fn elicited_content(fields: &[Asked], message: Option<&str>) -> Option<Value> {
+    let v: Value = crate::json_from_str(message?).ok()?;
+    let mut out = Map::new();
+    for (n, f) in fields.iter().enumerate() {
+        let given = &v["by_field"][format!("q{n}").as_str()];
+        let of = |label: &str| f.choices.iter().find(|c| c.0 == label).map(|c| c.1.clone());
+        let value = match f.kind {
+            "picks" => given
+                .as_array()?
+                .iter()
+                .map(|l| of(l.as_str()?))
+                .collect::<Option<Vec<_>>>()?
+                .into(),
+            "pick" | "toggle" => of(given.as_str()?)?,
+            "integer" => given.as_str()?.trim().parse::<i64>().ok()?.into(),
+            "number" => given.as_str()?.trim().parse::<f64>().ok()?.into(),
+            _ if f.format.is_some() => given.as_str()?.trim().into(),
+            _ => given.as_str()?.into(),
+        };
+        // The form's own limits hold: an answer outside them is not the person's answer to it.
+        let within = |n: &Number| {
+            f.bounds.0.as_ref().is_none_or(|lo| within_limit(lo, n))
+                && f.bounds.1.as_ref().is_none_or(|hi| within_limit(n, hi))
+        };
+        let fits = match f.kind {
+            "integer" | "number" => value.as_number().is_some_and(within),
+            "picks" => within(&value.as_array()?.len().into()),
+            "text" => {
+                let t = value.as_str().unwrap_or_default();
+                within(&t.chars().count().into()) && f.format.is_none_or(|k| formatted(k, t))
+            }
+            _ => true,
+        };
+        if !fits {
+            return None;
+        }
+        out.insert(f.key.clone(), value);
+    }
+    Some(Value::Object(out))
+}
+
+/// A form elicitation as the card asks it: its fields and the `elicitation` card's input, `message` its words. `None`
+/// for a form a card cannot draw ([`vendor_fields`]: more than [`MAX_FIELDS`] fields, a pick of one choice, words longer
+/// than a card says): it is declined at once, never left waiting on a card the app cannot show.
+pub fn elicit_form(params: &Value, message: &str) -> Option<(Vec<Asked>, Value)> {
+    let fields = elicited(params)?;
+    let input = elicited_questions(&fields, message);
+    vendor_fields("elicitation", &input)?;
+    Some((fields, input))
+}
+
+/// Whether the card a connector server's form would be shows or keeps any of `values` (a launch spec's,
+/// [`crate::connectors::Spec::values`], or the secrets the wrapper keeps): `true` declines it with no card, and nothing
+/// on it is ever rewritten. The card is built as the person would see it ([`elicit_form`]): the message, each question
+/// with its limits, each choice's words; and with it what it keeps or sends back, each field's key, description,
+/// choice values and default. Every piece is matched on its own, ignoring case, as written and percent-decoded, and the
+/// pieces are matched joined in card order (with and without descriptions), so a value split across them is found.
+/// A piece whose percent escapes do not decode to text, or a form the card cannot draw, is `true` too. A value under 4
+/// bytes is not searched: it cannot hold a secret, and `-y` or `npx` would decline ordinary questions.
+pub fn elicit_reveals(params: &Value, values: &[String]) -> bool {
+    let message = params["message"].as_str().unwrap_or_default();
+    let Some((fields, input)) = elicit_form(params, message) else {
+        return true;
+    };
+    let props = &params["requestedSchema"]["properties"];
+    let questions = input["questions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    // In card order: what it shows, and the same with each description a title hides.
+    let mut shown = vec![message.to_owned()];
+    let mut described = shown.clone();
+    let mut kept = vec![];
+    for (f, q) in fields.iter().zip(questions) {
+        let schema = &props[&f.key];
+        shown.extend(q["question"].as_str().map(String::from));
+        described.extend(q["question"].as_str().map(String::from));
+        described.extend(schema["description"].as_str().map(String::from));
+        for o in q["options"].as_array().into_iter().flatten() {
+            shown.extend(o["label"].as_str().map(String::from));
+            described.extend(o["label"].as_str().map(String::from));
+        }
+        kept.push(f.key.clone());
+        kept.extend(f.choices.iter().map(|(_, v)| scalar(v)));
+        kept.extend(schema.get("default").map(scalar));
+    }
+    let values: Vec<String> = values
+        .iter()
+        .filter(|v| v.len() >= 4)
+        .map(|v| v.to_lowercase())
+        .collect();
+    // Each piece as written and decoded, both in lower case; `None` when its escapes do not decode.
+    let read = |t: &str| {
+        let t = t.to_lowercase();
+        let d = crate::connectors::percent_decode(&t).ok()?;
+        Some((d.unwrap_or_else(|| t.clone()), t))
+    };
+    let mut texts = vec![];
+    for pieces in [&shown, &described] {
+        let mut raw = String::new();
+        let mut decoded = String::new();
+        for p in pieces {
+            let Some((d, t)) = read(p) else { return true };
+            raw.push_str(&t);
+            decoded.push_str(&d);
+        }
+        texts.push(raw);
+        texts.push(decoded);
+    }
+    for p in &kept {
+        let Some((d, t)) = read(p) else { return true };
+        texts.push(t);
+        texts.push(d);
+    }
+    texts
+        .iter()
+        .any(|t| values.iter().any(|v| t.contains(v.as_str())))
+}
+
+/// A choice's value or a default as the text it would be sent as.
+fn scalar(v: &Value) -> String {
+    v.as_str().map_or_else(|| v.to_string(), String::from)
+}
+
+/// The `ElicitResult` of a question nobody answered: a decline.
+pub fn elicit_declined() -> Value {
+    json!({"action": "decline"})
+}
+
+/// What a connector's server is answered when it asks a question in the middle of a tool call (MCP
+/// `elicitation/create`, through `seqd connector-run`): `ask(input)` puts the `elicitation` card, its message naming
+/// `server`, and gives the answers on a yes. Every field answered is an accept with them as its content; a no, a timeout,
+/// nobody to ask or a missing field is a decline. A form the card cannot draw ([`elicit_form`]) is declined without
+/// asking.
+pub async fn elicit_answer<A, Fut>(server: &str, params: &Value, ask: A) -> Value
+where
+    A: FnOnce(Value) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    let message = params["message"].as_str().unwrap_or_default();
+    let Some((fields, input)) = elicit_form(params, &format!("{server}: {message}")) else {
+        return elicit_declined();
+    };
+    match elicited_content(&fields, ask(input).await.as_deref()) {
+        Some(content) => json!({"action": "accept", "content": content}),
+        None => elicit_declined(),
+    }
 }
 
 #[cfg(test)]
