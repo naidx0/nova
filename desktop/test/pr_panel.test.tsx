@@ -345,3 +345,44 @@ test("the PR tool uses a joining branch, distinct from the opposing Changes arro
   assert.equal(toolIcons["Pull request"], Worktree);
   assert.notEqual(toolIcons.Changes, Worktree);
 });
+
+test("a delete-branch choice and open question survive a settings error and recovery", async () => {
+  const good = { status: status(), detail: { ...detail, delete_branch: true }, watch };
+  const view = await mount(good);
+  const toggle = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]')!;
+  try {
+    await React.act(async () => toggle().click());
+    assert.equal(toggle().getAttribute("aria-checked"), "false");
+    await view.click("Merge pull request");
+    for (const data of [{ ...good, detail: { error: "offline" } }, good]) {
+      await view.show(data);
+      assert.equal(toggle().getAttribute("aria-checked"), "false");
+      assert.ok(view.host.querySelector(".prConfirm"));
+      assert.match(view.host.querySelector(".prMergeOptions")!.textContent, /Squash and merge/);
+    }
+  } finally {
+    await view.done();
+  }
+});
+
+test("a details error retains queue membership only for the same request, head and readiness", async () => {
+  const good = { status: status(), detail: { ...detail, queued: true }, watch };
+  const view = await mount(good);
+  try {
+    const offline = { ...good, detail: { error: "offline" } };
+    await view.show(offline);
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    assert.ok(!view.button("Merge pull request"));
+    for (const update of [{ head_sha: "next" }, { mergeability: "blocked" as const }, { url: "https://github.com/acme/shop/pull/77" }]) {
+      await view.show(good);
+      await view.show({ ...offline, status: status(update) });
+      assert.ok(view.button("Merge pull request"));
+    }
+    await view.show(good);
+    await view.show({ ...good, detail });
+    await view.show(offline);
+    assert.ok(view.button("Merge pull request"));
+  } finally {
+    await view.done();
+  }
+});

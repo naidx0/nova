@@ -198,6 +198,10 @@ function Merge({ status, detail, thread, done, setError }: {
   const methods = detail?.methods.length ? detail.methods : (["merge"] as MergeMethod[]);
   const [method, pick] = useState<MergeMethod>(detail?.default_method ?? methods[0]);
   const [drop, setDrop] = useState(detail?.delete_branch ?? false);
+  const touched = useRef(false);
+  useEffect(() => {
+    if (!touched.current) setDrop(detail?.delete_branch ?? false);
+  }, [detail?.delete_branch]);
   const [asking, ask] = useState(false);
   const [busy, setBusy] = useState(false);
   // What the question was asked about is gone once the head or its readiness changes: it is asked again.
@@ -233,11 +237,11 @@ function Merge({ status, detail, thread, done, setError }: {
           <SelectPill inline label="Merge method" value={method} disabled={busy || !ready}
             options={methods.map((m) => ({ value: m, label: methodNames[m] }))} onChange={(v) => pick(v as MergeMethod)} />
         ) : (
-          <span className="prQuiet">{methodNames[methods[0]]}</span>
+          <span className="prQuiet">{methodNames[method]}</span>
         )}
         <label className="prSwitch">
           <button type="button" role="switch" aria-checked={drop} aria-label="Delete the branch on GitHub" disabled={busy || !ready}
-            onClick={() => setDrop(!drop)}>
+            onClick={() => { touched.current = true; setDrop(!drop); }}>
             <i />
           </button>
           Delete branch
@@ -324,6 +328,13 @@ export function PrView({ data, thread, refresh, note }: {
 }) {
   const [error, setError] = useState<string>();
   const status = data?.status;
+  const detail = data?.detail && "threads" in data.detail ? data.detail : undefined;
+  const queueKey = status && "head_sha" in status
+    ? JSON.stringify([thread, status.url, status.head_sha, status.mergeability]) : undefined;
+  const [lastQueued, setLastQueued] = useState<string>();
+  useEffect(() => {
+    setLastQueued((last) => detail?.queued ? queueKey : !detail && last === queueKey ? last : undefined);
+  }, [queueKey, detail?.queued]);
   useEffect(() => setError(undefined), [thread, status?.state, status && "head_sha" in status && status.head_sha,
     status && "mergeability" in status && status.mergeability]);
   if (!data) return <div className="prEmpty"><Ring /><b>Reading the pull request...</b></div>;
@@ -352,9 +363,8 @@ export function PrView({ data, thread, refresh, note }: {
       </>
     );
   const [word, tone] = stateWord(s);
-  const detail = data.detail && "threads" in data.detail ? data.detail : undefined;
   const live = s.state === "open" || s.state === "draft";
-  const queued = live && detail?.queued;
+  const queued = live && (detail?.queued ?? (lastQueued !== undefined && lastQueued === queueKey));
   const refused = live && !queued && error;
   const message = refused || (queued ? "Waiting for GitHub to merge this request."
     : s.mergeability === "conflicts" ? <><span className="mono">{s.head}</span> conflicts with <span className="mono">{s.base}</span></>
@@ -383,7 +393,7 @@ export function PrView({ data, thread, refresh, note }: {
         {message && <span role={refused ? "alert" : undefined}>{message}</span>}
       </div>
       {note && note !== "Queued" && <p className="prQuiet" role="status">{note}</p>}
-      {live && !queued && <Merge key={`${s.url}:${detail?.delete_branch}`} status={s} detail={detail} thread={thread} done={refresh} setError={setError} />}
+      {live && !queued && <Merge status={s} detail={detail} thread={thread} done={refresh} setError={setError} />}
       <Checks key={s.head_sha} status={s} thread={thread} />
       <Reviews status={s} detail={data.detail} />
       {!!detail?.participants.length && (
@@ -467,7 +477,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   if (!Number.isFinite(id)) return <p className="prQuiet prEmpty">Open a thread to see its pull request.</p>;
   return (
     <div className="scroll prPanel">
-      <PrView data={data} thread={id} note={note} refresh={(n) => {
+      <PrView key={data && "url" in data.status ? data.status.url : undefined} data={data} thread={id} note={note} refresh={(n) => {
         if (n !== undefined) setNote(n || undefined);
         wait.current = POLL_MIN;
         void read();
