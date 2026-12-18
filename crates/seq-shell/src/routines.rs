@@ -1736,16 +1736,14 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
         Ok((parent, tid))
     });
     let s = live.store.lock().unwrap();
-    match started {
+    let linked = started.and_then(|(parent, tid)| {
+        s.set_routine_thread(id, tid).map_err(|error| {
+            format!("The agent may already be running in thread {tid}, but its routine record could not be linked to the thread: {error}")
+        })?;
+        Ok((parent, tid))
+    });
+    match linked {
         Ok((parent, tid)) => {
-            if let Err(error) = s.set_routine_thread(id, tid) {
-                let error = format!("The agent may already be running in thread {tid}, but its routine record could not be linked to the thread: {error}");
-                let _ = live.events.send(
-                    "routines://run",
-                    serde_json::json!({ "teammate": t.id, "status": "running", "note": error }),
-                );
-                return Err(error);
-            }
             let _ = live.events.send("routines://run", serde_json::json!({ "teammate": t.id, "status": "running", "home": parent, "thread_id": tid, "title": t.name, "agent": t.agent }));
             Ok(())
         }
@@ -2867,6 +2865,17 @@ mod tests {
         tempfile::TempDir,
         impl Sized,
     ) {
+        live_with_clis(Vec::new())
+    }
+
+    fn live_with_clis(
+        clis: Vec<sequence_core::detect::DetectedCli>,
+    ) -> (
+        Arc<Live>,
+        Arc<sequence_core::sync::Mutex<sequence_core::Store>>,
+        tempfile::TempDir,
+        impl Sized,
+    ) {
         let (hub, asks) =
             sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
         let dir = tempfile::Builder::new()
@@ -2885,7 +2894,7 @@ mod tests {
             Arc::new(crate::NoEvents),
             dir.path().join("data"),
             dir.path().join("home"),
-            Box::new(Vec::new),
+            Box::new(move || clis.clone()),
         );
         (live, store, dir, asks)
     }
@@ -2898,6 +2907,39 @@ mod tests {
             access: Some(access),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn a_failed_thread_link_ends_the_routine_run() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/fake-bins")
+            .join(if cfg!(windows) {
+                "fake-claude.cmd"
+            } else {
+                "fake-claude"
+            });
+        let (live, store, dir, _asks) = live_with_clis(vec![sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "claude".into(),
+            path,
+        }]);
+        let db = dir.path().join("test.db");
+        *store.lock().unwrap() = sequence_core::Store::open(&db).unwrap();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER reject_link BEFORE UPDATE OF thread_id ON routine_runs
+             BEGIN SELECT RAISE(ABORT,'link failed'); END;",
+            )
+            .unwrap();
+        let t = hourly(tm::Access::Work);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let error = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        assert!(error.contains("link failed"), "{error}");
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 1).unwrap();
+        assert_eq!(runs[0].status, "failed");
+        assert_eq!(runs[0].note, error);
+        assert!(runs[0].ended_at.is_some());
     }
 
     #[test]

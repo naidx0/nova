@@ -2030,6 +2030,7 @@ and role at the top of its prompt.
   Pilot or custom approval words that apply outside Full autonomy before opening the remote thread. A slot owed 10
   minutes or more after it passed runs with trigger `late`, or, with `missed: "skip"`, is recorded once with status
   `missed` and the note `routines::MISSED_NOTE`; the brake and a run still going win over both.
+  A failed thread link closes the run as failed. Its note gives the thread id to check before retrying.
   `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI; `status` is `running`, `failed`,
   `skipped` or `missed`.
 - **The tray** (`tray.rs`, tauri feature `tray-icon`): closing the main window while some teammate's routine is on hides
