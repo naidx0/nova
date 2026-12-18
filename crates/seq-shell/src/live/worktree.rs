@@ -514,8 +514,12 @@ impl Live {
             }
             Ok(Err(e)) if e == "no pull request" => {
                 // No request for the branch, but one was shipped meanwhile: read that one.
-                if !discovering && self.store.guard().session_pr(tid).ok() != Some(url) {
-                    return None;
+                if !discovering {
+                    match self.store.guard().session_pr(tid) {
+                        Err(e) => return Some(json!({ "state": "unknown", "why": crate::e(e) })),
+                        Ok(now) if now != url => return None,
+                        Ok(_) => {}
+                    }
                 }
                 json!({ "state": "none" })
             }
@@ -1261,23 +1265,21 @@ pub(super) fn may_write<E: std::fmt::Display>(
 }
 
 /// Where a read runs and the request stored for it: `Ok(None)` when the thread is gone or has no folder (the answer is
-/// none), an error when the store cannot say (the answer is unknown: fail closed). A worktree no longer on disk falls
-/// back to the project folder.
+/// none), an error when the store cannot say any of the three, checked before anything else (the answer is unknown:
+/// fail closed). A worktree no longer on disk falls back to the project folder.
 pub(super) fn read_target(
     project: Result<Option<Option<String>>, String>,
     worktree: Result<Option<String>, String>,
     pr: Result<Option<String>, String>,
 ) -> Result<Option<(String, Option<String>)>, String> {
-    let Some(project) = project? else {
+    let (project, worktree, pr) = (project?, worktree?, pr?);
+    let Some(project) = project else {
         return Ok(None);
     };
-    let dir = worktree?
+    let dir = worktree
         .filter(|w| std::path::Path::new(w).is_dir())
         .or(project);
-    let Some(dir) = dir else {
-        return Ok(None);
-    };
-    Ok(Some((dir, pr?)))
+    Ok(dir.map(|dir| (dir, pr)))
 }
 
 /// Whether two request links name the same request: case and a trailing slash aside.

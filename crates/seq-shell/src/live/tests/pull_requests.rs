@@ -1463,6 +1463,10 @@ fn a_store_that_cannot_say_where_a_thread_works_answers_unknown() {
     assert!(read_target(Err(lost()), Ok(None), pr()).is_err());
     assert!(read_target(Ok(Some(Some(here.clone()))), Err(lost()), pr()).is_err());
     assert!(read_target(Ok(Some(Some(here.clone()))), Ok(None), Err(lost())).is_err());
+    // An error in any lookup wins over a thread that is gone or has no folder: unknown, never none.
+    assert!(read_target(Ok(Some(None)), Ok(None), Err(lost())).is_err());
+    assert!(read_target(Ok(None), Err(lost()), pr()).is_err());
+    assert!(read_target(Ok(None), Ok(None), Err(lost())).is_err());
     assert_eq!(read_target(Ok(None), Ok(None), pr()), Ok(None));
     assert_eq!(read_target(Ok(Some(None)), Ok(None), pr()), Ok(None));
     assert_eq!(
