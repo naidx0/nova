@@ -3873,12 +3873,32 @@ mod tests {
     }
 
     /// The host a row keeps is the one the HTTP client reads (WHATWG URL parsing): a backslash, a user, a
-    /// percent-encoded host and an IPv6 address leave nothing of the path or the user in the row. An address that does
-    /// not parse is refused.
+    /// percent-encoded host and an IPv6 address leave nothing of the path or the user in the profile's files (the
+    /// Connector view omits the address, so the files are what is read). An address that does not parse is refused
+    /// before anything is written: no row, no launch spec, no secret.
     #[test]
     fn the_kept_host_is_the_one_the_http_client_reads() {
-        let s = Store::memory_db().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        let mut s = Store::open(dir.path().join("sequence.db")).unwrap();
+        s.set_connector_specs(keep.clone());
         let v = MemSecrets::default();
+        let bad = Draft {
+            name: "Bad".into(),
+            kind: Kind::Http,
+            url: "https://exa mple.test/planted-path".into(),
+            ..Default::default()
+        };
+        assert_eq!(host_of(&bad.url), "");
+        assert!(validate(&bad, &[], &[]).is_err());
+        let header = SecretValue {
+            place: Place::Header,
+            ..secret("Authorization", "planted-value")
+        };
+        assert!(add(&s, &v, &bad, &[header]).is_err());
+        assert!(s.connectors().unwrap().is_empty());
+        assert!(keep.0.lock().unwrap().is_empty(), "no launch spec");
+        assert!(v.0.lock().unwrap().is_empty(), "no secret");
         for (i, (url, host)) in [
             (
                 r"https://example.test\planted-path?x=y",
@@ -3906,17 +3926,16 @@ mod tests {
             };
             let c = add(&s, &v, &d, &[]).unwrap();
             assert_eq!(c.host, host);
-            let row = crate::json_to_string(&s.connector(&c.id).unwrap()).unwrap();
-            assert!(!row.contains("planted"), "{row}");
         }
-        let bad = Draft {
-            name: "Bad".into(),
-            kind: Kind::Http,
-            url: "https://exa mple.test/mcp".into(),
-            ..Default::default()
-        };
-        assert!(validate(&bad, &[], &[]).is_err());
-        assert_eq!(host_of("https://exa mple.test/mcp"), "");
+        // Positive control for the scan of the files: a value written to another table is found.
+        s.set_kv("probe", "control-value").unwrap();
+        drop(s);
+        let raw = on_disk(dir.path());
+        assert!(raw.contains("control-value"), "the scan reads the files");
+        assert!(
+            !raw.contains("planted"),
+            "the files keep no path, user or header"
+        );
     }
 
     /// Tools' switch is for every agent: each one the registry knows (the ones a person can pick, not three by name),
