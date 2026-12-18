@@ -129,25 +129,36 @@ async fn a_limited_turn_resumes_itself_at_the_reset_and_a_stopped_threads_lapses
         )
         .unwrap()
     };
-    api.run_agent(
-        t,
-        "say hi".into(),
-        "claude".into(),
-        Mode::Skip,
-        None,
-        None,
-        Some(project.to_string_lossy().into_owned()),
-        None,
-        None,
-        None,
-        quiet(),
-    )
-    .await
-    .unwrap();
+    let (kept, gone, uid, old) = {
+        let s = api.store.lock().unwrap();
+        let kept = s.create_thread("Keep", "claude", None).unwrap();
+        let gone = s.create_thread("Old", "claude", None).unwrap();
+        let uid = |id| s.room_by_thread_id(id).unwrap().unwrap().room_uid;
+        (kept, gone, uid(kept), uid(gone))
+    };
+    let request = serde_json::json!({
+        "thread_id": t.to_string(), "model":"", "effort":"",
+        "text": format!("settle @thread:{gone}"),
+        "mentions":[{"thread_uid":uid},{"thread_uid":old}]
+    });
+    api.v2_send_prompt(serde_json::from_value(request).unwrap())
+        .unwrap();
     wait_idle(&api, t).await;
     wait_resume_at(&api, t, Some(RESET_MS)).await;
     assert_eq!(user_turns(&api, t), 1, "the limited turn");
 
+    {
+        let s = api.store.lock().unwrap();
+        assert!(s.owner_mentions_thread(t, kept).unwrap());
+        assert!(s.owner_mentions_thread(t, gone).unwrap());
+        assert_eq!(s.turn_retry(t).unwrap().mentions.len(), 2);
+        assert!(s.discard_thread(gone).unwrap());
+        assert_eq!(
+            s.create_thread("Replacement", "claude", None).unwrap(),
+            gone
+        );
+        assert!(!s.owner_mentions_thread(t, gone).unwrap());
+    }
     // A pass a moment before the reset starts nothing.
     assert_eq!(api.resume_due(RESET_MS - 1).await.unwrap(), 0);
     assert_eq!(user_turns(&api, t), 1, "not yet");
@@ -157,6 +168,17 @@ async fn a_limited_turn_resumes_itself_at_the_reset_and_a_stopped_threads_lapses
     assert_eq!(user_turns(&api, t), 2, "the resume ran once");
     wait_resume_at(&api, t, Some(RESET_MS)).await;
 
+    assert!(!api
+        .store
+        .lock()
+        .unwrap()
+        .owner_mentions_thread(t, gone)
+        .unwrap());
+    let replay = api.turn_retry(t).unwrap();
+    assert_eq!(
+        replay.mentions,
+        [sequence_core::store::ThreadMention { thread_uid: uid }]
+    );
     // A thread the person stopped is never resumed: its timer lapses (the live thread's re-armed
     // timer is cleared first, so only the stopped thread is due).
     api.turn_resume_at(t, None).unwrap();

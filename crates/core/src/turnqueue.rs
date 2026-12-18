@@ -441,6 +441,8 @@ pub(crate) fn effort_key(thread_id: i64) -> String {
 /// A turn to run again: the person's last message, on the switched model when there is one, else the last turn's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Retry {
+    #[serde(skip)]
+    pub mentions: Vec<crate::store::ThreadMention>,
     pub thread_id: i64,
     pub prompt: String,
     pub agent: String,
@@ -567,7 +569,18 @@ impl Store {
                 (a, Some(m).filter(|m| !m.is_empty()))
             }),
         };
+        let mut selected = self.conn.prepare_cached(
+            "SELECT thread_uid FROM thread_chips WHERE thread_id=?1 AND msg_id=?2 ORDER BY rowid",
+        )?;
+        let mentions = selected
+            .query_map(params![thread_id, id], |r| {
+                Ok(crate::store::ThreadMention {
+                    thread_uid: r.get(0)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(Retry {
+            mentions,
             thread_id,
             prompt,
             agent,

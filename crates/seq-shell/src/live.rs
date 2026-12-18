@@ -7,8 +7,9 @@
 use async_trait::async_trait;
 use seq_mcp::{
     ArtifactArgs, ArtifactRef, BotCreateArgs, BrowserArgs, BrowserOut, Caller, ComputerOut,
-    Decision, DelegateArgs, Harness, HarnessError, MemoryEntry, RunCall, RunCancellation,
-    TaskResult, TaskStatus, TeamThread, TeamTranscript, TokenScope, WorktreeArgs,
+    Decision, DelegateArgs, EditedThread, Harness, HarnessError, MemoryEntry, RunCall,
+    RunCancellation, TaskResult, TaskStatus, TeamThread, TeamTranscript, ThreadEdit, TokenScope,
+    WorktreeArgs,
 };
 use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
 use seq_providers::failover::{self as fo, Failover};
