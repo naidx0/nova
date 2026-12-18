@@ -68,7 +68,7 @@ try {
   await call("project", { path: project, name: "Studio" });
   // The person's server, on for Claude, its tools allowed to write (the fake's `ask` has no read-only hint).
   const signal = join(world, "finish");
-  const row = await call("mcp", { name: "Tracker", kind: "stdio", command: "node", args: [fake, "--capture", signal] });
+  const row = await call("mcp", { name: "Tracker", kind: "stdio", command: "node", args: [fake, "--capture", world] });
   await call("switch", { id: row.id, provider: "claude", enabled: true });
   await call("connector_set_scope", { id: row.id, scope: "write", on: true });
   await call("send", {

@@ -106,9 +106,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       requestedSchema: { type: "object", properties, required: ["project"] } };
     if (argv.includes("--oversized")) params.message = "x".repeat(16 << 20);
     if (argv.includes("--surrogate")) params.message += "\ud800";
-    const signal = opt("--capture", "");
+    const capture = opt("--capture", "");
     const ask = () => send({ jsonrpc: "2.0", id, method: "elicitation/create", params });
-    if (signal) {
+    if (capture) {
+      const signal = capture + "/finish";
       // The capture controls both transitions while the same run stays open.
       const retry = existsSync(signal);
       if (!retry) ask();
