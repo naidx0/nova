@@ -515,6 +515,7 @@ impl Live {
                             merged: st.state == "merged",
                             fork: st.cross_repo,
                             method: d.method,
+                            methods: d.methods.clone(),
                             delete_branch: d.delete_branch,
                             queued: d.queued,
                             merge_queue: d.merge_queue,
