@@ -326,6 +326,19 @@ fn a_streamed_phrase_split_by_a_card_is_read_from_its_deltas() {
     assert!(turn_said(&split, "wake tool deny"));
     let other = [row("agent", "text", delta("wake tool allow"))];
     assert!(!turn_said(&other, "wake tool deny"));
+    // Streamed a word at a time, with no card between, the reply still lies in no one row.
+    let words = [
+        row("agent", "text", delta("wake")),
+        row("agent", "text", delta(" tool")),
+        row("agent", "text", delta(" allow")),
+    ];
+    assert!(turn_said(&words, "wake tool allow"));
+    assert!(
+        !words
+            .iter()
+            .any(|m| m.kind == "text" && m.body.contains("wake tool allow")),
+        "a one-row match misses it"
+    );
 }
 
 fn working(api: &Api, thread: i64) -> bool {
@@ -1711,9 +1724,7 @@ async fn a_queued_wake_turn_keeps_the_leads_mode() {
                 "the queued wake turn asked: {:?}",
                 api.approvals_pending().first().map(|q| q.label())
             );
-            messages(&api, chat)
-                .iter()
-                .any(|m| m.kind == "text" && m.body.contains("wake tool allow"))
+            turn_said(&messages(&api, chat), "wake tool allow")
         },
     )
     .await;
