@@ -276,6 +276,7 @@ test("a window that closes withdraws its OS notifications", () => {
 // kind. Nothing else reaches sonner: no toast, no notify, no import of it outside the toaster and the notice API.
 const ALLOWED: Record<string, string> = {
   "thread-undo": "undo", "import-undo": "undo", "join-request": "needsYou", "needs-you": "needsYou", fail: "background",
+  "import-fail": "background",
 };
 const KINDS = new Set(["undo", "needsYou", "background"]);
 const RAW_OK = new Set(["toaster.tsx", "message_base.tsx"]);

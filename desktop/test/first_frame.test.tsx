@@ -48,6 +48,7 @@ before(async () => {
         return {removed: 1, threads: ["12"]};
       }
       if (op === "history.list" && global.aliasPages) return global.aliasPages.shift();
+      if (op === "history.import" && global.noneImported) return {added:0, failed:1, thread:null, batch:null};
       if (op === "history.import" && global.aliasPages) {
         global.picked = args.items;
         return {added:args.items.length,failed:0,thread:null,batch:"picked"};
@@ -672,6 +673,21 @@ test("when an alias changes between pages, its new sensitive target starts unche
   await dialog.getByText("Import 1 project").click();
   await dialog.waitFor({state:"detached"});
   assert.deepEqual(await app.evaluate(() => (globalThis as any).picked.map((i:any) => i.key)),["claude:one","codex:three"]);
+});
+
+test("an import that adds nothing and fails on some says so in a notice", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.noneImported = true;
+    engine.aliasPages = [{items:[{key:"claude:one", file:"one", path:"/studio", resolved:"/studio", at:3000}], more:false}];
+    engine.startEngine();
+  });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Import 1 project").click();
+  await dialog.waitFor({state:"detached"});
+  await page.locator("[data-sonner-toast]").filter({hasText:"Couldn’t import 1"}).waitFor();
 });
 
 test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {
