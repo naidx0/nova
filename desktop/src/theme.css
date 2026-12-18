@@ -6033,7 +6033,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
 }
 /* A gutter too narrow for it: just under the composer, over the line beneath it, never over the transcript. */
 @container (max-width: 1143px) {
-  .pane.center .chat [data-sonner-toaster][data-sonner-theme] {
+  .pane.center .chat [data-sonner-toaster][data-sonner-theme][data-y-position] {
     left: anchor(--composer left, 12px);
     right: auto;
     top: calc(anchor(--composer bottom, 100%) + 2px);

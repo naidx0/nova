@@ -211,7 +211,7 @@ test("a notice sits where it covers no work: the sidebar's foot, else beside or 
   assert.equal(beside.bottom, "anchor(--composer bottom, 12px)", "level with the composer's foot");
   assert.match(beside.right, /anchor\(--composer left, 100%\) \+ 12px/, "12 px clear of the composer");
   assert.equal(sets(".composerArea > .composer")["anchor-name"], "--composer", "the anchor is the composer's box");
-  assert.match(css, /@container \(max-width: 1143px\) \{\s*\.pane\.center \.chat \[data-sonner-toaster\]\[data-sonner-theme\] \{[^}]*top: calc\(anchor\(--composer bottom, 100%\) \+ 2px\)/,
+  assert.match(css, /@container \(max-width: 1143px\) \{\s*\.pane\.center \.chat \[data-sonner-toaster\]\[data-sonner-theme\]\[data-y-position\] \{[^}]*top: calc\(anchor\(--composer bottom, 100%\) \+ 2px\)/,
     "a gutter too narrow puts it under the composer, not over it");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.match(main, /\{!folded && notices\}\s*<\/aside>/, "in the sidebar while it is open");
@@ -241,7 +241,7 @@ test("what went wrong stays an error's time; a notice with a button long enough 
   assert.match(base, /undo: [^\n]*actionTime\(text\)/);
   assert.match(base, /needsYou: [^\n]*\n[^\n]*actionTime\(text\)/);
   const { errorTime, toastTime } = await import("../src/message_base");
-  assert.equal(errorTime("Engine disconnected. Restart Nova."), 8000);
+  assert.equal(errorTime("The engine stopped. Restart the app."), 8000);
   assert.equal(toastTime("Archived"), 2240);
 });
 
