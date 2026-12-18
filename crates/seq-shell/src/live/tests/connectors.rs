@@ -893,3 +893,107 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A server's question belongs to the connector save that asked it. Removing the connector while its card is open
+/// withdraws the card and the server is answered with a decline; a card answered after the connector was saved again
+/// (another launch_rev) is a decline too, never the person's answer to a save that no longer exists.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_servers_question_ends_with_the_connector_save_that_asked_it() {
+    use sequence_core::connectors as cx;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let dir = scratch("conn-elicit-gone");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let thread = thread_of(live, "claude");
+    let row = |args: Value| -> cx::Connector {
+        serde_json::from_value(
+            json!({"id": "c-track", "name": "Tracker", "server": "seqc_track", "kind": "stdio",
+            "command": "npx", "args": args, "providers": {"claude": true}, "created_at": 0}),
+        )
+        .unwrap()
+    };
+    live.store
+        .lock()
+        .unwrap()
+        .put_connector(&row(json!(["track"])))
+        .unwrap();
+    let sock = live.socket.clone();
+    let h: Arc<dyn seq_mcp::Harness> = Arc::new(AppHarness(live.clone()));
+    let served = sock.clone();
+    tokio::spawn(async move { seq_mcp::serve_socket(&served, h).await });
+    let run = format!("t{thread}-claude-1");
+    assert!(live.activate_run(&run, thread));
+    live.hub.set_run_mode(&run, Mode::Auto);
+    let _ = live.secret_for(&run);
+    let (tx, mut rx) = mpsc::channel(8);
+    live.hub.attach(&run, tx);
+    let form = json!({"message": "Which project?", "requestedSchema": {"type": "object",
+        "properties": {"project": {"type": "string", "title": "Project"}}, "required": ["project"]}});
+    let ask = |token: String| {
+        let req = json!({"op": "connector_elicit", "connector": "c-track", "params": form,
+            "caller": {"run_id": run, "depth": 0}, "token": token});
+        let sock = sock.clone();
+        tokio::spawn(async move {
+            for _ in 0..50 {
+                if let Ok((r, mut w)) = sequence_core::ipc::connect(&sock).await {
+                    w.write_all(format!("{req}\n").as_bytes()).await.unwrap();
+                    let mut line = String::new();
+                    let read = tokio::io::BufReader::new(r).read_line(&mut line).await;
+                    read.unwrap();
+                    return crate::json_from_str::<Value>(&line).unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("the socket never answered")
+        })
+    };
+    async fn opened(rx: &mut mpsc::Receiver<AgentEvent>) -> String {
+        loop {
+            let next = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv());
+            match next.await.expect("a card within 10 s") {
+                Some(AgentEvent::Approval { id, .. }) => return id,
+                Some(AgentEvent::ApprovalResolved { .. }) => continue,
+                other => panic!("not a card: {other:?}"),
+            }
+        }
+    }
+    // Removed while the card is open (the store's row and the hub's connector, as Remove does): the card goes and the
+    // server is declined.
+    let asked = ask(live.connector_secret_for(&run, "c-track"));
+    let id = opened(&mut rx).await;
+    assert!(live
+        .store
+        .lock()
+        .unwrap()
+        .delete_connector("c-track")
+        .unwrap());
+    live.hub.forget_connector("c-track");
+    let got = tokio::time::timeout(std::time::Duration::from_secs(5), asked)
+        .await
+        .expect("the question ended with its connector")
+        .unwrap();
+    assert_eq!(got["ok"]["action"], "decline", "{got}");
+    assert!(!live.hub.answer_vendor(thread, &id, &json!({"q0": "Atlas"})));
+    assert!(live.hub.pending_ids().is_empty());
+    // Saved again under another launch_rev while the card is open: the person's answer is not sent.
+    live.store
+        .lock()
+        .unwrap()
+        .put_connector(&row(json!(["track"])))
+        .unwrap();
+    let asked = ask(live.connector_secret_for(&run, "c-track"));
+    let id = opened(&mut rx).await;
+    live.store
+        .lock()
+        .unwrap()
+        .put_connector(&row(json!(["track", "--verbose"])))
+        .unwrap();
+    assert!(live.hub.answer_vendor(thread, &id, &json!({"q0": "Atlas"})));
+    assert_eq!(asked.await.unwrap()["ok"]["action"], "decline");
+    // Control: the same save answered is the person's answer.
+    let asked = ask(live.connector_secret_for(&run, "c-track"));
+    let id = opened(&mut rx).await;
+    assert!(live.hub.answer_vendor(thread, &id, &json!({"q0": "Atlas"})));
+    assert_eq!(asked.await.unwrap()["ok"]["action"], "accept");
+    let _ = std::fs::remove_dir_all(&dir);
+}

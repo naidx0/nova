@@ -296,6 +296,13 @@ async fn a_form_the_card_cannot_keep_to_is_declined_unasked() {
         json!({"type": "string", "title": "Password", "format": "password"}),
         json!({"type": "string", "title": "Token", "writeOnly": true}),
         json!({"type": "string", "title": "Key", "isSecret": true}),
+        // A string's choices with a text limit or format the card cannot keep to: declined, never checked half-way.
+        json!({"type": "string", "title": "Plan", "enum": ["one", "two"], "minLength": 5}),
+        json!({"type": "string", "title": "Plan", "oneOf": [{"const": "one", "title": "One"},
+            {"const": "two", "title": "Two"}], "maxLength": 2}),
+        json!({"type": "string", "title": "Plan", "enum": ["one", "two"], "format": "email"}),
+        json!({"type": "string", "title": "Plan", "enum": ["one", "two"], "pattern": "^t"}),
+        json!({"type": "array", "title": "Plans", "items": {"enum": ["one", "two"], "minLength": 5}}),
     ] {
         let asked = AtomicUsize::new(0);
         let form = one("x", schema);
@@ -782,4 +789,23 @@ fn launch_spec_values_decline_a_servers_question() {
     assert!(elicit_reveals(&text("Project abcd"), &short("abcd")));
     // Control: no values, nothing declines a readable question.
     assert!(!elicit_reveals(&text("Project planted-pass"), &[]));
+}
+
+/// An `elicitation/create` with no id cannot be answered: it is dropped, never passed to the agent, and nobody is asked.
+#[tokio::test]
+async fn a_question_without_an_id_is_dropped() {
+    let got = exchange(
+        &["--no-id"],
+        &[],
+        &[],
+        &input(&["ask"]),
+        2,
+        Some(|_: Value| async { panic!("a question without an id was asked") }),
+    )
+    .await;
+    assert!(
+        got.iter().all(|m| m["method"] != "elicitation/create"),
+        "the agent got the question: {got:?}"
+    );
+    assert_eq!(text(&got, 2), "asked without an id");
 }
