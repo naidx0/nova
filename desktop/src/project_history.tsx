@@ -75,7 +75,7 @@ export default function HistorySheet({ first, visible, ready, background, reopen
     fail("");
     try {
       const page = await rpc("history.list", { seen: seenKeys(items) });
-      if (first && !items.length && !page.items.length && !page.oversized) return await dismiss();
+      if (first && !dialog.current?.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
       const known = new Set(items.map(i => i.path));
       exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.path)).map(i => i.path)]));
       countOversized(page.oversized || 0);

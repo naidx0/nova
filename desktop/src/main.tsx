@@ -780,22 +780,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
-  const [historySheet, showHistory] = useState<"scan" | "quiet" | "visible" | "background">();
-  const firstImport = useRef(false);
-  const inSettings = useRef(false);
-  inSettings.current = !!popup;
+  const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "visible" | "background">();
+  const popupOpen = useRef(false);
+  popupOpen.current = !!popup;
   useEffect(() => {
     if (!snapshots.data || home.projects.length || home.workbench.threads.length || text || popup || thread || page !== "New thread") return;
     let active = true;
     const version = draftVersion.current, visit = place.current.visit;
     void rpc("first_run").then(({ done }) => {
       if (!active || done) return;
-      firstImport.current = true;
       showHistory(h => h || "scan");
       // A visit changes even when the person navigates away and back before discovery finishes.
       offerHistory.current = () => {
-        const quiet = inSettings.current || version !== draftVersion.current || visit !== place.current.visit;
-        showHistory(h => h === "scan" ? quiet ? "quiet" : "visible" : h);
+        const quiet = popupOpen.current || version !== draftVersion.current || visit !== place.current.visit;
+        showHistory(h => h === "scan" ? quiet ? "quiet" : "first" : h);
       };
     }, () => {});
     return () => { active = false; };
@@ -2222,7 +2220,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </button>
           )}
           <div className="grow" />
-          {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("visible")}>
+          {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("first")}>
             Import your Claude Code and Codex threads
           </button>}
           {!!children.length && (
@@ -2854,10 +2852,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       )}
       {historySheet && (
         <Suspense fallback={null}>
-          <HistorySheet first={firstImport.current} visible={historySheet === "visible"}
+          <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
             reopen={() => showHistory("visible")}
-            close={() => { firstImport.current = false; showHistory(undefined); }}
+            close={() => showHistory(undefined)}
             finish={(id, note, batch) => {
               refreshThread(id || undefined);
               queries.refresh(["history.batches"]);

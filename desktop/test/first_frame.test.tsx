@@ -53,6 +53,7 @@ before(async () => {
       });
       if (op === "history.list" && global.holdScan) return new Promise(resolve => global.finishScan = () => {
         global.holdScan = false;
+        if (global.emptyScan) return resolve({items:[],more:false,oversized:0});
         resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",at:1000},
           {key:"claude:id",file:"id",path:"/",sensitive:true,at:1000}], more:false, oversized:3});
       });
@@ -502,4 +503,21 @@ test("a late history scan leaves typing alone and the offer reopens the same imp
   await page.locator(".sheet").getByRole("button",{name:/Undo/}).waitFor({state:"detached"});
   assert.equal(await app.evaluate(() => (globalThis as any).undone),"abc");
   assert.equal(await box.inputValue(),"keep this draft");
+});
+
+test("Settings takes over a pending first scan and keeps its empty result visible",async t => {
+  const {app,page,commit} = await open(t,"light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.holdScan = engine.emptyScan = true;
+    engine.startEngine();
+  });
+  await page.getByTitle("Settings",{exact:true}).click();
+  await page.locator(".sheet nav button").filter({hasText:"General"}).click();
+  await page.getByText("Import projects",{exact:true}).click();
+  await page.getByText("Finding threads…").waitFor();
+  await app.evaluate(() => (globalThis as any).finishScan());
+  await page.getByText("No local threads found.").waitFor();
+  await page.locator(".historySheet").getByText("Close").click();
 });
