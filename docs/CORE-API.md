@@ -1712,7 +1712,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   another the link answers `none` and writes nothing, and a link GitHub does not confirm writes nothing and answers
   `none`. A read of the stored request (or the branch's, when none is stored) writes only while the stored request is
   still the one it began with; else (`worktree_ship` stores the one it opened outside the reader) it writes nothing
-  and reads the stored one. A reader that stops before it answers (a panic, a cancel, a task that never ran) clears
+  and reads the stored one, as it does when the branch has no request but one was stored meanwhile. A read reads at
+  most three times; a request that changes under every one answers `{state:"unknown"}` and writes nothing. A store
+  that cannot say which request is stored writes nothing and answers `{state:"unknown"}` (fail closed). A reader that stops before it answers (a panic, a cancel, a task that never ran) clears
   its slot and then answers its waiting callers `{state:"unknown"}`, so an ask made after that starts a fresh reader. `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run

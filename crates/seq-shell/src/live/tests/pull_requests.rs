@@ -1302,8 +1302,8 @@ async fn a_panel_keeps_its_own_read_when_a_later_read_finishes_first() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A panel read that finds and stores the request keeps its answer though a link asked after a turn, read next, finds
-/// the request already stored and answers none.
+/// A panel read that finds and stores the request keeps its own answer; a link asked after a turn, read next, finds that
+/// same request stored and answers its confirmed status.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_panel_keeps_the_request_it_found_when_a_discovery_follows() {
     let (dir, app, _, gh) = pr_thread("pr-own-found");
@@ -1388,6 +1388,91 @@ async fn a_ship_during_a_branch_read_is_never_written_over() {
     let v = read.await.unwrap();
     assert_eq!(v["url"], shipped, "{v}");
     assert_eq!(stored(&live, bare).as_deref(), Some(shipped));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A read whose stored request changes under it every time reads again at most three times, then answers unknown and
+/// writes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_keeps_changing_answers_unknown_after_three_reads() {
+    let (dir, app, tid, gh) = pr_thread("pr-ship-each-read");
+    let live = app.live.clone();
+    gh.set(slow_view());
+    let read = read_later(&live, tid, &gh);
+    for n in 1..=3 {
+        until_called(&gh, "pr view", n).await;
+        let shipped = format!("https://github.com/acme/shop/pull/{}", 20 + n);
+        live.store
+            .lock()
+            .unwrap()
+            .set_session_pr(tid, &shipped)
+            .unwrap();
+    }
+    let v = read.await.unwrap();
+    assert_eq!(v["state"], "unknown", "{v}");
+    assert_eq!(viewed(&gh).len(), 3, "{:?}", gh.calls());
+    let last = "https://github.com/acme/shop/pull/23";
+    assert_eq!(stored(&live, tid).as_deref(), Some(last));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A store that cannot say which request is stored when a link is confirmed writes nothing and answers unknown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_that_cannot_say_what_is_stored_writes_nothing() {
+    let dir = scratch("pr-store-error");
+    let project = wt_project(&dir);
+    let gh = FakeGh::new(&dir);
+    let db = dir.join("store.db");
+    let app = live_app_on(
+        &dir,
+        Arc::new(Mutex::new(Store::open(&db).unwrap())),
+        vec![],
+    );
+    let live = app.live.clone();
+    let bare = unlinked_thread(&dir, &live);
+    gh.set(slow_view());
+    let reply = format!("Opened {URL} for review.");
+    let link = crate::pr_read::Ask::Discover((reply, 0..=i64::MAX));
+    let found = live.pr_read(bare, link, gh.path.clone());
+    tokio::pin!(found);
+    ask_now(found.as_mut()).await;
+    until_called(&gh, "pr view", 1).await;
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("ALTER TABLE threads RENAME COLUMN pr TO pr_moved;")
+        .unwrap();
+    let v = found.await;
+    raw.execute_batch("ALTER TABLE threads RENAME COLUMN pr_moved TO pr;")
+        .unwrap();
+    assert_eq!(v.status["state"], "unknown", "{}", v.status);
+    assert_eq!(stored(&live, bare), None);
+    drop((raw, project));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A branch read that finds no request after a ship stored one reads the shipped request instead of answering none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_branch_read_with_no_request_reads_the_one_shipped_meanwhile() {
+    let (dir, app, _, gh) = pr_thread("pr-ship-after-none");
+    let live = app.live.clone();
+    let bare = unlinked_thread(&dir, &live);
+    let shipped = "https://github.com/acme/shop/pull/10";
+    let mut ten = view(HEAD_B, "MERGEABLE", &[("build", "SUCCESS")]);
+    (ten["number"], ten["url"]) = (json!(10), json!(shipped));
+    let mut w = slow_view();
+    w["view"] = Value::Null;
+    gh.set(w.clone());
+    let read = read_later(&live, bare, &gh);
+    until_called(&gh, "pr view --json", 1).await;
+    w["view_wait"] = json!(0);
+    w["views"] = Value::Object([(shipped.to_string(), ten)].into_iter().collect());
+    gh.set(w);
+    live.store
+        .lock()
+        .unwrap()
+        .set_session_pr(bare, shipped)
+        .unwrap();
+    let v = read.await.unwrap();
+    assert_eq!(v["url"], shipped, "{v}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

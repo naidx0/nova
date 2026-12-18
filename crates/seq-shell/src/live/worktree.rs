@@ -369,18 +369,36 @@ impl Live {
     /// (`crate::pr_read`). With `link`, it reads the request a turn's reply named instead of the stored or branch's
     /// one. Writes are checked and set under the store's lock: a link is stored only when no request is (the same
     /// request answers its status, another answers none), and a read of the stored or branch's request writes only
-    /// while the stored request is still the one it read, else it reads again.
+    /// while the stored request is still the one it read, else it reads again, three reads at most, then answers
+    /// unknown. A store that cannot say which request is stored writes nothing and answers unknown.
     pub(crate) async fn read_pr(
+        &self,
+        tid: i64,
+        path: std::ffi::OsString,
+        mut panel: Option<&mut Value>,
+        link: Option<crate::pr_read::Candidate>,
+    ) -> Value {
+        for _ in 0..3 {
+            let read = self.read_pr_once(tid, path.clone(), panel.as_deref_mut(), link.clone());
+            if let Some(v) = read.await {
+                return v;
+            }
+        }
+        json!({ "state": "unknown", "why": "The pull request changed while Nova read it. Try again." })
+    }
+
+    /// One attempt of [`Self::read_pr`]: `None` when the stored request changed under it and it wrote nothing.
+    async fn read_pr_once(
         &self,
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
         link: Option<crate::pr_read::Candidate>,
-    ) -> Value {
+    ) -> Option<Value> {
         let (dir, url) = {
             let s = self.store.guard();
             let Some(t) = s.thread(tid).ok().flatten() else {
-                return json!({ "state": "none" });
+                return Some(json!({ "state": "none" }));
             };
             let dir = s
                 .thread_worktree(tid)
@@ -390,12 +408,12 @@ impl Live {
                 .filter(|w| std::path::Path::new(w).is_dir())
                 .or(t.project);
             let Some(dir) = dir else {
-                return json!({ "state": "none" });
+                return Some(json!({ "state": "none" }));
             };
-            (
-                std::path::PathBuf::from(dir),
-                s.session_pr(tid).ok().flatten(),
-            )
+            match s.session_pr(tid) {
+                Ok(url) => (std::path::PathBuf::from(dir), url),
+                Err(e) => return Some(json!({ "state": "unknown", "why": crate::e(e) })),
+            }
         };
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
@@ -422,19 +440,22 @@ impl Live {
             worktree::pr_status(&dir, read_url.as_deref(), &path, &off)
         })
         .await;
-        match read {
+        Some(match read {
             Ok(Ok(st)) => {
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let kept = 'store: {
                     let s = self.store.guard();
-                    let now = s.session_pr(tid).ok().flatten();
+                    let now = match s.session_pr(tid) {
+                        Ok(now) => now,
+                        Err(e) => break 'store Err(crate::e(e)),
+                    };
                     let ours = match &now {
                         Some(now) if discovering => same_pr(now, &st.url),
                         _ => discovering || now == url,
                     };
                     if !ours {
-                        break 'store None;
+                        break 'store Ok(None);
                     }
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
@@ -445,18 +466,18 @@ impl Live {
                     let eligible = |pr: &str, state: Option<&str>| {
                         !pr.is_empty() && !matches!(state, Some("merged" | "closed"))
                     };
-                    Some((
+                    Ok(Some((
                         was.as_deref() != Some(st.state.as_str()),
                         eligible(&stored, was.as_deref()),
-                    ))
+                    )))
                 };
-                let Some((changed, was_eligible)) = kept else {
-                    // Another request is stored now (`worktree_ship`): a link is not stored over it, and a read of
-                    // the old one writes nothing and reads the stored one.
-                    if discovering {
-                        return json!({ "state": "none" });
-                    }
-                    return Box::pin(self.read_pr(tid, gh_path, panel, None)).await;
+                // Another request is stored now (`worktree_ship`): a link is not stored over it, and a read of the
+                // old one writes nothing and reads again. A store that cannot say writes nothing (fail closed).
+                let (changed, was_eligible) = match kept {
+                    Ok(Some(kept)) => kept,
+                    Ok(None) if discovering => return Some(json!({ "state": "none" })),
+                    Ok(None) => return None,
+                    Err(e) => return Some(json!({ "state": "unknown", "why": e })),
                 };
                 // Wake the poll only when this read made the thread newly eligible for it: this read runs
                 // inside the poll's own pass, so a notify on every open request would spin the loop.
@@ -501,7 +522,13 @@ impl Live {
                 v["mergeability"] = json!(st.mergeability());
                 v
             }
-            Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
+            Ok(Err(e)) if e == "no pull request" => {
+                // No request for the branch, but one was shipped meanwhile: read that one.
+                if !discovering && self.store.guard().session_pr(tid).ok() != Some(url) {
+                    return None;
+                }
+                json!({ "state": "none" })
+            }
             Ok(Err(e)) => {
                 self.pr_watch_unread(tid);
                 json!({ "state": "unknown", "why": e })
@@ -510,7 +537,7 @@ impl Live {
                 self.pr_watch_unread(tid);
                 json!({ "state": "unknown", "why": e.to_string() })
             }
-        }
+        })
     }
 
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
