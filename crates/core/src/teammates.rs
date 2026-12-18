@@ -4415,6 +4415,76 @@ mod tests {
     }
 
     #[test]
+    fn a_delegated_live_question_checks_its_routine_ancestor() {
+        let s = Store::memory_db().unwrap();
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(timed(at("08:00", &[])));
+        t.routine.as_mut().unwrap().access = Some(Access::Work);
+        s.put_teammate(&t).unwrap();
+        let run = s
+            .start_routine_run(&t.id, "every", routine_rev(&t).as_deref())
+            .unwrap();
+        let root = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(run, root).unwrap();
+        let child = s.create_thread("Delegate", "claude", Some(root)).unwrap();
+        let leaf = s.create_thread("Helper", "claude", Some(child)).unwrap();
+        s.put_held(
+            "a1",
+            "r",
+            Some(child),
+            "scout",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        s.put_held(
+            "a2",
+            "r",
+            Some(leaf),
+            "",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        let check = |reason: Option<&str>| {
+            let page = s.held_pending_page(None, 10).unwrap();
+            assert_eq!(page.items.len(), 2);
+            for item in page.items {
+                assert_eq!(item.allow_unavailable_reason.as_deref(), reason);
+                assert_eq!(item.can_allow, reason.is_none());
+            }
+            for ask in ["a1", "a2"] {
+                assert_eq!(s.may_answer_live_held(ask, "r").unwrap(), reason.is_none());
+            }
+        };
+        check(None);
+        t.routine.as_mut().unwrap().enabled = false;
+        s.put_teammate(&t).unwrap();
+        check(Some(ALLOW_OFF));
+        t.routine.as_mut().unwrap().enabled = true;
+        t.routine.as_mut().unwrap().access = Some(Access::Read);
+        s.put_teammate(&t).unwrap();
+        check(Some(ALLOW_CHANGED));
+    }
+
+    #[test]
+    fn an_unlinked_run_does_not_block_an_unrelated_chat_with_the_same_pilot() {
+        let s = Store::memory_db().unwrap();
+        let chat = s.create_thread("Chat", "claude", None).unwrap();
+        s.start_routine_run("juniper", "every", Some("version"))
+            .unwrap();
+        assert_eq!(
+            s.routine_allow_problem("juniper", Some(chat), true)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
     fn a_live_question_before_the_routine_thread_is_linked_has_no_allow() {
         let s = Store::memory_db().unwrap();
         let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
@@ -4439,7 +4509,8 @@ mod tests {
         assert!(!offer().can_allow);
         assert_eq!(
             offer().allow_unavailable_reason.as_deref(),
-            Some(ALLOW_UNVERSIONED)
+            // This run has a version. The thread link is still being recorded.
+            Some("This routine is still starting. Try again in a moment.")
         );
         assert!(!s.may_answer_live_held("a1", "r").unwrap());
         s.set_routine_thread(run, thread).unwrap();
