@@ -155,6 +155,12 @@ test("release: every release build remaps its build paths, so no binary carries 
   const win = /\[target\.x86_64-pc-windows-msvc\][^[]*?rustflags = \["([^"]+)"\]/.exec(cfg)?.[1];
   assert.ok(win, "the config's Windows rustflags");
   assert.ok(rel.jobs.build.steps.some((st) => /RUSTFLAGS/.test(st.run ?? "") && (st.run ?? "").includes(win)), `the build job keeps ${win}`);
+  const mac = /\[target\.aarch64-apple-darwin\][^[]*?rustflags = \["([^"]+)"\]/.exec(cfg)?.[1];
+  assert.ok(mac, "the config's Apple Silicon size flag");
+  const local = fs.readFileSync(path.join(ROOT, "scripts", "release-local.sh"), "utf8");
+  for (const script of [local, rel.jobs.build.steps.find((s) => s.run?.includes("RUSTFLAGS=")).run]) {
+    assert.ok(script.includes(mac), `release keeps ${mac} when remapping paths`);
+  }
   // Negative controls: the same check goes red on a workflow without the flag, and on one whose build comes first.
   const copy = () => JSON.parse(JSON.stringify(rel));
   const bare = copy();
