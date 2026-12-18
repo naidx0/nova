@@ -408,7 +408,8 @@ impl Live {
                 if st.number != number
                     || !st.url.eq_ignore_ascii_case(&target)
                     || (!created
-                        && worktree::current_branch(&dir).as_deref() != Ok(st.head.as_str()))
+                        && (st.cross_repo
+                            || worktree::current_branch(&dir).as_deref() != Ok(st.head.as_str())))
                 {
                     return Err("no pull request".into());
                 }
