@@ -85,7 +85,7 @@ pub fn session_count(source: Source, root: &Path) -> usize {
 }
 
 fn nova_rollout(root: &Path, path: &Path, never: &[(u64, u64)]) -> bool {
-    let Ok(file) = open_listed(root, path, never, FILE_MAX) else {
+    let Ok(file) = open_listed(root, path, never, FILE_MAX, "link") else {
         return false;
     };
     let mut raw = Vec::new();
@@ -271,7 +271,7 @@ pub fn read_selected(path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
     let root = path.ancestors().last().ok_or("unreadable")?;
     let never = credential_ids(root);
     #[cfg(not(windows))]
-    let f = open_listed(root, path, &never, max)?;
+    let f = open_listed(root, path, &never, max, "link")?;
     #[cfg(windows)]
     let f = open_checked(path, &never, max)?;
     #[cfg(windows)]
@@ -349,10 +349,11 @@ fn open_listed(
     path: &Path,
     never: &[(u64, u64)],
     max: u64,
+    invalid_path: &'static str,
 ) -> Result<std::fs::File, &'static str> {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
-    let rel = path.strip_prefix(root).map_err(|_| "link")?;
+    let rel = path.strip_prefix(root).map_err(|_| invalid_path)?;
     // The agent's folder itself may be a link (a dotfiles setup), so no O_NOFOLLOW here; but it must be a folder, and the
     // open must not wait: a FIFO put in its place mid-import would otherwise hang the import for ever (PR 1022 review).
     let mut at = {
@@ -366,7 +367,7 @@ fn open_listed(
     let mut parts = rel.components().peekable();
     while let Some(part) = parts.next() {
         let std::path::Component::Normal(name) = part else {
-            return Err("link");
+            return Err(invalid_path);
         };
         let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| "unreadable")?;
         let kind = match parts.peek() {
@@ -378,7 +379,7 @@ fn open_listed(
         if fd < 0 {
             let e = std::io::Error::last_os_error().raw_os_error();
             let link = matches!(e, Some(libc::ELOOP | libc::ENOTDIR));
-            return Err(if link { "link" } else { "unreadable" });
+            return Err(if link { invalid_path } else { "unreadable" });
         }
         at = unsafe { std::fs::File::from_raw_fd(fd) };
     }
@@ -391,14 +392,15 @@ fn open_listed(
     path: &Path,
     never: &[(u64, u64)],
     max: u64,
+    invalid_path: &'static str,
 ) -> Result<std::fs::File, &'static str> {
     // Resolve only the CLI home. Resolving any child would bless a junction in the transcript tree.
-    let rel = path.strip_prefix(root).map_err(|_| "link")?;
+    let rel = path.strip_prefix(root).map_err(|_| invalid_path)?;
     if !rel
         .components()
         .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
-        return Err("link");
+        return Err(invalid_path);
     }
     let expected = crate::envapi::real(root).ok_or("unreadable")?.join(rel);
     let file = open_checked(path, never, max)?;
@@ -406,7 +408,8 @@ fn open_listed(
         cfg!(windows),
         &expected,
         crate::envapi::opened_path(&file).as_deref(),
-    )?;
+    )
+    .map_err(|_| invalid_path)?;
     Ok(file)
 }
 
@@ -509,7 +512,7 @@ fn read_in(
     path: &Path,
     never: &[(u64, u64)],
 ) -> Result<Option<Session>, &'static str> {
-    let file = open_listed(root, path, never, FILE_MAX)?;
+    let file = open_listed(root, path, never, FILE_MAX, "link")?;
     parse(source, path, file, false, |_| {})
 }
 
@@ -539,13 +542,7 @@ impl Never {
         if !valid {
             return Err("not a transcript");
         }
-        let file = open_listed(root, path, &self.0, FILE_MAX).map_err(|why| {
-            if why == "link" {
-                "not a transcript"
-            } else {
-                why
-            }
-        })?;
+        let file = open_listed(root, path, &self.0, FILE_MAX, "not a transcript")?;
         parse(source, path, file, preview, observe)
     }
 }
