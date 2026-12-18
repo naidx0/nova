@@ -426,6 +426,12 @@ impl Live {
             if st["cross_repo"].as_bool() != Some(false) {
                 return Err("Nova cannot watch a fork or a pull request whose head repository is unverified.".into());
             }
+            if st["head_sha"]
+                .as_str()
+                .is_none_or(|sha| sha.trim().is_empty())
+            {
+                return Err("Cannot watch this pull request without its head commit.".into());
+            }
         }
         {
             let s = self.store.guard();
@@ -498,6 +504,10 @@ impl Live {
         }
         let _stepping = Stepping(self, tid);
         let open = matches!(st.state.as_str(), "open" | "draft");
+        if open && st.head_sha.trim().is_empty() {
+            self.pr_watch_note(tid, "Could not read the head commit. Nothing sent.");
+            return;
+        }
         let detail = if open {
             let read = match panel {
                 Some(read) => read,
