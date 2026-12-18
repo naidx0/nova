@@ -75,6 +75,7 @@ export function ReviewPanel({ thread, open, prefs, working }: {
   const [picked, pick] = useState<Reviewer & { effort?: string }>();
   const [picking, showPicker] = useState<Point>();
   const [chosen, choose] = useState<Set<string>>(new Set());
+  const [starting, setStarting] = useState(false);
   const [busy, setBusy] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
   // A finding that is fixed or gone leaves the choice.
@@ -96,7 +97,7 @@ export function ReviewPanel({ thread, open, prefs, working }: {
       ? preferred
       : { provider: provider.id, model: provider.models[0].id }
   );
-  const running = data.state === "running";
+  const running = starting || data.state === "running";
   const { left, settled } = arrange(data.findings);
   const findings = [...left, ...settled];
   const counts = ORDER.map((s) => [s, left.filter((f) => f.severity === s).length] as const).filter(([, n]) => n);
@@ -113,14 +114,20 @@ export function ReviewPanel({ thread, open, prefs, working }: {
       bump((n) => n + 1);
     }
   }
-  const start = () =>
-    act("Could not start the review", () =>
-      rpc("code_review.start", {
-        thread,
-        ...(reviewer && { provider: reviewer.provider }),
-        ...(reviewer?.model && { model: reviewer.model }),
-        ...(reviewer?.effort && { effort: reviewer.effort }),
-      }));
+  const start = async () => {
+    setStarting(true);
+    try {
+      await act("Could not start the review", () =>
+        rpc("code_review.start", {
+          thread,
+          ...(reviewer && { provider: reviewer.provider }),
+          ...(reviewer?.model && { model: reviewer.model }),
+          ...(reviewer?.effort && { effort: reviewer.effort }),
+        }));
+    } finally {
+      setStarting(false);
+    }
+  };
   const ids = () => findings.filter((f) => chosen.has(f.id)).map((f) => f.id);
   const fix = () =>
     act("Could not send the fixes", async () => {
@@ -192,28 +199,28 @@ export function ReviewPanel({ thread, open, prefs, working }: {
       {!offline && running && (
         <div className="reviewState" role="status">
           <Ring />
-          <span className="shimmer">Reviewing on {named(data.reviewer, providers)}</span>
+          <span className="shimmer">Reviewing on {named(starting ? reviewer : data.reviewer, providers)}</span>
           <button
             className="sq row"
-            disabled={busy}
+            disabled={busy && !starting}
             onClick={() => void act("Could not cancel the review", () => rpc("code_review.cancel", { thread }))}
           >
             Cancel
           </button>
         </div>
       )}
-      {data.state === "cancelled" && <p className="reviewEmpty" role="status">Review cancelled.</p>}
-      {data.state === "failed" && data.error && <p className="reviewError" role="alert">{data.error}</p>}
+      {!running && data.state === "cancelled" && <p className="reviewEmpty" role="status">Review cancelled.</p>}
+      {!running && data.state === "failed" && data.error && <p className="reviewError" role="alert">{data.error}</p>}
       {!offline && !reviewer && models.data && !running && (
         <p className="reviewEmpty">Show or add Claude Code or Codex in Settings to review changes.</p>
       )}
-      {!offline && data.state === "idle" && reviewer && (
+      {!offline && !running && data.state === "idle" && reviewer && (
         <p className="reviewEmpty">
           A reviewer reads this thread's changes and the files they touch, changes nothing, and lists what to fix
           before you merge.
         </p>
       )}
-      {data.state === "done" && !left.length && (
+      {!running && data.state === "done" && !left.length && (
         <p className="reviewClean">
           <CheckCircle />
           Nothing left to fix.

@@ -634,3 +634,19 @@ test("Cancel stops a queued review without opening a side thread", async () => {
   expect(window.nova.call).toHaveBeenCalledWith("code_review.cancel", { thread: "17" });
   expect(open).not.toHaveBeenCalled();
 });
+
+test("Cancel is available while the review snapshot is still being read", async () => {
+  const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
+  const review = { state: "idle", findings: [], reviewers: ["claude"], suggested: { provider: "claude" } };
+  let finish;
+  const snapshot = new Promise(resolve => { finish = resolve; });
+  window.nova.call.mockImplementation(async method =>
+    method === "models" ? { providers } : method === "code_review.start" ? snapshot : review);
+  await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
+  await act(async () => host.querySelector(".reviewBar .sq").click());
+  const cancel = host.querySelector(".reviewState button");
+  expect(cancel?.disabled).toBe(false);
+  await act(async () => cancel.click());
+  expect(window.nova.call).toHaveBeenCalledWith("code_review.cancel", { thread: "17" });
+  await act(async () => finish(review));
+});
