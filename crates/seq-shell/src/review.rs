@@ -486,6 +486,7 @@ impl Api {
             model,
             effort,
             text,
+            mentions: vec![],
             worktree: false,
             permission_mode: None,
         })?;
