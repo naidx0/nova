@@ -85,6 +85,7 @@ pub mod refusal;
 pub mod resume;
 pub mod rooms;
 pub mod router;
+pub mod routine_templates;
 pub mod runfolder;
 pub mod runlog;
 pub mod runner;

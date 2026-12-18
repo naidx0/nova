@@ -34,7 +34,7 @@
 2 crates/seq-shell/src/provider_status.rs
 4 crates/seq-shell/src/providers.rs
 3 crates/seq-shell/src/receipt.rs
-53 crates/seq-shell/src/routines.rs
+52 crates/seq-shell/src/routines.rs
 1 crates/seq-shell/src/services.rs
 11 crates/seq-shell/src/sessions.rs
 7 crates/seq-shell/src/settlement.rs

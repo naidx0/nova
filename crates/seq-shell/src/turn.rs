@@ -1045,6 +1045,11 @@ async fn start_checked_turn(
         teammate,
         class,
     } = t;
+    // A turn of this thread that already reads as ended may still be writing what this one reads: the seat a failover
+    // moved the thread to, the warm session it parks.
+    if let Some(lv) = app.live.get() {
+        lv.after_ended_turns(thread_id).await;
+    }
     // A turn the app sends on a run's behalf (a lead's wake) keeps that run ([`sequence_core::approval::Origin`]), carried
     // with the turn: a friend's is a friend's run in the friend's folder, never the owner's held seat. A wake with no
     // record of its run is held to the floor.
@@ -2064,6 +2069,7 @@ async fn start_checked_turn(
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
             let runs = app.runs.clone();
+            let tail = lv.turn_tail(thread_id, &run_id);
             crate::rt::spawn(async move {
                 let run_guard = run_guard;
                 let id = run_id.clone();
@@ -2149,6 +2155,7 @@ async fn start_checked_turn(
                 // Warm for the thread's next turn only when the turn finished and its records are stored.
                 let finished = matches!(&final_outcome, seq_providers::failover::Outcome::Finished);
                 lv2.park(parked, finished).await;
+                drop(tail);
                 run_guard.finish().await;
                 drop(active);
                 teammates::unbind_run(&id);

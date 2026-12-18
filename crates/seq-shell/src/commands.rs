@@ -907,13 +907,16 @@ impl Api {
             Some((thread, values)) => self.hub.answer_vendor(thread, id, values),
             None => self.hub.respond(id, decision),
         };
-        let Some(q) = self
-            .approvals_pending()
-            .into_iter()
-            .find(|q| q.id == id && q.tool == "request_user_input")
-        else {
-            return resolve();
+        let Some(q) = self.approvals_pending().into_iter().find(|q| q.id == id) else {
+            return false;
         };
+        if decision.allowed() && self.hub.is_held(&q.run_id) {
+            let s = self.store.lock().expect("core locks do not poison");
+            return s.may_answer_live_held(id, &q.run_id).unwrap_or(false) && resolve();
+        }
+        if q.tool != "request_user_input" {
+            return resolve();
+        }
         let Some(thread) = q.thread_id else {
             return resolve();
         };
