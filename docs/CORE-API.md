@@ -3535,8 +3535,9 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   under 4 bytes is not scanned: it cannot hold a secret, and scanning `-y` or `npx` would decline ordinary questions.
   The card belongs to the connector's save: removing the connector withdraws it (a decline to the server), and an
   answer given after the connector was removed or saved again (another `launch_rev`) goes back as a decline. The answer
-  is written to the wrapper under a hold of that save (`Harness::connector_hold`: the app's store stays locked from the
-  check until the reply is written, at most 5 s), so a save or remove of the connector waits for it.
+  goes to the wrapper under a hold of that save (`Harness::connector_hold`). On macOS the socket requests a larger send
+  buffer before taking the hold. The store stays locked from the check through the nonblocking write. If the socket
+  cannot take the whole line immediately, the connection closes and the wrapper declines the question.
   Generic `approve` (including its legacy shape) refuses `elicitation`, `connector`,
   connector attribution and headers of the form `<name>: <message>`. The app asks the run's hub with tool `elicitation` and the card's
   questions (`asks::elicit_answer`, the same card an ACP agent's form gets through `asks::elicit_form`, its label the
