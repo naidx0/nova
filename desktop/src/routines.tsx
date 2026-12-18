@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   reason,
   rpc,
@@ -313,7 +313,9 @@ export function RoutineItem({
   const r = row.routine;
   const state = stateOf(row);
   const last = row.runs.find((x) => x.status !== "skipped");
-  const running = last?.status === "running";
+  const runReasonId = useId();
+  const runReason =
+    !r.enabled ? "Turn it on to run it." : last?.status === "running" ? "This routine is already running." : "";
   const failedStart = last?.status === "failed" && !last.thread_id;
   const waiting = row.waiting_for && {
     answer: "After your reply",
@@ -365,9 +367,11 @@ export function RoutineItem({
           <button
             type="button"
             className="sq row"
-            disabled={!r.enabled || running}
-            title={!r.enabled ? "Turn it on to run it" : running ? "It is running" : "Run it now"}
-            onClick={() => act(rpc("routine_run_now", { id: row.id }))}
+            aria-disabled={!!runReason}
+            aria-describedby={runReason ? runReasonId : undefined}
+            onClick={() => {
+              if (!runReason) act(rpc("routine_run_now", { id: row.id }));
+            }}
           >
             <Play />
             Run now
@@ -382,6 +386,7 @@ export function RoutineItem({
           />
         </span>
       </div>
+      {runReason && <p id={runReasonId} className="muted routineNotice">{runReason}</p>}
       {r.notice && <p className="muted routineNotice">{r.notice}</p>}
       {failedStart && !error && !open && <p className="routineError">{FAILED_RUN}</p>}
       {ask && (
@@ -588,6 +593,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
   const [removing, setRemoving] = useState(edit === "Remove routine");
   const set = (patch: Partial<Draft>) => setDraft((was) => ({ ...was, ...patch }));
   const owner = pilots.find((p) => p.id === d.pilot);
+  const accessReasonId = useId();
   // A Read only Pilot's routine only looks, whatever it asks for; the draft keeps its own choice.
   const readsOnly = owner?.permission === "read_only" || !!data?.rows.find((r) => r.id === d.pilot)?.pilot_reads_only;
   const here = machineZone();
@@ -836,15 +842,18 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
           <button
             type="button"
             aria-pressed={!readsOnly && d.access === "work"}
-            disabled={readsOnly}
-            onClick={() => set({ access: "work" })}
+            aria-disabled={readsOnly}
+            aria-describedby={readsOnly ? accessReasonId : undefined}
+            onClick={() => {
+              if (!readsOnly) set({ access: "work" });
+            }}
           >
             Can make changes{readsOnly && <Shield />}
           </button>
         </div>
         <small className="muted">
           {readsOnly
-            ? (owner?.name || "Its Pilot") + " is Read only, so its routine only looks."
+            ? <span id={accessReasonId}>{owner?.name || "Its Pilot"} is Read only, so its routine only looks.</span>
             : d.access === "read"
             ? "It reads and reports, and changes nothing."
             : "It works with " + (owner?.name || "its Pilot") + "'s own access."}{" "}

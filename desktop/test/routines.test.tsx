@@ -16,8 +16,10 @@ const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 const unavailable = "no such table: routine_runs";
+const calls: string[] = [];
 g.nova = {
   call: async (method: string) => {
+    calls.push(method);
     if (method === "routines") throw new Error(unavailable);
     return null;
   },
@@ -417,10 +419,14 @@ for (const control of ["Run now", "Can make changes"]) {
     const dom = new JSDOM("<main></main>", { url: "https://example.test" });
     const { document } = dom.window as Window;
     const host = document.querySelector("main")!;
-    const previous = { window: g.window, document: g.document, getComputedStyle: g.getComputedStyle, IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT };
-    const calls: string[] = [];
-    const nova = { ...g.nova, call: async (method: string) => { calls.push(method); return null; } };
-    Object.assign(g, { window: Object.assign(dom.window, { nova }), document, getComputedStyle: dom.window.getComputedStyle, IS_REACT_ACT_ENVIRONMENT: true });
+    const previous = { window: g.window, document: g.document, matchMedia: g.matchMedia, IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT };
+    calls.length = 0;
+    Object.assign(g, {
+      window: Object.assign(dom.window, { nova: g.nova }),
+      document,
+      matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(host);
     const button = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === control)!;

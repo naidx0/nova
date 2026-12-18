@@ -3753,11 +3753,13 @@ button.sq {
   font-weight: 500;
   letter-spacing: -0.02em;
 }
-button.sq:not(:disabled):hover {
+button.sq:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--line2);
   color: var(--t1);
 }
-button.sq:disabled {
+button.sq:disabled,
+button.sq[aria-disabled="true"] {
+  cursor: default;
   background: var(--s1);
   color: var(--quiet);
 }

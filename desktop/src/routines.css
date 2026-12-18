@@ -116,7 +116,7 @@
 .routines button.sq.row:not(.solid) {
   border-radius: var(--r-ctl);
 }
-.routines button.sq.row:not(.solid):enabled:not(:hover) {
+.routines button.sq.row:not(.solid):enabled:not([aria-disabled="true"]):not(:hover) {
   background: transparent;
 }
 .routineAsk {
