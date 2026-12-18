@@ -38,11 +38,14 @@ docs/CODEMAP.md       one line per crate, module and script
 
 ## Commands
 
-A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. Before you push, run
-`node scripts/verify.mjs touched --base <verified-main-sha>`: only the lines below your diff reaches, one at a time, sized to the machine (on the Mac it skips clippy:
-CI runs it; `--clippy` forces it). Then push
-and let CI gate: a pull request runs what the change reaches, and a push to main runs everything. Each line marked
-`ci:` is what one of its jobs runs; run one by hand only to chase a failure.
+A pull request to `main` must pass the `checks` job of `.github/workflows/ci.yml`. Commit first. Before pushing, run
+`node scripts/lint-traps.mjs --strict` and `node scripts/verify.mjs touched --checks small --base <verified-main-sha>`.
+Use `git ls-remote origin refs/heads/main` to verify the base. The small gate runs the checks your diff reaches
+except the Rust and desktop suites. It still runs affected guards. On macOS, clippy runs in CI unless you pass
+`--clippy`. Run the affected tests while working. Omit `--checks small` to include both suites when selected.
+
+A pull request runs what the change reaches. A push to main runs everything. Each line marked `ci:` below is
+what one of its jobs runs.
 
 ```
 sh scripts/setup-dev.sh                                               # once per checkout
