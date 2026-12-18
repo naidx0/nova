@@ -31,11 +31,10 @@ export const toaster = {
     },
   },
 } as const;
-// Show one notice as `key`, after clearing every other: one at a time. The same key again changes it in place.
+// Show one notice as `key`, after clearing every other: one at a time.
 export function show(kind: Kind, key: string, text: string, duration: number, action?: { label: string; onClick: () => void },
   gone?: () => void) {
   for (const t of toast.getToasts()) if (t.id !== key) toast.dismiss(t.id);
   toast(<span title={text}>{text}</span>, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
 }
 export const hide = (key: string) => toast.dismiss(key);
-export const live = (key: string) => toast.getToasts().some((t) => t.id === key);

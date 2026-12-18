@@ -477,13 +477,14 @@ Never recolour it with an accent, stretch it or add effects.
 - Undo is the plain line. A person needed wears the Needs you glyph in violet, the only violet notice; what went wrong
   wears Failed in `--bad`. An action (Undo, Open) is a washed row action at the line's end, and the kit's ghost close
   button follows it.
-- The same notice again within four seconds changes in place, so a burst reads once: "3 threads need you". A notice
-  with an action stays at least six seconds; what went wrong stays twice a notice's time, at least eight seconds. One
-  under the pointer holds.
+- A newer notice replaces the one showing. Asks within four seconds of each other read as one: "3 threads need you". A
+  notice with an action stays at least six seconds; what went wrong stays twice a notice's time, at least eight
+  seconds. One under the pointer holds.
 - It rises 8 px and fades in at `--t-sheet`, eased out, and leaves at `--t-menu`.
-- While the window is away (unfocused, hidden or minimised) no notice shows: what went wrong waits for the window to
-  come back, and the rest is an OS notification, in plain words: no Markdown, no line breaks, no sender its title
-  already names. One per thread, withdrawn when the window comes back; a click brings the window forward on it.
+- While the window is away (unfocused, hidden or minimised) no notice shows, an error included: what must not be
+  missed is state on its own screen. What moved is an OS notification instead, in plain words: no Markdown, no line
+  breaks, no sender its title already names. One per thread, withdrawn when the window comes back; a click brings the
+  window forward on it.
 
 | Part | Selector | `theme.css` sets |
 |---|---|---|

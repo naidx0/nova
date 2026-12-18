@@ -16,32 +16,27 @@ export const toastTime = (...text: (string | undefined)[]) =>
 export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 * toastTime(...text));
 // A notice with a button stays long enough to reach it.
 const actionTime = (text: string) => Math.max(6000, toastTime(text));
-// The same notice raised again within this gap of the last is one notice, changed in place: a burst reads once.
+// Asks within this gap of each other read as one notice (workbench.tsx gather).
 export const noticeGap = 4000;
-const last = new Map<string, { at: number; key: string }>();
-let made = 0;
-// Every show and every withdrawal waits for the toaster in turn, so a notice withdrawn after it was raised never shows.
+// Every show and every withdrawal waits for the toaster in turn.
 const whenUp = (fn: () => void) => void Promise.all([loadToasts(), mounted]).then(fn);
-// What went wrong while the window was away waits for it to come back; the rest is news only in the moment.
-let held: { id: string; raise: () => void } | undefined;
+// Away from the window no notice shows, an error included: what must not be missed is state on its own screen.
 const away = () => typeof document === "undefined" || !document.hasFocus();
-const back = () => {
-  const h = held;
-  held = undefined;
-  h?.raise();
-};
+let made = 0;
+// The raise of each notice not yet published, and the sonner id each one shows as. Every show has its own sonner id,
+// so a new one is never taken by the last one's dismissal; a newer raise or a withdrawal before publishing cancels it.
+const waiting = new Map<string, number>();
+const showing = new Map<string, string>();
 type Kind = import("./toaster").Kind;
 function raise(kind: Kind, id: string, text: string, duration: number, action?: { label: string; onClick: () => void }, gone?: () => void) {
-  if (away()) {
-    if (kind !== "background") return;
-    held = { id, raise: () => raise(kind, id, text, duration, action, gone) };
-    window.addEventListener("focus", back, { once: true });
-    return;
-  }
+  if (away()) return;
+  const n = ++made;
+  waiting.set(id, n);
   whenUp(() => {
-    const now = Date.now(), was = last.get(id);
-    const key = was && now - was.at < noticeGap && sonner!.live(was.key) ? was.key : id + "/" + ++made;
-    last.set(id, { at: now, key });
+    if (waiting.get(id) !== n) return;
+    waiting.delete(id);
+    const key = id + "/" + n;
+    showing.set(id, key);
     sonner!.show(kind, key, text, duration, action, gone);
   });
 }
@@ -52,12 +47,12 @@ export const notice = {
   // `gone`: it closed, by its time or the person.
   background: (id: string, text: string, gone?: () => void) => raise("background", id, text, errorTime(text), undefined, gone),
 };
-// The notice `id` no longer holds: it leaves, or never comes if it was waiting for the window.
+// The notice `id` no longer holds: it leaves, or is never published if it has not been yet.
 export function withdraw(id: string) {
-  if (held?.id === id) held = undefined;
+  waiting.delete(id);
   whenUp(() => {
-    const was = last.get(id);
-    if (was) sonner!.hide(was.key);
+    const key = showing.get(id);
+    if (key) sonner!.hide(key);
   });
 }
 export function Toasts({ theme }: { theme: "light" | "dark" }) {
