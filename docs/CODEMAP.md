@@ -139,6 +139,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/resume.rs` | native continuation of a thread's last vendor session instead of replaying history |
 | `crates/core/src/review.rs` | a code review's findings (P1/P2/P3, title, why, file and lines, fix) parsed strictly from the reviewer's JSON reply, the review prompt and the Fix selected message, and the review kept with its thread |
 | `crates/core/src/rooms.rs` | canonical Schema v55 rooms registry, triggers, legacy thread backfill, host transfer, stage tabs, the send and invite log, and peer-chat import |
+| `crates/core/src/routine_templates.rs` | the routines a person can start from (inbox triage, yesterday's pull requests, failing checks, dependency updates, standup notes), each expanded and checked like a routine the person wrote |
 | `crates/core/src/router.rs` | Auto: which agent, model and effort answer a turn |
 | `crates/core/src/runfolder.rs` | the folder an agent run may use: refuses the data folder and any folder that holds Sequence's own settings, and gives group turns a default folder |
 | `crates/core/src/runlog.rs` | append-only JSONL per thread: user, assistant, tool_call, tool_result and provider_switch, with blobs, redaction, crash recovery, FTS5 search, a linear-scan fallback and continue-by-retrieval |
@@ -166,7 +167,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/core/src/team_packs.rs` | built-in token-free starter Team Packs (`engineering`, `founder-gtm`) installable through `.nova-team.json` |
 | `crates/core/src/teamfile.rs` | a team in one file: export Pilots, their channels and paused routines, read a stranger's file, import it in one transaction |
 | `crates/core/src/teamfile_tests.rs` | team file tests: every field placed, every text field scanned, a stop halfway leaves nothing, the round trip is byte for byte |
-| `crates/core/src/teammates.rs` | AI teammate profiles (name, role, colour, head shape, model) that a chat treats like people |
+| `crates/core/src/teammates.rs` | AI teammate profiles (name, role, colour, head shape, model) that a chat treats like people, and their routines: schedule math, next run, missed-run policy and the last 50 runs |
 | `crates/core/src/teamview.rs` | the team admin read model: a workspace roster with roles, presence (online, last seen) and each member's shared AI teammates, from rows the machine already holds |
 | `crates/core/src/threadstatus.rs` | thread status vocabulary and allowed transitions |
 | `crates/core/src/threadtools.rs` | thread tools a Pilot calls through seqd mcp thread: read, post, sub-thread; scope, permissions, activity rows, depth cap |
@@ -401,7 +402,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/providers.rs` | Connect <provider>: the CLI's own login, headless, on a new account, one line of progress; install links and local models for Settings > Providers |
 | `crates/seq-shell/src/receipt.rs` | the receipt under a run: `Api::run_receipt` sums the thread's run log; `Api::plugin_preview` reads a plugin's tool scopes before install (folder, git source or catalog id); `plugin_install` / `plugin_uninstall` |
 | `crates/seq-shell/src/review.rs` | a coding thread's code review: the reviewer picked or suggested, its read only run in a side thread on the diff, its findings kept, and Fix selected sent to the thread's agent |
-| `crates/seq-shell/src/routines.rs` | teammate routines while the app is open: interval, app_start, thread_done |
+| `crates/seq-shell/src/routines.rs` | teammate routines while the app is open: interval, time of day in its own zone, events; a slot missed while asleep runs late or is recorded as missed; a routine that only looks runs read only; a run's question is held and named by what it asks |
 | `crates/seq-shell/src/savelog.rs` | holds a run's events when the store cannot write and flushes them when it can |
 | `crates/seq-shell/src/services.rs` | the background work both shells start once the Api is set: routines, idle archive, the automation scheduler and the CLI update check |
 | `crates/seq-shell/src/sessions.rs` | warm CLI sessions kept between a thread's turns |
@@ -413,7 +414,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/store_actor.rs` | `StoreActor`: one thread owns the UI's read connection; typed asks, reads that may borrow, the sidebar kept as an `Arc` until the store's change mark moves |
 | `crates/seq-shell/src/subscription.rs` | Plugins' subscription connectors: detect via the CLI's own `mcp list` (claude.ai-hosted) plus the Codex/Cursor config scan, connect into the connectors store, headless-CLI import into the company corpus |
 | `crates/seq-shell/src/team.rs` | project members, shared AI teammates, group chats with teammates, session location commands |
-| `crates/seq-shell/src/teammates.rs` | AI teammate commands: the People page, messages to a teammate, routines |
+| `crates/seq-shell/src/teammates.rs` | AI teammate commands: the People page, messages to a teammate, routines and the Routines list (one row per routine: next run, recent runs, the question it waits on) |
 | `crates/seq-shell/src/teamrelay.rs` | member invites and accepts through the hosted relay: contact cards, the relay URL (a `wss://` one is the device circle's WebSocket relay instead), sealed transport and polling |
 | `crates/seq-shell/src/thread_sessions.rs` | `Api::session_start` (J7: a new session on this computer or, targeted at a linked device of the person's own, through `ask_device` on that computer), `Api::thread_sessions` and `Api::session_prompt` (J1): the lead thread's session rows, and a prompt to a session by id queued behind a working one or resumed as an idle one's next turn |
 | `crates/seq-shell/src/through_agents.rs` | Gmail, Google Drive, Google Calendar and Slack through the person's agents (Settings > Tools): which agents have each (Claude Code's `mcp list`, Codex's `config.toml`) in the person's saved order, Connect's pick, Remove through the agent's own CLI, and the run-time routing that moves a turn to the next agent that has a service |

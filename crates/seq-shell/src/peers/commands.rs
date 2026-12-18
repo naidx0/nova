@@ -986,12 +986,6 @@ pub(crate) fn ask_pilot_on(
             depth,
         );
     }
-    // The wire format cannot represent a read-only seat or custom approval words.
-    if t.pilot.permission == Some(Permission::ReadOnly)
-        || (t.pilot.permission != Some(Permission::FullAutonomy) && !t.pilot.ask_before.is_empty())
-    {
-        return Err("This Pilot's restrictions require a local run.".into());
-    }
     let limit = t
         .pilot
         .permission
@@ -1068,8 +1062,18 @@ fn ask_target(
     pick: Option<&super::devices::DevicePick>,
     depth: Option<u32>,
 ) -> R<(i64, String)> {
+    use sequence_core::pilots::Permission;
     // Every ask of a linked computer comes here: a code review's threads never go (`review::seat`), whatever the door.
     crate::review::seat(&*live.store.lock().map_err(crate::e)?, parent, agent, false)?;
+    // Neither direct nor routed requests can carry a read-only seat or custom approval words.
+    if let Some(t) = mate {
+        if t.pilot.permission == Some(Permission::ReadOnly)
+            || (t.pilot.permission != Some(Permission::FullAutonomy)
+                && !t.pilot.ask_before.is_empty())
+        {
+            return Err("This Pilot's restrictions require a local run.".into());
+        }
+    }
     // Settings, Devices: a linked computer switched off gets no asks (T3 Code's per-environment switch); nothing is made
     // here and nothing is sent. The link, the circle and memory sync stay.
     if sequence_core::settings::device_off(&live.store.lock().unwrap(), &d.key) {

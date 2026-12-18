@@ -130,7 +130,7 @@ state (`api.x(..)`), an associated function needs none (`Api::x(..)`).
 | People (AI teammates) | `teammates_list`, `teammate_save`, `teammate_remove`, `teammate_ask` | method |
 | People, a Pilot's mark (slice 6b) | `pilot_body_describe` (`description`, `repair`: the person's own Pilot, as `board_ask` picks it, writes a body definition from a few words with open-bot-avatar's design prompt, `assets/marks/bodies/design-prompt.md`; with `repair` = the failed definition and the validator's errors it fixes that one instead. Returns the answer's JSON object unchecked: the app runs `body::validate`. Empty or over 400 characters is `invalid`; no agent or an answer without an object is `conflict`) | async |
 | People, a teammate's memory | `teammate_memory_list`, `teammate_memory_remove`, `teammate_memory_clear` | method |
-| Automations, routines | `teammate_routine_set`, `routine_run_now` (one enabled local Pilot by ID, refusing a second active run), `routine_runs`, `routines_state`, `routines_set_hold`, `routines_set_brake`, `routines_seen` | method |
+| Automations, routines | `teammate_routine_set`, `routine_run_now` (one enabled local Pilot by ID, refusing a second active run), `routine_runs`, `routines_overview` (one row per routine: who runs it, when it next runs, its newest runs and what waits on the person), `routines_state`, `routines_set_hold`, `routines_set_brake`, `routines_seen` | method |
 | Automations, routine approvals | `routine_approvals`, `routine_approval_page`, `routine_approval_answer` | method |
 | Settings, Agents | `agent_settings_set` | method |
 | Settings, Agents | `agent_settings_get` | associated, async |

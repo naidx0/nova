@@ -340,6 +340,10 @@ pub struct Live {
     pub(crate) alwayson: Arc<Notify>,
     /// Wakes background service loops when relevant state changes instead of polling at idle.
     pub(crate) resume_wake: Arc<Notify>,
+    /// The runs of each thread's chat turns whose task has not yet written what the thread's next turn reads
+    /// ([`Live::turn_tail`]); `tails_done` wakes the turns waiting for them.
+    tails: Mutex<HashMap<i64, Vec<String>>>,
+    tails_done: Notify,
     /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
     /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
@@ -889,6 +893,8 @@ impl Live {
             taps: Default::default(),
             alwayson: Arc::new(Notify::new()),
             resume_wake: Arc::new(Notify::new()),
+            tails: Mutex::default(),
+            tails_done: Notify::new(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
             events_wake: Arc::new(Notify::new()),
