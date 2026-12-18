@@ -81,6 +81,7 @@ impl Store {
         if r.session_id.is_empty() {
             return self.drop_resume(thread_id);
         }
+        self.remember_session(&r.agent, &r.session_id)?;
         let line = [&r.agent, &r.account_id, &r.cwd, &r.config_id, &r.session_id]
             .map(|s| s.replace(['\t', '\n'], " "));
         self.set_kv(&key(thread_id), &line.join("\t"))

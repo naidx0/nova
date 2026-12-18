@@ -242,6 +242,11 @@ impl Never {
         Never(credential_ids(root))
     }
 
+    /// A caller with an explicit home (including an isolated profile) keeps both default CLI homes protected.
+    pub fn for_home(root: &Path, home: &Path) -> Never {
+        Never(credential_ids_in(root, Some(home)))
+    }
+
     /// [`open_session`] with the list already made.
     pub fn open(&self, path: &Path, max: u64) -> Result<std::fs::File, &'static str> {
         open_checked(path, &self.0, max)
@@ -462,37 +467,40 @@ fn read_in(
     parse(source, path, file, false, |_| {})
 }
 
-/// Read a candidate from log discovery. Validate its full relative layout here, before opening anything.
-/// A preview stops at the first visible message. Metadata shares the same decoded records as the text reader.
-pub fn read_project_session(
-    source: Source,
-    root: &Path,
-    path: &Path,
-    preview: bool,
-    observe: impl FnMut(&Value),
-) -> Result<Option<Session>, &'static str> {
-    let rel = path.strip_prefix(root).map_err(|_| "outside root")?;
-    let parts: Vec<_> = rel.iter().map(|s| s.to_str().unwrap_or("")).collect();
-    let date = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
-    let valid = match (source, parts.as_slice()) {
-        (Source::Claude, ["projects", dir, name]) => {
-            !is_nova_cwd(dir) && is_session_name(source, name)
+impl Never {
+    /// Read a candidate from log discovery. Validate its full relative layout here, before opening anything.
+    /// A preview stops at the first visible message. Metadata shares the same decoded records as the text reader.
+    pub fn read_project_session(
+        &self,
+        source: Source,
+        root: &Path,
+        path: &Path,
+        preview: bool,
+        observe: impl FnMut(&Value),
+    ) -> Result<Option<Session>, &'static str> {
+        let rel = path.strip_prefix(root).map_err(|_| "outside root")?;
+        let parts: Vec<_> = rel.iter().map(|s| s.to_str().unwrap_or("")).collect();
+        let date = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+        let valid = match (source, parts.as_slice()) {
+            (Source::Claude, ["projects", dir, name]) => {
+                !is_nova_cwd(dir) && is_session_name(source, name)
+            }
+            (Source::Codex, ["sessions", y, m, d, name]) => {
+                date(y, 4) && date(m, 2) && date(d, 2) && is_session_name(source, name)
+            }
+            _ => false,
+        };
+        if !valid
+            || path
+                .ancestors()
+                .take_while(|p| *p != root)
+                .any(Path::is_symlink)
+        {
+            return Err("not a transcript");
         }
-        (Source::Codex, ["sessions", y, m, d, name]) => {
-            date(y, 4) && date(m, 2) && date(d, 2) && is_session_name(source, name)
-        }
-        _ => false,
-    };
-    if !valid
-        || path
-            .ancestors()
-            .take_while(|p| *p != root)
-            .any(Path::is_symlink)
-    {
-        return Err("not a transcript");
+        let file = open_listed(root, path, &self.0, FILE_MAX)?;
+        parse(source, path, file, preview, observe)
     }
-    let file = open_listed(root, path, &credential_ids_in(root, None), FILE_MAX)?;
-    parse(source, path, file, preview, observe)
 }
 
 fn parse(
