@@ -3385,6 +3385,8 @@ mod tests {
         let file = dir.path().join("aB9DeFgH_jKlmNopqRst");
         std::fs::write(&file, []).unwrap();
         let path = file.to_str().unwrap();
+        let joined_path = format!("--path={path}");
+        let named_path = format!("--secret={path}");
         let cases = [
             ("token", "0", true),
             ("ToKeN", "false", true),
@@ -3451,6 +3453,10 @@ mod tests {
             (vec!["--token", "/a/b"], true),
             (vec!["--token", path], true),
             (vec!["--path", path], false),
+            (vec![&joined_path], false),
+            (vec![&named_path], true),
+            (vec!["--header", "X-API-Key://sample"], true),
+            (vec!["--header", "Content-Type: application/json"], false),
             (vec!["-y", "@modelcontextprotocol/server-github"], false),
             (vec!["--port", "3000"], false),
             (vec!["--info=abcdefghijklmnopqrst"], false),
