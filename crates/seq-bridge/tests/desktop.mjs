@@ -1197,3 +1197,21 @@ test("project history marks imported sidebar rows and only reports omitted messa
   assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.imported === true));
 });
+
+test("project history stores one canonical project even if an alias moves after import", async t => {
+  const { call, env, project } = await session(t);
+  const link = join(env.HOME, "workspace-link");
+  symlinkSync(project, link, "junction");
+  const put = logs(env);
+  put("claude", link, "indirect", 1);
+  put("codex", project, "direct", 2);
+  const {items} = await call("history.list");
+  assert.equal(items.length, 2);
+  assert.equal(new Set(items.map(i => i.resolved)).size, 1);
+  assert.equal((await call("history.import",{items})).added, 2);
+  rmSync(link);
+  symlinkSync(join(env.HOME, ".claude"), link, "junction");
+  const home = await call("home");
+  assert.deepEqual(home.projects.map(p => p.path), [project]);
+  assert.deepEqual(home.workbench.threads.map(r => r.folder), [project, project]);
+});

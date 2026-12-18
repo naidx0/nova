@@ -5960,13 +5960,14 @@ use a string `thread` while shell operations take numeric `thread_id`.
   so one invalid key writes nothing, and answers with the settings as stored.
 - `history.list({seen?: string[]})` discovers up to 200 more readable sessions per provider, newest transcript
   writes first. It returns `{items: {key, file, path, resolved, at, sensitive}[], more: boolean, oversized: number}`. The key is provider and vendor session
-  id, file is the transcript stem, path the existing project folder, resolved its canonical target, and at the last write in epoch milliseconds.
+  id, file is the transcript stem, path is the original folder label and at is the last write in epoch milliseconds.
+  The canonical folder (resolved) identifies the project across aliases and pages, including its selection and warning.
   Pass both session keys and provider-prefixed file stems as seen. Sensitive folders (the volume root, home
   and CLI homes) start unchecked. Oversized counts transcripts over 32 MiB skipped while finding this page.
   Discovery omits previous imports, Nova sessions and Nova worktrees. It returns no message content.
   All `history.*` calls are local to the desktop, unavailable through Connect or shared sessions.
 - `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
-  session, folder and resolved target, and writes each thread once. A changed target requires a fresh selection. It emits `history://progress {done, total}` and returns
+  session, original path and resolved target, and stores only the canonical project folder. A changed target requires a fresh selection. It emits `history://progress {done, total}` and returns
   `{added, skipped, failed, thread: string | null, batch: string | null}` with the newest new thread and an undo
   handle when any were added. Duplicate selections count once. An imported thread's `detail`
   includes `imported: {provider, model, truncated?: true}`. The flag means earlier messages precede the newest 2,000.

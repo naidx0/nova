@@ -2,6 +2,7 @@
 use seq_shell::{e, Api, R};
 use seq_usage::{sources::SessionMeta, LogRoot};
 use sequence_core::{
+    envapi::real,
     history_import,
     setup_import::{
         apply::{home_var, source_root},
@@ -12,7 +13,7 @@ use sequence_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -23,7 +24,7 @@ pub struct Item {
     key: String,
     file: String,
     path: String,
-    resolved: PathBuf,
+    resolved: String,
     at: u64,
     #[serde(default)]
     sensitive: bool,
@@ -31,9 +32,15 @@ pub struct Item {
 
 struct Catalog {
     roots: [(Source, LogRoot); 2],
+    seen: HashSet<String>,
+    folders: Folders,
+}
+
+// One snapshot per list or import. Import always starts with an empty cache.
+struct Folders {
     sensitive: HashSet<PathBuf>,
     worktrees: PathBuf,
-    seen: HashSet<String>,
+    resolved: HashMap<PathBuf, Option<PathBuf>>,
 }
 
 fn catalog(api: &Api) -> R<Catalog> {
@@ -57,7 +64,7 @@ fn catalog(api: &Api) -> R<Catalog> {
         root(Source::Claude),
         root(Source::Codex),
     ] {
-        if let Ok(dir) = folder.canonicalize() {
+        if let Some(dir) = real(&folder) {
             sensitive.insert(dir);
         }
     }
@@ -71,14 +78,17 @@ fn catalog(api: &Api) -> R<Catalog> {
     }
     Ok(Catalog {
         roots,
-        sensitive,
-        worktrees: worktrees.canonicalize().unwrap_or(worktrees),
         seen,
+        folders: Folders {
+            sensitive,
+            worktrees: real(&worktrees).unwrap_or(worktrees),
+            resolved: HashMap::new(),
+        },
     })
 }
 
 fn read(
-    catalog: &Catalog,
+    folders: &mut Folders,
     never: &history_import::Never,
     source: Source,
     logs: &LogRoot,
@@ -106,15 +116,18 @@ fn read(
         || meta.cwd.starts_with("//")
         || meta.cwd.starts_with(r"\\")
         || meta.cwd.chars().any(char::is_control)
-        || !folder.is_dir()
     {
         return None;
     }
-    let canonical = folder.canonicalize().ok()?;
-    if canonical.starts_with(&catalog.worktrees) {
+    let canonical = folders
+        .resolved
+        .entry(folder.to_owned())
+        .or_insert_with(|| real(folder).filter(|p| p.is_dir()))
+        .as_ref()?;
+    if canonical.starts_with(&folders.worktrees) {
         return None;
     }
-    let sensitive = canonical.parent().is_none() || catalog.sensitive.contains(&canonical);
+    let sensitive = canonical.parent().is_none() || folders.sensitive.contains(canonical);
     let file = path.file_stem()?.to_str()?.to_owned();
     let id = if source == Source::Claude && meta.session.is_empty() {
         &file
@@ -141,7 +154,7 @@ fn read(
         key: format!("{}:{id}", logs.provider),
         file,
         path: meta.cwd,
-        resolved: canonical,
+        resolved: canonical.to_str()?.to_owned(),
         sensitive,
         at,
     };
@@ -169,9 +182,15 @@ pub fn list(api: &Api, p: Value) -> R<Value> {
             {
                 continue;
             }
-            let Some((item, _, _)) =
-                read(&catalog, &never, *source, logs, &path, true, &mut oversized)
-            else {
+            let Some((item, _, _)) = read(
+                &mut catalog.folders,
+                &never,
+                *source,
+                logs,
+                &path,
+                true,
+                &mut oversized,
+            ) else {
                 continue;
             };
             if !catalog.seen.insert(item.key.clone()) {
@@ -191,17 +210,14 @@ pub fn list(api: &Api, p: Value) -> R<Value> {
 
 pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
     let _permit = exclusive()?;
-    let catalog = catalog(api)?;
+    let mut catalog = catalog(api)?;
     let batch = sequence_core::ids::new_id().to_string();
-    let mut selected: HashSet<_> = items
+    let mut selected: HashMap<_, _> = items
         .into_iter()
-        .map(|i| (i.key, i.file, i.path, i.resolved))
+        .map(|i| ((i.key, i.resolved), (i.file, i.path)))
         .collect();
     let total = selected.len();
-    let names: HashSet<_> = selected
-        .iter()
-        .map(|(_, file, _, _)| file.clone())
-        .collect();
+    let names: HashSet<_> = selected.values().map(|(file, _)| file.clone()).collect();
     let (mut added, mut skipped, mut newest) = (0, 0, None);
     let progress = |done: usize| {
         api.events
@@ -218,20 +234,24 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
             {
                 continue;
             }
-            let Some((item, mut session, model)) =
-                read(&catalog, &never, *source, logs, &path, false, &mut 0)
-            else {
+            let Some((item, mut session, model)) = read(
+                &mut catalog.folders,
+                &never,
+                *source,
+                logs,
+                &path,
+                false,
+                &mut 0,
+            ) else {
                 continue;
             };
-            if !selected.remove(&(
-                item.key.clone(),
-                item.file,
-                item.path.clone(),
-                item.resolved,
-            )) {
+            let identity = (item.key, item.resolved);
+            if selected.get(&identity) != Some(&(item.file, item.path)) {
                 continue;
             }
-            let file_key = std::mem::replace(&mut session.key, item.key);
+            selected.remove(&identity);
+            let (key, folder) = identity;
+            let file_key = std::mem::replace(&mut session.key, key);
             if catalog.seen.contains(&session.key) || catalog.seen.contains(&file_key) {
                 skipped += 1;
                 progress(added + skipped);
@@ -245,7 +265,7 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
                     &logs.provider,
                     &session,
                     &file_key,
-                    &item.path,
+                    &folder,
                     &model,
                     Some(&batch),
                 )
