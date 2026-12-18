@@ -158,8 +158,9 @@ test("the toaster holds one notice at a time, with a close button, and a glyph o
   const names = toaster.toastOptions.classNames as Record<string, string>;
   assert.match(names.closeButton, /\bsq\b/, "the close button is the kit's ghost action, as on the update sheet");
   assert.match(names.closeButton, /\bghost\b/);
-  assert.match(names.actionButton, /\bsq\b/, "an action is a washed action");
-  assert.match(names.actionButton, /\brow\b/);
+  // The action is the notice's own button (toaster.tsx Act), so sonner dresses none: its washed-action classes are
+  // checked on the rendered button ("one Undo, in one place").
+  assert.equal(names.actionButton, undefined);
   assert.equal(names.description, undefined, "one line: no note under it");
   // Its width is where it sits (theme.css --notice-width), not sonner's 356 px.
   assert.equal((toaster.style as Record<string, string>)["--width"], "var(--notice-width)");
@@ -633,6 +634,7 @@ test("one Undo, in one place, kept in focus, at every width: the line's below 16
   const undos = () => [...host.querySelectorAll("[data-sonner-toast] button")].filter((b) => b.getAttribute("aria-label") === "Undo");
   const [undo] = undos() as HTMLButtonElement[];
   assert.equal(undos().length, 1);
+  assert.deepEqual([...undo.classList], ["sq", "row", "toastAction"], "an action is the kit's washed row action");
   await React.act(async () => void undo.focus());
   for (const width of [159.5, 160, 300, 159.5, 20, 300]) {
     dock = width;
