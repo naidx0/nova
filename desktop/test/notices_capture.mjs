@@ -1,5 +1,6 @@
-// The window's notices in the real app, light and dark, at one window size: four coding threads that finish at once,
-// one that stops to ask, Archive with its Undo, an error in the composer, a narrow window and a folded sidebar. An
+// The window's notices in the real app, light and dark: four coding threads that finish at once, one that stops to
+// ask, Archive with its Undo, an error in the composer, a narrow window and a folded sidebar; then errors of one line
+// and of two at four window sizes, the sidebar open and folded, each checked to cover nothing and move nothing. An
 // isolated world as capture.mjs makes (fake agent CLIs, a throwaway profile). Shots land in
 // target/proof/desktop/notices/shots/ (NOTICES_SHOTS overrides the folder, so two builds can be shot side by side).
 //
@@ -77,21 +78,47 @@ try {
     await page.mouse.move(640, 300);
   };
   const toasts = page.locator("[data-sonner-toast]");
-  // The notice covers neither the composer nor the transcript, and stays in the window: their rects do not meet.
+  // The notice stays in its slot, in a fixed row of the frame (the sidebar's top row, or the top bar), at a width that
+  // reads, and meets nothing else that shows: the sidebar's list, all of the page under the bar, the bar's buttons.
+  // What the slot itself held (a title, the row's buttons) steps aside, hidden, while it shows.
   const clear = async (pill, where) => {
     const look = await pill.evaluate((el) => {
       const box = el.getBoundingClientRect();
-      const rect = (sel) => document.querySelector(sel)?.getBoundingClientRect();
-      const over = (r) => !!r && !(r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom);
-      const at = (r) => r && [r.left, r.top, r.right, r.bottom].map(Math.round);
-      const composer = rect(".composerArea > .composer"), transcript = rect(".transcript");
+      const slotEl = el.closest(".noticeSlot"), row = slotEl.parentElement;
+      const slot = slotEl.getBoundingClientRect(), frame = row.getBoundingClientRect();
+      const over = (r) => r.width > 0 && r.height > 0
+        && !(r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom);
+      const content = [...document.querySelectorAll(".sidebar > *, .sidebar > .line > *, main > *, main > header > *, header > .noticeSlot > *")]
+        .filter((n) => !n.contains(el) && !n.contains(slotEl) && getComputedStyle(n).visibility !== "hidden");
       return {
-        box: at(box), composer: at(composer), transcript: at(transcript),
-        clash: [over(composer) && "composer", over(transcript) && "transcript",
-          (box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) && "window"].filter(Boolean),
+        row: row.tagName + "." + row.className,
+        box: [box.left, box.top, box.right, box.bottom].map(Math.round),
+        slot: [slot.left, slot.right].map(Math.round),
+        met: content.filter((n) => over(n.getBoundingClientRect())).map((n) => n.tagName + "." + n.className),
+        out: box.left < slot.left || box.right > slot.right || box.top < frame.top || box.bottom > frame.bottom,
+        // The narrowest place, a 760 px window with the sidebar folded, still leaves the line 160 px.
+        narrow: box.width < 150,
       };
     });
-    if (look.clash.length) throw Error("the notice covers the " + look.clash.join(" and ") + " (" + where + "): " + JSON.stringify(look));
+    if (look.met.length || look.out || look.narrow) throw Error("the notice is out of its place (" + where + "): " + JSON.stringify(look));
+    return look;
+  };
+  // Where the composer and the sidebar's list are, to the hundredth of a pixel: a notice must move neither.
+  const layout = () => page.evaluate(() => Object.fromEntries([
+    ["composer", ".composerArea > .composer"], ["list", ".sidebar .scroll"], ["transcript", ".transcript"],
+  ].map(([name, sel]) => {
+    const r = document.querySelector(sel)?.getBoundingClientRect();
+    return [name, r ? [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 100) / 100) : null];
+  })));
+  const same = (a, b, where) => {
+    if (JSON.stringify(a) !== JSON.stringify(b)) throw Error("a notice moved the page (" + where + "): " + JSON.stringify({ a, b }));
+  };
+  // Folded, the sidebar's edge reads 0 (main.tsx keepSideWidth).
+  const isOpen = () => document.querySelector(".split > .edge")?.getAttribute("aria-valuenow") !== "0";
+  const showSidebar = async (want) => {
+    if ((await page.evaluate(isOpen)) !== want) await click("Toggle sidebar");
+    await page.waitForFunction((w) => (document.querySelector(".split > .edge")?.getAttribute("aria-valuenow") !== "0") === w, want);
+    await page.waitForTimeout(500);
   };
   const clearToasts = async () => {
     for (const close of await page.getByRole("button", { name: "Dismiss", exact: true }).all()) await close.click().catch(() => {});
@@ -170,14 +197,12 @@ try {
     await page.locator(".composerAlert").waitFor({ state: "detached" });
     await clearToasts();
     // The sidebar folded, and a notice.
-    await click("Toggle sidebar");
-    await page.waitForTimeout(500);
+    await showSidebar(false);
     const kept = rows.filter({ hasText: "header styles " + theme }).first();
-    await click("Toggle sidebar");
-    await page.waitForTimeout(500);
+    await showSidebar(true);
     await kept.hover();
     await kept.getByTitle("Archive", { exact: true }).click();
-    await click("Toggle sidebar");
+    await showSidebar(false);
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     await page.waitForTimeout(500);
     await clear(toasts.filter({ hasText: "Archived" }).first(), "folded, 1280 px");
@@ -185,28 +210,51 @@ try {
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.waitForTimeout(500);
     await clearToasts();
-    // Folded and narrow together, at two widths, with a one-line and a two-line error: the notice covers neither the
-    // composer nor the transcript, and stays in the window.
-    for (const width of [760, 1100]) {
-      await page.setViewportSize({ width, height: 800 });
-      for (const [lines, text] of [["one", "The engine stopped answering."],
-        ["two", "Could not open the page: the preview server on port 4321 refused the connection twice."]]) {
-        await clearToasts();
-        await page.evaluate((t) => void Promise.reject(new Error(t)), text);
-        const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
-        await pill.waitFor();
-        await page.waitForTimeout(450);
-        await clear(pill, width + " px, " + lines + " line");
-        // At most two lines show: the title's box is no taller than two of them.
-        const title = await pill.locator(".toastTitle").evaluate((el) => [el.getBoundingClientRect().height, parseFloat(getComputedStyle(el).lineHeight)]);
-        if (title[0] > 2 * title[1] + 1) throw Error("the notice shows more than two lines: " + JSON.stringify(title));
-        await shot("folded-" + width + "-" + lines + "-" + theme);
+    // A settled thread, so the Settled shelf is there, open, at the list's foot.
+    await showSidebar(true);
+    await kept.hover();
+    await kept.getByTitle("Settle", { exact: true }).click();
+    await clearToasts();
+    const shelf = page.locator(".sidebar button.shelf").filter({ hasText: "Settled" });
+    if ((await shelf.getAttribute("aria-expanded")) === "false") await shelf.click();
+    // Errors of one line and of two, at four window sizes, the sidebar open and folded: each stays in its slot,
+    // meets nothing, moves neither the composer nor the sidebar's list, and reads whole in its title.
+    for (const [width, height] of [[760, 800], [1000, 600], [1100, 800], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const open of [true, false]) {
+        await showSidebar(open);
+        // The list scrolled to its foot, its last Settled row in view.
+        await page.evaluate(() => document.querySelectorAll(".sidebar *").forEach((n) => {
+          if (n.scrollHeight > n.clientHeight) n.scrollTop = n.scrollHeight;
+        }));
+        await page.waitForTimeout(200);
+        for (const [lines, text] of [["one", "The engine stopped answering."],
+          ["two", "Could not open the page: the preview server on port 4321 refused the connection twice."]]) {
+          const where = width + "x" + height + ", sidebar " + (open ? "open" : "folded") + ", " + lines + " line";
+          await clearToasts();
+          const before = await layout();
+          await page.evaluate((t) => void Promise.reject(new Error(t)), text);
+          const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
+          await pill.waitFor();
+          await page.waitForTimeout(450);
+          const look = await clear(pill, where);
+          same(before, await layout(), where);
+          // One line; one too long for its place ends in an ellipsis, and the whole of it is its text and its title.
+          const title = await pill.locator(".toastTitle").evaluate((el) => ({
+            height: el.getBoundingClientRect().height, line: parseFloat(getComputedStyle(el).lineHeight),
+            text: el.textContent, title: el.querySelector("[title]")?.getAttribute("title"),
+          }));
+          if (title.height > title.line + 1 || title.text !== text || title.title !== text)
+            throw Error("the notice is not one whole line (" + where + "): " + JSON.stringify(title));
+          console.log(where, JSON.stringify(look));
+          if (lines === "two" || !open) await shot("slot-" + width + "-" + (open ? "open" : "folded") + "-" + lines + "-" + theme);
+          await clearToasts();
+          same(before, await layout(), where + ", after it left");
+        }
       }
     }
-    await clearToasts();
     await page.setViewportSize(wide);
-    await click("Toggle sidebar");
-    await page.waitForTimeout(500);
+    await showSidebar(true);
   }
   console.log("Shot the notices in", shots);
 } catch (err) {

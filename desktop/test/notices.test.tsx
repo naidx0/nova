@@ -153,6 +153,7 @@ test("the toaster holds one notice at a time, with a close button, and a glyph o
   assert.equal(toaster.visibleToasts, 1, "one notice at a time");
   assert.equal(toaster.position, "bottom-left");
   assert.equal(toaster.closeButton, true);
+  assert.deepEqual(toaster.swipeDirections, [], "no swipe drags it out of its place and over the page");
   assert.equal(toaster.toastOptions.closeButtonAriaLabel, "Dismiss");
   const names = toaster.toastOptions.classNames as Record<string, string>;
   assert.match(names.closeButton, /\bsq\b/, "the close button is the kit's ghost action, as on the update sheet");
@@ -180,7 +181,9 @@ test("a notice is a one-line pill of the update sheet's glass, violet only for a
   const line = sets(".toastTitle");
   assert.equal(line["white-space"], "nowrap");
   assert.equal(line["text-overflow"], "ellipsis");
-  assert.equal(sets(".toast.background .toastTitle")["-webkit-line-clamp"], "2", "what went wrong takes at most two lines");
+  // What went wrong is one line too: the bar has room for one, and the whole of it is the line's title.
+  assert.deepEqual(sets(".toast.background .toastTitle"), {}, "no kind of notice takes a second line");
+  assert.deepEqual(sets(".toast.background"), {});
   assert.equal(sets(".toast.needsYou .toastIcon").color, "var(--plan)");
   assert.equal(sets(".toast.background .toastIcon").color, "var(--bad)");
   // Violet is a person needed alone: no other notice rule names it.
@@ -198,25 +201,40 @@ test("a notice is a one-line pill of the update sheet's glass, violet only for a
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*,?[^{]*\{[^}]*transition: none !important/);
 });
 
-test("a notice sits where it covers no work: the sidebar's foot, else beside or under the composer", () => {
-  const dock = sets("[data-sonner-toaster][data-sonner-theme]");
+test("a notice takes one fixed row of the frame: the sidebar's top row, else the top bar's title and stretch", () => {
+  const slot = sets(".noticeSlot");
+  assert.equal(slot.position, "relative");
+  assert.equal(slot["align-self"], "stretch", "as tall as the bar");
+  assert.equal(slot["min-width"], "0");
+  // In the sidebar's top row it covers the whole row, whose own title and buttons step aside while it shows.
+  assert.equal(sets(".sidebar > .line").height, "48px", "the row is as high as the bar, notice or not");
+  assert.deepEqual(sets(".sidebar > .line > .noticeSlot"), { position: "absolute", inset: "0", "pointer-events": "none" },
+    "over the row it lets the pointer through to the row's buttons");
+  assert.equal(sets('.sidebar > .line:has(> .noticeSlot [data-sonner-toast]:not([data-removed="true"])) > :not(.noticeSlot)')
+    .visibility, "hidden", "hidden, not removed: the row keeps its layout and gets it back when the notice leaves");
+  const dock = sets(".noticeSlot [data-sonner-toaster][data-sonner-theme]");
   assert.equal(dock.position, "absolute");
   assert.equal(dock["--notice-width"], "100cqw", "the dock's width is the notice's");
   assert.equal(dock["container-type"], "inline-size");
-  const side = sets(".sidebar [data-sonner-toaster][data-sonner-theme]");
-  assert.deepEqual([side.left, side.right, side.bottom], ["8px", "8px", "8px"], "as wide as the sidebar less 16 px");
-  const beside = sets(".pane.center .composerArea [data-sonner-toaster][data-sonner-theme]");
-  assert.equal(beside.bottom, "anchor(--composer bottom, 0px)", "level with the composer's foot");
-  assert.equal(beside.right, "calc(100% + 12px)", "12 px clear of the composer, in its gutter");
-  assert.equal(beside.width, "min(280px, calc((100cqw - 100%) / 2 - 24px))", "never wider than the gutter allows");
-  assert.equal(sets(".composerArea > .composer")["anchor-name"], "--composer", "the anchor is the composer's box");
-  const narrow = css.match(/@container \(max-width: 1143px\) \{\s*\.pane\.center \.composerArea \[data-sonner-toaster\]\[data-sonner-theme\]\[data-y-position\] \{([^}]*)\}/)?.[1] ?? "";
-  assert.match(narrow, /position: relative;/, "a gutter too narrow puts it in the flow under the composer");
-  assert.match(narrow, /height: var\(--front-toast-height\);/, "as tall as the notice in front, so the transcript makes room");
+  assert.deepEqual([dock.left, dock.right, dock["margin-inline"]], ["0", "0", "auto"], "centred in its place");
+  assert.equal(dock.width, "min(360px, 100% - 2 * var(--space-8))", "at most 360 px, 8 px in from its ends");
+  assert.equal(dock.bottom, "calc(50% - var(--front-toast-height) / 2)", "level with the row's middle");
+  assert.equal(sets(".noticeSlot [data-sonner-toast]")["-webkit-app-region"], "no-drag");
+  assert.equal(sets(".noticeSlot [data-sonner-toast]")["pointer-events"], "auto", "only a notice takes the pointer");
+  // No other place: the chat, the composer and the sidebar's list hold no toaster.
+  const places = [...css.matchAll(/([^{};]*)\[data-sonner-toaster\][^{]*\{/g)].map(([, head]) => head.trim());
+  assert.deepEqual(places.filter((h) => h && !/^\.noticeSlot$/.test(h) && !/^\}?$/.test(h)), [], "only a slot places it");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  assert.match(main, /\{!folded && notices\}\s*<\/aside>/, "in the sidebar while it is open");
-  assert.match(main, /<\/Footer><\/Suspense>\s*\)\}\s*\{\/\*[^*]*\*\/\}\s*\{\(!sidebar \|\| folded\) && notices\}/,
-    "in the composer's area when it is folded");
+  assert.equal(main.match(/\{notices\}/g)?.length, 1, "one toaster, in one slot or the other");
+  assert.match(main, /const sideNotices = <div className="noticeSlot">\{notices\}<\/div>;/);
+  assert.equal(main.match(/<div className="line">\s*\{!folded && sideNotices\}/g)?.length, 2,
+    "the top row of either sidebar while it is open");
+  assert.match(main, /<header>[\s\S]*<div className="grow noticeSlot">\s*\{channel && <ChannelTile \/>\}\s*<b className="truncate">[\s\S]*<div className="grow" \/>\s*\{\(!sidebar \|\| folded\) && notices\}\s*<\/div>[\s\S]*<\/header>/,
+    "the bar's title and stretch, there whether they hold the notice or not");
+  assert.equal(sets("header > .noticeSlot").display, "flex");
+  assert.equal(sets('header > .noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > :not(section)').visibility, "hidden",
+    "the title steps aside, keeping its place, while a notice shows");
+  assert.doesNotMatch(main, /portal\(notices/, "nowhere else");
 });
 
 test("an error out of its place is the background notice, and the composer's own errors stay under it", () => {

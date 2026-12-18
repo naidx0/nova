@@ -615,7 +615,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   };
   // The width it settles on is kept for next time; a fold to the rail keeps the width it had.
   const saving = useRef(0);
-  // Folded to the rail, the sidebar's foot holds no notices: they sit beside the composer instead.
+  // Folded to the rail, the sidebar's top row cannot hold the notice: the top bar's stretch does (noticeSlot).
   const [folded, fold] = useState(false);
   const keepSideWidth = ({ inPixels }: { inPixels: number }) => {
     fold(inPixels < 1);
@@ -978,6 +978,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const coding = starter && !work;
   const sidebar = work || coding;
   const notices = <Toasts theme={theme === "dark" ? "dark" : "light"} />;
+  // With the sidebar open, the notice takes its top row's place while it shows (theme.css .noticeSlot).
+  const sideNotices = <div className="noticeSlot">{notices}</div>;
   // The width the sidebar opens at, read only when it appears: a default that moved under a drag would re-snap it.
   const sideStart = useMemo(() => sideWidth.current, [sidebar]);
   const beside = coding && current && overview && !panel && roomy;
@@ -2056,6 +2058,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           {work ? (
             <>
               <div className="line">
+                {!folded && sideNotices}
                 <b className="truncate">{space?.name || "Workspace"}</b>
                 <button
                   title="New"
@@ -2126,6 +2129,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           ) : (
             <>
               <div className="line">
+                {!folded && sideNotices}
                 <b className="grow">Threads</b>
                 <button title="Search threads" onClick={() => menu("Search")}>
                   <Search />
@@ -2169,7 +2173,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               {shelf("Settled", 2)}
             </>
           )}
-          {!folded && notices}
         </aside>,
         hosts.side,
       )}
@@ -2191,19 +2194,24 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <ChevronRight />
             </button>
           </div>
-          {channel && <ChannelTile />}
-          <b className="truncate">
-            {pilot?.name || channel?.title || current?.title || section}
-          </b>
-          {coding && current && (
-            <button
-              title={current.settled ? "Unsettle thread" : "Settle thread"}
-              onClick={() => act(current, current.settled ? "Unsettle" : "Settle")}
-            >
-              <Archive />
-            </button>
-          )}
-          <div className="grow" />
+          {/* With no sidebar open, the notice's place: the title and the bar's empty stretch after it, which step aside
+              while it shows (theme.css .noticeSlot). */}
+          <div className="grow noticeSlot">
+            {channel && <ChannelTile />}
+            <b className="truncate">
+              {pilot?.name || channel?.title || current?.title || section}
+            </b>
+            {coding && current && (
+              <button
+                title={current.settled ? "Unsettle thread" : "Settle thread"}
+                onClick={() => act(current, current.settled ? "Unsettle" : "Settle")}
+              >
+                <Archive />
+              </button>
+            )}
+            <div className="grow" />
+            {(!sidebar || folded) && notices}
+          </div>
           {!!children.length && (
             <Suspense fallback={null}>
               <SideThreads agents={children} pending={home.pending} open={open} />
@@ -2715,8 +2723,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {planMenu}
                   </Footer></Suspense>
                 )}
-                {/* The sidebar folded: beside the composer, or under it in a window too narrow for the gutter. */}
-                {(!sidebar || folded) && notices}
                 {newThread && (
                   <div className="starters">
                     {starters.map(({ icon: Icon, name, note, prompt }) => (
@@ -2738,8 +2744,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 )}
               </div>
               </>}
-              {/* A guest of a shared thread has no composer: the chat's corner. */}
-              {(!sidebar || folded) && shared === "member" && notices}
             </div>
           ) : (
             <Suspense fallback={null}>
@@ -2802,8 +2806,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           </Menu>
         );
       })()}
-      {/* One notice at a time, where it covers no work: over the sidebar's foot (above), else beside the composer. */}
-      {!starter && (!sidebar || folded) && portal(notices, hosts.center)}
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
           <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>

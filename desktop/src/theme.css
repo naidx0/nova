@@ -1279,13 +1279,9 @@ header .tb[aria-pressed="true"] {
 }
 /* What the composer could not do with the draft, under it in place (main.tsx composerError); red by [role="alert"]. */
 .composerAlert {
-  margin: 6px var(--cz-in) 0;
+  margin: var(--space-6) var(--cz-in) 0;
   font-size: var(--f12);
   line-height: 1.4;
-}
-/* A folded sidebar's notice sits beside or under the composer's box, never over it (.chat [data-sonner-toaster]). */
-.composerArea > .composer {
-  anchor-name: --composer;
 }
 .new .composerArea {
   --cz-in: 8px;
@@ -5908,14 +5904,15 @@ header .tb.actionsButton[data-state="failed"] > svg {
   }
 }
 
-/* Notices (message_base.tsx notice, toaster.tsx): one at a time, a one-line pill of the update sheet's glass where it
-   covers no work. Sonner keeps the timer, the hold under the pointer and the swipe. Undo is the plain line; a person
-   needed wears the Needs you glyph in violet; what went wrong out of sight wears Failed and may take two lines. */
+/* Notices (message_base.tsx notice, toaster.tsx): one at a time, a one-line pill of the update sheet's glass in the
+   top bar's empty stretch. Sonner keeps the timer and the hold under the pointer; it has no swipe, which would drag
+   it over the page. Undo is the plain line; a person needed wears the Needs you glyph in violet; what went wrong out
+   of sight wears Failed. A line too long for the bar ends in an ellipsis; the whole of it is its text and title. */
 .toast {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   width: var(--width);
   min-height: 28px;
   padding: 0 2px 0 8px;
@@ -5969,19 +5966,6 @@ header .tb.actionsButton[data-state="failed"] > svg {
   text-overflow: ellipsis;
   line-height: 26px;
 }
-/* What went wrong is read in up to two lines; the whole of it is the line's title. The room around them is the
-   pill's, so a third line never shows inside the title's own padding. */
-.toast.background {
-  padding-block: 5px;
-}
-.toast.background .toastTitle {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: normal;
-  line-height: 16px;
-  overflow-wrap: anywhere;
-}
 /* The kit's washed and ghost actions at the line's size: their 32 px floors would make it taller than one line. */
 .toast button.toastAction {
   grid-column: 3;
@@ -6016,45 +6000,58 @@ header .tb.actionsButton[data-state="failed"] > svg {
   color: var(--t1);
 }
 
-/* Where the notice sits. Its width is the dock's: the toaster is a container, so 100cqw is the width it is given. */
-[data-sonner-toaster][data-sonner-theme] {
+/* Where the notice sits: one fixed row of the frame, 48 px high whether a notice shows or not, so a notice covers
+   nothing and moves nothing (main.tsx noticeSlot). With the sidebar open it takes the place of the sidebar's top row,
+   whose title and buttons come back when it leaves; with the sidebar folded or absent it takes the place of the top
+   bar's title and the empty stretch after it, up to the bar's buttons. The pill is centred in its place, at most 360 px and 8 px in from its
+   ends; the toaster is a container, so 100cqw is that width. Sonner stacks up from the toaster's foot: the foot sits
+   half the pill below the middle. */
+.noticeSlot {
+  position: relative;
+  align-self: stretch;
+  min-width: 0;
+}
+/* In the bar it holds the title and the stretch after it; they step aside while a notice shows. Sonner's root is a
+   section. */
+header > .noticeSlot {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
+header > .noticeSlot:has([data-sonner-toast]:not([data-removed="true"])) > :not(section) {
+  visibility: hidden;
+}
+.sidebar > .line {
+  position: relative;
+}
+/* Over the row, it lets the pointer through to the row's buttons; only a notice takes it. */
+.sidebar > .line > .noticeSlot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+/* macOS: the window's lights reach over the row's start; the pill starts where the title does. */
+:root[data-platform="macos"] .sidebar > .line > .noticeSlot {
+  left: var(--space-16);
+}
+.sidebar > .line:has(> .noticeSlot [data-sonner-toast]:not([data-removed="true"])) > :not(.noticeSlot) {
+  visibility: hidden;
+}
+.noticeSlot [data-sonner-toaster][data-sonner-theme] {
   --notice-width: 100cqw;
   container-type: inline-size;
   position: absolute;
-  width: auto;
+  top: auto;
+  right: 0;
+  bottom: calc(50% - var(--front-toast-height) / 2);
+  left: 0;
+  width: min(360px, 100% - 2 * var(--space-8));
+  margin-inline: auto;
 }
-/* Over the sidebar's foot, 8 px in from its edges: as wide as the sidebar less 16 px. */
-.sidebar [data-sonner-toaster][data-sonner-theme] {
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-}
-/* With no sidebar and no composer, the window's bottom-left corner. */
-.pane.center [data-sonner-toaster][data-sonner-theme] {
-  left: 12px;
-  right: auto;
-  bottom: 12px;
-  width: 280px;
-}
-/* The sidebar folded: in the chat's bottom-left gutter beside the composer, level with its foot and 12 px clear of it,
-   at most 280 px. The toaster sits in the composer's area (main.tsx), 100% its width; 100cqw is the chat's. */
-.pane.center .composerArea [data-sonner-toaster][data-sonner-theme] {
-  left: auto;
-  right: calc(100% + 12px);
-  bottom: anchor(--composer bottom, 0px);
-  width: min(280px, calc((100cqw - 100%) / 2 - 24px));
-}
-/* A gutter too narrow for it: in the flow under the composer, as tall as the notice in front, so the transcript makes
-   room for it and nothing is covered. */
-@container (max-width: 1143px) {
-  .pane.center .composerArea [data-sonner-toaster][data-sonner-theme][data-y-position] {
-    position: relative;
-    right: auto;
-    bottom: auto;
-    width: min(280px, 100%);
-    height: var(--front-toast-height);
-    margin-top: 6px;
-  }
+/* The bar drags the window; the notice takes the pointer, so it holds under it and its text can be selected. */
+.noticeSlot [data-sonner-toast] {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
 }
 
 .connectToast {

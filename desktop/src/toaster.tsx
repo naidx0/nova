@@ -1,8 +1,8 @@
 // The toaster, loaded after the first paint with sonner (message_base.tsx loadToasts), so none of it weighs on the
-// launch. It holds one notice at a time: a one-line pill over the sidebar's foot, or beside the composer when the
-// sidebar is folded, never over the transcript or the composer. Each is the update sheet's glass (theme.css .toast).
+// launch. It holds one notice at a time: a one-line pill in the top bar's empty stretch, so it never covers the
+// page and never moves it. Each is the update sheet's glass (theme.css .toast).
 // Only message_base.tsx `notice` reaches it.
-import { Toaster, toast } from "sonner";
+import { Toaster, toast, type ToasterProps } from "sonner";
 import { AlertCircle, X, glyph } from "./icons";
 
 export { Toaster };
@@ -18,6 +18,8 @@ export const looks = { undo: undefined, needsYou: <AlertCircle />, background: <
 export const toaster = {
   position: "bottom-left",
   visibleToasts: 1,
+  // No swipe: it would drag the notice out of its place in the bar and over the page.
+  swipeDirections: [] as NonNullable<ToasterProps["swipeDirections"]>,
   // The width is the dock's (theme.css --notice-width), set where the toaster sits.
   style: { "--width": "var(--notice-width)" } as React.CSSProperties,
   closeButton: true,
