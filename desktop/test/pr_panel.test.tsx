@@ -614,3 +614,45 @@ test("only a post-command read for the same head and base can unlock Merge", asy
     await view.done();
   }
 });
+
+test("a failed details read cannot promote a waiting snapshot to ready or show ready during a merge", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount({ ...data, status: status({ mergeability: "waiting" }) });
+  g.novaCall = async () => data.status;
+  try {
+    await view.show({ ...data, detail: { error: "offline" } });
+    assert.ok(view.button("Merge pull request")?.disabled);
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Waiting on GitHub");
+    await view.show(data);
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    await view.show({ ...data, detail: { error: "offline" } });
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Waiting on GitHub");
+    assert.ok(view.button("Merging...")?.disabled);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a late refusal for A cannot replace B's refusal", async () => {
+  const data = { status: status(), detail, watch };
+  const view = await mount(data);
+  let refuse!: (error: Error) => void;
+  g.novaCall = async (_: string, args: { head: string }) => {
+    if (args.head === "b") throw Error("B refused");
+    return new Promise((_, reject) => { refuse = reject; });
+  };
+  try {
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    await view.show({ ...data, status: status({ head_sha: "b" }) });
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    assert.match(view.host.textContent, /B refused/);
+    await React.act(async () => refuse(Error("A refused")));
+    assert.match(view.host.textContent, /B refused/);
+    assert.doesNotMatch(view.host.textContent, /A refused/);
+  } finally {
+    await view.done();
+  }
+});
