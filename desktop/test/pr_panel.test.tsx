@@ -206,7 +206,8 @@ test("same-name jobs and new heads never share an open log", async () => {
   }
 });
 
-test("a successful merge command with an open request says Queued", async () => {
+// A command can request a refresh, but only a successful details read can say Queued.
+test("a successful merge command requests a read and waits for GitHub to say Queued", async () => {
   const data = { status: status(), detail, watch };
   const notices: (string | undefined)[] = [];
   const view = await mount(data, (note) => notices.push(note));
@@ -214,7 +215,11 @@ test("a successful merge command with an open request says Queued", async () => 
   try {
     await view.click("Merge pull request");
     await view.click("Merge");
-    assert.deepEqual(notices, ["Queued"]);
+    assert.deepEqual(notices, [undefined]);
+    assert.ok(view.button("Merging...")?.disabled);
+    assert.doesNotMatch(view.host.textContent, /Queued/);
+    await view.show({ ...data, detail: { ...detail, queued: true } });
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
   } finally {
     await view.done();
   }
@@ -255,9 +260,7 @@ test("queue membership survives reopening and a fresh read clears an ejection", 
   const data = { status: status(), detail: { ...detail, queued: true }, watch };
   assert.ok(draw(data).includes("<b>Queued</b>"));
   for (const update of [{}, { head_sha: "next" }, { mergeability: "blocked" as const }]) {
-    const html = renderToStaticMarkup(
-      <PrView data={{ status: status(update), detail, watch }} thread={4} note="Queued" refresh={() => {}} />,
-    );
+    const html = draw({ status: status(update), detail, watch });
     assert.ok(!html.includes("<b>Queued</b>") && html.includes("Merge pull request"));
   }
 });
@@ -377,7 +380,8 @@ test("a delete-branch choice and open question survive a settings error and reco
   }
 });
 
-test("a details error retains queue membership only for the same request, head and readiness", async () => {
+// Readiness can change independently of GitHub queue membership.
+test("a details error retains queue membership only for the same request, head and base", async () => {
   const good = { status: status(), detail: { ...detail, queued: true }, watch };
   const view = await mount(good);
   try {
@@ -385,7 +389,10 @@ test("a details error retains queue membership only for the same request, head a
     await view.show(offline);
     assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
     assert.ok(!view.button("Merge pull request"));
-    for (const update of [{ head_sha: "next" }, { mergeability: "blocked" as const }, { url: "https://github.com/acme/shop/pull/77" }]) {
+    await view.show({ ...offline, status: status({ mergeability: "blocked" }) });
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    assert.ok(!view.button("Merge pull request"));
+    for (const update of [{ head_sha: "next" }, { base: "release" }, { url: "https://github.com/acme/shop/pull/77" }]) {
       await view.show(good);
       await view.show({ ...offline, status: status(update) });
       assert.ok(view.button("Merge pull request"));
@@ -483,6 +490,9 @@ test("a queued merge survives failed details until GitHub reports an ejection", 
     await view.click("Merge pull request");
     await view.click("Merge");
     await view.show({ ...data, detail: { error: "offline" } });
+    assert.ok(view.button("Merging...")?.disabled);
+    await view.show({ ...data, detail: { ...detail, queued: true } });
+    await view.show({ ...data, detail: { error: "offline" } });
     assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
     assert.ok(!view.button("Merge pull request"));
     await view.show({ ...data, detail: { ...detail, queued: false } });
@@ -508,8 +518,9 @@ test("an older poll cannot eject a just queued merge before a fresh details read
     await view.click("Merge pull request");
     await poll();
     await view.click("Merge");
-    assert.equal(view.host.querySelector(".prState b")?.textContent, "Queued");
+    assert.ok(view.button("Merging...")?.disabled);
     await React.act(async () => complete(data));
+    assert.ok(view.button("Merging...")?.disabled);
     assert.equal(reads, 3);
     assert.ok(!view.button("Merge pull request"));
     await poll();
