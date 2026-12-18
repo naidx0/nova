@@ -250,3 +250,15 @@ test("queue membership survives reopening and a fresh read clears an ejection", 
     assert.ok(!html.includes("<b>Queued</b>") && html.includes("Merge pull request"));
   }
 });
+
+test("a failed settings refresh clears an earlier delete-branch default", async () => {
+  const view = await mount({ status: status(), detail: { ...detail, delete_branch: true }, watch });
+  const checked = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]')?.getAttribute("aria-checked");
+  try {
+    assert.equal(checked(), "true");
+    await view.show({ status: status(), detail: { error: "offline" }, watch });
+    assert.equal(checked(), "false");
+  } finally {
+    await view.done();
+  }
+});

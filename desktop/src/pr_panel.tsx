@@ -364,7 +364,7 @@ export function PrView({ data, thread, refresh, note }: {
         <span>{queued ? "Waiting for GitHub to merge this request." : stateNote(s)}</span>
       </div>
       {note && note !== "Queued" && <p className="prQuiet" role="status">{note}</p>}
-      {live && !queued && <Merge key={s.url} status={s} detail={detail} thread={thread} done={refresh} />}
+      {live && !queued && <Merge key={`${s.url}:${detail?.delete_branch}`} status={s} detail={detail} thread={thread} done={refresh} />}
       <Checks key={s.head_sha} status={s} thread={thread} />
       <Reviews status={s} detail={data.detail} />
       {!!detail?.participants.length && (
