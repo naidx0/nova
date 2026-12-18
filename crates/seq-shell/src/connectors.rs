@@ -28,6 +28,12 @@ const THROUGH_CLAUDE: &str = "SEQ_THROUGH_CLAUDE";
 /// The OS credential store, for connectors.
 pub struct Vault;
 
+/// Keep every store's connector launch specs in the credential store ([`cx::use_keychain`]): the app calls it once at
+/// start, before it reads a connector.
+pub fn use_keychain() {
+    cx::use_keychain(Arc::new(Vault));
+}
+
 impl cx::Secrets for Vault {
     fn put(&self, id: &str, key: &str, value: &str) -> Result<(), String> {
         seq_vault::connector_store(id, key, value).map_err(|e| e.to_string())
@@ -155,13 +161,13 @@ impl Api {
     pub async fn connector_headers(
         &self,
         id: String,
-        url: String,
+        launch_rev: String,
         instance: Option<String>,
         secrets: Vec<SecretValue>,
     ) -> R<Connector> {
         {
             let s = lock(&self.store);
-            cx::set_headers(&s, &Vault, &id, &url, instance.as_deref(), &secrets)?;
+            cx::set_headers(&s, &Vault, &id, &launch_rev, instance.as_deref(), &secrets)?;
             forget_401(&s, &id);
         }
         changed(self);
@@ -170,6 +176,23 @@ impl Api {
             .connector(&id)
             .map_err(e)?
             .ok_or_else(|| "That connector is gone.".into())
+    }
+
+    /// How connector `id`'s server starts (Show command), read from the credential store now and kept nowhere else:
+    /// its command line, or its whole address. A store that does not give it says why.
+    pub fn connector_launch(&self, id: String) -> R<cx::Spec> {
+        let c = lock(&self.store)
+            .connector(&id)
+            .map_err(e)?
+            .ok_or("That connector is gone.")?;
+        if let Some(why) = c.keychain {
+            return Err(why);
+        }
+        Ok(cx::Spec {
+            command: c.command,
+            args: c.args,
+            url: c.url,
+        })
     }
 
     /// Remove a connector, its secrets and (#1051) its "Always allow" rules in the live hub, under the store lock, so
@@ -1287,6 +1310,22 @@ impl Api {
                 .collect();
             mcp_import::mark_across(&mut scans);
             Ok(scans)
+        })
+        .await
+    }
+
+    /// Server `name`'s whole command line or address in `source`'s file, for the import sheet's Show command: read from
+    /// the file again for the entry the person looked at (`digest`), and kept nowhere ([`mcp_import::show`]).
+    pub async fn connectors_import_show(
+        &self,
+        source: String,
+        name: String,
+        digest: String,
+    ) -> R<cx::Spec> {
+        let src = mcp_import::Source::from_id(&source).ok_or("Unknown source.")?;
+        crate::blocking(move || {
+            let path = src.path(&mcp_import::Homes::here(crate::live::user_home()));
+            mcp_import::show(src, &path, &env_var, &name, &digest)
         })
         .await
     }
@@ -3349,7 +3388,8 @@ mod catalog_tests {
                 args: k.args.iter().map(|a| a.to_string()).collect(),
                 url: String::new(),
             };
-            let run = cx::launch(&cx::validate(&d, &[], &[]).unwrap(), "seqd", "S", None).args;
+            let c = cx::validate(&d, &[], &[]).unwrap();
+            let run = cx::run_args(&c.command, &c.args);
             for package in k.args.iter().filter(|a| !a.starts_with('-')) {
                 let ran = run
                     .iter()
@@ -3565,6 +3605,9 @@ mod catalog_tests {
             Some("Bearer ghp_fake123")
         );
         let all = s.connectors().unwrap();
+        assert!(all
+            .iter()
+            .any(|r| r.id == c.id && r.url == "https://api.githubcopilot.com/mcp/"));
         for p in PROVIDERS {
             let on: Vec<cx::Launch> = cx::for_run(&all, p, None, 0)
                 .into_iter()
@@ -3572,8 +3615,9 @@ mod catalog_tests {
                 .collect();
             let cfg: Value = crate::json_from_str(&cx::claude_config("{}", &on)).unwrap();
             let args = cfg["mcpServers"][&c.server]["args"].to_string();
+            // The wrapper reads the address from the credential store: the config names the connector only.
             assert!(
-                args.contains("https://api.githubcopilot.com/mcp/"),
+                args.contains(&c.id) && !args.contains("https://"),
                 "{p}: {cfg}"
             );
             assert!(

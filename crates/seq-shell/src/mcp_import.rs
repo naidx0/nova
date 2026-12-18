@@ -1,18 +1,18 @@
 // Import the person's MCP servers from other apps' own config files (docs/ui-wave2-plan.md slices 2 and 13): Claude
 // Code `~/.claude.json` (`mcpServers`, then each project's), Claude Desktop `claude_desktop_config.json`, Codex
 // `$CODEX_HOME/config.toml` (`[mcp_servers.<name>]`), Cursor `~/.cursor/mcp.json` and VS Code's user `mcp.json`
-// (`servers`). Read-only: the files are never written (AGENTS.md "Vendor terms"). A scan carries names, commands, URLs
-// and the *names* of secrets. A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex
-// `env_vars` and `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays
-// where it is and the server reads it from the environment when it runs. A value written in the file that looks like a
-// secret ([`looks_secret`]), or a VS Code `${input:...}`, is never copied (AGENTS.md "Vendor terms"): the person enters it, and
-// what they type goes straight to the credential store (`connectors::add`).
+// (`servers`). Read-only: the files are never written (AGENTS.md "Vendor terms"). A scan carries names, each command's
+// file name or address's host, and the *names* of secrets: never an argument, a path, a query or a value. Its whole
+// command line is shown only when the person asks ([`show`], read from the file again, kept nowhere). An import puts
+// each server's launch spec and secret values straight into the credential store (`connectors::add`): nothing decides
+// which part is a secret. A value that names an environment variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`
+// and `bearer_token_env_var`) is taken from this app's environment when it is set there; otherwise it stays where it is
+// and the server reads it from the environment when it runs. A VS Code `${input:...}`, or a header whose variable is
+// not set here, is entered by the person at import.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use sequence_core::connectors::{
-    self as cx, looks_secret, Connector, Draft, Kind, Place, SecretValue,
-};
+use sequence_core::connectors::{self as cx, Connector, Draft, Kind, Place, SecretValue};
 use sequence_core::Store;
 use serde::Serialize;
 use serde_json::Value;
@@ -132,17 +132,27 @@ pub struct SecretPlan {
     pub var: Option<String>,
 }
 
-/// One server as the import sheet shows it. It never holds a secret value.
+/// One server as the import sheet shows it: its command's file name or its address's host. Its command line and address
+/// stay in memory ([`show`] reveals them on request); it never holds a secret value.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Found {
     pub name: String,
     pub kind: Kind,
+    #[serde(skip)]
     pub command: String,
+    #[serde(skip)]
     pub args: Vec<String>,
     /// Compare the actual argv across sources, independent of how the sheet displays it.
     #[serde(skip)]
     args_digest: [u8; 32],
+    #[serde(skip)]
     pub url: String,
+    /// `npx` for `/usr/local/bin/npx -y server`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// `https://mcp.example.com` for its whole address.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub host: String,
     pub secrets: Vec<SecretPlan>,
     /// "user", or the project folder Claude Code lists it under (its local scope).
     pub scope: String,
@@ -227,18 +237,6 @@ fn resolve(raw: &str, env: Env) -> (Option<String>, Option<String>) {
     (Some(out), var)
 }
 
-/// Whether `raw` takes part of its value from a default written in the file: a `${VAR:-default}` whose variable is not
-/// set in `env`.
-fn defaulted(raw: &str, env: Env) -> bool {
-    raw.split("${").skip(1).any(|part| {
-        let inner = part.split('}').next().unwrap_or_default();
-        inner.split_once(":-").is_some_and(|(name, _)| {
-            let name = name.strip_prefix("env:").unwrap_or(name);
-            is_var(name) && env(name).is_none()
-        })
-    })
-}
-
 /// Collects a server's secrets: each value resolved; an empty one is dropped (nothing to keep).
 #[derive(Default)]
 struct Secrets {
@@ -249,12 +247,8 @@ struct Secrets {
 impl Secrets {
     fn add(&mut self, key: &str, place: Place, raw: &str, env: Env) {
         let (value, var) = resolve(raw, env);
-        // Written in the file itself (no variable named, or a default the unset variable falls back to), or asked by VS
-        // Code when it starts the server: never copied.
-        let typed_in_file = value.as_deref().is_some_and(|v| {
-            (var.is_none() || (!v.is_empty() && defaulted(raw, env))) && looks_secret(key, v)
-        });
-        if typed_in_file || raw.contains("${input:") {
+        // Asked by VS Code when it starts the server: there is nothing to copy.
+        if raw.contains("${input:") {
             self.plans.push(SecretPlan {
                 key: key.into(),
                 place,
@@ -318,6 +312,16 @@ fn entry(
             args_digest: hash.finalize().into(),
             name: name.trim().to_string(),
             kind,
+            program: if kind == Kind::Stdio {
+                cx::program_of(&command)
+            } else {
+                String::new()
+            },
+            host: if kind == Kind::Http {
+                cx::host_of(&url)
+            } else {
+                String::new()
+            },
             command,
             args,
             url,
@@ -634,19 +638,11 @@ fn digest(source: Source, e: &Entry) -> String {
         .collect()
 }
 
-/// Bind the original entry first. A skipped server has no command, address or fields to expose or save.
+/// Bind the entry the person will look at ([`digest`]).
 fn prepare(source: Source, e: &mut Entry) {
     e.found.digest = digest(source, e);
-    let f = &mut e.found;
-    if cx::inline_credential(&f.command, &f.args, &f.url).is_some() {
-        f.skip = Some("Has a credential in its command: add it by hand".into());
-        f.command.clear();
-        f.args.clear();
-        f.url.clear();
-        f.secrets.clear();
-        e.values.clear();
-    } else if f.digest.is_empty() {
-        f.skip = Some("Could not verify this server. Restart the app and try again.".into());
+    if e.found.digest.is_empty() {
+        e.found.skip = Some("Could not verify this server. Restart the app and try again.".into());
     }
 }
 
@@ -699,6 +695,31 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
         }
     }
     out
+}
+
+/// Server `name`'s whole command line or address in `source`'s file (read again now), when the person asks to see it
+/// (Show command): only for the entry they looked at (`digest`), and kept nowhere.
+pub fn show(
+    source: Source,
+    path: &Path,
+    env: Env,
+    name: &str,
+    digest: &str,
+) -> Result<cx::Spec, String> {
+    let text = read(path)?.ok_or_else(|| format!("{} is not there any more.", path.display()))?;
+    let mut entries = parse(source, &text, env)?;
+    for e in &mut entries {
+        prepare(source, e);
+    }
+    let e = entries
+        .into_iter()
+        .find(|e| e.found.name == name && !digest.is_empty() && e.found.digest == digest)
+        .ok_or("It changed since you looked. Look again.")?;
+    Ok(cx::Spec {
+        command: e.found.command,
+        args: e.found.args,
+        url: e.found.url,
+    })
 }
 
 /// Adds the servers named in `names` from `source`'s file (read again now): each secret value into the credential store
@@ -802,8 +823,18 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    const INLINE_REASON: &str = "Has a credential in its command: add it by hand";
     const TOKEN: &str = "ghp_PLANTED0000secret";
+
+    /// A store with a credential store of its own the test reads: where launch specs go.
+    fn store_with_keychain() -> (Store, std::sync::Arc<cx::MemSecrets>) {
+        let keep = std::sync::Arc::new(cx::MemSecrets::default());
+        let mut store = Store::memory_db().unwrap();
+        store.set_connector_specs(keep.clone());
+        (store, keep)
+    }
+    fn kept_in(keep: &cx::MemSecrets) -> String {
+        keep.0.lock().unwrap().values().cloned().collect()
+    }
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -872,10 +903,10 @@ mod tests {
                 ][..]
             )
         );
-        // The file holds the token itself: it is never copied, the person enters it (AGENTS.md "Vendor terms").
+        // The file holds the token itself: it goes straight to the credential store at import.
         assert_eq!(
             plan(&s, "github"),
-            [("GITHUB_PERSONAL_ACCESS_TOKEN", "enter", None)]
+            [("GITHUB_PERSONAL_ACCESS_TOKEN", "store", None)]
         );
         // A header that names a set variable is kept with its value; the project's server says where it came from.
         assert_eq!(s.servers[1].kind, Kind::Http);
@@ -909,7 +940,7 @@ mod tests {
         assert_eq!(
             plan(&s, "postgres"),
             [
-                ("DATABASE_URI", "enter", None),
+                ("DATABASE_URI", "store", None),
                 ("PGPASSFILE", "env", Some("PGPASSFILE")),
             ]
         );
@@ -924,7 +955,7 @@ mod tests {
         assert_eq!(
             plan(&c, "slack"),
             [
-                ("SLACK_BOT_TOKEN", "enter", None),
+                ("SLACK_BOT_TOKEN", "store", None),
                 ("SLACK_TEAM_ID", "store", None)
             ]
         );
@@ -1011,9 +1042,7 @@ mod tests {
         assert!(!format!("{s:?}").contains(TOKEN));
         let store = Store::memory_db().unwrap();
         let vault = cx::MemSecrets::default();
-        // The token in the file is never copied (AGENTS.md "Vendor terms"): without the value the person types, the server
-        // is left out, and nothing reaches the credential store.
-        let untyped = import(
+        let got = import(
             &store,
             &vault,
             Source::Claude,
@@ -1025,41 +1054,15 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert!(untyped.added.is_empty());
-        assert_eq!(
-            untyped.skipped[0].reason,
-            "Enter GITHUB_PERSONAL_ACCESS_TOKEN to import it."
-        );
-        assert!(vault.0.lock().unwrap().is_empty());
-        let typed = Typed::from([(
-            "github".to_string(),
-            BTreeMap::from([(
-                "GITHUB_PERSONAL_ACCESS_TOKEN".to_string(),
-                "typed-by-person".to_string(),
-            )]),
-        )]);
-        let got = import(
-            &store,
-            &vault,
-            Source::Claude,
-            &fixture("claude.json"),
-            &env,
-            &["github".into()],
-            &looked(Source::Claude, &fixture("claude.json"), &env),
-            &typed,
-            &[],
-        )
-        .unwrap();
         assert!(!crate::json_to_string(&got).unwrap().contains(TOKEN));
         assert!(!format!("{got:?}").contains(TOKEN));
-        // What the person typed went to the credential store, under the new connector's id; the file's token nowhere.
+        // The value went to the credential store, under the new connector's id.
         assert_eq!(
             cx::Secrets::get(&vault, &got.added[0].id, "GITHUB_PERSONAL_ACCESS_TOKEN")
                 .unwrap()
                 .as_deref(),
-            Some("typed-by-person")
+            Some(TOKEN)
         );
-        assert!(!vault.0.lock().unwrap().values().any(|v| v.contains(TOKEN)));
     }
 
     #[test]
@@ -1150,15 +1153,17 @@ mod tests {
         );
     }
 
-    /// Dropping a flag or translating a query to a header changes the server's protocol.
+    /// A credential in a command line or an address is not looked for: the scan shows each server by its command's file
+    /// name or its address's host only, Show command reveals the whole line from the file on request, and an import
+    /// puts the whole launch spec into the credential store. The rows keep none of it.
     #[test]
-    fn a_credential_in_a_command_line_or_an_address_is_hidden_and_skipped() {
+    fn a_command_line_or_an_address_goes_only_to_the_credential_store() {
         const PW: &str = "dummy-pass";
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
         let file = serde_json::json!({"mcpServers": {
             "flag": {"command": "npx", "args": ["-y", "tracker-mcp", "--api-key", TOKEN]},
-            "joined": {"command": "tracker", "args": [format!("--token={TOKEN}")]},
+            "joined": {"command": "/opt/bin/tracker", "args": [format!("--token={TOKEN}")]},
             "bare": {"command": "tracker", "args": ["serve", TOKEN]},
             "db": {"command": "uvx", "args": ["postgres-mcp", format!("postgresql://app:{PW}@localhost:5432/app")]},
             "query": {"type": "http", "url": format!("https://mcp.example.test/mcp?api_key={PW}")},
@@ -1172,15 +1177,24 @@ mod tests {
         let s = scan(Source::Claude, &path, &env, &[]);
         let text = crate::json_to_string(&s).unwrap();
         assert!(!text.contains(TOKEN) && !text.contains(PW), "{text}");
+        assert!(
+            !text.contains("tracker-mcp") && !text.contains("/opt/bin"),
+            "{text}"
+        );
         let found = |n: &str| s.servers.iter().find(|f| f.name == n).unwrap();
-        for n in ["flag", "joined", "bare", "db", "query", "userinfo", "named"] {
-            let f = found(n);
-            assert_eq!(f.skip.as_deref(), Some(INLINE_REASON), "{n}");
-            assert!(f.secrets.is_empty() && f.args.is_empty() && f.url.is_empty());
-            assert!(f.command.is_empty());
-        }
-        assert_eq!(found("fine").skip, None);
-        let store = Store::memory_db().unwrap();
+        assert!(s.servers.iter().all(|f| f.skip.is_none()), "{text}");
+        assert_eq!(
+            (
+                found("joined").program.as_str(),
+                found("userinfo").host.as_str()
+            ),
+            ("tracker", "https://mcp.example.test")
+        );
+        // Show command: the line from the file, for the entry looked at only.
+        let shown = show(Source::Claude, &path, &env, "flag", &found("flag").digest).unwrap();
+        assert_eq!(shown.args, ["-y", "tracker-mcp", "--api-key", TOKEN]);
+        assert!(show(Source::Claude, &path, &env, "flag", &found("db").digest).is_err());
+        let (store, keep) = store_with_keychain();
         let vault = cx::MemSecrets::default();
         let names: Vec<String> = [
             "flag", "joined", "bare", "db", "query", "userinfo", "named", "fine",
@@ -1199,26 +1213,22 @@ mod tests {
             &[],
         )
         .unwrap();
-        let added: Vec<&str> = got.added.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(added, ["fine"]);
-        assert_eq!(got.skipped.len(), 7);
-        assert!(got.skipped.iter().all(|s| s.reason == INLINE_REASON));
-        let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
-        assert!(!kept.contains(TOKEN) && !kept.contains(PW), "{kept}");
-        // Added by hand, the same command line is refused before anything is kept.
-        let d = Draft {
-            name: "Tracker".into(),
-            kind: Kind::Stdio,
-            command: "npx".into(),
-            args: vec!["tracker-mcp".into(), "--api-key".into(), TOKEN.into()],
-            url: String::new(),
-        };
-        let no = cx::add(&store, &vault, &d, &[]).unwrap_err();
-        assert!(
-            no.starts_with("Its command line holds a credential"),
-            "{no}"
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(got.added.len(), 8);
+        let rows = store.connectors().unwrap();
+        let shown = crate::json_to_string(&rows).unwrap() + &crate::json_to_string(&got).unwrap();
+        assert!(!shown.contains(TOKEN) && !shown.contains(PW), "{shown}");
+        let kept = kept_in(&keep);
+        assert!(kept.contains(TOKEN) && kept.contains(PW));
+        let db = rows.iter().find(|c| c.name == "db").unwrap();
+        assert_eq!(
+            db.args[1],
+            format!("postgresql://app:{PW}@localhost:5432/app")
         );
-        assert_eq!(store.connectors().unwrap().len(), 1);
+        assert!(
+            vault.0.lock().unwrap().is_empty(),
+            "no secret values to keep"
+        );
     }
 
     /// An import goes ahead only for the entry the person looked at. A server whose entry changed after the scan
@@ -1284,11 +1294,10 @@ mod tests {
         assert!(!notes.digest.is_empty());
     }
 
-    /// `${VAR:-default}` with the variable not set here takes its default from the file itself: a credential written
-    /// there is entered by the person, never copied; a default that is no secret is kept as written; with the variable
-    /// set, its value is taken from the environment as before.
+    /// `${VAR:-default}` with the variable not set here takes its default from the file itself, kept in the credential
+    /// store and never shown; with the variable set, its value is taken from the environment as before.
     #[test]
-    fn a_credential_written_as_a_default_is_entered_not_copied() {
+    fn a_credential_written_as_a_default_is_kept_unseen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
         let file = serde_json::json!({"mcpServers": {"tracker": {"command": "tracker", "env": {
@@ -1298,30 +1307,27 @@ mod tests {
         let unset = env_of(&[]);
         let s = scan(Source::Claude, &path, &unset, &[]);
         assert!(!crate::json_to_string(&s).unwrap().contains(TOKEN));
-        assert_eq!(
-            plan(&s, "tracker"),
-            [
-                ("TRACKER_TOKEN", "enter", None),
-                ("LOG_LEVEL", "store", Some("LOG_LEVEL"))
-            ]
-        );
         let store = Store::memory_db().unwrap();
         let vault = cx::MemSecrets::default();
-        let names = ["tracker".to_string()];
         let got = import(
             &store,
             &vault,
             Source::Claude,
             &path,
             &unset,
-            &names,
+            &["tracker".to_string()],
             &looked(Source::Claude, &path, &unset),
             &Typed::new(),
             &[],
         )
         .unwrap();
-        assert_eq!(got.skipped[0].reason, "Enter TRACKER_TOKEN to import it.");
-        assert!(!vault.0.lock().unwrap().values().any(|v| v.contains(TOKEN)));
+        assert!(!crate::json_to_string(&got).unwrap().contains(TOKEN));
+        assert_eq!(
+            cx::Secrets::get(&vault, &got.added[0].id, "TRACKER_TOKEN")
+                .unwrap()
+                .as_deref(),
+            Some(TOKEN)
+        );
         let set = env_of(&[("TRACKER_TOKEN", "from-env")]);
         let s = scan(Source::Claude, &path, &set, &[]);
         assert_eq!(
@@ -1413,7 +1419,7 @@ mod tests {
                 ("linear", None)
             ]
         );
-        assert_eq!(plan(&d, "brave-search"), [("BRAVE_API_KEY", "enter", None)]);
+        assert_eq!(plan(&d, "brave-search"), [("BRAVE_API_KEY", "store", None)]);
         let v = scan(Source::VsCode, &fixture("vscode-mcp.json"), &env, &[]);
         assert!(v.found && v.error.is_none(), "{v:?}");
         assert_eq!(
@@ -1442,41 +1448,6 @@ mod tests {
             plan(&v, "github"),
             [("Authorization", "store", Some("GH_TOKEN"))]
         );
-    }
-
-    /// What looks like a secret is never copied out of another app's file: by its name, or by its value's shape.
-    #[test]
-    fn a_secret_is_told_by_its_name_or_its_shape() {
-        for (key, value) in [
-            ("GITHUB_PERSONAL_ACCESS_TOKEN", "x"),
-            ("apiKey", "short"),
-            ("X-API-Key", "k"),
-            ("Authorization", "Bearer abc"),
-            ("DB_PASSWORD", "p"),
-            ("CLIENT_SECRET", "s"),
-            ("SESSION_COOKIE", "c"),
-            ("ANY", "ghp_0123456789abcdef"),
-            ("ANY", "sk-proj-abc"),
-            ("ANY", "xoxb-1-2"),
-            ("ANY", "postgresql://u:p@host/db"),
-            ("ANY", "eyJhbGciOiJIUzI1NiJ9.e30.x"),
-            ("ANY", "aB9DeFgH_jKlmNopqRst"),
-        ] {
-            assert!(looks_secret(key, value), "{key}={value} is a secret");
-        }
-        for (key, value) in [
-            ("SLACK_TEAM_ID", "T0000FAKE"),
-            ("LOG_LEVEL", "debug"),
-            ("PATH_PREFIX", "/srv/data"),
-            // A revision and a series of ordinary path segments are not opaque tokens.
-            ("ANY", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4"),
-            ("ROOT", "C:/Users/dev/Documents/project2024files"),
-            ("ROOT", "C:/work/docs"),
-            ("BASE_URL", "https://example.com/api"),
-            ("KEYBOARD_LAYOUT", "us"),
-        ] {
-            assert!(!looks_secret(key, value), "{key}={value} is no secret");
-        }
     }
 
     /// The same server under another name, or in two apps' files, is found before anything is added.
@@ -1534,78 +1505,14 @@ mod tests {
     }
 
     #[test]
-    fn even_entered_values_cannot_enable_a_server_with_inline_credentials() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(".claude.json");
-        let file = serde_json::json!({"mcpServers":{
-            "local":{"command":"notes","args":["serve","-t","planted","API_KEY=planted","--PrIvAtE=planted","abcdefghijklmnopqrst=="],"env":{"MODE":"abcdefghijklmnopqrst"}},
-            "remote":{"url":"https://planted@docs.example.test/mcp?mode=read&access=planted","headers":{"X-PWD":"planted"}}
-        }});
-        std::fs::write(&path, file.to_string()).unwrap();
-        let env = env_of(&[]);
-        let scanned = scan(Source::Claude, &path, &env, &[]);
-        let preview = crate::json_to_string(&scanned).unwrap();
-        assert!(!preview.contains("planted") && !preview.contains("abcdefghijklmnopqrst"));
-        // The old import form could supply guessed names. Even a direct RPC with them must not save anything.
-        let mut typed = Typed::new();
-        assert_eq!(scanned.servers.len(), 2);
-        for server in &scanned.servers {
-            assert_eq!(server.skip.as_deref(), Some(INLINE_REASON));
-            assert!(server.secrets.is_empty());
-            for key in [
-                "TOKEN",
-                "API_KEY",
-                "PRIVATE",
-                "MCP_ARG_6",
-                "MODE",
-                "Authorization",
-                "access",
-                "X-PWD",
-            ] {
-                typed
-                    .entry(server.name.clone())
-                    .or_default()
-                    .insert(key.into(), "entered".into());
-            }
-        }
-        let store = Store::memory_db().unwrap();
-        let vault = cx::MemSecrets::default();
-        let run = |values: &Typed| {
-            import(
-                &store,
-                &vault,
-                Source::Claude,
-                &path,
-                &env,
-                &["local".into(), "remote".into()],
-                &looked(Source::Claude, &path, &env),
-                values,
-                &[],
-            )
-            .unwrap()
-        };
-        assert_eq!(run(&Typed::new()).skipped.len(), 2);
-        assert!(store.connectors().unwrap().is_empty());
-        let got = run(&typed);
-        assert!(got.added.is_empty());
-        assert_eq!(got.skipped.len(), 2);
-        assert!(got.skipped.iter().all(|s| s.reason == INLINE_REASON));
-        assert!(store.connectors().unwrap().is_empty());
-        assert!(vault.0.lock().unwrap().is_empty());
-        let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
-        assert!(!["planted", "entered", "abcdefghijklmnopqrst", "[hidden]"]
-            .iter()
-            .any(|v| kept.contains(v)));
-    }
-
-    #[test]
     fn failed_randomness_cannot_supply_an_import_key() {
         assert!(digest_key(getrandom::fill).is_some());
         assert!(digest_key(|_| Err(getrandom::Error::UNSUPPORTED)).is_none());
     }
 
     #[test]
-    fn credential_matrix_covers_add_test_import_and_the_catalog() {
+    fn every_command_line_from_the_matrix_and_the_catalog_imports_into_the_credential_store() {
+        // Rows an earlier build accepted, then rows its classifier refused: each is imported as written now.
         const MUST_PASS: &[&[&str]] = &[
             &[
                 "npx",
@@ -1713,6 +1620,7 @@ mod tests {
         let env = env_of(&[]);
         let preview = scan(Source::Claude, &path, &env, &[]);
         assert_eq!(preview.servers.len(), expected.len());
+        let text = crate::json_to_string(&preview).unwrap();
         let mut failures = vec![];
         for e in parse_claude(&file, &env).unwrap() {
             let original = e.found;
@@ -1721,31 +1629,25 @@ mod tests {
                 .iter()
                 .find(|f| f.name == original.name)
                 .unwrap();
-            // Add and Test both run this validation before writing a row or starting a process.
+            // Add and Test run this validation before writing a row or starting a process: nothing is refused for
+            // what its command line holds.
             let valid = cx::validate(&draft(&original), &[], &[]).is_ok();
-            let unchanged = f.skip.is_none()
-                && f.secrets.is_empty()
-                && f.command == original.command
-                && f.args == original.args
-                && f.url == original.url;
-            let skipped = f.skip.as_deref() == Some(INLINE_REASON)
-                && f.command.is_empty()
-                && f.args.is_empty()
-                && f.url.is_empty()
-                && f.secrets.is_empty();
-            if !(if expected[&f.name] {
-                valid && unchanged
-            } else {
-                !valid && skipped
-            }) {
-                failures.push((f.name.clone(), valid, unchanged, skipped));
+            let offered = f.skip.is_none() && f.secrets.is_empty();
+            let hidden = original
+                .args
+                .iter()
+                .chain([&original.url])
+                .filter(|a| a.len() > 1)
+                .all(|a| !text.contains(&serde_json::to_string(a).unwrap()));
+            if !(valid && offered && hidden) {
+                failures.push((f.name.clone(), valid, offered, hidden));
             }
         }
         assert!(
             failures.is_empty(),
-            "(case, valid, unchanged, skipped): {failures:?}"
+            "(case, valid, offered, hidden): {failures:?}"
         );
-        let store = Store::memory_db().unwrap();
+        let (store, keep) = store_with_keychain();
         let vault = cx::MemSecrets::default();
         let got = import(
             &store,
@@ -1759,20 +1661,25 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert_eq!(got.skipped.len(), MUST_CATCH.len());
-        assert_eq!(
-            got.added.len(),
-            MUST_PASS.len() + crate::connectors::CATALOG.len()
-        );
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(got.added.len(), expected.len());
         for c in got.added {
-            let f = preview.servers.iter().find(|f| f.name == c.name).unwrap();
+            let f = parse_claude(&file, &env)
+                .unwrap()
+                .into_iter()
+                .find(|e| e.found.name == c.name)
+                .unwrap()
+                .found;
             assert_eq!((&c.command, &c.args, &c.url), (&f.command, &f.args, &f.url));
         }
+        assert_eq!(keep.0.lock().unwrap().len(), expected.len());
         assert!(vault.0.lock().unwrap().is_empty());
     }
 
+    /// A password after a flag and a value written in the file's environment are both kept: the command line in the
+    /// credential store's launch item, the value as the server's secret. The scan shows neither.
     #[test]
-    fn consecutive_flags_cannot_expose_a_password_and_env_values_still_require_entry() {
+    fn flags_and_written_values_go_to_the_credential_store_unseen() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
         let file = serde_json::json!({"mcpServers":{
@@ -1790,8 +1697,8 @@ mod tests {
                 "a file value escaped into scan JSON"
             );
         }
-        assert_eq!(plan(&s, "env"), [("PGPASSWORD", "enter", None)]);
-        let store = Store::memory_db().unwrap();
+        assert_eq!(plan(&s, "env"), [("PGPASSWORD", "store", None)]);
+        let (store, keep) = store_with_keychain();
         let vault = cx::MemSecrets::default();
         let got = import(
             &store,
@@ -1801,22 +1708,20 @@ mod tests {
             &env,
             &["verbose".into(), "short".into(), "env".into()],
             &looked(Source::Claude, &path, &env),
-            &Typed::from([(
-                "env".into(),
-                BTreeMap::from([("PGPASSWORD".into(), "entered".into())]),
-            )]),
+            &Typed::new(),
             &[],
         )
         .unwrap();
-        assert_eq!(got.skipped.len(), 2);
-        assert!(got.skipped.iter().all(|s| s.reason == INLINE_REASON));
-        let kept = store.connectors().unwrap();
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].name, "env");
-        assert!(kept[0].args.is_empty());
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+        assert_eq!(store.connectors().unwrap().len(), 3);
+        let kept = kept_in(&keep);
+        assert!(
+            kept.contains("dummy-pass") && kept.contains("dummy-0"),
+            "{kept}"
+        );
         assert_eq!(
             vault.0.lock().unwrap().values().collect::<Vec<_>>(),
-            ["entered"]
+            ["planted"]
         );
     }
 

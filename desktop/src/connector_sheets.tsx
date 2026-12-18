@@ -2,7 +2,7 @@
 // the Import sheet (the servers other apps on this computer already list, previewed before anything is added). Loaded
 // only when the person opens one, so the launch chunk never carries it.
 import { useEffect, useRef, useState } from "react";
-import { call, rpc, type Data } from "./api";
+import { call, rpc, type Data, type Spec } from "./api";
 import { Check, Plus, Ring, X } from "./icons";
 import "./connector_sheets.css";
 
@@ -232,6 +232,23 @@ export function AddServer({ name = "", taken, close, added }: {
   );
 }
 
+/** How a server starts, shown only when the person asks: its whole command line or address, read now (from the
+ * credential store, or the other app's file) and kept nowhere. */
+export function ShowCommand({ ask }: { ask: () => Promise<Spec> }) {
+  const [line, setLine] = useState<string | null>(null);
+  const [problem, report] = useState("");
+  if (line !== null) return <span className="mono muted connLine">{line}</span>;
+  return (
+    <span>
+      <button type="button" className="link" onClick={() =>
+        ask().then((s) => setLine(s.url || [s.command, ...(s.args || [])].join(" ")), (e) => report(why(e)))}>
+        Show command
+      </button>
+      {problem && <span className="red"> {problem}</span>}
+    </span>
+  );
+}
+
 /** A saved address's headers, for a server that wants a key and cannot sign in (plain http): kept in place of the ones
  * it had, the row's id and who has it unchanged. */
 export function SetHeaders({ c: row, close, saved }: { c: Data; close: () => void; saved: () => void }) {
@@ -241,14 +258,14 @@ export function SetHeaders({ c: row, close, saved }: { c: Data; close: () => voi
   const [problem, report] = useState("");
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const bad = checkDraft({ name: c.name, kind: "http", command: "", url: c.url, env: [], headers: rows }, []);
+    const bad = checkDraft({ name: c.name, kind: "http", command: "", url: c.host || "", env: [], headers: rows }, []);
     if (bad) return report(bad);
     const pairs = filled(rows);
     if (!pairs.length) return report("Enter the header the server wants.");
     work(true);
     try {
       const secrets = pairs.map((p) => ({ key: p.key.trim(), place: "header" as const, value: p.value }));
-      await rpc("connector_headers", { id: c.id, url: c.url, instance: c.instance ?? null, secrets });
+      await rpc("connector_headers", { id: c.id, launch_rev: c.launch_rev || "", instance: c.instance ?? null, secrets });
       saved();
     } catch (err) {
       report(why(err));
@@ -259,7 +276,7 @@ export function SetHeaders({ c: row, close, saved }: { c: Data; close: () => voi
   return (
     <Sheet label={"Headers for " + c.name} close={close} busy={busy} onSubmit={submit}>
       <p>Its server wants a sign-in, and sign-in needs https. Give it the header it takes instead, such as its API key.</p>
-      <span className="mono muted truncate" title={c.url}>{c.url}</span>
+      <span className="mono muted truncate">{c.host}</span>
       <Pairs title="Headers" noun="Header" rows={rows} set={(next) => (set(next), report(""))} />
       <small className="muted">Values are kept in this computer's credential store, never in a file.</small>
       {problem && <p className="red" role="alert">{problem}</p>}
@@ -305,7 +322,7 @@ function Result({ tried, testing, plain }: { plain: boolean; tried?: Tried; test
 }
 
 export type Plan = { key: string; place: string; keep: "store" | "env" | "enter"; var?: string };
-export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null; digest: string };
+export type Found = { name: string; kind?: string; program?: string; host?: string; secrets: Plan[]; skip?: string | null; digest: string };
 export type Scan = { source: string; label: string; path?: string; found: boolean; error?: string | null; servers: Found[] };
 type Values = Record<string, Record<string, string>>;
 const pick = (source: string, f: Found) => source + "/" + f.digest;
@@ -425,14 +442,15 @@ export function ImportServers({ close, imported }: { close: () => void; imported
             // A name can come twice (the copy is skipped): `key` picks the one that can go, the row is its own.
             const key = pick(s.source, f);
             const on = picked.has(key);
-            const where = f.kind === "http" ? f.url : [f.command, ...(f.args || [])].join(" ");
+            const where = f.kind === "http" ? f.host : f.program;
             return (
               <div className="connFound" key={key + ":" + i} data-skip={f.skip ? "" : undefined}>
                 <label className="connPick">
                   <input type="checkbox" checked={on && !f.skip} disabled={!!f.skip || busy} onChange={() => toggle(key)} />
                   <b>{f.name}</b>
                 </label>
-                <span className="mono muted truncate" title={where}>{where}</span>
+                <span className="mono muted truncate">{where}</span>
+                <ShowCommand ask={() => rpc("connectors_import_show", { source: s.source, name: f.name, digest: f.digest })} />
                 {f.skip && <span className="muted">{f.skip}</span>}
                 {!f.skip && f.secrets.map((p) =>
                   p.keep === "enter" ? (

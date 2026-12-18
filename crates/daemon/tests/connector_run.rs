@@ -93,11 +93,17 @@ fn authorized(args: &[String]) -> (Vec<String>, String, TestDir) {
 
 /// Run the wrapper with `INPUT`, keep stdin open until three answers arrived, return them by id.
 fn talk(raw: &[String]) -> Vec<Value> {
+    talk_in(raw, &[])
+}
+
+/// [`talk`] with more of the wrapper's environment (a debug profile, whose credential store it reads).
+fn talk_in(raw: &[String], envs: &[(&str, &std::path::Path)]) -> Vec<Value> {
     let (args, token, _guard) = authorized(raw);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
     sequence_core::process::hide_console(&mut cmd);
     let mut c = cmd
         .args(&args)
+        .envs(envs.iter().copied())
         .env("SEQ_RUN_TOKEN", token)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -132,6 +138,47 @@ fn check(got: &[Value], server: &str) {
     assert_eq!(
         got[2]["result"]["isError"], true,
         "a call without a run is refused: {got:?}"
+    );
+}
+
+/// The app's command line names the connector only: the wrapper reads how its server starts from the credential store
+/// by id (here a debug profile's), and one the store does not have starts nothing and says why.
+#[test]
+fn the_wrapper_starts_what_the_credential_store_keeps_and_nothing_without_it() {
+    let profile = TestDir::new("seq-connector-spec");
+    let raw = |id: &str| -> Vec<String> {
+        [
+            "connector-run",
+            "--id",
+            id,
+            "--name",
+            "Kept",
+            "--socket",
+            "none",
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    let spec = serde_json::json!({"command": "node", "args": [fixture(), "--tools", "2"]});
+    let store = seq_vault::ProfileStore::new(profile.0.join(seq_vault::PROFILE_DIR));
+    seq_vault::connector_store_in(&store, "c-kept", "launch", &spec.to_string()).unwrap();
+    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
+    check(&talk_in(&raw("c-kept"), &envs), "fake-mcp");
+    let (args, token, _guard) = authorized(&raw("c-none"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_seqd"));
+    sequence_core::process::hide_console(&mut cmd);
+    let out = cmd
+        .args(&args)
+        .envs(envs)
+        .env("SEQ_RUN_TOKEN", token)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(
+        err.contains("Kept did not start: how it starts is not in the keychain"),
+        "{err}"
     );
 }
 

@@ -29,7 +29,6 @@ path = "tests/test_profile_agents.rs"
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-percent-encoding = "2"
 rusqlite = { workspace = true, features = ["backup"] }
 tokio.workspace = true
 jiff.workspace = true

@@ -25,8 +25,8 @@ fn only_an_agent_that_does_not_search_on_its_own_gets_the_wrappers_tool_search()
             let over = sequence_core::toolsearch::DEFER_OVER_BYTES.to_string();
             assert_eq!(args[i + 1], over);
             assert!(
-                i < args.iter().position(|a| a == "--").unwrap(),
-                "before the server's command"
+                !args.contains(&"npx".to_string()),
+                "no command line: {args:?}"
             );
         }
     }

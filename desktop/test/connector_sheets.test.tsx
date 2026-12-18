@@ -165,13 +165,13 @@ test("each installed server says what its server last answered, with the one thi
 });
 
 test("a server on plain http that wants a sign-in is offered a header, which it can take, not a sign-in it cannot", () => {
-  const row = (url: string) => ({ kind: "http", url, providers: {}, teammates: {} });
-  assert.deepEqual(pages.serverStatus(row("http://127.0.0.1:3000/mcp"), { answer: "needs_sign_in" }), {
+  const row = (host: string) => ({ kind: "http", host, providers: {}, teammates: {} });
+  assert.deepEqual(pages.serverStatus(row("http://127.0.0.1"), { answer: "needs_sign_in" }), {
     tone: "ask",
     text: "Needs a header",
     act: "headers",
   });
-  assert.deepEqual(pages.serverStatus(row("https://mcp.example.test/mcp"), { answer: "needs_sign_in" }), {
+  assert.deepEqual(pages.serverStatus(row("https://mcp.example.test"), { answer: "needs_sign_in" }), {
     tone: "ask",
     text: "Needs sign-in",
     act: "sign_in",
@@ -183,4 +183,11 @@ test("the add sheet draws its two ways in, the values' fields and both actions",
   for (const want of ['aria-label="Add MCP server"', ">Command<", ">URL<", "Environment variables", "Test connection", "Add server"]) {
     assert.ok(html.includes(want), want);
   }
+});
+
+test("a row whose launch spec the credential store did not give says so, whatever its server last answered", () => {
+  const keychain = "Needs the keychain: the keychain is locked";
+  const row = { kind: "stdio", program: "npx", keychain, providers: { claude: true }, teammates: {} };
+  assert.deepEqual(pages.serverStatus(row, { answer: "ok" }), { tone: "err", text: keychain });
+  assert.deepEqual(pages.serverStatus({ ...row, keychain: undefined }, { answer: "ok" }).tone, "ok");
 });

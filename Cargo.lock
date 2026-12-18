@@ -5249,7 +5249,6 @@ dependencies = [
  "ed25519-dalek",
  "jiff",
  "libc",
- "percent-encoding",
  "process-wrap",
  "proptest",
  "rusqlite",

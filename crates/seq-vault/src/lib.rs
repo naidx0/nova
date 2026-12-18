@@ -10,7 +10,9 @@
 //!
 //! Connector secrets (Settings > Connectors: an MCP server's tokens, API keys and header values) live beside it under
 //! their own name, [`CONNECTOR_SERVICE`], one item per connector and key (`Sequence connector/<id>/<key>`), through
-//! [`connector_load`], [`connector_store`] and [`connector_delete`]. The app's database keeps only the key names.
+//! [`connector_load`], [`connector_store`] and [`connector_delete`]. So does each connector's whole launch spec (its
+//! command line or address, as JSON, key `launch`): nothing decides which part of it is a secret. The app's database
+//! keeps only the key names, the command's file name and the address's host.
 //!
 //! Only items under those names are ever read or written; nothing else in a store is listed, searched or opened
 //! (AGENTS.md "Vendor terms": no vendor's credential is touched). A label is one short plain word, so no name built from it can

@@ -199,6 +199,8 @@ impl ProofReader {
                 message_tell: Default::default(),
                 pending_text: Default::default(),
                 workers: Default::default(),
+                specs: None,
+                spec_cache: Default::default(),
             },
         })
     }

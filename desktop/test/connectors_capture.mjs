@@ -30,8 +30,9 @@ const fake = join(world, "server.mjs").replaceAll("\\", "/");
 copyFileSync(resolve("../tests/fixtures/fake-mcp/server.mjs"), fake);
 const home = env.HOME;
 const appdata = env.APPDATA || join(home, "Library", "Application Support");
-// Other apps' config files: a token written in Claude Code's (never copied), Claude Desktop's servers, and VS Code's
-// copy of a server Claude Desktop already lists.
+// Other apps' config files: a token written in Claude Code's (copied into the credential store, never shown), a
+// credential on a command line (shown only on Show command), Claude Desktop's servers, and VS Code's copy of a server
+// Claude Desktop already lists.
 const files = [fake, "--tools", "3"];
 const writeTracker = (count) => writeFileSync(join(home, ".claude.json"), JSON.stringify({
   mcpServers: {
@@ -182,40 +183,42 @@ try {
   const headers = page.getByRole("dialog", { name: "Headers for Locked" });
   await headers.getByLabel("Header name").fill("X-Api-Key");
   await headers.getByLabel("Header value").fill("k-0000");
-  assert.equal(await font(headers.getByText(url, { exact: true })), "Geist Mono");
+  assert.equal(await font(headers.getByText("http://127.0.0.1", { exact: true })), "Geist Mono");
   await both("headers-sheet");
   await headers.getByRole("button", { name: "Save headers" }).click();
   await headers.waitFor({ state: "detached" });
   await row("Locked").getByText("Off for every agent").waitFor({ timeout: 30000 });
   await both("rows-acted");
 
-  // Import: what each app's file lists, a token never copied, a duplicate across files marked.
+  // A row shows its command's file name; Show command reads the whole line from the credential store when asked.
+  await row("Broken").getByRole("button", { name: "Show command" }).click();
+  await row("Broken").getByText("no-such-server-cmd", { exact: true }).waitFor();
+
+  // Import: what each app's file lists by file name or host, a token copied unseen, a duplicate across files marked.
   await head.getByRole("button", { name: "Import" }).click();
   const imports = page.getByRole("dialog", { name: "Import MCP servers" });
   await imports.getByRole("region", { name: "Claude Desktop" }).waitFor();
-  await imports.getByText("Has a credential in its command: add it by hand").waitFor();
   assert.equal(await font(imports.getByText("TRACKER_TOKEN", { exact: true })), "Geist Mono");
-  assert.equal(await imports.getByRole("checkbox", { name: "calendar" }).isDisabled(), true);
+  assert.equal(await imports.getByRole("checkbox", { name: "calendar" }).isDisabled(), false);
   const trackerBox = imports.getByRole("checkbox", { name: "tracker" });
   assert.equal(await trackerBox.evaluate((el) => getComputedStyle(el).accentColor), await imports.evaluate((el) => getComputedStyle(el.querySelector("h2")).color));
   assert.ok(!(await imports.innerText()).includes("clientsecret"));
   assert.match(await imports.getByRole("region", { name: "VS Code" }).innerText(), /Same server as notes in Claude Desktop\./);
-  assert.match(await imports.getByRole("region", { name: "Claude Code" }).innerText(), /TRACKER_TOKEN not copied from Claude Code/);
+  assert.match(await imports.getByRole("region", { name: "Claude Code" }).innerText(), /TRACKER_TOKEN copied/);
   await both("import-preview");
-  await imports.getByRole("button", { name: /^Import \d/ }).click();
-  await imports.getByText("Enter TRACKER_TOKEN for tracker, or leave tracker out.").waitFor();
-  await imports.getByLabel("TRACKER_TOKEN for tracker").fill("typed-0000");
-  await both("import-entered");
+  const calendar = imports.locator(".connFound").filter({ has: imports.getByRole("checkbox", { name: "calendar" }) });
+  await calendar.getByRole("button", { name: "Show command" }).click();
+  await calendar.getByText("calendar-mcp --clientsecret example", { exact: true }).waitFor();
+  await both("import-shown");
+  await calendar.getByRole("checkbox", { name: "calendar" }).uncheck();
   writeTracker("5");
   await imports.getByRole("button", { name: /^Import \d/ }).click();
   await imports.getByText(/This server changed since you looked. Review it again./).waitFor();
   const tracker = imports.getByRole("checkbox", { name: "tracker" });
   await imports.getByRole("button", { name: "Import", exact: true }).waitFor();
   assert.equal(await tracker.isChecked(), false);
-  assert.equal(await imports.getByLabel("TRACKER_TOKEN for tracker").inputValue(), "");
   await both("import-changed");
   await tracker.check();
-  await imports.getByLabel("TRACKER_TOKEN for tracker").fill("typed-again");
   await imports.getByRole("button", { name: /^Import \d/ }).click();
   await imports.waitFor({ state: "detached" });
   await row("tracker").getByText("Connected, 5 tools").waitFor({ timeout: 30000 });

@@ -1,10 +1,12 @@
 //! Connectors (Settings > Connectors, wave 34): the person's own MCP servers, one registry for every agent.
 //!
 //! - **Registry.** The store's `connectors` table, one JSON profile per row (a field a newer build adds is kept by an
-//!   older one, like `teammates`). A profile names the server (stdio `command` and `args`, or an HTTP `url`), which
-//!   agent providers and teammates get it, and the last tool count. It never holds a secret: env values and header
-//!   values are kept in the OS credential store (`seq-vault`, `Sequence connector/<id>/<key>`) and the profile keeps only
-//!   their *names* ([`SecretKey`]). The [`Secrets`] trait is that store, so the rules are tested here in memory.
+//!   older one, like `teammates`). A profile says which agent providers and teammates get the server, and the last tool
+//!   count. It never holds a secret: env values and header values are kept in the OS credential store (`seq-vault`,
+//!   `Sequence connector/<id>/<key>`) and the profile keeps only their *names* ([`SecretKey`]). How the server starts
+//!   (its whole command line or address, [`Spec`]) is one more item there, [`LAUNCH_KEY`]: the profile keeps only the
+//!   command's file name and the address's host. The [`Secrets`] trait is that store, so the rules are tested here in
+//!   memory.
 //! - **Launch.** Every agent gets a connector as a stdio server that runs `seqd connector-run` ([`launch`]): the wrapper
 //!   reads the secrets from the credential store into the server's own environment (or the HTTP headers it sends), so no
 //!   secret is in an argument, a config, a prompt or a log, and the agent's own shell never sees them. The wrapper asks the
@@ -85,6 +87,90 @@ pub struct SecretKey {
     pub place: Place,
 }
 
+/// The credential store item that holds a connector's launch spec ([`Spec`]), beside its secrets.
+pub const LAUNCH_KEY: &str = "launch";
+/// The longest launch spec kept, as JSON: the credential store's limit for one item (Windows' generic credential).
+pub const MAX_LAUNCH: usize = 2560;
+/// Why a row an older build wrote does not start until its launch spec is in the credential store.
+pub const NEEDS_KEYCHAIN: &str =
+    "Needs the keychain: Nova keeps how this server starts there, and could not put it there yet.";
+
+/// How a connector's server starts: the whole command line (command and arguments) or the whole address (with any user,
+/// path and query). One credential store item per connector ([`LAUNCH_KEY`]), so nothing is decided about which part is
+/// a secret: none of it is in the database, an event, a log or the agent's config. It never crosses machines.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spec {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+impl Spec {
+    pub fn is_empty(&self) -> bool {
+        self.command.is_empty() && self.args.is_empty() && self.url.is_empty()
+    }
+    /// The item's text.
+    pub fn text(&self) -> String {
+        crate::json_to_string(self).unwrap_or_default()
+    }
+}
+
+/// A command's file name: `npx` for `/usr/local/bin/npx`, `server.exe` for `C:\\tools\\server.exe`.
+pub fn program_of(command: &str) -> String {
+    command
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// An address's scheme and host, lower-cased: `https://mcp.example.com` for
+/// `https://user:pw@MCP.example.com:8443/v1?token=x`. Empty for anything that is not an address.
+pub fn host_of(url: &str) -> String {
+    let Some((scheme, rest)) = url.trim().split_once("://") else {
+        return String::new();
+    };
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = auth.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => format!("[{}]", v6.split(']').next().unwrap_or_default()),
+        None => host.split(':').next().unwrap_or_default().to_string(),
+    };
+    format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        host.to_ascii_lowercase()
+    )
+}
+
+/// The credential store this process keeps launch specs in, for every store opened from a file. Set once at start by
+/// the app and by seqd; a process that never sets it starts no connector (fail closed, [`NoKeychain`]).
+static KEYCHAIN: std::sync::OnceLock<std::sync::Arc<dyn Secrets + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+pub fn use_keychain(k: std::sync::Arc<dyn Secrets + Send + Sync>) {
+    let _ = KEYCHAIN.set(k);
+}
+
+/// No credential store in this process: every call fails, so nothing is kept and nothing starts.
+struct NoKeychain;
+
+impl Secrets for NoKeychain {
+    fn put(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Err("this process has no credential store".into())
+    }
+    fn get(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+        Err("this process has no credential store".into())
+    }
+    fn delete(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("this process has no credential store".into())
+    }
+}
+
 /// One connector as stored and as the UI reads it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Connector {
@@ -93,12 +179,27 @@ pub struct Connector {
     /// The server's name in an agent's config: `seqc_<slug>`.
     pub server: String,
     pub kind: Kind,
-    #[serde(default)]
+    /// How its server starts ([`Spec`]): the command line, or the whole address. Held in memory only, read back from
+    /// the credential store ([`LAUNCH_KEY`]); never written to the database, an event or the UI.
+    #[serde(default, skip_serializing)]
     pub command: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub args: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub url: String,
+    /// What the database and the UI keep of the command: its file name (`npx`), never its folder or an argument.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub program: String,
+    /// What they keep of the address: its scheme and host (`https://mcp.example.com`), never a user, port, path or query.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    /// Which launch spec in the credential store the row was written with. Empty: none is there yet (a row an older
+    /// build wrote, which [`move_launch_specs`] moves).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub launch_rev: String,
+    /// Why its server cannot start now: its launch spec could not be read from the credential store. Never stored.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub keychain: Option<String>,
     #[serde(default)]
     pub secrets: Vec<SecretKey>,
     /// Enabled per agent provider (`claude`, `codex`, `gemini`, ...). Absent is off.
@@ -256,236 +357,6 @@ fn check_url(url: &str) -> Result<(), String> {
     )
 }
 
-/// Names written without separators still identify a credential. Short words need boundaries
-/// so PATH, KEYBOARD and COMPASS stay ordinary names.
-const SECRET_FRAGMENTS: &[&str] = &[
-    "TOKEN",
-    "PASSWORD",
-    "PASSWD",
-    "SECRET",
-    "APIKEY",
-    "CREDENTIAL",
-    "JWT",
-];
-const SECRET_WORDS: &[&str] = &[
-    "KEY",
-    "PAT",
-    "PASS",
-    "PWD",
-    "AUTH",
-    "ACCESS",
-    "SESSION",
-    "PRIVATE",
-    "BEARER",
-    "COOKIE",
-    "AUTHORIZATION",
-    "DBPASS",
-    "PRIVATEKEY",
-    "PASSPHRASE",
-];
-
-/// How known tokens start.
-const SECRET_PREFIXES: [&str; 16] = [
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "glpat-",
-    "sk-",
-    "sk_",
-    "xox",
-    "AKIA",
-    "AIza",
-    "eyJ",
-    "Bearer ",
-    "Basic ",
-    "lin_api_",
-];
-
-fn named_secret(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    if SECRET_FRAGMENTS.iter().any(|word| upper.contains(word)) {
-        return true;
-    }
-    let matches = |w: &str| SECRET_WORDS.iter().any(|word| word.eq_ignore_ascii_case(w));
-    key.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| {
-        if matches(part) {
-            return true;
-        }
-        let mut start = 0;
-        for (i, pair) in part.as_bytes().windows(2).enumerate() {
-            if pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase() {
-                if matches(&part[start..=i]) {
-                    return true;
-                }
-                start = i + 1;
-            }
-        }
-        matches(&part[start..])
-    })
-}
-
-/// Measure each path segment separately. Revisions and image digests are commonly bare hex.
-fn opaque(value: &str) -> bool {
-    value
-        .split(|c: char| !c.is_ascii_alphanumeric() && !"+-_".contains(c))
-        .any(|run| {
-            if run.len() < 20
-                || run.bytes().all(|b| b.is_ascii_hexdigit())
-                || !run.bytes().any(|b| b.is_ascii_uppercase())
-                || !run.bytes().any(|b| b.is_ascii_lowercase())
-                || !run.bytes().any(|b| b.is_ascii_digit())
-            {
-                return false;
-            }
-            let mut counts = [0usize; 128];
-            for b in run.bytes() {
-                counts[b as usize] += 1;
-            }
-            let entropy: f64 = counts
-                .into_iter()
-                .filter(|n| *n > 0)
-                .map(|n| {
-                    let p = n as f64 / run.len() as f64;
-                    -p * p.log2()
-                })
-                .sum();
-            entropy > 4.1
-        })
-}
-
-fn sensitive(key: &str, value: &str) -> bool {
-    if named_secret(key) {
-        return true;
-    }
-    let v = value.trim();
-    if !SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) && !opaque(v) {
-        return false;
-    }
-    v.starts_with("//")
-        || v.starts_with("\\\\")
-        || !std::fs::metadata(v).is_ok_and(|m| m.is_file() || m.is_dir())
-}
-
-fn address_has_secret(url: &str) -> bool {
-    use percent_encoding::percent_decode_str;
-    let Some((_, rest)) = url.split_once("://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.contains('@') {
-        return true;
-    }
-    let mut parts = rest.split(['?', ';', '#', '&']);
-    let path = parts.next().unwrap_or_default();
-    if opaque(&percent_decode_str(path).decode_utf8_lossy()) {
-        return true;
-    }
-    parts.any(|pair| {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let key = percent_decode_str(key).decode_utf8_lossy();
-        let value = percent_decode_str(value).decode_utf8_lossy();
-        sensitive(&key, &value) || sensitive("", &key)
-    })
-}
-
-/// A literal variable, header or argument can itself be a connection string.
-pub fn looks_secret(key: &str, value: &str) -> bool {
-    sensitive(key, value) || address_has_secret(value)
-}
-
-fn json_has_secret(value: &Value) -> bool {
-    match value {
-        Value::Object(fields) => fields
-            .iter()
-            .any(|(key, value)| named_secret(key) || json_has_secret(value)),
-        Value::Array(items) => items.iter().any(json_has_secret),
-        Value::String(s) => looks_secret("", s),
-        _ => false,
-    }
-}
-
-fn argument_has_secret(arg: &str) -> bool {
-    let arg = arg.trim();
-    if arg.starts_with(['{', '['])
-        && crate::json_from_str::<Value>(arg).is_ok_and(|v| json_has_secret(&v))
-    {
-        return true;
-    }
-    if let Some((header, value)) = arg.split_once(':') {
-        if named_secret(header) || (!value.starts_with("//") && looks_secret("", value.trim())) {
-            return true;
-        }
-    }
-    looks_secret("", arg)
-}
-
-// A short switch can be a boolean or take an ordinary module, file or port. For password
-// and token options also catch short mixed letter-and-number values below the entropy cutoff.
-fn short_secret(value: &str) -> bool {
-    value.len() >= 6
-        && value.bytes().any(|b| b.is_ascii_alphabetic())
-        && value.bytes().any(|b| b.is_ascii_digit())
-        && !value.bytes().all(|b| b.is_ascii_hexdigit())
-        && !value.contains(['/', '\\'])
-}
-
-fn command_has_secret(command: &str, args: &[String]) -> bool {
-    if looks_secret("", command) {
-        return true;
-    }
-    args.iter().enumerate().any(|(i, arg)| {
-        let arg = arg.trim();
-        // Docker -e NAME inherits the variable. Only an assignment supplies a value.
-        if i > 0 && args[i - 1] == "-e" && !arg.starts_with('-') && valid_key(arg) {
-            return false;
-        }
-        let (lead, joined) = arg
-            .split_once('=')
-            .map_or((arg, None), |(k, v)| (k, Some(v)));
-        let next = args
-            .get(i + 1)
-            .map(|s| s.trim())
-            .filter(|v| !v.starts_with('-'));
-        let name = lead.trim_start_matches('-');
-        if !lead.contains("://")
-            && (joined.is_some() || (lead.starts_with('-') && next.is_some()))
-            && !lead.eq_ignore_ascii_case("--access-mode")
-            && named_secret(name)
-        {
-            return true;
-        }
-        if let Some(rest) = arg.strip_prefix("-p").or_else(|| arg.strip_prefix("-t")) {
-            let value = if rest.is_empty() {
-                next.unwrap_or_default()
-            } else {
-                rest.trim_start_matches('=')
-            };
-            if short_secret(value) || argument_has_secret(value) {
-                return true;
-            }
-        }
-        // Resolve an assigned path on its own. A URL's '=' belongs to its query.
-        if let Some(value) = joined.filter(|_| valid_key(name)) {
-            return argument_has_secret(lead) || argument_has_secret(value);
-        }
-        argument_has_secret(arg)
-    })
-}
-
-/// Never rewrite a command to guess how its server receives credentials.
-pub fn inline_credential(command: &str, args: &[String], url: &str) -> Option<&'static str> {
-    if command_has_secret(command, args) {
-        Some("Its command line holds a credential. Pass it in an environment variable instead.")
-    } else if address_has_secret(url) {
-        Some("Its address holds a credential. Send it in a header instead.")
-    } else {
-        None
-    }
-}
-
 /// Check a draft and its secrets, and make the new connector (enabled for nobody).
 pub fn validate(
     d: &Draft,
@@ -508,8 +379,15 @@ pub fn validate(
         Kind::Http => check_url(&d.url)?,
         _ => {}
     }
-    if let Some(why) = inline_credential(&d.command, &d.args, &d.url) {
-        return Err(why.into());
+    let spec = Spec {
+        command: d.command.trim().into(),
+        args: d.args.clone(),
+        url: d.url.trim().into(),
+    };
+    if spec.text().len() > MAX_LAUNCH {
+        return Err(format!(
+            "The command and its arguments are too long to keep in the credential store (at most {MAX_LAUNCH} characters)."
+        ));
     }
     if secrets.len() > MAX_SECRETS {
         return Err(format!("At most {MAX_SECRETS} secrets per connector."));
@@ -519,6 +397,13 @@ pub fn validate(
         if !valid_key(&s.key) {
             return Err(format!(
                 "\"{}\" is not a variable or header name (letters, digits, - and _).",
+                s.key
+            ));
+        }
+        // The launch spec's own item: a secret under that name would replace how the server starts.
+        if s.key.eq_ignore_ascii_case(LAUNCH_KEY) {
+            return Err(format!(
+                "\"{}\" is where Nova keeps how the server starts; give the secret another name.",
                 s.key
             ));
         }
@@ -572,6 +457,18 @@ pub fn validate(
         } else {
             String::new()
         },
+        program: if d.kind == Kind::Stdio {
+            program_of(&spec.command)
+        } else {
+            String::new()
+        },
+        host: if d.kind == Kind::Http {
+            host_of(&spec.url)
+        } else {
+            String::new()
+        },
+        launch_rev: String::new(),
+        keychain: None,
         secrets: secrets
             .iter()
             .map(|s| SecretKey {
@@ -813,13 +710,12 @@ const PINS: &[(&str, &str)] = &[
 
 /// A stdio server's arguments as they are run: under `npx`, a catalogue package named with no version runs at its pin
 /// ([`PINS`]). A version the person wrote themselves (`name@1.2.3`, `name@latest`) is theirs and stays.
-fn run_args(c: &Connector) -> Vec<String> {
-    let npx = std::path::Path::new(&c.command)
+pub fn run_args(command: &str, args: &[String]) -> Vec<String> {
+    let npx = std::path::Path::new(command)
         .file_stem()
         .is_some_and(|s| s.eq_ignore_ascii_case("npx"));
     let pin = |a: &String| PINS.iter().find(|(p, _)| npx && a == p);
-    c.args
-        .iter()
+    args.iter()
         .map(|a| pin(a).map_or_else(|| a.clone(), |(p, v)| format!("{p}@{v}")))
         .collect()
 }
@@ -1298,6 +1194,65 @@ pub fn method_refusal(c: &Connector, id: &Value, method: &str, scope: Scope) -> 
 }
 
 impl Store {
+    /// Keep this store's launch specs in `k` instead of this process's credential store (tests; a store opened from a
+    /// file uses the process's, [`use_keychain`]).
+    pub fn set_connector_specs(&mut self, k: std::sync::Arc<dyn Secrets + Send + Sync>) {
+        self.specs = Some(k);
+        self.spec_cache.borrow_mut().clear();
+    }
+
+    fn spec_store(&self) -> std::sync::Arc<dyn Secrets + Send + Sync> {
+        self.specs
+            .clone()
+            .or_else(|| KEYCHAIN.get().cloned())
+            .unwrap_or_else(|| std::sync::Arc::new(NoKeychain))
+    }
+
+    /// A row as stored, with its launch spec read back from the credential store. One it cannot be read from keeps no
+    /// command and no address, and says why in `keychain`: nothing can start it. A row an older build wrote is the same
+    /// until [`move_launch_specs`] moves it: what the row itself says is never started.
+    fn with_spec(&self, mut c: Connector) -> Connector {
+        if c.launch_rev.is_empty() {
+            if c.program.is_empty() && c.kind == Kind::Stdio {
+                c.program = program_of(&c.command);
+            }
+            if c.host.is_empty() && c.kind == Kind::Http {
+                c.host = host_of(&c.url);
+            }
+            (c.command, c.args, c.url) = Default::default();
+            c.keychain = Some(NEEDS_KEYCHAIN.into());
+            return c;
+        }
+        let cached = self
+            .spec_cache
+            .borrow()
+            .get(&c.id)
+            .filter(|(rev, _)| *rev == c.launch_rev)
+            .map(|(_, spec)| spec.clone());
+        let spec = match cached {
+            Some(spec) => Ok(spec),
+            None => match self.spec_store().get(&c.id, LAUNCH_KEY) {
+                Ok(Some(text)) => crate::json_from_str::<Spec>(&text)
+                    .map_err(|_| "Needs the keychain: what it keeps for this server is not a launch spec. Remove it and add it again.".to_string()),
+                Ok(None) => Err("Needs the keychain: how this server starts is not there. Remove it and add it again.".into()),
+                Err(e) => Err(format!("Needs the keychain: {e}")),
+            },
+        };
+        match spec {
+            Ok(spec) => {
+                self.spec_cache
+                    .borrow_mut()
+                    .insert(c.id.clone(), (c.launch_rev.clone(), spec.clone()));
+                (c.command, c.args, c.url) = (spec.command, spec.args, spec.url);
+            }
+            Err(why) => {
+                (c.command, c.args, c.url) = Default::default();
+                c.keychain = Some(why);
+            }
+        }
+        c
+    }
+
     pub fn connectors(&self) -> rusqlite::Result<Vec<Connector>> {
         let mut st = self
             .conn
@@ -1306,6 +1261,7 @@ impl Store {
         Ok(rows
             .filter_map(|r| r.ok())
             .filter_map(|p| crate::json_from_str(&p).ok())
+            .map(|c| self.with_spec(c))
             .collect())
     }
 
@@ -1316,27 +1272,151 @@ impl Store {
                 r.get::<_, String>(0)
             })
             .optional()?
-            .and_then(|p| crate::json_from_str(&p).ok()))
+            .and_then(|p| crate::json_from_str(&p).ok())
+            .map(|c| self.with_spec(c)))
     }
 
+    /// Write a connector's row: its launch spec into the credential store first (when it is not there already), then
+    /// the row, which keeps only its file name and host ([`Spec`]). A spec the store does not keep writes nothing. A row
+    /// with no spec in memory keeps the one it has; one an older build wrote, whose spec is still only in the row,
+    /// is refused rather than written without it.
     pub fn put_connector(&self, c: &Connector) -> rusqlite::Result<()> {
-        let profile = crate::json_to_string(c).unwrap_or_default();
-        self.conn.execute(
+        let refuse = |why: String| rusqlite::Error::ToSqlConversionFailure(why.into());
+        let mut row = c.clone();
+        row.keychain = None;
+        let spec = Spec {
+            command: c.command.clone(),
+            args: c.args.clone(),
+            url: c.url.clone(),
+        };
+        let mut older = None;
+        let mut before: Option<Option<String>> = None;
+        if spec.is_empty() {
+            // A row an older build wrote, not moved yet ([`move_launch_specs`]): what it keeps stays until it moves.
+            if row.launch_rev.is_empty() {
+                older = self
+                    .conn
+                    .query_row("SELECT profile FROM connectors WHERE id=?1", [&c.id], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?
+                    .and_then(|p| crate::json_from_str::<Value>(&p).ok());
+            }
+        } else {
+            row.program = if c.kind == Kind::Stdio {
+                program_of(&spec.command)
+            } else {
+                String::new()
+            };
+            row.host = if c.kind == Kind::Http {
+                host_of(&spec.url)
+            } else {
+                String::new()
+            };
+            let stored_rev: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT json_extract(profile, '$.launch_rev') FROM connectors WHERE id=?1",
+                    [&c.id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            let kept = stored_rev.filter(|rev| {
+                self.spec_cache
+                    .borrow()
+                    .get(&c.id)
+                    .is_some_and(|(r, s)| r == rev && *s == spec)
+            });
+            row.launch_rev = match kept {
+                Some(rev) => rev,
+                None => {
+                    let keychain = self.spec_store();
+                    // What to put back if the row is not written: the row and the store must name the same spec.
+                    before = Some(keychain.get(&c.id, LAUNCH_KEY).ok().flatten());
+                    keychain.put(&c.id, LAUNCH_KEY, &spec.text()).map_err(|e| {
+                        refuse(format!(
+                            "The keychain did not keep how {} starts: {e}",
+                            c.name
+                        ))
+                    })?;
+                    let rev = crate::ids::new_id().compact_hex();
+                    self.spec_cache
+                        .borrow_mut()
+                        .insert(c.id.clone(), (rev.clone(), spec));
+                    rev
+                }
+            };
+        }
+        let mut profile = serde_json::to_value(&row).unwrap_or_default();
+        if let (Some(older), Some(p)) = (older, profile.as_object_mut()) {
+            for k in ["command", "args", "url"] {
+                if let Some(v) = older.get(k) {
+                    p.insert(k.into(), v.clone());
+                }
+            }
+        }
+        let profile = profile.to_string();
+        let wrote = self.conn.execute(
             "INSERT INTO connectors(id, profile, created_at, updated_at) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(id) DO UPDATE SET profile=excluded.profile, updated_at=excluded.updated_at",
             params![c.id, profile, c.created_at, now()],
-        )?;
-        Ok(())
+        );
+        if let (Err(_), Some(before)) = (&wrote, before) {
+            self.spec_cache.borrow_mut().remove(&c.id);
+            let keychain = self.spec_store();
+            let _ = match before {
+                Some(text) => keychain.put(&c.id, LAUNCH_KEY, &text),
+                None => keychain.delete(&c.id, LAUNCH_KEY),
+            };
+        }
+        wrote.map(|_| ())
     }
 
-    /// Delete a connector row. The app answers no to any question about its calls still open beside it
+    /// Delete connector `id`'s launch spec from the credential store.
+    pub fn forget_launch(&self, id: &str) -> Result<(), String> {
+        self.spec_cache.borrow_mut().remove(id);
+        self.spec_store().delete(id, LAUNCH_KEY)
+    }
+
+    /// Delete a connector row, and its launch spec (best effort: [`remove_reporting`] says when it stays). The app
+    /// answers no to any question about its calls still open beside it
     /// ([`crate::approval::ApprovalHub::forget_connector`]).
     pub fn delete_connector(&self, id: &str) -> rusqlite::Result<bool> {
-        Ok(self
+        let gone = self
             .conn
             .execute("DELETE FROM connectors WHERE id=?1", [id])?
-            > 0)
+            > 0;
+        let _ = self.forget_launch(id);
+        Ok(gone)
     }
+}
+
+/// Rows an older build wrote keep their command line or address in the database: each moves into the credential store
+/// ([`Store::put_connector`]), its row rewritten without it in the same statement. A row the store does not keep stays
+/// as it was and does not start ([`NEEDS_KEYCHAIN`]) until a later start moves it. `(moved, left)`.
+pub fn move_launch_specs(store: &Store) -> Result<(usize, usize), String> {
+    let rows: Vec<String> = {
+        let mut st = store
+            .conn
+            .prepare("SELECT profile FROM connectors WHERE COALESCE(json_extract(profile, '$.launch_rev'), '') = ''")
+            .map_err(|e| e.to_string())?;
+        let rows = st
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    let (mut moved, mut left) = (0, 0);
+    for p in rows {
+        let Ok(c) = crate::json_from_str::<Connector>(&p) else {
+            continue;
+        };
+        match store.put_connector(&c) {
+            Ok(()) => moved += 1,
+            Err(_) => left += 1,
+        }
+    }
+    Ok((moved, left))
 }
 
 /// Add a connector: each secret goes to the credential store first, then the profile (names only) to the database. A
@@ -1364,18 +1444,23 @@ pub fn add(
         }
     }
     store.put_connector(&c).map_err(|e| e.to_string())?;
-    Ok(c)
+    // The row as kept: with the revision of its launch spec.
+    Ok(store
+        .connector(&c.id)
+        .map_err(|e| e.to_string())?
+        .unwrap_or(c))
 }
 
 /// Give HTTP connector `id` these headers in place of the ones it kept: each value into the credential store under its
 /// id, a header it no longer has deleted from there; its id, who has it, its grant and its sign-in stay. The checks are
 /// [`validate`]'s (names, values, the sign-in's refresh name). A server that wants a header and cannot sign in (plain
-/// http) is set up so.
+/// http) is set up so. Only for the row the sheet opened: its address (`launch_rev`, which moves with it) and its
+/// creation (`instance`) still the same.
 pub fn set_headers(
     store: &Store,
     vault: &dyn Secrets,
     id: &str,
-    url: &str,
+    launch_rev: &str,
     instance: Option<&str>,
     secrets: &[SecretValue],
 ) -> Result<Connector, String> {
@@ -1383,7 +1468,10 @@ pub fn set_headers(
         .connector(id)
         .map_err(|e| e.to_string())?
         .ok_or("That connector is gone.")?;
-    if c.url != url || c.extra.get("instance").and_then(Value::as_str) != instance {
+    if c.launch_rev != launch_rev
+        || c.keychain.is_some()
+        || c.extra.get("instance").and_then(Value::as_str) != instance
+    {
         return Err("This server changed. Open its headers again.".into());
     }
     if c.kind != Kind::Http || secrets.iter().any(|s| s.place != Place::Header) {
@@ -1445,6 +1533,7 @@ pub fn remove(store: &Store, vault: &dyn Secrets, id: &str) -> Result<bool, Stri
         vault.delete(&c.id, &s.key)?;
     }
     forget_sign_in(vault, &c)?;
+    store.forget_launch(id)?;
     store.delete_connector(id).map_err(|e| e.to_string())
 }
 
@@ -1467,6 +1556,9 @@ pub fn remove_reporting(
     }
     if forget_sign_in(vault, &c).is_err() {
         left.push("sign-in".to_string());
+    }
+    if store.forget_launch(id).is_err() {
+        left.push(LAUNCH_KEY.to_string());
     }
     store.delete_connector(id).map_err(|e| e.to_string())?;
     Ok(Some(left))
@@ -1724,8 +1816,10 @@ pub fn thread_launch(
 }
 
 /// The wrapper's command line for `c`. With a run, the wrapper asks that run's approval hub over `socket` before each
-/// tool call; without (a tool count), it refuses every tool call. Secret *names* only. No grant or hint: the stdio
-/// wrapper asks the app for the stored row's on each message (#1205).
+/// tool call; without (a tool count), it refuses every tool call. Secret *names* only, and no command or address: the
+/// wrapper reads how the server starts from the credential store by id ([`LAUNCH_KEY`]), so none of it is in an
+/// agent's config or a process list. No grant or hint: the stdio wrapper asks the app for the stored row's on each
+/// message (#1205).
 pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Launch {
     let mut args: Vec<String> = vec![
         "connector-run".into(),
@@ -1751,14 +1845,6 @@ pub fn launch(c: &Connector, seqd: &str, socket: &str, run: Option<&str>) -> Lau
         let k = keys(p);
         if !k.is_empty() {
             args.extend([flag.into(), k]);
-        }
-    }
-    match c.kind {
-        Kind::Http => args.extend(["--url".into(), c.url.clone()]),
-        Kind::Stdio => {
-            args.push("--".into());
-            args.push(c.command.clone());
-            args.extend(run_args(c));
         }
     }
     Launch {
@@ -2587,18 +2673,20 @@ pub fn not_started(
     env: &[(String, String)],
     e: &std::io::Error,
 ) -> String {
+    // Its file name only: a folder or an argument is kept in the credential store, never in what a person is shown.
+    let file = program_of(program);
     match e.kind() {
         std::io::ErrorKind::NotFound => {
             let (started, lead) = crate::detect::launch(std::path::Path::new(program), env);
             if lead.is_empty() {
-                format!("{name} did not start: this computer has no command named {program}.")
+                format!("{name} did not start: this computer has no command named {file}.")
             } else {
-                let interpreter = started.display();
+                let interpreter = program_of(&started.to_string_lossy());
                 format!("{name} did not start: it runs with {interpreter}, and this computer has no command named {interpreter}.")
             }
         }
         std::io::ErrorKind::PermissionDenied => {
-            format!("{name} did not start: {program} is not allowed to run.")
+            format!("{name} did not start: {file} is not allowed to run.")
         }
         _ => format!("{name} did not start: {e}"),
     }
@@ -3378,102 +3466,260 @@ mod tests {
         }
     }
 
-    #[test]
-    fn credential_classifier_covers_names_addresses_entropy_and_real_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("aB9DeFgH_jKlmNopqRst");
-        std::fs::write(&file, []).unwrap();
-        let path = file.to_str().unwrap();
-        let joined_path = format!("--path={path}");
-        let named_path = format!("--secret={path}");
-        let cases = [
-            ("token", "0", true),
-            ("ToKeN", "false", true),
-            ("KEY", "123", true),
-            ("X-Secret", "on", true),
-            ("password", "x", true),
-            ("passwd", "x", true),
-            ("pass", "x", true),
-            ("pwd", "x", true),
-            ("auth", "oauth", true),
-            ("credential", "x", true),
-            ("Bearer", "x", true),
-            ("pat", "x", true),
-            ("session", "x", true),
-            ("cookie", "x", true),
-            ("apikey", "x", true),
-            ("api_key", "x", true),
-            ("ACCESS", "x", true),
-            ("PRIVATE", "x", true),
-            ("X-Api-Key", "x", true),
-            ("clientSecret", "x", true),
-            ("DB_PwD", "x", true),
-            ("Authorization", "x", true),
-            ("proxy-authorization", "x", true),
-            ("PATH", "short", false),
-            ("KEYBOARD_LAYOUT", "us", false),
-            ("mode", "https://example.test/path", false),
-            ("LOG_LEVEL", "debug", false),
-            ("root", path, false),
-            ("key", path, true),
-            ("root", dir.path().to_str().unwrap(), false),
-            // Bare hex includes version pins. Entropy only counts within a mixed-case segment with a digit.
-            ("mode", "aB9DeFgH_jKlmNopqRs", false),
-            ("mode", "aB9DeFgH_jKlmNopqRst", true),
-            ("mode", "aB9DeFgH/jKlmNopqRst", false),
-            ("mode", "https://host/path?x=aB9DeFgH_jKlmNopqRst", true),
-            ("mode", "0123456789abcdefABC", false),
-            ("mode", "0123456789abcdefABCD", false),
-            ("mode", "0123456789abcdef0123", false),
-            ("mode", "abcdefghijklmnopqrst", false),
-            ("mode", "aB+DeFgH/jKlmNopqRst==", false),
-            ("mode", "aB-DeFgH_jKlmNopqRst", false),
-            ("mode", "aaaaaaaaaaaaaaaaaaaaaaa", false),
-            ("mode", "abcdabcdabcdabcdabcd", false),
-            ("mode", "https://user@host/path", true),
-            ("mode", "https://user:pw@host/path", true),
-            ("mode", "https://host/path?ToKeN=0", true),
-            ("mode", "https://host/path?x=0123456789abcdefABCD", false),
-        ];
-        let mut failed = vec![];
-        for (i, (key, value, expected)) in cases.into_iter().enumerate() {
-            if looks_secret(key, value) != expected {
-                failed.push(i);
-            }
-        }
-        for (i, (args, expected)) in [
-            // A short option can name a file or a mode. Only its value can signal a credential.
-            (vec!["-t", "sample"], false),
-            (vec!["-f", "sample"], false),
-            (vec!["-f", "aB9DeFgH_jKlmNopqRst"], true),
-            (vec!["API_KEY=sample"], true),
-            (vec!["--ToKeN=sample"], true),
-            (vec!["--token=aB+DeFgH/jKlmNopqRst=="], true),
-            (vec!["--token", "/a/b"], true),
-            (vec!["--token", path], true),
-            (vec!["--path", path], false),
-            (vec![&joined_path], false),
-            (vec![&named_path], true),
-            (vec!["--header", "X-API-Key://sample"], true),
-            (vec!["--header", "Content-Type: application/json"], false),
-            (vec!["-y", "@modelcontextprotocol/server-github"], false),
-            (vec!["--port", "3000"], false),
-            (vec!["--info=abcdefghijklmnopqrst"], false),
-            (vec!["abcdefghijklmnopqrst=="], false),
-            (vec!["https://sample@host"], true),
-            (vec!["--url=https://host/?token=sample"], true),
-            (vec!["--token", "-sample"], false),
-            (vec!["-y", "serve"], false),
+    /// Every place a review round found a credential stored in plain text, written the way people write them: a
+    /// connection string, a DSN in one argument, a shell line, a flag, an address with a user, a path and a query.
+    /// Low-entropy placeholders: what matters is where they end up.
+    fn planted() -> Vec<Draft> {
+        let stdio = |name: &str, command: &str, args: &[&str]| Draft {
+            name: name.into(),
+            kind: Kind::Stdio,
+            command: command.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            url: String::new(),
+        };
+        vec![
+            stdio(
+                "Sql",
+                "/opt/tools/mssql-mcp",
+                &["--connection", "Server=db;User Id=sa;Password=planted-pass-1"],
+            ),
+            stdio(
+                "Pg",
+                "npx",
+                &["-y", "pg-mcp", "--dsn", "host=h password=planted-pass-2"],
+            ),
+            stdio("Shell", "sh", &["-c", "server --token planted-token-3"]),
+            stdio("Flag", "server", &["--api-key=planted-token-4"]),
+            Draft {
+                name: "Hosted".into(),
+                kind: Kind::Http,
+                url: "https://planted-user:planted-pass-5@MCP.example.test:8443/planted-path?token=planted-token-6"
+                    .into(),
+                ..Default::default()
+            },
         ]
-        .into_iter()
-        .enumerate()
-        {
-            let args: Vec<_> = args.into_iter().map(String::from).collect();
-            if command_has_secret("server", &args) != expected {
-                failed.push(cases.len() + i);
+    }
+
+    /// Down: a credential store that answers nothing (locked, or none in this session).
+    struct Down;
+
+    impl Secrets for Down {
+        fn put(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            Err("the keychain is locked".into())
+        }
+        fn get(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+            Err("the keychain is locked".into())
+        }
+        fn delete(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("the keychain is locked".into())
+        }
+    }
+
+    /// Every byte of the store's files (the database and its log): what someone with the folder could read.
+    fn on_disk(dir: &std::path::Path) -> String {
+        let mut bytes = vec![];
+        for f in std::fs::read_dir(dir).unwrap() {
+            let p = f.unwrap().path();
+            if p.is_file() {
+                bytes.extend(std::fs::read(p).unwrap());
             }
         }
-        assert!(failed.is_empty(), "failed case indices: {failed:?}");
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// The whole launch spec goes to the credential store, one item per connector; the database, the list the UI
+    /// gets, an agent's config and the process list keep the command's file name and the address's host only. Each row
+    /// still starts its server whole.
+    #[test]
+    fn launch_specs_live_only_in_the_credential_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        let mut s = Store::open(dir.path().join("sequence.db")).unwrap();
+        s.set_connector_specs(keep.clone());
+        let v = MemSecrets::default();
+        let added: Vec<Connector> = planted()
+            .iter()
+            .map(|d| add(&s, &v, d, &[]).unwrap())
+            .collect();
+        // Positive control for the scan of the files: a value written to another table is found.
+        s.set_kv("probe", "planted-control").unwrap();
+        let rows = s.connectors().unwrap();
+        let mut shown =
+            crate::json_to_string(&rows).unwrap() + &crate::json_to_string(&added).unwrap();
+        for d in planted() {
+            let c = rows.iter().find(|c| c.name == d.name).unwrap();
+            assert_eq!(
+                (&c.command, &c.args, &c.url),
+                (&d.command, &d.args, &d.url),
+                "{} starts whole",
+                c.name
+            );
+            assert_eq!(c.keychain, None);
+            shown += &launch(c, "seqd", "S", Some("R")).args.join(" ");
+        }
+        let mut kept_names: Vec<String> = rows
+            .iter()
+            .map(|c| format!("{}{}", c.program, c.host))
+            .collect();
+        kept_names.sort();
+        assert_eq!(
+            kept_names,
+            [
+                "https://mcp.example.test",
+                "mssql-mcp",
+                "npx",
+                "server",
+                "sh"
+            ]
+        );
+        assert!(!shown.contains("planted"), "{shown}");
+        drop(s);
+        let disk = on_disk(dir.path());
+        assert!(disk.contains("planted-control"), "the scan reads the files");
+        assert_eq!(
+            disk.matches("planted").count(),
+            disk.matches("planted-control").count()
+        );
+        // Every planted value is in the credential store, under its connector's launch item.
+        let kept = keep.0.lock().unwrap().clone();
+        assert_eq!(kept.len(), 5);
+        assert!(kept.keys().all(|k| k.ends_with("/launch")), "{kept:?}");
+        let kept: String = kept.into_values().collect();
+        for n in 1..=6 {
+            assert!(kept.contains(&format!("-{n}")), "planted value {n} kept");
+        }
+        // A secret is never named after the launch item.
+        let taken = validate(&draft("Other"), &[secret("LAUNCH", "x")], &[]).unwrap_err();
+        assert!(taken.contains("how the server starts"), "{taken}");
+    }
+
+    /// Nothing decides which argument is a secret any more, so the official servers' own file flags are taken as written.
+    #[test]
+    fn official_servers_and_their_credential_files_are_added_as_written() {
+        let s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        for (name, args) in [
+            (
+                "Playwright",
+                vec!["@playwright/mcp", "--secrets", "./secrets.env"],
+            ),
+            ("Keys", vec!["server", "--key-file", "k.pem"]),
+            ("Tokens", vec!["server", "--token-file", "t.txt"]),
+            ("Creds", vec!["server", "--credentials", "c.json"]),
+        ] {
+            let d = Draft {
+                name: name.into(),
+                command: "npx".into(),
+                args: args.iter().map(|a| a.to_string()).collect(),
+                ..Default::default()
+            };
+            let c = add(&s, &v, &d, &[]).unwrap();
+            assert_eq!(s.connector(&c.id).unwrap().unwrap().args, d.args);
+        }
+    }
+
+    /// A credential store that does not answer keeps nothing and starts nothing: no row is added, and a row whose launch
+    /// spec cannot be read back has no command or address and says why. Its other settings can still change, and its
+    /// spec stays where it is.
+    #[test]
+    fn an_unavailable_credential_store_fails_closed() {
+        let mut s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        s.set_connector_specs(std::sync::Arc::new(Down));
+        let refused = add(&s, &v, &planted()[1], &[]).unwrap_err();
+        assert!(refused.contains("keychain"), "{refused}");
+        assert!(s.connectors().unwrap().is_empty());
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        s.set_connector_specs(keep.clone());
+        let c = add(&s, &v, &planted()[1], &[]).unwrap();
+        s.set_connector_specs(std::sync::Arc::new(Down));
+        let shut = s.connector(&c.id).unwrap().unwrap();
+        assert!(shut.command.is_empty() && shut.args.is_empty() && shut.url.is_empty());
+        assert_eq!(shut.program, "npx");
+        assert!(
+            shut.keychain
+                .as_deref()
+                .unwrap_or_default()
+                .contains("keychain is locked"),
+            "{shut:?}"
+        );
+        set_enabled(&s, &c.id, "claude", Some(true)).unwrap();
+        s.set_connector_specs(keep);
+        let back = s.connector(&c.id).unwrap().unwrap();
+        assert_eq!(
+            (back.args, back.providers.get("claude")),
+            (planted()[1].args.clone(), Some(&true))
+        );
+        // Removing it takes the spec with it; one the store keeps is reported left behind.
+        assert!(remove(&s, &v, &c.id).unwrap());
+    }
+
+    /// Rows an older build wrote (tests/fixtures/connectors/older-rows.json) move into the credential store once: the
+    /// row is rewritten without its command line or address, everything else kept. Until then (a store that does not
+    /// answer) the row stays as it was and nothing starts from it.
+    #[test]
+    fn rows_an_older_build_wrote_move_into_the_credential_store() {
+        let fixture: Vec<Value> = crate::json_from_str(include_str!(
+            "../../../tests/fixtures/connectors/older-rows.json"
+        ))
+        .unwrap();
+        let mut s = Store::memory_db().unwrap();
+        for row in &fixture {
+            s.conn
+                .execute(
+                    "INSERT INTO connectors(id, profile, created_at, updated_at) VALUES(?1, ?2, ?3, ?3)",
+                    params![row["id"].as_str(), row.to_string(), row["created_at"].as_i64()],
+                )
+                .unwrap();
+        }
+        let raw = |s: &Store| -> String {
+            let mut st = s.conn.prepare("SELECT profile FROM connectors").unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(0)).unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        let before = s.connectors().unwrap();
+        assert!(before
+            .iter()
+            .all(|c| c.command.is_empty() && c.url.is_empty()));
+        assert!(before
+            .iter()
+            .all(|c| c.keychain.as_deref() == Some(NEEDS_KEYCHAIN)));
+        assert_eq!(
+            (before[0].program.as_str(), before[1].host.as_str()),
+            ("npx", "https://docs.example.test")
+        );
+        // Its other settings still change, and its command line stays where it is until it moves.
+        set_enabled(&s, "c-pg", "codex", Some(true)).unwrap();
+        assert_eq!(raw(&s).matches("planted").count(), 4);
+        s.set_connector_specs(std::sync::Arc::new(Down));
+        assert_eq!(move_launch_specs(&s).unwrap(), (0, 2));
+        assert_eq!(raw(&s).matches("planted").count(), 4, "kept as it was");
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        s.set_connector_specs(keep.clone());
+        assert_eq!(move_launch_specs(&s).unwrap(), (2, 0));
+        assert_eq!(move_launch_specs(&s).unwrap(), (0, 0), "once");
+        assert!(!raw(&s).contains("planted"), "{}", raw(&s));
+        let after = s.connectors().unwrap();
+        for (c, old) in after.iter().zip(&fixture) {
+            let old: Connector = serde_json::from_value(old.clone()).unwrap();
+            assert_eq!(
+                (&c.command, &c.args, &c.url),
+                (&old.command, &old.args, &old.url)
+            );
+            assert_eq!(
+                (c.all_agents, &c.grants, &c.tools, &c.secrets, &c.extra),
+                (
+                    old.all_agents,
+                    &old.grants,
+                    &old.tools,
+                    &old.secrets,
+                    &old.extra
+                )
+            );
+            assert_eq!(c.keychain, None);
+        }
+        assert_eq!(after[0].providers.get("codex"), Some(&true));
+        assert_eq!(keep.0.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -3496,7 +3742,7 @@ mod tests {
                 &s,
                 &v,
                 &opened.id,
-                &opened.url,
+                &opened.launch_rev,
                 opened.extra["instance"].as_str(),
                 &typed,
             )
@@ -3774,14 +4020,17 @@ mod tests {
             s.create_thread("kept", "claude", None).unwrap();
             s.conn.execute_batch("DROP TABLE connectors").unwrap();
         }
-        let s = Store::open(&path).unwrap();
+        let keep = std::sync::Arc::new(MemSecrets::default());
+        let mut s = Store::open(&path).unwrap();
+        s.set_connector_specs(keep.clone());
         assert!(s.connectors().unwrap().is_empty());
         assert_eq!(s.threads().unwrap().len(), 1);
         let mut c = add(&s, &MemSecrets::default(), &draft("Files"), &[]).unwrap();
         c.extra.insert("future".into(), json!(1));
         s.put_connector(&c).unwrap();
         drop(s);
-        let s = Store::open(&path).unwrap();
+        let mut s = Store::open(&path).unwrap();
+        s.set_connector_specs(keep);
         assert_eq!(
             s.connector(&c.id).unwrap().unwrap().extra["future"],
             json!(1)
@@ -3909,11 +4158,7 @@ mod tests {
                 "--run",
                 "R",
                 "--env",
-                "GITHUB_TOKEN",
-                "--",
-                "npx",
-                "-y",
-                "@modelcontextprotocol/server-github"
+                "GITHUB_TOKEN"
             ]
         );
         let http = validate(
@@ -3943,9 +4188,7 @@ mod tests {
                 "--socket",
                 "S",
                 "--header",
-                "X-Key",
-                "--url",
-                "https://d.example/mcp"
+                "X-Key"
             ]
         );
         let cfg: Value = crate::json_from_str(&claude_config(
@@ -3973,9 +4216,10 @@ mod tests {
                 args: vec!["-y".into(), package.into()],
                 ..Default::default()
             };
-            let l = launch(&validate(&d, &[], &[]).unwrap(), "seqd", "S", None);
-            assert_eq!(l.args[l.args.len() - 3..l.args.len() - 1], [command, "-y"]);
-            l.args.last().cloned().unwrap()
+            let c = validate(&d, &[], &[]).unwrap();
+            let run = run_args(&c.command, &c.args);
+            assert_eq!(run[0], "-y");
+            run.last().cloned().unwrap()
         };
         for package in [GMAIL_PACKAGE, DRIVE_PACKAGE, NOTION_PACKAGE] {
             let got = ran("npx", package);

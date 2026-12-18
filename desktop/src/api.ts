@@ -538,8 +538,17 @@ export type Artifact = {
 };
 /** What a connector's server last answered (`connectors_list` `states`). */
 export type ServerState = { answer: "ok" | "needs_sign_in" | "broken" | "not_asked"; error?: string };
+/** How a connector's server starts (`connector_launch`, Show command): read from the credential store when asked. */
+export type Spec = { command?: string; args?: string[]; url?: string };
 export type Connector = {
   instance?: string;
+  /** The command's file name, or the address's scheme and host: all the list keeps of how it starts. */
+  program?: string;
+  host?: string;
+  /** Moves whenever how it starts changes (`connector_headers` checks it). */
+  launch_rev?: string;
+  /** Why it cannot start: the credential store did not give how it starts. */
+  keychain?: string;
   id: string;
   name: string;
   providers: Record<string, boolean>;
@@ -1195,8 +1204,9 @@ export interface DesktopRpc {
     },
     { tools: string[]; error?: string | null; sign_in: boolean },
   ];
+  connector_launch: [{ id: string }, Spec];
   connector_headers: [
-    { id: string; url: string; instance: string | null; secrets: Array<{ key: string; place: "header"; value: string }> },
+    { id: string; launch_rev: string; instance: string | null; secrets: Array<{ key: string; place: "header"; value: string }> },
     Connector,
   ];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
@@ -1212,6 +1222,7 @@ export interface DesktopRpc {
     Data,
   ];
   connectors_import_scan: [NoArgs, Array<Data>];
+  connectors_import_show: [{ source: string; name: string; digest: string }, Spec];
   connectors_strict_set: [{ on: boolean }, boolean];
   control_list: [{ kind: string; project?: string | null }, Array<ControlItem>];
   control_run_mate: [{ project: string; item_id: string; by: string }, unknown];

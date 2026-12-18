@@ -301,7 +301,7 @@ async fn a_row_takes_the_header_its_server_wants_in_place() {
         &app.store.lock().unwrap(),
         &vault,
         &c.id,
-        &c.url,
+        &c.launch_rev,
         c.extra["instance"].as_str(),
         &typed,
     )
@@ -319,7 +319,7 @@ async fn a_row_takes_the_header_its_server_wants_in_place() {
         &app.store.lock().unwrap(),
         &vault,
         &c.id,
-        &c.url,
+        &c.launch_rev,
         c.extra["instance"].as_str(),
         &refresh
     )
@@ -332,7 +332,7 @@ async fn a_row_takes_the_header_its_server_wants_in_place() {
         &app.store.lock().unwrap(),
         &vault,
         &cmd.id,
-        &cmd.url,
+        &cmd.launch_rev,
         None,
         &typed,
     )

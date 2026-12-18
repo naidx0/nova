@@ -1630,12 +1630,15 @@ const PilotRoutine = lazy(() => loadRoutines().then((m) => ({ default: m.PilotRo
 const AddServer = lazy(() => import("./connector_sheets").then((m) => ({ default: m.AddServer })));
 const ImportServers = lazy(() => import("./connector_sheets").then((m) => ({ default: m.ImportServers })));
 const SetHeaders = lazy(() => import("./connector_sheets").then((m) => ({ default: m.SetHeaders })));
+const ShowCommand = lazy(() => import("./connector_sheets").then((m) => ({ default: m.ShowCommand })));
 
 type Status = { tone: "ok" | "ask" | "err" | "off" | "idle"; text: string; act?: "retry" | "sign_in" | "turn_on" | "headers" };
 
 /** What an installed server's row says, from what its server last answered, and the one thing to do about it. A
  * server that works but no agent has is off; one that never answered can be checked. */
 export function serverStatus(c: Data, state?: { answer: string; error?: string | null }): Status {
+  // How it starts is kept in the credential store; without it nothing starts.
+  if (c.keychain) return { tone: "err", text: c.keychain };
   switch (state?.answer) {
     case "broken":
       return { tone: "err", text: state.error || "Its server did not answer.", act: "retry" };
@@ -1643,7 +1646,7 @@ export function serverStatus(c: Data, state?: { answer: string; error?: string |
       if (c.kind !== "http")
         return { tone: "ask", text: "A value it needs is not in the credential store. Remove it and add it again." };
       // Sign-in needs https: a server on plain http takes the header it wants instead.
-      return /^http:\/\//i.test(c.url || "")
+      return /^http:\/\//i.test(c.host || "")
         ? { tone: "ask", text: "Needs a header", act: "headers" }
         : { tone: "ask", text: "Needs sign-in", act: "sign_in" };
     case "ok": {
@@ -1832,7 +1835,7 @@ export function Connectors({
         // A server of the person's own says what it last answered, with the one thing to do about it.
         const status = entry ? undefined : serverStatus(c, tools.states?.[c.id]);
         const act = status?.act;
-        const where = c.kind === "http" ? c.url : [c.command, ...(c.args || [])].join(" ");
+        const where = c.kind === "http" ? c.host : c.program;
         return (
           <section key={c.id} className="group">
             <div className="line flex-wrap">
@@ -1842,7 +1845,12 @@ export function Connectors({
                   <b>{c.name}</b>
                   {status ? (
                     <>
-                      <p className="serverAddress truncate" title={where}>{where}</p>
+                      <p className="serverAddress truncate">{where}</p>
+                      {!c.keychain && (
+                        <Suspense fallback={null}>
+                          <ShowCommand ask={() => rpc("connector_launch", { id: c.id })} />
+                        </Suspense>
+                      )}
                       <p>
                         {checking === c.id ? (
                           <span className="serverStatus" data-tone="busy"><Ring /> Checking</span>

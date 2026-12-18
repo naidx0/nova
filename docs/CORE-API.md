@@ -3149,10 +3149,24 @@ kept). A profile never holds a secret: env and header *values* live in the OS cr
 Manager target `Sequence connector/<id>/<key>`, macOS Keychain service `Sequence connector` account `<id>/<key>`, the Secret
 Service with the same attributes); the profile keeps their names.
 
+**Launch specs.** How a connector's server starts, its whole command line (`command`, `args`) or its whole address (`url`,
+with any user, path and query), is one credential store item per connector, key `launch` (`connectors::LAUNCH_KEY`,
+`connectors::Spec` as JSON, at most 2,560 bytes), so nothing decides which part of it is a secret. The profile keeps the
+command's file name (`program`), the address's scheme and host (`host`), the transport (`kind`), the key names and
+`launch_rev`, which moves whenever the spec does; `command`, `args` and `url` are never written to the database, an event,
+the UI or an agent's config (`seqd connector-run --id <id>` reads the item itself), and never cross machines. A store opened
+from a file reads specs from this process's credential store (`connectors::use_keychain`, set by the app and by `seqd` at
+start). A spec the store does not give leaves the row with no command or address and `keychain` saying why
+(`Needs the keychain: ...`): nothing starts it, and its row reads that as its state. A row an older build wrote moves its
+command line or address into the credential store at start (`connectors::move_launch_specs`), the row rewritten without it
+in the same statement; one the store does not keep stays as it was, reads `keychain`, and moves at a later start. Remove
+deletes the item with the row's secrets.
+
 ```jsonc
 // Connector (connectors_list, connector_add, connector_set)
 { "id": "c-github", "name": "GitHub", "server": "seqc_github", "kind": "stdio",      // kind: "stdio" | "http"
-  "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "url": "",
+  "program": "npx", "launch_rev": "01a2...",                                           // "host": "https://mcp.example.com" for http
+  // "keychain": "Needs the keychain: ..." when the credential store did not give its launch spec
   "secrets": [{ "key": "GITHUB_TOKEN", "place": "env" }],                              // place: "env" | "header" (http only)
   "providers": { "claude": true, "codex": false }, "teammates": { "ada": false }, "subagents": false,
   "all_agents": true,                                                                  // absent when off
@@ -3173,10 +3187,12 @@ Service with the same attributes); the profile keeps their names.
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
-| `connector_headers` | `{ id, url, instance, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers replaced only if its URL and creation ID still match the opened sheet. New HTTP connectors carry a unique `instance` string. Send null for older rows (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
+| `connector_launch` | `{ id }` | `{ command?, args?, url? }`: Show command, its launch spec read from the credential store now and kept nowhere; an error says why when the store does not give it |
+| `connector_headers` | `{ id, launch_rev, instance, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers replaced only if its `launch_rev` (its address) and creation ID still match the opened sheet. New HTTP connectors carry a unique `instance` string. Send null for older rows (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
-| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, program?, host?, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import_show` | `{ source, name, digest }` | `{ command?, args?, url? }`: Show command on the import sheet, the server's line read from the file again for the entry looked at, kept nowhere |
 | `connectors_import` | `{ source, names, digests: { <server>: digest }, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
 
 **Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
@@ -3201,17 +3217,16 @@ in Claude Code's `~/.claude.json` (`mcpServers`, then each project's), Claude De
 (`mcpServers`, in `%APPDATA%\Claude`, `~/Library/Application Support/Claude` or `~/.config/Claude`), Codex's
 `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`), Cursor's `~/.cursor/mcp.json` and VS Code's
 user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read-only (the files are never written). A scan
-carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
+carries secret names and each server's command file name or address host only; its whole line is read again when the
+person asks (`connectors_import_show`), and an import puts it straight into the credential store as the connector's launch
+spec. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
 `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
 it), else left in the environment (`keep: "env"`), which only a command's variable can be: a header's variable that is
-not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here falls back to a
-default written in the file, so that default is judged as a value written in the file. A value written in the file that looks like a secret
-(`connectors::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
-`Cookie` header, a known token's start, URL userinfo, a credential in a query, or a high-entropy value), and a VS Code
-`${input:...}`, is never copied out of another app's file (AGENTS.md "Vendor terms"): it reads `keep: "enter"`, the person types it
-on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
-one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_TEAM_ID`) is read again at import and kept
-in the credential store as every connector value is. `skip` says why a server is not imported: already a connector (by
+not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here
+falls back to the default written in the file. A value written in the file is read again at import and kept in the
+credential store as every connector value is (`keep: "store"`). A VS Code `${input:...}` reads `keep: "enter"`: the person
+types it on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still
+missing one is skipped (`Enter <key> to import it.`). `skip` says why a server is not imported: already a connector (by
 name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
 same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
 `validate` refuses. A parse error never quotes the file. Each server's `digest` binds an import to what the person looked
@@ -3220,18 +3235,8 @@ plan and values). `connectors_import` reads the file again and imports a server 
 `digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
 before you import it.`, and nothing of it is kept or started.
 
-**A credential on a command line or in an address** is refused by Add and Test. Import skips the whole
-server with `Has a credential in its command: add it by hand`. The scan clears the command, arguments, address
-and secret plan for that server. Import saves nothing from it, even if the caller supplies replacement values.
-Other commands and addresses are kept intact. A command's `-e NAME` passes through a variable name and does
-not supply a value. The source's environment and header blocks follow the rules above.
-
-The classifier checks names case insensitively in flags, assignments, header arguments, JSON keys and decoded
-URL parameters, including semicolon parameters and fragments. Any URL userinfo counts. A short option alone
-does not identify a credential. Bare hex revisions and image digests are allowed. An opaque value needs a
-segment of at least 20 characters with mixed case, a digit and more than 4.1 Shannon bits per character.
-Only an existing file or directory can exempt a path, and a credential name takes priority. Without a random
-key the scan returns an empty digest and import refuses the entry. A rescan clears submitted values and keeps
+**A credential on a command line or in an address** is not looked for: Add, Test and Import take every command line and
+address as written, and the whole of it goes to the credential store as the launch spec. Without a random key the scan returns an empty digest and import refuses the entry. A rescan clears submitted values and keeps
 only unsubmitted selections whose source and digest are still offered.
 
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as

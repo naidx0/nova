@@ -321,6 +321,10 @@ mod tests {
             command: "server".into(),
             args: vec![],
             url: String::new(),
+            program: String::new(),
+            host: String::new(),
+            launch_rev: String::new(),
+            keychain: None,
             secrets: vec![SecretKey {
                 key: "SLACK_TOKEN".into(),
                 place: cx::Place::Env,
@@ -430,6 +434,10 @@ mod tests {
                 "NR==1{print a; fflush()} NR==3{while((getline l < r)>0) print l; close(r); fflush()}".into(),
             ],
             url: String::new(),
+            program: String::new(),
+            host: String::new(),
+            launch_rev: String::new(),
+            keychain: None,
             secrets: vec![SecretKey {
                 key: "TOKEN".into(),
                 place: cx::Place::Env,
