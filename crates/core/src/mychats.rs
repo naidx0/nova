@@ -106,7 +106,7 @@ pub fn call(s: &Store, from: Option<i64>, a: &Ask) -> Result<Value, String> {
         Ok(s.threads()
             .map_err(|e| e.to_string())?
             .into_iter()
-            .filter(|t| Some(t.id) != from)
+            .filter(|t| t.kind != "review" && Some(t.id) != from)
             .filter(|t| a.scope.as_ref().is_none_or(|sc| sc.allows(t)))
             .collect())
     };
@@ -172,6 +172,7 @@ pub fn call(s: &Store, from: Option<i64>, a: &Ask) -> Result<Value, String> {
             let t = s
                 .thread(id)
                 .map_err(|e| e.to_string())?
+                .filter(|t| t.kind != "review")
                 .ok_or_else(|| format!("there is no chat {id}"))?;
             if a.scope.as_ref().is_some_and(|sc| !sc.allows(&t)) {
                 return Err(format!("chat {id} is outside what this run may read"));
@@ -238,6 +239,39 @@ mod tests {
         s.add_message(here, "user", "text", "can you see my chats in this app")
             .unwrap();
         (s, here, launch, side)
+    }
+
+    #[test]
+    fn a_review_thread_never_appears_in_chat_search_or_direct_reads() {
+        let (s, here, lead, side) = world();
+        let run = s
+            .create_thread_as("Private", "claude", Some(lead), "review", None)
+            .unwrap();
+        s.add_message(run, "agent", "text", "Launch privatepatch")
+            .unwrap();
+        let results = call(
+            &s,
+            Some(here),
+            &Ask {
+                query: Some("launch".into()),
+                ..ask("search")
+            },
+        )
+        .unwrap();
+        assert!(results.to_string().contains("Check the copy"), "{results}");
+        assert!(!results.to_string().contains("privatepatch"), "{results}");
+        let read = |id| {
+            call(
+                &s,
+                Some(here),
+                &Ask {
+                    chat_id: Some(id),
+                    ..ask("read")
+                },
+            )
+        };
+        assert!(read(side).is_ok());
+        assert!(read(run).is_err());
     }
 
     #[test]

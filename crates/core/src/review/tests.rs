@@ -519,3 +519,29 @@ fn a_cut_patch_names_only_the_first_hundred_files_and_counts_the_rest() {
     assert!(text.ends_with("path-100.rs and 2 more.\n"), "{text}");
     assert!(!text.contains("path-101.rs"));
 }
+
+#[test]
+fn review_threads_are_outside_the_harness_thread_tree_even_without_a_mark() {
+    let s = Store::memory_db().unwrap();
+    let lead = s.create_thread("Lead", "claude", None).unwrap();
+    let run = s
+        .create_thread_as("Review", "claude", Some(lead), "review", None)
+        .unwrap();
+    let side = s.create_thread("Writer", "claude", Some(lead)).unwrap();
+    let child = s.create_thread("Nested", "claude", Some(run)).unwrap();
+    s.add_message(run, "user", "text", "Private patch").unwrap();
+    assert_eq!(
+        crate::team::with_lead_context(&s, run, "inspect"),
+        "inspect"
+    );
+    assert!(under_review(&s, run));
+    assert!(under_review(&s, child));
+    assert!(crate::team::owned(&s, lead, run).is_err());
+    assert!(crate::team::editable(&s, lead, Some(run)).is_err());
+    assert!(crate::team::editable(&s, run, None).is_err());
+    assert_eq!(crate::inbox::root_of(&s, run), None);
+    assert_eq!(crate::inbox::root_of(&s, child), None);
+    let team = crate::inbox::team(&s, lead);
+    assert_eq!(team.len(), 1);
+    assert_eq!(team[0].thread_id, side);
+}

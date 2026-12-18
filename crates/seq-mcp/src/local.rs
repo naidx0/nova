@@ -501,11 +501,7 @@ impl LocalHarness {
                     let r = rx.borrow();
                     r.status == TaskStatus::Running
                         && r.thread_id.is_some_and(|child| {
-                            store
-                                .thread(child)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|t| t.parent_id == Some(lead_thread))
+                            sequence_core::team::owned(&store, lead_thread, child).is_ok()
                         })
                 })
                 .map(|(id, rx)| (id.clone(), rx.clone()))

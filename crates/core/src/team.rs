@@ -461,6 +461,13 @@ const LEAD_CONTEXT_LINE: usize = 600;
 /// joined, oldest first, at most [`LEAD_CONTEXT_BYTES`]) and then `task`, so a run asked "ask Claude about this" knows
 /// what "this" is. `task` alone when that chat said nothing.
 pub fn with_lead_context(store: &Store, lead: i64, task: &str) -> String {
+    let Ok(Some(parent)) = store.thread(lead) else {
+        return task.to_string();
+    };
+    if parent.kind == "review" {
+        return task.to_string();
+    }
+    let title = parent.title;
     let Ok(rows) = store.messages_before(lead, i64::MAX, 2_000) else {
         return task.to_string();
     };
@@ -503,12 +510,6 @@ pub fn with_lead_context(store: &Store, lead: i64, task: &str) -> String {
         return task.to_string();
     }
     lines.reverse();
-    let title = store
-        .thread(lead)
-        .ok()
-        .flatten()
-        .map(|t| t.title)
-        .unwrap_or_default();
     format!(
         "You were asked from the chat \"{title}\". It ended like this, oldest first:\n{}\n\nYour task:\n{task}",
         lines.join("\n")
@@ -518,7 +519,7 @@ pub fn with_lead_context(store: &Store, lead: i64, task: &str) -> String {
 /// The side thread `thread` of `lead`, or why it is not reachable.
 pub fn owned(store: &Store, lead: i64, thread: i64) -> Result<crate::store::Thread, String> {
     match store.thread(thread).map_err(|e| e.to_string())? {
-        Some(t) if t.parent_id == Some(lead) => Ok(t),
+        Some(t) if t.kind != "review" && t.parent_id == Some(lead) => Ok(t),
         Some(_) => Err(format!(
             "thread {thread} is not one of your side threads. List yours with threads."
         )),
@@ -593,6 +594,7 @@ pub fn editable(
     let t = store
         .thread(id)
         .map_err(|e| e.to_string())?
+        .filter(|t| t.kind != "review")
         .ok_or_else(|| format!("no thread {id}"))?;
     if id == lead || t.parent_id == Some(lead) {
         return Ok(t);

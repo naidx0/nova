@@ -61,8 +61,9 @@ pub struct Thread {
     pub parent_id: Option<i64>,
     pub updated_at: i64,
     /// One of [`THREAD_KINDS`]: "chat" (the default), "project" (an orchestrator session: a lead that plans and starts side
-    /// threads), "member" (one agent's runs inside a group chat), "automation" (an unattended run) or "handoff" (the
-    /// exchange of a Pilot and the peer it handed work to, a child of the channel: `groupchat::Handoff`).
+    /// threads), "review" (a private review transcript), "member" (one agent's runs inside a group chat), "automation" (an
+    /// unattended run) or "handoff" (the exchange of a Pilot and the peer it handed work to, a child of the channel:
+    /// `groupchat::Handoff`).
     pub kind: String,
     /// The project folder the thread works in, when it was recorded.
     pub project: Option<String>,
@@ -183,6 +184,7 @@ pub struct TurnOutcome {
 /// The kinds a thread can have. Anything else is refused, so a typo never makes a thread vanish from every list.
 pub const THREAD_KINDS: &[&str] = &[
     "chat",
+    "review",
     "project",
     "member",
     "automation",
@@ -1178,7 +1180,8 @@ const HISTORY_COLS: &str =
 /// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
 ///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it. A routine run records
 ///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
-pub(crate) const SCHEMA_VERSION: i64 = 58;
+/// 59: separate review transcripts from ordinary side threads.
+pub(crate) const SCHEMA_VERSION: i64 = 59;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2367,6 +2370,13 @@ ALTER TABLE memory_v12 RENAME TO memory;"
                  WHERE CASE WHEN json_valid(profile) THEN json_type(profile,'$.routine')='object'
                    AND json_type(profile,'$.routine.access') IS NULL ELSE 0 END",
                 [crate::teammates::ACCESS_NOTICE],
+            )?;
+        }
+        if v < 59 {
+            // Titles can be renamed or reused. Only the persisted review mark identifies an old run.
+            conn.execute_batch(
+                "UPDATE threads SET kind='review' WHERE kind='chat'
+                 AND EXISTS (SELECT 1 FROM app_kv WHERE key='review.run.' || threads.id)",
             )?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
@@ -6953,6 +6963,33 @@ mod tests {
         assert!(s.set_thread_settled(a, false, 3_000).unwrap());
         assert!(s.set_thread_color(b, None).unwrap());
         assert!(s.thread_marks().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_v58_review_migrates_without_reclassifying_an_ordinary_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("sequence.db");
+        let (lead, run, chat) = {
+            let s = Store::open(&db).unwrap();
+            let lead = s.create_thread("Lead", "claude", None).unwrap();
+            let run = s
+                .create_thread("Code review", "claude", Some(lead))
+                .unwrap();
+            let chat = s
+                .create_thread("Code review", "claude", Some(lead))
+                .unwrap();
+            crate::review::mark_run(&s, run, lead).unwrap();
+            s.add_message(run, "agent", "text", "Private finding")
+                .unwrap();
+            s.conn.execute_batch("PRAGMA user_version=58").unwrap();
+            (lead, run, chat)
+        };
+        let s = Store::open(&db).unwrap();
+        assert_eq!(s.thread(run).unwrap().unwrap().kind, "review");
+        assert_eq!(s.thread(chat).unwrap().unwrap().kind, "chat");
+        assert_eq!(s.messages(run, 0, 1).unwrap()[0].body, "Private finding");
+        assert!(crate::team::read(&s, lead, run, 1).is_err());
+        assert!(crate::team::read(&s, lead, chat, 1).is_ok());
     }
 
     /// A store already at version 56 kept the old `thread_unsettle` trigger (a migration runs only below the version),

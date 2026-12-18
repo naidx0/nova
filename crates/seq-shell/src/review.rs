@@ -169,7 +169,7 @@ impl Live {
     }
 
     /// Thread `thread`'s review. One kept as running that this app is not running stopped with the app before it.
-    pub fn review_view(&self, thread: i64) -> Result<View, String> {
+    fn review_view(&self, thread: i64) -> Result<View, String> {
         let mut r = review::load(&self.store.guard(), thread)?;
         if r.state == State::Running && !self.reviews.guard().contains(&thread) {
             r.fail(STOPPED.into(), r.at_ms);
@@ -246,11 +246,7 @@ impl Live {
 
     /// Start a review of `thread`'s changes on `pick` (the suggested reviewer when it names no agent), in a side thread
     /// of its own whose every run only reads. One review of a thread runs at a time.
-    pub async fn review_start(
-        self: &Arc<Self>,
-        thread: i64,
-        pick: Reviewer,
-    ) -> Result<View, String> {
+    async fn review_start(self: &Arc<Self>, thread: i64, pick: Reviewer) -> Result<View, String> {
         // Fix selected reserves the turn before its status changes. Hold the same reservation through the snapshot.
         let _start = self
             .api()
@@ -317,7 +313,7 @@ impl Live {
                     TITLE,
                     &reviewer.provider,
                     Some(thread),
-                    "chat",
+                    "review",
                     Some(&change.folder),
                 )
                 .map_err(|e| e.to_string())?;

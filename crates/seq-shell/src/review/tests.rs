@@ -1060,3 +1060,49 @@ async fn fix_selected_waits_for_a_review_to_finish() {
     );
     a.reviewed(t).await;
 }
+
+#[tokio::test]
+async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent() {
+    use seq_mcp::{Caller, Harness};
+    let a = boot("private-review", None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let view = a.api.code_review_start(t, unnamed()).await.unwrap();
+    let run = view.review.run_thread.unwrap();
+    let done = a.reviewed(t).await;
+    assert_eq!(done.review.findings.len(), 3);
+    let side = a
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Writer", "claude", Some(t))
+        .unwrap();
+    let h = crate::live::AppHarness(a.live.clone());
+    for id in ["friend", "guest", "owner"] {
+        a.live.runs.lock().unwrap().insert(id.into(), t);
+        if id == "friend" {
+            a.live.hub.set_run_peer(id, Mode::Ask);
+        } else {
+            // A live coding guest with Send runs on the same attended policy as the owner.
+            a.live.hub.set_run_mode(id, Mode::Auto);
+        }
+        let caller = Caller {
+            run_id: id.into(),
+            depth: 0,
+        };
+        assert!(h.thread_read(&caller, side, 20).await.is_ok());
+        assert!(
+            h.thread_read(&caller, run, 20).await.is_err(),
+            "{id} read the review"
+        );
+        assert!(h.thread_read_page(&caller, run, 20, 1).await.is_err());
+        let listed = h.threads(&caller).await.unwrap();
+        assert!(listed.iter().any(|r| r.thread_id == side));
+        assert!(!listed.iter().any(|r| r.thread_id == run));
+    }
+    assert_eq!(
+        a.store.lock().unwrap().thread(run).unwrap().unwrap().kind,
+        "review"
+    );
+    assert!(a.said(run).contains("src/lib.rs"));
+}

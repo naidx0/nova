@@ -529,6 +529,7 @@ pub fn under_review(s: &Store, thread: i64) -> bool {
             return true;
         }
         match s.thread(at) {
+            Ok(Some(t)) if t.kind == "review" => return true,
             Ok(Some(t)) => match t.parent_id {
                 Some(parent) => at = parent,
                 None => return false,
