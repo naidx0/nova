@@ -1739,20 +1739,62 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   read once a minute (`Live::pr_poll_pass`, started by `services::start`) — the poll is the webhook tier. `gh` handles
   its own sign-in.
 - **The PR panel** (desktop `Pull request` tool, `desktop/src/pr_panel.tsx`, its own chunk): `thread_pr_panel
-  {thread_id}` -> `{status, detail, watch}`: `status` is the `thread_pr_status` answer; `watch` the
+  {thread_id}` -> `{status, detail, watch, merge}`: `status` is the `thread_pr_status` answer; `watch` the
   `thread_pr_watch_state` answer; `detail` is `null` unless `status` names a request (fail closed: nothing is read past
   a failed status), else `{error}` when gh cannot answer, else a paged `gh api graphql` read `{threads: [{path, line,
   outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
   reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
-  [login]}`. The threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
+  [login], method: "merge"|"squash"|"rebase"|null (the person's default merge method on the repository when it allows it,
+  else the first it allows; `null` when GitHub reported no allowed method or no settings, so nothing is merged on a
+  guessed method), methods: ["merge"|"squash"|"rebase"] (every method the repository allows, as GitHub reported them), delete_branch (the repository deletes merged branches), queued (GitHub reports a merge queue entry or an
+  auto-merge request), merge_queue (the base branch requires a merge queue, `isMergeQueueEnabled`)}`. The threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
   GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
   when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
   doubling to 2 min while nothing changes, never while the window or the panel is hidden, and not at all once the
   request is merged or closed; a `thread://pr_watch` or `thread://worktree` for its thread reads at once. `pr_check_log
   {thread_id, url}` -> `{log}`: the end of the check's GitHub Actions job log (`gh run view --job <id> --log-failed`,
   48 KB at most); a check that is not an Actions job is an error naming its own page.
-  **Merge on GitHub** opens the displayed PR URL in the browser. The panel has no hosted merge command.
-  Local `worktree_merge` stays separate.
+  **Merging in the app** (`crate::pr_merge`): the engine holds each merge by PR URL and head commit, in one of `idle`,
+  `merging`, `queued`, `merged`, `refused` (with a `reason`) or `unknown`; the panel only draws it. `merge` in the panel
+  read is `null` with no request, else `{state, reason?, url, head, can_merge, method, methods, delete_branch, merge_queue,
+  rev}` for the status's head (the last good read's head while GitHub cannot be read). Each panel read takes a ticket before it
+  asks GitHub and lands only when no newer read did, so a slow read for an old head changes nothing; a status and
+  detail that both came back are a good read, anything else a failed one. `can_merge` holds only when the state is `idle`, the newest
+  read was good and named this head, and it said the request is ready (`mergeability` `ready`), open, not queued and
+  not from a fork, with a full head commit, and named a method the repository allows (`method` is null when GitHub did
+  not say, so nothing is offered). `method` is the repository default and `methods` every method it allows, as GitHub
+  reported them; the person may confirm any of `methods`. `rev` is the book's revision, which rises with every change and starts at the clock's
+  microseconds (so a restarted engine outranks what an open panel kept; it stays below 2^53):
+  the panel read, the `pr_merge` reply and the event all carry it, and the panel keeps the `merge` with the highest
+  `rev` it has seen for the request, so a late answer never draws an older state. `pr_merge {thread_id, url, head, base, method, delete_branch,
+  delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation chose. `url` must be the thread's stored request (else an error). For a
+  head that is `merging`, `queued`, `merged`, `unknown`, or `refused` since its last good read, or whose gh process is
+  still running, it answers that state again and asks GitHub nothing: a retry after a refusal needs a new good read of
+  that head first. It is `refused` when `can_merge` does not hold for this exact `head` and `base`, when GitHub
+  reported no allowed method, when the newest read's `methods` do not include `method` (another thread's read counts:
+  the book is per request), or
+  `delete_branch_default` (the repository default the person's branch choice was seeded from) differs from the newest
+  read's `delete_branch`. Else it answers `merging` at once and runs `gh pr merge <url> --<method> --match-head-commit
+  <head>` in the background, adding `--delete-branch --repo <host/owner/name>` (gh deletes the branch on GitHub only and
+  never touches the local checkout) only when the person chose it, the repository does not delete merged branches
+  itself (`delete_branch`) and the base does not require a merge queue (`merge_queue`: gh refuses `--delete-branch`
+  there). GitHub's refusal is `refused` with its words; when it takes the merge, a fresh panel read through the
+  thread's reader confirms it: `merged`, or `queued` while still open, only when that read is of this merge's own
+  request. A thread linked to another request since, or a read that cannot say, leaves it `unknown` (unconfirmed),
+  never `merged`. A merge GitHub does not answer within 90 s reads `unknown`, but its attempt stays
+  held until its gh process ends (gh's own limit is 300 s): no read frees the head meanwhile, and the process's answer
+  lands when it ends. A good read moves a head on: `merged` when the request merged, `queued` while GitHub reports it
+  queued, and back to `idle` from `refused`, `unknown` (with no gh process left) or `queued` (taken out of the queue);
+  a failed read changes no state. A read of a new head drops the old heads' states except a running merge. Every
+  change is `thread://pr_merge {thread_id, url, merge}`; the panel draws it when `url` and `merge.head` are the request
+  and head it shows. The book lives in the engine process: closing the panel changes nothing. The panel's
+  confirmation offers the allowed methods, starting at the default, and is bound to the request, head, base, allowed
+  methods and branch default it opened on; any change closes it. While the `pr_merge` call is out its Merge is disabled
+  and claims nothing: the panel says `merging` only once the engine has.
+  When the repository deletes merged branches it says so instead of offering a switch, and under a required merge queue
+  with no such policy it offers none.
+  **Merge on GitHub** opens the displayed PR URL in the browser and stays as the second action. Local
+  `worktree_merge` stays separate.
 - **Watching a pull request** (`crate::pr_watch`, the panel's "Watch this PR and fix"): `thread_pr_watch {thread_id,
   on}` -> `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}` starts or stops. Starting again leaves an active watch
   unchanged. Only one thread can watch a given PR URL at a time. Starting reads the

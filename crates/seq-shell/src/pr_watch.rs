@@ -858,6 +858,7 @@ mod tests {
                 .collect(),
             reviews: vec![],
             participants: vec![],
+            ..Default::default()
         }
     }
 

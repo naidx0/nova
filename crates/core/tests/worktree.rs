@@ -848,7 +848,12 @@ fn fake_gh(t: &Tmp, auth_exit: i32) -> (PathBuf, PathBuf) {
     fake_gh_pr(t, auth_exit, None)
 }
 
-/// [`fake_gh`] that also answers `pr view` with `pr_json`, or fails like a branch with no pull request.
+/// The head commit the fake gh's request is at: `gh pr merge --match-head-commit` with any other is refused.
+#[cfg(unix)]
+const HEAD_NOW: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// [`fake_gh`] that also answers `pr view` with `pr_json`, or fails like a branch with no pull request, and refuses a
+/// merge of any head but [`HEAD_NOW`] as GitHub does.
 #[cfg(unix)]
 fn fake_gh_pr(t: &Tmp, auth_exit: i32, pr_json: Option<&str>) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
@@ -860,7 +865,7 @@ fn fake_gh_pr(t: &Tmp, auth_exit: i32, pr_json: Option<&str>) -> (PathBuf, PathB
         None => "echo 'no pull requests found for branch' >&2; exit 8".into(),
     };
     let script = format!(
-        "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'auth status') exit {auth_exit} ;;\n  'pr create') echo 'Creating pull request'; echo 'https://example.test/o/r/pull/7' ;;\n  'pr view') {view} ;;\nesac\nexit 0\n",
+        "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'auth status') exit {auth_exit} ;;\n  'pr create') echo 'Creating pull request'; echo 'https://example.test/o/r/pull/7' ;;\n  'pr view') {view} ;;\n  'pr merge') case \"$*\" in *'--match-head-commit {HEAD_NOW}'*) ;; *) echo 'GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)' >&2; exit 1 ;; esac ;;\nesac\nexit 0\n",
         log.display()
     );
     let gh = bin.join("gh");
@@ -2299,12 +2304,17 @@ fn a_pull_requests_url_names_its_repository() {
 }
 
 /// gh's GraphQL answer reads as the unresolved threads (where each points, outdated ones without a line), reviews
-/// that said something and the people who took part.
+/// that said something, the people who took part, and how the repository merges: its default method among those it
+/// allows, whether it deletes merged branches, and whether the request already waits in a merge queue.
 #[test]
 fn a_pull_requests_detail_keeps_what_is_still_open() {
     // The wire id is the GraphQL node id even when the database id is null.
     let v = serde_json::json!({"data": {"repository": {
+        "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+        "deleteBranchOnMerge": true, "viewerDefaultMergeMethod": "REBASE",
         "pullRequest": {
+            "isMergeQueueEnabled": true,
+            "mergeQueueEntry": {"id": "MQE_1"},
             "participants": {"nodes": [{"login": "ana"}, {"login": "rui"}]},
             "reviews": {"nodes": [
                 {"id": "PRR_7", "databaseId": null, "state": "CHANGES_REQUESTED", "body": "Rename the helper.", "url": "u7", "author": {"login": "rui"}},
@@ -2355,6 +2365,9 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
                 ]}}]}
         }}}}),
     );
+    // No merge settings came back: no method is known and none is offered, never a guessed merge commit.
+    assert_eq!((odd.method, odd.methods.len()), (None, 0));
+    assert_eq!(serde_json::json!(odd)["method"], serde_json::Value::Null);
     let c = &odd.threads[0].comments;
     assert_eq!(
         c.iter()
@@ -2375,6 +2388,72 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
         ("PRR_7", "CHANGES_REQUESTED")
     );
     assert_eq!(d.participants, ["ana", "rui"]);
+    use worktree::MergeMethod::{Rebase, Squash};
+    assert_eq!(
+        (d.method, d.methods.as_slice()),
+        (Some(Rebase), &[Squash, Rebase][..])
+    );
+    assert!(d.delete_branch && d.queued && d.merge_queue);
     let wire = serde_json::json!(d);
     assert_eq!(wire["threads"][1]["line"], serde_json::Value::Null);
+    assert_eq!(wire["method"], "rebase");
+    assert_eq!(wire["methods"], serde_json::json!(["squash", "rebase"]));
+    // A default the repository no longer allows falls to the first it does; nothing queued reads as not queued.
+    let mut v = v;
+    v["data"]["repository"]["viewerDefaultMergeMethod"] = "MERGE".into();
+    v["data"]["repository"]["pullRequest"]["mergeQueueEntry"] = serde_json::Value::Null;
+    let d = worktree::pr_detail_of_json(&v);
+    assert_eq!(d.method, Some(Squash));
+    assert!(!d.queued);
+    // A squash-only repository offers only squash, whatever the person's default.
+    let mut only = v.clone();
+    only["data"]["repository"]["rebaseMergeAllowed"] = false.into();
+    let d = worktree::pr_detail_of_json(&only);
+    assert_eq!(
+        (d.method, d.methods.as_slice()),
+        (Some(Squash), &[Squash][..])
+    );
+    v["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = false.into();
+    assert!(!worktree::pr_detail_of_json(&v).merge_queue);
+    v["data"]["repository"]["pullRequest"]["autoMergeRequest"] =
+        serde_json::json!({"enabledAt": "2026-12-18T10:00:00Z"});
+    assert!(
+        worktree::pr_detail_of_json(&v).queued,
+        "auto-merge waits on GitHub as a queue does"
+    );
+}
+
+/// A hosted merge names the reviewed head, so GitHub refuses a head that moved; it deletes the branch on GitHub only
+/// (`--repo` keeps gh away from the local checkout), and refuses a malformed head or link without running gh.
+#[cfg(unix)]
+#[test]
+fn hosted_merge_names_the_reviewed_head_and_leaves_local_git_alone() {
+    let t = Tmp::new("hosted-merge");
+    let work = repo(&t);
+    let before = out(&work, &["rev-parse", "HEAD"]);
+    let url = "https://github.com/acme/shop/pull/9";
+    let sha = HEAD_NOW;
+    let (bin, log) = fake_gh_pr(&t, 0, None);
+    let path = path_with(&bin);
+    use worktree::MergeMethod::*;
+    for (target, head) in [(url, "abc"), ("http://github.com/acme/shop/pull/9", sha)] {
+        assert!(worktree::pr_merge(&work, target, head, Squash, false, &path, &[]).is_err());
+    }
+    worktree::pr_merge(&work, url, sha, Squash, false, &path, &[]).unwrap();
+    worktree::pr_merge(&work, url, sha, Rebase, true, &path, &[]).unwrap();
+    // A head that moved since the read: GitHub refuses, and its words come back.
+    let stale = "fedcba9876543210fedcba9876543210fedcba98";
+    let refused = worktree::pr_merge(&work, url, stale, Squash, false, &path, &[]).unwrap_err();
+    assert!(refused.contains("Head branch was modified"), "{refused}");
+    let argv = std::fs::read_to_string(log).unwrap();
+    let merges: Vec<_> = argv.lines().filter(|l| l.starts_with("pr merge")).collect();
+    assert_eq!(
+        merges,
+        [
+            format!("pr merge {url} --squash --match-head-commit {sha}"),
+            format!("pr merge {url} --rebase --match-head-commit {sha} --delete-branch --repo github.com/acme/shop"),
+            format!("pr merge {url} --squash --match-head-commit {stale}"),
+        ]
+    );
+    assert_eq!(out(&work, &["rev-parse", "HEAD"]), before);
 }

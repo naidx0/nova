@@ -46,9 +46,16 @@ you see its steps as they happen, and they fold into one line when it's done.
 one word for whether it can merge (**Ready to merge**, **Checks failing**, **Waiting on checks**, **Conflicts**,
 **Blocked**), each check with its page and, for a failing GitHub Actions job, the end of its log under **Log**, the
 review decision, the unresolved comments with the file and line each points at, and who took part. It reads again on
-its own while you look and stops once the request is merged or closed. When the request is ready, **Merge on GitHub**
-opens the pull request in your browser. Choose the merge method and confirm on GitHub. You can open the request
-at any time by selecting its title.
+its own while you look and stops once the request is merged or closed. You can open the request at any time by
+selecting its title.
+
+When the request is ready, **Merge** asks once: it names the base, the repository's merge method and the commit, with
+**Delete the branch on GitHub** set the way the repository sets it. Confirming merges exactly that commit; if someone
+pushed in between, GitHub refuses it. The panel then shows **Merging**, **Queued** (the repository's merge queue has
+it), **Merged**, or **Merge refused** with GitHub's reason. Nova keeps the merge going when you close the panel, and
+opening it again never sends a second one. If GitHub doesn't answer within 90 seconds, the panel says **Merge status
+unknown**; **Refresh** checks. When the details can't be read, the panel says so with **Refresh**, and Merge waits for
+a read that works. Forks merge on GitHub. **Merge on GitHub** opens the request in your browser instead.
 
 **Watch this PR and fix** sends the thread's agent a failing check's log, a conflict or new review comments from people
 with push access. It sends up to three follow-ups per commit and records each in its log. Turning it off cancels waiting

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fake `gh` for one pull request: the PR panel and its watch (seq-shell tests, the desktop's PR capture).
+"""Fake `gh` for one pull request: the PR panel, its merge and its watch (seq-shell tests, the desktop's PR capture).
 
     fake-gh-pr <world.json> <gh arguments...>
 
@@ -14,8 +14,15 @@ caller may rewrite between calls:
      "perms": {"<login>": "write"},`gh api repos/<o>/<r>/collaborators/<login>/permission`: the login's permission;
                                    a login not listed is not a collaborator (HTTP 404); null: every call fails
      "logs": {"<job id>": "..."},  `gh run view --job <id> --log-failed` answers; null: the call fails
+     "merge": null,                a string: `gh pr merge` refuses with it; else the request it names turns MERGED
+     "merge_queue": false,         true: the base requires a merge queue (`isMergeQueueEnabled` in every GraphQL
+                                   answer); `gh pr merge` succeeds and the request stays open, queued, and
+                                   `--delete-branch` is refused, as gh refuses it with a required queue
+     "merge_wait": 0,              seconds `gh pr merge` takes before it answers (a GitHub that does not answer)
      "view_wait": 0,               seconds `gh pr view` takes, on the world as it was when the call began
      "log_wait": 0}                seconds `gh run view --log-failed` takes, the same way
+
+`gh pr merge <url> --match-head-commit <sha>` refuses as GitHub does when that request's `headRefOid` is another commit.
 
 Every call appends its arguments, space separated, as one line to `<world.json>.log`, once it has read the world. No network, no token.
 """
@@ -55,6 +62,8 @@ def main():
         if answer is None:
             print("HTTP 502: Bad Gateway", file=sys.stderr)
             return 1
+        if world.get("merge_queue") and not after:
+            answer["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = True
         print(json.dumps(answer))
         return 0
     if args[:1] == ["api"] and args[-1].endswith("/permission"):
@@ -77,6 +86,32 @@ def main():
             print("HTTP 502: Bad Gateway", file=sys.stderr)
             return 1
         print(logs.get(job, ""))
+        return 0
+    if head == ["pr", "merge"]:
+        time.sleep(world.get("merge_wait") or 0)
+        # A test may rewrite the world while the merge waits: GitHub answers on the request as it is then.
+        with open(world_path, encoding="utf-8") as f:
+            world = json.load(f)
+        target = args[2] if len(args) > 2 else None
+        view = world.get("views", {}).get(target) or world.get("view") or {}
+        match = args[args.index("--match-head-commit") + 1] if "--match-head-commit" in args else None
+        if match is not None and match != view.get("headRefOid"):
+            print("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)", file=sys.stderr)
+            return 1
+        if world.get("merge_queue") and "--delete-branch" in args:
+            print("--delete-branch is not supported when the base branch requires a merge queue", file=sys.stderr)
+            return 1
+        refusal = world.get("merge")
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
+        if world.get("merge_queue"):
+            if world.get("graphql"):
+                world["graphql"]["data"]["repository"]["pullRequest"]["mergeQueueEntry"] = {"id": "queued"}
+        else:
+            view["state"] = "MERGED"
+        with open(world_path, "w", encoding="utf-8") as f:
+            json.dump(world, f)
         return 0
     print("fake gh: unsupported " + " ".join(args), file=sys.stderr)
     return 2

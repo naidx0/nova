@@ -350,6 +350,8 @@ pub struct Live {
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
     pub(crate) switch_checked: Mutex<HashMap<i64, SwitchBinding>>,
     pub(crate) pr_wake: Arc<Notify>,
+    /// Every in-app merge of a pull request, by URL and head commit (`crate::pr_merge`).
+    pub(crate) pr_merges: Mutex<crate::pr_merge::Book>,
     /// Each thread's pull request reader (`crate::pr_read`): one read at a time per thread.
     pub(crate) pr_readers: Mutex<HashMap<i64, crate::pr_read::Slot>>,
     /// Called as each pull request read begins; empty in the app.
@@ -910,6 +912,7 @@ impl Live {
             tails_done: Notify::new(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
+            pr_merges: Mutex::default(),
             pr_readers: Mutex::default(),
             pr_read_hook: Mutex::default(),
             events_wake: Arc::new(Notify::new()),

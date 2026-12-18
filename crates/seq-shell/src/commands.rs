@@ -1912,11 +1912,37 @@ impl Api {
         Ok(lv.thread_pr_status(thread_id, path).await)
     }
 
-    /// Everything thread `thread_id`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel").
+    /// Everything thread `thread_id`'s PR panel draws: `{status, detail, watch, merge}` (docs/CORE-API.md, "The PR
+    /// panel").
     pub async fn thread_pr_panel(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;
         let path = std::env::var_os("PATH").unwrap_or_default();
         Ok(lv.thread_pr_panel(thread_id, path).await)
+    }
+
+    /// Merge thread `thread_id`'s pull request at the `head` and `base` the panel showed, by the `method` its
+    /// confirmation named, deleting its branch on GitHub with `delete_branch`, a choice made against the repository default `delete_branch_default`: the merge book's
+    /// `{state, reason?, head, can_merge, method, delete_branch}` (docs/CORE-API.md, "The PR panel").
+    #[allow(clippy::too_many_arguments)]
+    pub async fn pr_merge(
+        &self,
+        thread_id: i64,
+        url: String,
+        head: String,
+        base: String,
+        method: sequence_core::worktree::MergeMethod,
+        delete_branch: bool,
+        delete_branch_default: bool,
+    ) -> R<serde_json::Value> {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let ask = crate::pr_merge::Ask {
+            head,
+            base,
+            method,
+            delete_branch,
+            delete_branch_default,
+        };
+        live_of(self)?.pr_merge(thread_id, url, ask, path).await
     }
 
     /// Mark thread `thread_id`'s draft pull request ready for review, then answer as `thread_pr_status` does.

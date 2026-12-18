@@ -60,6 +60,7 @@ pub mod parallax;
 pub mod peers;
 #[cfg(test)]
 mod pilot_morning_tests;
+pub mod pr_merge;
 pub(crate) mod pr_read;
 pub mod pr_watch;
 pub mod provider_env;
