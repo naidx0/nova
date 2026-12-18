@@ -1011,12 +1011,14 @@ impl Harness for AppHarness {
 
     /// MCP elicitation: the stdio wrapper's server asked a question mid-call. It is the run's `elicitation` question card
     /// (the one an ACP agent's form uses), naming the connector; a run nobody is at is declined by the hub without one.
-    /// The card belongs to the connector's save (its `launch_rev`): removing it withdraws the card, and an answer given
-    /// after it was removed or saved again goes back as a decline.
-    async fn connector_elicit(
+    /// The card belongs to the save the wrapper's token was authorized for (`rev`, its `launch_rev`): a row that no
+    /// longer names it gets no card, removing it withdraws the card, and an answer given after it was removed or saved
+    /// again goes back as a decline.
+    async fn connector_elicit_at(
         &self,
         caller: &Caller,
         connector: &str,
+        rev: &str,
         params: &Value,
     ) -> Result<Value, HarnessError> {
         let caller = &self.at(caller);
@@ -1027,16 +1029,43 @@ impl Harness for AppHarness {
             .connector(connector)
             .map_err(|e| HarnessError::Failed(e.to_string()))?
             .ok_or_else(|| HarnessError::Failed(format!("no connector {connector}")))?;
+        if rev.is_empty() || c.launch_rev != rev {
+            return Ok(sequence_core::asks::elicit_declined());
+        }
         let answer = self
             .0
             .hub
             .connector_elicit(&caller.run_id, &c, params)
             .await;
-        // The answer is for the save that asked: a connector removed or saved again meanwhile is declined.
-        if c.launch_rev.is_empty() || !self.connector_current(connector, &c.launch_rev) {
+        if !self.connector_current(connector, rev) {
             return Ok(sequence_core::asks::elicit_declined());
         }
         Ok(answer)
+    }
+
+    /// The store stays locked, on a thread of its own (its guard cannot move between tasks), from the check that the row
+    /// still names `rev` until the returned guard is dropped: no save or remove of the connector lands in between.
+    fn connector_hold(&self, connector: &str, rev: &str) -> Option<Box<dyn std::any::Any + Send>> {
+        let (held, checked) = std::sync::mpsc::sync_channel(0);
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (store, connector, rev) = (self.0.store.clone(), connector.to_owned(), rev.to_owned());
+        std::thread::spawn(move || {
+            let store = store.guard();
+            let current = !rev.is_empty()
+                && store
+                    .connector_launch_rev(&connector)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some(&rev);
+            if held.send(current).is_ok() && current {
+                let _ = released.recv();
+            }
+        });
+        checked
+            .recv()
+            .unwrap_or(false)
+            .then(|| Box::new(release) as Box<dyn std::any::Any + Send>)
     }
 
     /// #1205: the stdio wrapper's grant, from this app's stored row (never its command line). No row is an error, and

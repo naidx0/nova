@@ -1140,6 +1140,26 @@ pub trait Harness: Send + Sync {
             "this harness has nobody to ask".into(),
         ))
     }
+    /// The host's side of [`Self::connector_elicit`]: the socket calls it with the save (`rev`) the wrapper's token was
+    /// authorized for, never the row's current one, so a card is shown and answered for that save only. Harnesses
+    /// without connector rows have no saves to tell apart.
+    async fn connector_elicit_at(
+        &self,
+        caller: &Caller,
+        connector: &str,
+        rev: &str,
+        params: &Value,
+    ) -> Result<Value, HarnessError> {
+        let _ = rev;
+        self.connector_elicit(caller, connector, params).await
+    }
+    /// Hold connector `connector` at save `rev` while the answer to its question is written to the wrapper: `None` when
+    /// the row no longer names that save (the answer then goes back as a decline), otherwise a guard that keeps the row
+    /// from being saved or removed until it is dropped.
+    fn connector_hold(&self, connector: &str, rev: &str) -> Option<Box<dyn std::any::Any + Send>> {
+        self.connector_current(connector, rev)
+            .then(|| Box::new(()) as Box<dyn std::any::Any + Send>)
+    }
     /// Land a writing sub-agent's work: commit with a message, merge after gates or discard a clean worktree.
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         let _ = (caller, args);

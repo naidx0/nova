@@ -730,12 +730,28 @@ fn elicited(params: &Value) -> Option<Vec<Asked>> {
                 || ["writeOnly", "isSecret", "secret"]
                     .iter()
                     .any(|k| s[*k] == true);
+            // A choice's text limits are not checked: a pick with any, on the field, its items or one choice, is
+            // declined, never checked half-way. So is a text that must match one of several shapes (`anyOf`).
+            let limited = |o: &Value| {
+                ["minLength", "maxLength", "pattern", "format"]
+                    .iter()
+                    .any(|k| o.get(*k).is_some())
+            };
+            let branches = [
+                &s["oneOf"],
+                &s["anyOf"],
+                &s["items"]["oneOf"],
+                &s["items"]["anyOf"],
+            ];
             let unchecked = UNCHECKED.iter().any(|k| s.get(*k).is_some())
-                // A choice's text limits are not checked: such a pick is declined, never checked half-way.
+                || (kind == "text" && s.get("anyOf").is_some())
                 || (matches!(kind, "pick" | "picks")
-                    && ["minLength", "maxLength", "pattern", "format"]
-                        .iter()
-                        .any(|k| s.get(*k).is_some() || s["items"].get(*k).is_some()));
+                    && (limited(s)
+                        || limited(&s["items"])
+                        || branches
+                            .iter()
+                            .flat_map(|b| b.as_array().into_iter().flatten())
+                            .any(limited)));
             let nothing_to_pick = matches!(kind, "pick" | "picks") && choices.is_empty();
             if secret || unchecked || nothing_to_pick {
                 return None;

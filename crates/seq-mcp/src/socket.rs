@@ -519,6 +519,16 @@ fn reads(op: &str, v: &Value) -> bool {
 /// registered runs. Harnesses that register no secret retain the local-test/demo behavior; there `run` and `depth`
 /// are still what the caller reports.
 async fn dispatch(h: &dyn Harness, v: Value) -> Value {
+    dispatch_into(h, v, &mut None).await
+}
+
+/// [`dispatch`], keeping in `hold` what must outlive the reply's write: for a connector's question, the save the token
+/// was authorized for, held until the answer is out ([`Harness::connector_hold`]).
+async fn dispatch_into(
+    h: &dyn Harness,
+    v: Value,
+    hold: &mut Option<Box<dyn std::any::Any + Send>>,
+) -> Value {
     let caller: Caller = serde_json::from_value(v["caller"].clone()).unwrap_or(Caller {
         run_id: v["run"].as_str().unwrap_or_default().into(),
         depth: 0,
@@ -544,7 +554,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                 v["tool"].as_str().unwrap_or_default(),
                 &v["input"],
             ));
-    let connector = match call.scope() {
+    let (connector, rev) = match call.scope() {
         TokenScope::Connector {
             run_id,
             connector_id,
@@ -557,9 +567,9 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
             if !h.connector_current(connector_id, rev) {
                 return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
             }
-            connector_id.as_str()
+            (connector_id.as_str(), rev.as_str())
         }
-        TokenScope::Run if !connector_op && !forged => "",
+        TokenScope::Run if !connector_op && !forged => ("", ""),
         _ => {
             return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())})
         }
@@ -796,7 +806,21 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
                     .await
                     .map(|g| serde_json::to_value(g).unwrap_or_default()),
             ),
-            "connector_elicit" => wrap(h.connector_elicit(&caller, connector, &v["params"]).await),
+            // Asked and answered for the save the token was authorized for; the answer goes back only while the row
+            // still names it, held until it is written.
+            "connector_elicit" => match h
+                .connector_elicit_at(&caller, connector, rev, &v["params"])
+                .await
+            {
+                Ok(answer) => match h.connector_hold(connector, rev) {
+                    Some(held) => {
+                        *hold = Some(held);
+                        json!({ "ok": answer })
+                    }
+                    None => json!({ "ok": sequence_core::asks::elicit_declined() }),
+                },
+                Err(e) => json!({ "error": e }),
+            },
             "research" => wrap(h.research(&caller, &s("method"), v["args"].clone()).await),
             "worktree" => wrap(
                 match serde_json::from_value::<WorktreeArgs>(v["args"].clone()) {
@@ -906,6 +930,7 @@ pub async fn serve_listener(
             else {
                 return;
             };
+            let mut hold = None;
             let out = match crate::json_from_str::<Value>(&line) {
                 // A cancelled tool closes its connection. Release the run lease and
                 // subscription on EOF or listener shutdown even if nobody answers.
@@ -914,13 +939,21 @@ pub async fn serve_listener(
                         biased;
                         _ = shutdown.changed() => return,
                         _ = tokio::io::AsyncReadExt::read_u8(&mut reader) => return,
-                        out = dispatch(h.as_ref(), v) => out,
+                        out = dispatch_into(h.as_ref(), v, &mut hold) => out,
                     }
                 }
                 Ok(v) => dispatch(h.as_ref(), v).await,
                 Err(e) => json!({"error": HarnessError::Failed(e.to_string())}),
             };
-            let _ = w.write_all(format!("{out}\n").as_bytes()).await;
+            let line = format!("{out}\n");
+            let write = w.write_all(line.as_bytes());
+            // A held save keeps the host's store waiting: a wrapper that stops reading never holds it for long.
+            if hold.is_some() {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), write).await;
+            } else {
+                let _ = write.await;
+            }
+            drop(hold);
         });
     }
 }
@@ -1131,8 +1164,6 @@ mod lifecycle_tests {
         }
     }
 
-    /// A handoff's folder must reach the app through `seqd mcp` (this client) as it does from an in-process harness;
-    /// dropped, it meant a Pilot's coding thread worked in the channel's folder instead of the one it named.
     /// The socket authorizes a connector's token for one save (its launch_rev) and hands the host that save, not just the
     /// connector's id; the reply is written only while the host still holds that save. Saved again in between, the
     /// wrapper that asked is answered with a decline, never with an answer given under another save.
@@ -1244,6 +1275,8 @@ mod lifecycle_tests {
         }
     }
 
+    /// A handoff's folder must reach the app through `seqd mcp` (this client) as it does from an in-process harness;
+    /// dropped, it meant a Pilot's coding thread worked in the channel's folder instead of the one it named.
     /// Every field the agent sends arrives whole.
     #[tokio::test]
     async fn a_delegate_through_the_socket_arrives_with_every_field_it_was_sent() {

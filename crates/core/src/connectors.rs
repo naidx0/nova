@@ -2737,18 +2737,18 @@ pub fn server_line_in(
     forward_server_line(read, name, calls, &forms, allow)
 }
 
-// Keep interception and forwarding on the same object. Check the wire size before redaction can shrink it.
+// Keep interception and forwarding on the same object: the one the server sent, so a wrapper value that reads like a
+// method never changes what a message is. Only what goes on is redacted ([`forward_server_line`]), and an unreadable
+// line only ever as redacted text. The wire size is checked before redaction can shrink it, and after it.
 fn read_server_line(line: &str, forms: &[String]) -> Result<Value, String> {
-    let fits = line.len() <= MAX_SERVER_LINE;
-    let line = redact(line, forms);
-    if fits && line.len() <= MAX_SERVER_LINE {
-        if let Ok(v) = crate::json_from_str::<Value>(&lone_surrogates_replaced(&line)) {
+    if line.len() <= MAX_SERVER_LINE && redact(line, forms).len() <= MAX_SERVER_LINE {
+        if let Ok(v) = crate::json_from_str::<Value>(&lone_surrogates_replaced(line)) {
             if v.as_object().is_some_and(|o| !ambiguous(o)) {
                 return Ok(v);
             }
         }
     }
-    Err(line)
+    Err(redact(line, forms))
 }
 
 fn forward_server_line(
@@ -3241,16 +3241,16 @@ where
                     let read = read_server_line(&l, &forms);
                     if let Some(elicit) = &elicit {
                         let asked = read.as_ref().ok().filter(|m| m["method"] == "elicitation/create");
-                        // One with no id cannot be answered: dropped, never passed to the agent.
-                        if asked.is_some_and(|m| m.get("id").is_none()) {
-                            continue;
-                        }
                         if let Some(m) = asked {
-                            // Judged on what the server sent, never on the scrubbed line: a card that would show a
-                            // secret is declined, and nothing on it is rewritten.
-                            let sent = read_server_line(&l, &[]).ok();
-                            let id = sent.as_ref().map_or_else(|| m["id"].clone(), |v| v["id"].clone());
-                            let params = sent.map(|v| v["params"].clone()).filter(|p| {
+                            // One JSON-RPC cannot answer (no id, or one that is not a non-empty string or an integer)
+                            // is dropped, never passed to the agent.
+                            let id = m["id"].clone();
+                            if !(id.as_str().is_some_and(|s| !s.is_empty()) || id.is_i64() || id.is_u64()) {
+                                continue;
+                            }
+                            // Judged on what the server sent: a card that would show a secret is declined, and
+                            // nothing on it is rewritten.
+                            let params = Some(m["params"].clone()).filter(|p| {
                                 !short && !calls.is_empty() && asking.is_none() && !crate::asks::elicit_reveals(p, &forms)
                             });
                             if let Some(params) = params {
