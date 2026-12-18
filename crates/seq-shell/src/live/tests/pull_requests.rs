@@ -1266,3 +1266,108 @@ async fn a_reader_that_dies_answers_unknown_and_the_next_read_starts_again() {
     assert_eq!(v["state"], "open", "{v}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A thread in the [`pr_thread`] project with no stored request, on a checkout whose origin is the request's repository.
+fn unlinked_thread(dir: &std::path::Path, live: &Live) -> i64 {
+    let project = dir.join("project");
+    wt_git(
+        &project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/shop.git",
+        ],
+    );
+    let folder = project.to_string_lossy().into_owned();
+    let s = live.store.lock().unwrap();
+    s.create_thread_as("Unlinked", "codex", None, "chat", Some(&folder))
+        .unwrap()
+}
+
+/// Poll `fut` once: it has asked the reader and waits, unpolled, until the test awaits it.
+async fn ask_now<F: std::future::Future>(fut: std::pin::Pin<&mut F>) {
+    let waited = tokio::time::timeout(std::time::Duration::ZERO, fut).await;
+    assert!(waited.is_err(), "the read answered at once");
+}
+
+/// A caller gets the answer of the read it joined, never a later read's: a panel read's review threads survive a
+/// status read that finished before the panel's caller woke.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panel_keeps_its_own_read_when_a_later_read_finishes_first() {
+    let (dir, app, tid, gh) = pr_thread("pr-own-panel");
+    let live = app.live.clone();
+    let mut slow = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[(11, 12, "rui", "Off by one here.")]),
+    );
+    slow["view_wait"] = json!(1);
+    gh.set(slow);
+    let panel = live.thread_pr_panel(tid, gh.path.clone());
+    tokio::pin!(panel);
+    ask_now(panel.as_mut()).await;
+    until_called(&gh, "pr view", 1).await;
+    let status = live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(status["state"], "open", "{status}");
+    let v = panel.await;
+    assert_eq!(v["detail"]["threads"][0]["path"], "src/form.ts", "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A panel read that finds and stores the request keeps its answer though a link asked after a turn, read next, finds
+/// the request already stored and answers none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panel_keeps_the_request_it_found_when_a_discovery_follows() {
+    let (dir, app, _, gh) = pr_thread("pr-own-found");
+    let live = app.live.clone();
+    let bare = unlinked_thread(&dir, &live);
+    let mut slow = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    );
+    slow["view_wait"] = json!(1);
+    gh.set(slow);
+    let panel = live.thread_pr_panel(bare, gh.path.clone());
+    tokio::pin!(panel);
+    ask_now(panel.as_mut()).await;
+    until_called(&gh, "pr view", 1).await;
+    let reply = format!("Opened {URL} for review.");
+    live.find_pr_after_turn(bare, &reply, 0..=i64::MAX, gh.path.clone())
+        .await;
+    let v = panel.await;
+    assert_eq!(v["status"]["state"], "open", "{v}");
+    assert_eq!(v["status"]["url"], URL, "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two turns' links asked while a read is out each get tried, in order: the first turn's request, created in that
+/// turn, is linked though the second turn's link, outside its own turn, is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn links_from_two_turns_are_each_tried() {
+    let (dir, app, _, gh) = pr_thread("pr-two-turns");
+    let live = app.live.clone();
+    let bare = unlinked_thread(&dir, &live);
+    let mut slow = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    );
+    slow["view_wait"] = json!(1);
+    gh.set(slow);
+    let reply = format!("Opened {URL} for review.");
+    // An earlier turn's link, outside its turn and on another branch: not linked, and its read holds the reader.
+    let earlier = live.find_pr_after_turn(bare, &reply, 0..=1, gh.path.clone());
+    tokio::pin!(earlier);
+    ask_now(earlier.as_mut()).await;
+    until_called(&gh, "pr view", 1).await;
+    let first = live.find_pr_after_turn(bare, &reply, 0..=i64::MAX, gh.path.clone());
+    tokio::pin!(first);
+    ask_now(first.as_mut()).await;
+    let second = live.find_pr_after_turn(bare, &reply, 0..=1, gh.path.clone());
+    tokio::pin!(second);
+    ask_now(second.as_mut()).await;
+    tokio::join!(earlier, first, second);
+    let s = live.store.lock().unwrap();
+    assert_eq!(s.session_pr(bare).unwrap().as_deref(), Some(URL));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

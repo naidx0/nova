@@ -16,7 +16,7 @@ caller may rewrite between calls:
      "view_wait": 0,               seconds `gh pr view` takes, on the world as it was when the call began
      "log_wait": 0}                seconds `gh run view --log-failed` takes, the same way
 
-Every call appends its arguments, space separated, as one line to `<world.json>.log`. No network, no token.
+Every call appends its arguments, space separated, as one line to `<world.json>.log`, once it has read the world. No network, no token.
 """
 import json
 import sys
@@ -27,10 +27,11 @@ def main():
     # gh writes UTF-8 whatever the console's code page; a log line may hold any character.
     sys.stdout.reconfigure(encoding="utf-8")
     world_path, args = sys.argv[1], sys.argv[2:]
-    with open(world_path + ".log", "a", encoding="utf-8") as log:
-        log.write(" ".join(args) + "\n")
+    # Logged once the world is read: a test that waits for the call knows its answer is already fixed.
     with open(world_path, encoding="utf-8") as f:
         world = json.load(f)
+    with open(world_path + ".log", "a", encoding="utf-8") as log:
+        log.write(" ".join(args) + "\n")
     head = args[:2]
     if head == ["auth", "status"]:
         if world.get("auth", True):

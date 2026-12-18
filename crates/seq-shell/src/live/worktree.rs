@@ -366,20 +366,20 @@ impl Live {
     }
 
     /// One read of thread `tid`'s request and everything it changes; only the thread's reader runs it
-    /// (`crate::pr_read`). With `reply`, a request that reply named is linked when the thread has none stored; `plain`
-    /// reads the stored or branch's request too when that finds none.
+    /// (`crate::pr_read`). With `links`, the first a turn's reply named that GitHub confirms is linked when the thread
+    /// has none stored, and its index is returned; `plain` reads the stored or branch's request too when none links.
     pub(crate) async fn read_pr(
         &self,
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
-        reply: Option<(String, std::ops::RangeInclusive<i64>)>,
+        links: &[crate::pr_read::Candidate],
         plain: bool,
-    ) -> Value {
+    ) -> (Value, Option<usize>) {
         let (dir, url) = {
             let s = self.store.guard();
             let Some(t) = s.thread(tid).ok().flatten() else {
-                return json!({ "state": "none" });
+                return (json!({ "state": "none" }), None);
             };
             let dir = s
                 .thread_worktree(tid)
@@ -389,39 +389,49 @@ impl Live {
                 .filter(|w| std::path::Path::new(w).is_dir())
                 .or(t.project);
             let Some(dir) = dir else {
-                return json!({ "state": "none" });
+                return (json!({ "state": "none" }), None);
             };
             (
                 std::path::PathBuf::from(dir),
                 s.session_pr(tid).ok().flatten(),
             )
         };
-        let reply = reply.filter(|_| url.is_none());
-        if reply.is_none() && !plain {
-            return json!({ "state": "none" });
+        let links = if url.is_none() {
+            links.to_vec()
+        } else {
+            vec![]
+        };
+        if links.is_empty() && !plain {
+            return (json!({ "state": "none" }), None);
         }
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
         let read = crate::rt::spawn_blocking(move || {
-            if let Some((reply, turn)) = reply {
+            let mut failed = None;
+            for (i, (reply, turn)) in links.into_iter().enumerate() {
                 match linked_pr(&dir, &reply, turn, &path, &off) {
-                    Ok(st) => return Ok((st, true)),
-                    Err(e) if !plain => return Err(e),
-                    Err(_) => {}
+                    Ok(st) => return Ok((st, Some(i))),
+                    Err(e) => failed = Some(e),
                 }
             }
-            worktree::pr_status(&dir, url.as_deref(), &path, &off).map(|st| (st, false))
+            match failed {
+                Some(e) if !plain => Err(e),
+                _ => worktree::pr_status(&dir, url.as_deref(), &path, &off).map(|st| (st, None)),
+            }
         })
         .await;
-        match read {
-            Ok(Ok((st, discovering))) => {
+        let mut linked = None;
+        let answer = match read {
+            Ok(Ok((st, found))) => {
+                let discovering = found.is_some();
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let (changed, was_eligible) = {
                     let s = self.store.guard();
                     if discovering && !matches!(s.session_pr(tid), Ok(None)) {
-                        return json!({"state":"none"});
+                        return (json!({"state":"none"}), None);
                     }
+                    linked = found;
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
@@ -488,7 +498,8 @@ impl Live {
                 self.pr_watch_unread(tid);
                 json!({ "state": "unknown", "why": e.to_string() })
             }
-        }
+        };
+        (answer, linked)
     }
 
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
@@ -507,8 +518,12 @@ impl Live {
         path: std::ffi::OsString,
     ) {
         if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
-            self.pr_read(tid, crate::pr_read::Ask::Discover(reply.into(), turn), path)
-                .await;
+            self.pr_read(
+                tid,
+                crate::pr_read::Ask::Discover((reply.into(), turn)),
+                path,
+            )
+            .await;
         }
     }
 

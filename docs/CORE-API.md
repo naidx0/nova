@@ -1702,10 +1702,13 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   with no stored request reads that exact number only if the github.com repository matches its origin. It links the PR only when
   the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. Each thread has
   one reader (`crate::pr_read`) for its request: every read (the poll, the panel, the watch, `pr_watch_set`, that link
-  after a turn) asks it and waits for a read that began after the ask, and the reader applies each answer (the stored
-  state, the watch and its follow-ups, the events) before it begins the next, so reads of one thread never overlap and
-  an older answer never lands over a newer one. Asks made while a read is out share the next read. A reader that stops
-  before it answers (a panic) answers its callers `{state:"unknown"}`, and the next ask starts a fresh one. `thread_pr_status {thread_id}` reads it back through
+  after a turn) asks it and waits for a read that began after the ask. The reader applies each answer (the stored
+  state, the watch and its follow-ups, the events) before it begins the next, so two of its reads never overlap and
+  an older read never lands over a newer one. Asks made while a read is out join the next read, which reads what any
+  of them needs (the review threads for a panel; every distinct link, tried in the order asked until one links), and
+  each caller gets that read's answer, never a later one's; a link that was not the one linked answers `none`. A
+  reader that stops before it answers (a panic) answers its waiting callers `{state:"unknown"}`, and the next ask
+  starts a fresh one. `worktree_ship` stores the request it opened outside the reader. `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
