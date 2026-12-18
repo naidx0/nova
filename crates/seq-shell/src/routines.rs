@@ -1512,7 +1512,7 @@ fn run_mate(t: &Teammate) -> Teammate {
 
 /// Why a routine that only looks cannot run on another computer: the wire cannot carry a read-only seat.
 pub const READ_ONLY_HERE: &str =
-    "A routine that only looks runs on this computer: this Pilot runs on another one.";
+    "This Pilot runs elsewhere. Move it to this computer to run a routine that only looks.";
 
 /// The teammate's own chat (made on its first run, in the routine's folder), where its routine threads live.
 fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String> {
@@ -1569,6 +1569,7 @@ struct Plan {
 /// relaunch. A routine that is off, gone, already running, or changed since an approved relaunch was saved claims nothing.
 fn claim(
     s: &sequence_core::Store,
+    events: &dyn crate::Events,
     id: &str,
     why: &str,
     ask: &Ask,
@@ -1585,11 +1586,20 @@ fn claim(
             return Ok(None);
         }
     }
-    if tm::only_looks(&t, &r) && t.device.is_some() {
-        return Err(READ_ONLY_HERE.into());
-    }
     if s.routine_running(id) {
         return Err("That routine is already running.".into());
+    }
+    if tm::only_looks(&t, &r) && t.device.is_some() {
+        // A migration or a later Pilot edit can make a saved routine local-only. Consume the slot once.
+        if matches!(ask, Ask::Planned(_)) {
+            s.begin_routine_run(id, why, "failed", READ_ONLY_HERE)
+                .map_err(|e| e.to_string())?;
+            events.emit(
+                "routines://run",
+                serde_json::json!({ "teammate": id, "status": "failed", "note": READ_ONLY_HERE }),
+            );
+        }
+        return Err(READ_ONLY_HERE.into());
     }
     let run = match ask {
         Ask::Resume(key) => {
@@ -1626,7 +1636,7 @@ fn claim(
 fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), String> {
     let (t, r, id) = {
         let s = live.store.lock().expect("core locks do not poison");
-        match claim(&s, &t.id, why, &ask) {
+        match claim(&s, live.events.as_ref(), &t.id, why, &ask) {
             Ok(Some(claimed)) => claimed,
             Ok(None) => return Ok(()),
             Err(error) => {
@@ -3051,9 +3061,11 @@ mod tests {
         let p = plan(&t);
         {
             let s = store.lock().unwrap();
-            let (_, _, run) = claim(&s, &t.id, "manual", &Ask::Now).unwrap().unwrap();
+            let (_, _, run) = claim(&s, &crate::NoEvents, &t.id, "manual", &Ask::Now)
+                .unwrap()
+                .unwrap();
             s.end_routine_run(run, "done", "").unwrap();
-            let planned = claim(&s, &t.id, "every", &Ask::Planned(p)).unwrap();
+            let planned = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Planned(p)).unwrap();
             assert!(planned.is_none(), "a run came between");
         }
         let p = plan(&t);
@@ -3063,13 +3075,13 @@ mod tests {
         r.on = Some("app_start".into());
         store.lock().unwrap().put_teammate(&event).unwrap();
         let s = store.lock().unwrap();
-        let planned = claim(&s, &t.id, "every", &Ask::Planned(p)).unwrap();
+        let planned = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Planned(p)).unwrap();
         assert!(planned.is_none(), "its trigger changed");
         drop(s);
         let p = plan(&event);
         let s = store.lock().unwrap();
         assert!(
-            claim(&s, &t.id, "app_start", &Ask::Planned(p))
+            claim(&s, &crate::NoEvents, &t.id, "app_start", &Ask::Planned(p))
                 .unwrap()
                 .is_some(),
             "a plan that still holds starts it"
@@ -3086,7 +3098,9 @@ mod tests {
         let ask = |t: &Teammate| {
             let s = store.lock().unwrap();
             s.put_teammate(t).unwrap();
-            let (_, _, run) = claim(&s, &t.id, "every", &Ask::Now).unwrap().unwrap();
+            let (_, _, run) = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Now)
+                .unwrap()
+                .unwrap();
             let thread = s.create_thread("Routine", "claude", None).unwrap();
             s.set_routine_thread(run, thread).unwrap();
             let id = s
@@ -3217,5 +3231,30 @@ mod tests {
         assert_eq!(runs[0].status, "failed");
         assert_eq!(runs[0].note, error);
         assert_eq!(runs[0].thread_id, None);
+    }
+    #[test]
+    fn a_remote_routine_that_only_looks_records_one_failed_attempt() {
+        for access in [tm::Access::Read, tm::Access::Work] {
+            let (live, store, _dir, _asks) = live_on();
+            let mut t = hourly(access);
+            t.routine.as_mut().unwrap().since = Some(0);
+            t.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: String::new(),
+            });
+            if access == tm::Access::Work {
+                t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+            }
+            store.lock().unwrap().put_teammate(&t).unwrap();
+            tick(&live, None);
+            tick(&live, None);
+            let s = store.lock().unwrap();
+            let runs = s.routine_runs(Some(&t.id), 5).unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].status, "failed");
+            assert_eq!(runs[0].note, READ_ONLY_HERE);
+            assert!(runs[0].ended_at.is_some());
+            assert!(!s.routine_running(&t.id));
+        }
     }
 }

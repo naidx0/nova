@@ -592,7 +592,11 @@ impl Api {
                 .teammate(&id)
                 .map_err(e)?
                 .ok_or("That teammate is gone.")?;
-            if routine.as_ref().is_some_and(|r| tm::only_looks(&t, r)) && t.device.is_some() {
+            if routine
+                .as_ref()
+                .is_some_and(|r| r.enabled && tm::only_looks(&t, r))
+                && t.device.is_some()
+            {
                 return Err(crate::routines::READ_ONLY_HERE.into());
             }
             t.routine = match routine {
@@ -1740,6 +1744,35 @@ mod overview_tests {
         assert_eq!(row(&api), (true, true));
     }
 
+    #[test]
+    fn a_migrated_remote_routine_can_be_switched_off_and_edited() {
+        let api = api();
+        let mut r = Routine {
+            enabled: true,
+            prompt: "Check CI".into(),
+            every_minutes: Some(30),
+            access: Some(tm::Access::Read),
+            notice: Some(tm::ACCESS_NOTICE.into()),
+            ..Default::default()
+        };
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = pilot(&s, "atlas", "Atlas", Some(r.clone()));
+            t.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: String::new(),
+            });
+            s.put_teammate(&t).unwrap();
+        }
+        let save = |r| api.teammate_routine_set("atlas".into(), Some(r));
+        r.enabled = false;
+        assert!(!save(r.clone()).unwrap().routine.unwrap().enabled);
+        r.name = Some("Test results".into());
+        assert_eq!(save(r.clone()).unwrap().routine.unwrap().name, r.name);
+        r.enabled = true;
+        assert_eq!(save(r).unwrap_err(), crate::routines::READ_ONLY_HERE);
+        assert!(!api.routines_overview(None).unwrap()[0].routine.enabled);
+    }
     /// A Pilot on another computer cannot take a routine that only looks: the wire to it cannot carry a read-only seat,
     /// so the save fails closed rather than running it with the Pilot's full access there.
     #[test]
