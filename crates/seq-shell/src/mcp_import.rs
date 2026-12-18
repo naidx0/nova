@@ -801,6 +801,7 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
+    const INLINE_REASON: &str = "Has a credential in its command: add it by hand";
     const TOKEN: &str = "ghp_PLANTED0000secret";
 
     fn fixture(name: &str) -> PathBuf {
@@ -1148,9 +1149,9 @@ mod tests {
         );
     }
 
-    /// Import now offers secure replacement fields for inline values. Add still rejects the raw command.
+    /// Dropping a flag or translating a query to a header changes the server's protocol.
     #[test]
-    fn a_credential_in_a_command_line_or_an_address_is_hidden_and_requires_entry() {
+    fn a_credential_in_a_command_line_or_an_address_is_hidden_and_skipped() {
         const PW: &str = "pw-PLANTED-7731";
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
@@ -1173,23 +1174,10 @@ mod tests {
         let found = |n: &str| s.servers.iter().find(|f| f.name == n).unwrap();
         for n in ["flag", "joined", "bare", "db", "query", "userinfo", "named"] {
             let f = found(n);
-            assert_eq!(f.skip, None, "{n}");
-            assert_eq!(f.secrets.len(), if n == "named" { 3 } else { 1 });
-            assert!(f
-                .secrets
-                .iter()
-                .all(|p| p.keep == "enter" && p.var.is_none()));
+            assert_eq!(f.skip.as_deref(), Some(INLINE_REASON), "{n}");
+            assert!(f.secrets.is_empty() && f.args.is_empty() && f.url.is_empty());
+            assert!(f.command.is_empty());
         }
-        assert_eq!(
-            found("flag").args,
-            ["-y", "tracker-mcp", "--api-key", "[hidden]"]
-        );
-        assert_eq!(found("joined").args, ["--token=[hidden]"]);
-        assert_eq!(found("db").args[1], "[hidden]");
-        assert_eq!(
-            found("query").url,
-            "https://mcp.example.test/mcp?api_key=[hidden]"
-        );
         assert_eq!(found("fine").skip, None);
         let store = Store::memory_db().unwrap();
         let vault = cx::MemSecrets::default();
@@ -1213,7 +1201,7 @@ mod tests {
         let added: Vec<&str> = got.added.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(added, ["fine"]);
         assert_eq!(got.skipped.len(), 7);
-        assert!(got.skipped.iter().all(|s| s.reason.starts_with("Enter ")));
+        assert!(got.skipped.iter().all(|s| s.reason == INLINE_REASON));
         let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
         assert!(!kept.contains(TOKEN) && !kept.contains(PW), "{kept}");
         // Added by hand, the same command line is refused before anything is kept.
@@ -1545,7 +1533,7 @@ mod tests {
     }
 
     #[test]
-    fn inline_values_are_reentered_only_as_variables_and_headers() {
+    fn even_entered_values_cannot_enable_a_server_with_inline_credentials() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".claude.json");
         let file = serde_json::json!({"mcpServers":{
@@ -1557,19 +1545,26 @@ mod tests {
         let scanned = scan(Source::Claude, &path, &env, &[]);
         let preview = crate::json_to_string(&scanned).unwrap();
         assert!(!preview.contains("planted") && !preview.contains("abcdefghijklmnopqrst"));
+        // The old import form could supply guessed names. Even a direct RPC with them must not save anything.
         let mut typed = Typed::new();
+        assert_eq!(scanned.servers.len(), 2);
         for server in &scanned.servers {
-            assert!(server.skip.is_none());
-            assert_eq!(
-                server.secrets.len(),
-                if server.name == "local" { 5 } else { 3 }
-            );
-            for p in &server.secrets {
-                assert_eq!(p.keep, "enter");
+            assert_eq!(server.skip.as_deref(), Some(INLINE_REASON));
+            assert!(server.secrets.is_empty());
+            for key in [
+                "TOKEN",
+                "API_KEY",
+                "PRIVATE",
+                "MCP_ARG_6",
+                "MODE",
+                "Authorization",
+                "access",
+                "X-PWD",
+            ] {
                 typed
                     .entry(server.name.clone())
                     .or_default()
-                    .insert(p.key.clone(), "entered".into());
+                    .insert(key.into(), "entered".into());
             }
         }
         let store = Store::memory_db().unwrap();
@@ -1591,17 +1586,11 @@ mod tests {
         assert_eq!(run(&Typed::new()).skipped.len(), 2);
         assert!(store.connectors().unwrap().is_empty());
         let got = run(&typed);
-        assert_eq!(got.added.len(), 2);
-        assert_eq!(got.added[0].args, ["serve"]);
-        assert_eq!(got.added[1].url, "https://docs.example.test/mcp?mode=read");
-        for c in got.added {
-            for k in &c.secrets {
-                assert_eq!(
-                    cx::Secrets::get(&vault, &c.id, &k.key).unwrap().as_deref(),
-                    Some("entered")
-                );
-            }
-        }
+        assert!(got.added.is_empty());
+        assert_eq!(got.skipped.len(), 2);
+        assert!(got.skipped.iter().all(|s| s.reason == INLINE_REASON));
+        assert!(store.connectors().unwrap().is_empty());
+        assert!(vault.0.lock().unwrap().is_empty());
         let kept = crate::json_to_string(&store.connectors().unwrap()).unwrap();
         assert!(!["planted", "entered", "abcdefghijklmnopqrst", "[hidden]"]
             .iter()
