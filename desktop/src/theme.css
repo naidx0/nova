@@ -6451,3 +6451,10 @@ button.blockLink:not(:disabled):hover {
 .historyFoot {
   padding-block: var(--space-12);
 }
+.artifactChipGroup > .artAct:not(:last-child) {
+  border-radius: 0;
+}
+/* Context menus and arrow-key submenu changes are instant, including the transition out of the file check. */
+.menu.outputMenu {
+  animation: none;
+}
