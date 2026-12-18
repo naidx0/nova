@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("nova", {
   openExternal: (url) => ipcRenderer.invoke("openExternal", url),
   openHtml: (html) => ipcRenderer.invoke("openHtml", html),
   previewDocument: (bytes, name) => ipcRenderer.invoke("previewDocument", bytes, name),
+  outputAction: (ref, action, id) => ipcRenderer.invoke("outputAction", ref, action, id),
   openFile: (spec) => ipcRenderer.invoke("openFile", spec),
   showFile: (spec) => ipcRenderer.invoke("showFile", spec),
   update: (op, arg) => ipcRenderer.invoke("update", op, arg),
