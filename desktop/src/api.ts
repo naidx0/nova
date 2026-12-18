@@ -591,7 +591,19 @@ export type Artifact = {
   language: string;
   path?: string;
 };
+/** What a connector's server last answered (`connectors_list` `states`). */
+export type ServerState = { answer: "ok" | "needs_sign_in" | "broken" | "not_asked"; error?: string };
+/** How a connector's server starts (`connector_launch`, Show command): read from the credential store when asked. */
+export type Spec = { command?: string; args?: string[]; url?: string };
 export type Connector = {
+  instance?: string;
+  /** The command's file name, or the address's scheme and host: all the list keeps of how it starts. */
+  program?: string;
+  host?: string;
+  /** Which save of how it starts the row names (the wrapper's `--rev`). */
+  launch_rev?: string;
+  /** Why it cannot start: the credential store did not give how it starts. */
+  keychain?: string;
   id: string;
   name: string;
   providers: Record<string, boolean>;
@@ -1110,7 +1122,7 @@ export interface DesktopRpc {
       prs: PullRequest[];
     },
   ];
-  tools: [NoArgs, { catalog: Data[]; installed: Connector[] }];
+  tools: [NoArgs, { catalog: Data[]; installed: Connector[]; states: Record<string, ServerState> }];
   connect: [{ id: string; token?: string }, Connector];
   mcp: [
     {
@@ -1248,13 +1260,28 @@ export interface DesktopRpc {
   computer_state: [NoArgs, unknown];
   connector_sign_in_cancel: [{ id: string }, boolean];
   connector_test: [{ id: string }, Data];
+  connector_try: [
+    {
+      draft: { name: string; kind: "stdio" | "http"; command: string; args: string[]; url: string };
+      secrets: Array<{ key: string; place: "env" | "header"; value: string }>;
+    },
+    { tools: string[]; error?: string | null; sign_in: boolean },
+  ];
+  connector_launch: [{ id: string }, Spec];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
-    { source: string; names: Array<string>; agents: Array<string> },
+    {
+      source: string;
+      names: Array<string>;
+      digests: Record<string, string>;
+      values?: Record<string, Record<string, string>>;
+      agents: Array<string>;
+    },
     Data,
   ];
   connectors_import_scan: [NoArgs, Array<Data>];
+  connectors_import_show: [{ source: string; name: string; digest: string }, Spec];
   connectors_strict_set: [{ on: boolean }, boolean];
   control_list: [{ kind: string; project?: string | null }, Array<ControlItem>];
   control_run_mate: [{ project: string; item_id: string; by: string }, unknown];

@@ -3218,10 +3218,41 @@ kept). A profile never holds a secret: env and header *values* live in the OS cr
 Manager target `Sequence connector/<id>/<key>`, macOS Keychain service `Sequence connector` account `<id>/<key>`, the Secret
 Service with the same attributes); the profile keeps their names.
 
+**Launch specs.** How a connector's server starts, its whole command line (`command`, `args`) or its whole address (`url`,
+with any user, path and query), is one credential store item per connector, key `@spec` (`connectors::LAUNCH_KEY`,
+`seq_vault::CONNECTOR_SPEC_KEY`; `@` is in no variable or header name, so no secret is ever kept under it or sent as it),
+`connectors::Spec` as JSON with the `rev` of the save that wrote it, at most 2,560 bytes, so nothing decides which part
+of it is a secret. The profile keeps the command's file name (`program`), the address's scheme and host (`host`), the
+transport (`kind`), the key names and `launch_rev`, a random id each save of a changed spec rotates; `command`, `args`
+and `url` are never written to the database, an event, the UI or an agent's config, and never cross machines. Nothing
+keeps a spec between reads: each read of a row, Show command, a count, a corpus sync and the wrapper ask the credential
+store again (`Store::launch_spec`, `connectors::read_spec`). A spec the store does not give, or one whose `rev` is not the
+row's `launch_rev` (another save wrote it), leaves the row with no command or address and `keychain` saying why
+(`Needs the keychain: ...`): nothing starts it, and its row reads that as its state. A store opened from a file reads
+specs from this process's credential store (`connectors::use_keychain`, set by the app and by `seqd` at start). The
+wrapper's command line names the save, `seqd connector-run --id <id> --rev <launch_rev>`: the app authorizes it only
+while the row still has that `launch_rev`, and the wrapper starts only a spec with that `rev`, so a run launched before a
+connector was removed and added again (or changed) starts nothing. The wrapper's socket token is minted for that save
+too (`seq_mcp::TokenScope::Connector { rev }`), and every request it makes is refused once the row names another
+(`Harness::connector_current`), so a wrapper still running from the old save gets no further answer. An add whose spec
+or row the store refuses deletes the secrets it wrote; the 2,560-byte limit is measured on the spec with its revision. A row an older build wrote moves its command line or
+address into the credential store at start (`connectors::move_launch_specs`), the row rewritten without it and without
+its `last_error` in the same statement; one the store does not keep stays as it was, reads `keychain`, and moves at a
+later start. Remove deletes the item with the row's secrets. Each secret stays its own item beside it (one item cannot
+hold them: Windows caps an item at 2,560 bytes, and a sign-in renews its own items).
+
+**What a server says.** A row's `last_error` is one of fixed words (`connectors::FAULTS`: "Could not start.", "The server
+answered with an error.", "Could not reach the server.", "Needs the keychain.", the 401 sign-in request, GitHub's
+sign-in request), never a server's or a program's own text. What a server sends back (tool names, tool results, what
+Test shows in the moment) has its secrets scrubbed, not its launch spec: a server that repeats its own command line or
+address can still show it there. The HTTP bridge names an address by scheme and host only, without port, on stderr and
+in its errors.
+
 ```jsonc
 // Connector (connectors_list, connector_add, connector_set)
 { "id": "c-github", "name": "GitHub", "server": "seqc_github", "kind": "stdio",      // kind: "stdio" | "http"
-  "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "url": "",
+  "program": "npx", "launch_rev": "01a2...",                                           // "host": "https://mcp.example.com" for http
+  // "keychain": "Needs the keychain: ..." when the credential store did not give its launch spec
   "secrets": [{ "key": "GITHUB_TOKEN", "place": "env" }],                              // place: "env" | "header" (http only)
   "providers": { "claude": true, "codex": false }, "teammates": { "ada": false }, "subagents": false,
   "all_agents": true,                                                                  // absent when off
@@ -3229,7 +3260,8 @@ Service with the same attributes); the profile keeps their names.
   "tools_tokens": 2031, "checked_at": 1792600000000, "last_error": null }
 // ConnectorsView (connectors_list)
 { "connectors": [Connector], "totals": [{ "provider": "claude", "tools": 40, "est_tokens": 2031, "connectors": 1,
-  "uncounted": 0, "warn": true }], "strict": false, "warn_at": 30, "harness_tools": 14 }
+  "uncounted": 0, "warn": true }], "strict": false, "warn_at": 30, "harness_tools": 14,
+  "states": { "c-github": { "answer": "broken", "error": "Could not start." } } }  // answer: ok | needs_sign_in | broken | not_asked
 ```
 
 | App command | args | returns |
@@ -3240,10 +3272,13 @@ Service with the same attributes); the profile keeps their names.
 | `connector_set` | `{ id, who, on? }`: `who` `agents` (every agent), an agent id, `teammate:<id>` (`on` null clears it) or `subagents` | `Connector` |
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
+| `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
+| `connector_launch` | `{ id }` | `{ command?, args?, url? }`: Show command (Hide puts it away), its launch spec read from the credential store now and kept nowhere; an error says why when the store does not give it |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
-| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "codex" \| "cursor", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env", var? }], scope, skip? }] }]` |
-| `connectors_import` | `{ source, names, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents`, its tools counted after |
+| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, program?, host?, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import_show` | `{ source, name, digest }` | `{ command?, args?, url? }`: Show command on the import sheet, the server's line read from the file again for the entry looked at, kept nowhere |
+| `connectors_import` | `{ source, names, digests: { <server>: digest }, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
 
 **Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
 connector `id` is reached, never a command or address the caller names; an unknown id fails with `That connector is
@@ -3262,13 +3297,40 @@ JSON, cut at 64 KiB; `truncated` says it was cut there, or that a stdio server's
 wrapper (32 KiB of body, its `[truncated N ...]` marker line). Every kept secret is scrubbed from the tools, their
 descriptions and schemas, the output and every error, a failed HTTP hello included.
 
-**Import** (ui-wave2 slices 2 and 13, `crates/seq-shell/src/mcp_import.rs`): the servers in Claude Code's `~/.claude.json`
-(`mcpServers`, then each project's), Codex's `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`)
-and Cursor's `~/.cursor/mcp.json`, read-only (the files are never written). A scan carries secret names only; at import the
-file is read again and each value goes straight to the credential store. A value naming a variable (`${VAR}`,
-`${env:VAR}`, `$VAR`, Codex `env_vars`, `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment
-when set (`keep: "store"`, `var` names it), else left in the environment (`keep: "env"`). `skip` says why a server is not
-imported: already a connector, listed twice, an SSE server, or what `validate` refuses. A parse error never quotes the file.
+**Import** (ui-wave2 slices 2 and 13, `crates/seq-shell/src/mcp_import.rs`; Customize > Connectors > Import): the servers
+in Claude Code's `~/.claude.json` (`mcpServers`, then each project's), Claude Desktop's `claude_desktop_config.json`
+(`mcpServers`, in `%APPDATA%\Claude`, `~/Library/Application Support/Claude` or `~/.config/Claude`), Codex's
+`$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`), Cursor's `~/.cursor/mcp.json` and VS Code's
+user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read-only (the files are never written). A scan
+carries secret names and each server's command file name or address host only; its whole line is read again when the
+person asks (`connectors_import_show`), and an import puts it straight into the credential store as the connector's launch
+spec. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
+`bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
+it), else left in the environment (`keep: "env"`), which only a command's variable can be: a header's variable that is
+not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here
+falls back to the default written in the file. A value written in the file is read again at import and kept in the
+credential store as every connector value is (`keep: "store"`). A VS Code `${input:...}` reads `keep: "enter"`: the person
+types it on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still
+missing one is skipped (`Enter <key> to import it.`). `skip` says why a server is not imported: already a connector (by
+name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
+same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
+`validate` refuses. A parse error never quotes the file. Each server's `digest` binds an import to what the person looked
+at: an HMAC-SHA-256, under a key the app makes when it starts, of the entry as read (source, scope, transport eligibility, name, command line, address, secret
+plan and values). `connectors_import` reads the file again and imports a server only when its entry's digest is the one in
+`digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
+before you import it.`, and nothing of it is kept or started.
+
+**A credential on a command line or in an address** is not looked for: Add, Test and Import take every command line and
+address as written, and the whole of it goes to the credential store as the launch spec. Without a random key the scan returns an empty digest and import refuses the entry. A rescan clears submitted values and keeps
+only unsubmitted selections whose source and digest are still offered.
+
+**Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
+`connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is
+asked with the typed headers, for its tools, as a count asks a saved connector (15 s). Nothing is saved and no value
+reaches the credential store; the `tools` and an `error` have every typed value scrubbed (a server can echo what it was
+given; a saved HTTP server's count scrubs its kept headers the same way before it records anything), and `sign_in` is true when the server answered
+401 (plain HTTP offers a header, HTTPS offers sign-in once added). **A row's state** in `connectors_list` (`states`, by id) is the same answer `agent_tools`
+reads (`ok`, `needs_sign_in`, `broken` with `error`, `not_asked`), read with the credential store outside the store lock.
 
 Event `connectors://changed` after every change. Checks (core `validate`, mirrored in `connectorsapi.ts` `checkDraft`): a name of
 1 to 40 characters, unique; a stdio command; an `https://` URL (or `http://localhost`, `127.0.0.1`, `[::1]`); at most 16 secrets,

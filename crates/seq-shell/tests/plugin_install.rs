@@ -290,7 +290,10 @@ async fn an_events_feed_posts_each_new_event_to_its_thread_once() {
     .unwrap();
 
     let (hub, _asks) = ApprovalHub::new(Mode::Ask);
-    let store = Arc::new(Mutex::new(sequence_core::Store::memory_db().unwrap()));
+    // Launch specs in the debug profile's credential store, where the feed's pull reads them.
+    let mut db = sequence_core::Store::memory_db().unwrap();
+    db.set_connector_specs(Arc::new(seq_shell::connectors::Vault));
+    let store = Arc::new(Mutex::new(db));
     let api = Api {
         store: store.clone(),
         trace_db_path: None,

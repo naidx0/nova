@@ -256,18 +256,11 @@ fn config_rows(
     existing: &[Connector],
 ) -> (Vec<SubConnector>, Vec<String>) {
     let env = |k: &str| std::env::var(k).ok();
-    let codex_home = std::env::var_os("CODEX_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+    let homes = mcp_import::Homes::here(live.home.clone());
     let mut out = vec![];
     let mut reasons = vec![];
     for source in [mcp_import::Source::Codex, mcp_import::Source::Cursor] {
-        let scan = mcp_import::scan(
-            source,
-            &source.path(&live.home, codex_home.as_deref()),
-            &env,
-            existing,
-        );
+        let scan = mcp_import::scan(source, &source.path(&homes), &env, existing);
         out.extend(scan.servers.iter().map(|f| {
             SubConnector {
                 id: format!("{}:{}", source.id(), cx::slug(&f.name)),
@@ -683,15 +676,12 @@ impl Api {
         let source = mcp_import::Source::from_id(source)
             .ok_or_else(|| format!("\"{source}\" is not a subscription source."))?;
         let home = live.home.clone();
-        let codex_home = std::env::var_os("CODEX_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
         let slug = slug.to_string();
         let id = id.to_string();
         let store = self.store.clone();
         let detail = crate::rt::spawn_blocking(move || -> Result<String, String> {
             let env = |k: &str| std::env::var(k).ok();
-            let path = source.path(&home, codex_home.as_deref());
+            let path = source.path(&mcp_import::Homes::here(home));
             let existing = store.lock().unwrap().connectors().map_err(crate::e)?;
             let scan = mcp_import::scan(source, &path, &env, &existing);
             let Some(f) = scan.servers.iter().find(|f| cx::slug(&f.name) == slug) else {
@@ -707,6 +697,8 @@ impl Api {
                     &path,
                     &env,
                     std::slice::from_ref(&name),
+                    &std::collections::BTreeMap::from([(name.clone(), f.digest.clone())]),
+                    &mcp_import::Typed::new(),
                     &[],
                 )?
             };

@@ -18,6 +18,13 @@ regexTarget = "line"
 regexes = ['''let secret = "tok/abcdef123"''']
 
 [[allowlists]]
+description = "a fake base64-shaped token in the deleted classifier table test, still in this branch's history (69d64c3a)"
+condition = "AND"
+paths = ['''^crates/core/src/connectors\.rs$''']
+regexTarget = "line"
+regexes = ['''^\s*\(vec!\["--token\=aB\+DeFgH\/jKlmNopqRst\=\="\], true\),\s*$''']
+
+[[allowlists]]
 description = "a fake signed-in token in a unit test"
 condition = "AND"
 paths = ['''^crates/seq-shell/src/connectors\.rs$''']

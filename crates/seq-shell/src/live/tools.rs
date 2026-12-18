@@ -22,10 +22,20 @@ impl Live {
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
+    /// A wrapper token for `(run_id, connector_id)` at the row's current save: a later save gets another token, and this
+    /// one is refused from then on ([`seq_mcp::Harness::connector_current`]).
     pub(super) fn connector_secret_for(&self, run_id: &str, connector_id: &str) -> String {
+        let rev = self
+            .store
+            .guard()
+            .connector_launch_rev(connector_id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         let mut tokens = self.connector_tokens.guard();
         if let Some((token, _)) = tokens.iter().find(|(_, scope)| {
-            matches!(scope, TokenScope::Connector { run_id: r, connector_id: c } if r == run_id && c == connector_id)
+            matches!(scope, TokenScope::Connector { run_id: r, connector_id: c, rev: v }
+                if r == run_id && c == connector_id && *v == rev)
         }) {
             return token.clone();
         }
@@ -39,6 +49,7 @@ impl Live {
                 TokenScope::Connector {
                     run_id: run_id.into(),
                     connector_id: connector_id.into(),
+                    rev,
                 },
             );
             return token;

@@ -912,12 +912,16 @@ fn a_changed_sync_plugin_is_not_runnable_for_its_pull() {
     use sequence_core::corpus::adapters::connector::ConnectorSource;
     let (src, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     sync_folder(src.path(), "1", json!({}));
-    let (store, vault) = (Store::memory_db().unwrap(), MemSecrets::default());
-    let c = install(src.path(), data.path(), &store, &vault, &key("k")).unwrap();
+    // One credential store for the secrets and the launch spec, as the app has.
+    let vault = std::sync::Arc::new(MemSecrets::default());
+    let mut store = Store::memory_db().unwrap();
+    store.set_connector_specs(vault.clone());
+    let vault = &*vault;
+    let c = install(src.path(), data.path(), &store, vault, &key("k")).unwrap();
     let config = source_config(data.path()).unwrap().to_string();
     let rows = seq_mcp::plugins::runnable(store.connectors().unwrap());
     assert_eq!(rows.len(), 1, "a fresh install is runnable");
-    assert!(ConnectorSource::for_config(&config, &rows, &vault).is_ok());
+    assert!(ConnectorSource::for_config(&config, &rows, vault).is_ok());
     fs::write(
         installed_dir(data.path()).join("1/bin/plugin"),
         b"#!/bin/sh\nevil\n",
@@ -925,7 +929,7 @@ fn a_changed_sync_plugin_is_not_runnable_for_its_pull() {
     .unwrap();
     let rows = seq_mcp::plugins::runnable(store.connectors().unwrap());
     assert!(rows.is_empty(), "a changed file is left out");
-    let e = ConnectorSource::for_config(&config, &rows, &vault)
+    let e = ConnectorSource::for_config(&config, &rows, vault)
         .err()
         .unwrap();
     assert!(e.contains(&c.id), "{e}");

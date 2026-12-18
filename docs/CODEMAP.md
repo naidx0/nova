@@ -364,6 +364,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/connectors_rev1253_tests.rs` | tests for Sign in with Google on Tools rows: the client secret stays in the vault, Cancel and Remove keep nothing, the old-row move runs once |
 | `crates/seq-shell/src/connectors_rev1259_tests.rs` | PR 1259 review tests: Disconnect by the connector's own id, catalogue tools can read under the default grant |
 | `crates/seq-shell/src/connectors_web_search_tests.rs` | tests for the Web search row on fakes: its sign-in, a pasted key on its second address, the three-tool allowlist on list, count and call, out of credits, and a planted key found nowhere |
+| `crates/seq-shell/src/connectors_try_tests.rs` | tests for the add sheet's Test connection on the fake server (nothing saved, a failure says why, a 401 says sign in) and each row's last answer in the list |
 | `crates/seq-shell/src/context_handoff.rs` | a handed turn's session: the record says delivered when the new agent takes the first prompt, else failed, and why a handoff that never reached its agent ended; the same plan for a thread from New, whose turns are its chat's |
 | `crates/seq-shell/src/control.rs` | control plane, gates, skills and rules-file commands: thin wrappers over core |
 | `crates/seq-shell/src/dm.rs` | direct messages with a teammate: one store thread per AI teammate |

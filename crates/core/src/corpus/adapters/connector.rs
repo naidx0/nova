@@ -20,6 +20,8 @@ const PARTS_MAX: usize = 200;
 /// One read-scope tool of one connector, as a corpus source.
 pub struct ConnectorSource {
     c: Connector,
+    /// How its server starts, read from the credential store when the source was made (each sync makes one).
+    spec: cx::Spec,
     tool: String,
     args: Value,
     /// A source's declared field mapping (`map` config): document field -> item key. Empty: every
@@ -151,8 +153,10 @@ impl ConnectorSource {
             values.push(value.clone());
             env.push((s.key.clone(), value));
         }
+        let spec = cx::read_spec(secrets, &c.id, &c.launch_rev)?;
         Ok(Self {
             c,
+            spec,
             tool,
             args,
             map,
@@ -219,8 +223,9 @@ impl Adapter for ConnectorSource {
     /// One `tools/call`, on a thread of its own: a sync caller may be inside a runtime or on a bare thread, and
     /// building one inside the other panics. The server is killed when the exchange ends or times out.
     fn pull(&self, _: &str) -> Result<Pull, String> {
-        let (c, tool, args, env) = (
+        let (c, spec, tool, args, env) = (
             self.c.clone(),
+            self.spec.clone(),
             self.tool.clone(),
             self.args.clone(),
             self.env.clone(),
@@ -232,7 +237,7 @@ impl Adapter for ConnectorSource {
                 .build()
                 .map_err(|e| e.to_string())?
                 .block_on(async move {
-                    let mut child = cx::spawn_server(&c.command, &c.args, &env)
+                    let mut child = cx::spawn_server(&spec.command, &spec.args, &env)
                         .map_err(|e| format!("{} did not start: {e}", c.name))?;
                     let got =
                         tokio::time::timeout(CALL_TIMEOUT, call(child.as_mut(), &tool, &args))
@@ -321,6 +326,10 @@ mod tests {
             command: "server".into(),
             args: vec![],
             url: String::new(),
+            program: String::new(),
+            host: String::new(),
+            launch_rev: "r1".into(),
+            keychain: None,
             secrets: vec![SecretKey {
                 key: "SLACK_TOKEN".into(),
                 place: cx::Place::Env,
@@ -345,6 +354,17 @@ mod tests {
             )]),
             extra: Default::default(),
         }
+    }
+
+    /// Keep `c`'s launch spec in `v`, as the save that wrote the row did.
+    fn keep(v: &MemSecrets, c: &Connector) {
+        let spec = cx::Spec {
+            command: c.command.clone(),
+            args: c.args.clone(),
+            url: c.url.clone(),
+            rev: c.launch_rev.clone(),
+        };
+        v.put(&c.id, cx::LAUNCH_KEY, &spec.text()).unwrap();
     }
 
     fn cfg(id: &str) -> String {
@@ -404,6 +424,9 @@ mod tests {
         .contains("object"));
         // The good source builds with its secret in env, not in the config.
         v.put("c-slack", "SLACK_TOKEN", "xoxb-secret").unwrap();
+        let unkept = ConnectorSource::for_config(&cfg("c-slack"), std::slice::from_ref(&c), &v);
+        assert!(unkept.is_err_and(|e| e.contains("keychain")));
+        keep(&v, &c);
         let s = ConnectorSource::for_config(&cfg("c-slack"), &[c], &v).unwrap();
         assert_eq!(
             s.env,
@@ -430,6 +453,10 @@ mod tests {
                 "NR==1{print a; fflush()} NR==3{while((getline l < r)>0) print l; close(r); fflush()}".into(),
             ],
             url: String::new(),
+            program: String::new(),
+            host: String::new(),
+            launch_rev: "r1".into(),
+            keychain: None,
             secrets: vec![SecretKey {
                 key: "TOKEN".into(),
                 place: cx::Place::Env,
@@ -476,6 +503,7 @@ mod tests {
         let v = MemSecrets::default();
         v.put("c-live", "TOKEN", "xb-live-secret").unwrap();
         let c = server(&reply);
+        keep(&v, &c);
         let src = ConnectorSource::for_config(&cfg("c-live"), &[c], &v).unwrap();
         let mut s = CorpusStore::memory().unwrap();
         let r = s.sync(&src, "live", "", "team:eng", 1).unwrap();
@@ -558,6 +586,7 @@ mod tests {
                 "updated_at": "2026-11-16T11:00:00Z", "html_url": "https://x/42", "body": "Five days"}]"#]);
         let v = MemSecrets::default();
         v.put("c-live", "TOKEN", "k").unwrap();
+        keep(&v, &server(&reply));
         let cfg = json!({"connector": "c-live", "tool": "history", "args": {}, "map": {
             "id": "number", "title": "title", "author": "user", "ts": "updated_at",
             "url": "html_url", "text": "body"}})

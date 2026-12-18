@@ -293,6 +293,7 @@ impl LocalHarness {
             TokenScope::Connector {
                 run_id: run_id.into(),
                 connector_id: connector_id.into(),
+                rev: String::new(),
             },
         );
     }

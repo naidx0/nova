@@ -853,6 +853,11 @@ impl Harness for AppHarness {
             .await
     }
 
+    fn connector_current(&self, connector: &str, rev: &str) -> bool {
+        let row = self.0.store.guard().connector_launch_rev(connector);
+        !rev.is_empty() && row.ok().flatten().as_deref() == Some(rev)
+    }
+
     async fn connector_run_authorize(
         &self,
         caller: &Caller,
@@ -866,14 +871,26 @@ impl Harness for AppHarness {
             .get(&caller.run_id)
             .cloned()
             .unwrap_or_default();
-        Ok(registered.iter().any(|argv| {
+        let registered = registered.iter().any(|argv| {
             argv == args
                 && argv
                     .iter()
                     .position(|a| a == "--id")
                     .and_then(|i| argv.get(i + 1))
                     .is_some_and(|id| id == connector)
-        }))
+        });
+        // The run was launched from one save of the row: once it is removed and added again, or its command line
+        // changes, that save is gone and its wrapper starts nothing.
+        let rev = sequence_core::connectors::wrapper_opt(args, "--rev").unwrap_or_default();
+        let current = self
+            .0
+            .store
+            .guard()
+            .connector(connector)
+            .ok()
+            .flatten()
+            .is_some_and(|c| !rev.is_empty() && c.launch_rev == rev);
+        Ok(registered && current)
     }
 
     async fn connector_http(
