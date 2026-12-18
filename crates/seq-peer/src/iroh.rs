@@ -1555,6 +1555,7 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
     #[cfg(test)]
     if dialed_by_me {
         let ms = shared.setup_delay_ms.load(Ordering::SeqCst);
+        // wait: a real QUIC handshake on a loaded machine; a paused clock cannot slow the network peer
         tokio::time::sleep(Duration::from_millis(ms)).await;
     }
     let id = shared.next_conn.fetch_add(1, Ordering::SeqCst);
@@ -3362,6 +3363,7 @@ mod tests {
             a.last_error()
         );
         // Long enough for any second dial still in its handshake to land and supersede the first.
+        // wait: a second dial would land only after its own real handshake; absence has no event to wait on
         std::thread::sleep(Duration::from_millis(3_500));
         let count = |n: &IrohNode, k: &KeyId| lock(&n.shared.conns).get(k).map_or(0, Vec::len);
         assert_eq!(
