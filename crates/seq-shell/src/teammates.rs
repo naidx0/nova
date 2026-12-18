@@ -1773,6 +1773,40 @@ mod overview_tests {
         assert_eq!(save(r).unwrap_err(), crate::routines::READ_ONLY_HERE);
         assert!(!api.routines_overview(None).unwrap()[0].routine.enabled);
     }
+
+    #[tokio::test]
+    async fn a_thread_cannot_allow_a_live_question_after_the_routine_is_turned_off() {
+        use sequence_core::approval::Decision;
+        let api = api();
+        api.hub.set_run_held("r", 60_000);
+        let hub = api.hub.clone();
+        let question = tokio::spawn(async move { hub.ask_person("r", "Bash", Value::Null).await });
+        tokio::task::yield_now().await;
+        let id = api.hub.pending_ids().remove(0);
+        {
+            let s = api.store.lock().unwrap();
+            let t = pilot(&s, "atlas", "Atlas", Some(Routine::default()));
+            let run = s
+                .start_routine_run(&t.id, "every", tm::routine_rev(&t).as_deref())
+                .unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.put_held(
+                &id,
+                "r",
+                Some(thread),
+                &t.id,
+                "Bash",
+                "npm test",
+                &Value::Null,
+                i64::MAX,
+            )
+            .unwrap();
+        }
+        assert!(!api.respond_approval(id.clone(), Decision::Allow));
+        assert!(api.respond_approval(id, Decision::Deny));
+        assert_eq!(question.await.unwrap(), Decision::Deny);
+    }
     /// A Pilot on another computer cannot take a routine that only looks: the wire to it cannot carry a read-only seat,
     /// so the save fails closed rather than running it with the Pilot's full access there.
     #[test]

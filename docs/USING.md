@@ -126,10 +126,10 @@ When a run asks a question, its row shows **Needs you**. You can **Decline** or 
 for a yes-or-no question or **Answer** to pick or type a response in the thread. By default, unanswered questions
 are declined after four hours.
 
-After you reopen Nova, **Allow** can start a new run. It appears only if the routine is on and Nova can verify that
+**Allow** continues a live run or starts a new one after you reopen Nova. In both cases, the routine must be on.
+If a run predates saved versions, its row explains why Nova cannot accept a yes. Nova checks that
 the folder, schedule, access and Pilot settings (including model, instructions, memory and review) still match
-the run that asked. An edit synced
-from elsewhere counts even if it was made offline before the run started. Renaming the routine or changing how it
+the run that asked. An edit synced from elsewhere counts even if it was made offline before the run started. Renaming the routine or changing how it
 handles missed runs keeps the answer valid.
 
 ## Approvals

@@ -140,11 +140,11 @@ pub fn may_resume(t: &Teammate, asked: Option<&str>) -> bool {
 pub const ACCESS_NOTICE: &str =
     "Now only looks. Choose Can make changes to give it its Pilot's access again.";
 
-/// Why a question from an earlier session offers no Allow once its routine is off: a yes would start nothing.
-pub const ALLOW_OFF: &str = "This routine is off now, so a yes would start nothing.";
-/// Why a question from an earlier session offers no Allow once its routine changed after the run that asked started.
+pub const ALLOW_OFF: &str = "This routine is off. Decline this request to close it.";
 pub const ALLOW_CHANGED: &str =
-    "This routine changed after it asked, so a yes would start nothing.";
+    "This routine changed after it asked. Start a new run to review the current request.";
+pub const ALLOW_UNVERSIONED: &str =
+    "This run has no saved version, so Nova cannot verify what you would approve.";
 
 /// Why a question that asks the person to pick or type an answer offers no Allow: a yes carries no answer.
 pub const ANSWER_IN_THREAD: &str = "It asks for an answer: give it in its thread.";
@@ -1042,6 +1042,7 @@ pub struct HeldAskSummary {
     pub deadline: i64,
     pub live: bool,
     pub can_allow: bool,
+    pub answer_in_thread: bool,
     pub allow_unavailable_reason: Option<String>,
 }
 
@@ -1661,6 +1662,60 @@ impl Store {
         )
     }
 
+    /// Live holds also include ordinary automations and linked turns, which have no routine run to resume.
+    pub fn routine_allow_problem(
+        &self,
+        teammate: &str,
+        thread: Option<i64>,
+        live: bool,
+    ) -> Result<Option<&'static str>> {
+        let run = self
+            .conn
+            .query_row(
+                "SELECT teammate,rev FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
+                [thread],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?;
+        if live && run.is_none() {
+            return Ok(None);
+        }
+        let Some(t) = self.teammate(teammate)? else {
+            return Ok(Some("This Pilot is no longer available."));
+        };
+        let asked = run
+            .as_ref()
+            .filter(|(id, _)| id == teammate)
+            .and_then(|(_, rev)| rev.as_deref());
+        Ok(if t.device.is_some() {
+            Some("This Pilot runs on another device. Nova cannot approve this request here.")
+        } else if t.routine.is_none() {
+            Some("This routine is no longer available.")
+        } else if may_resume(&t, asked) {
+            None
+        } else if !t.routine.as_ref().is_some_and(|r| r.enabled) {
+            Some(ALLOW_OFF)
+        } else if asked.is_none() {
+            Some(ALLOW_UNVERSIONED)
+        } else {
+            Some(ALLOW_CHANGED)
+        })
+    }
+
+    /// A thread's approval card answers the same live question as the Routines list.
+    pub fn may_answer_live_held(&self, ask_id: &str, run_id: &str) -> Result<bool> {
+        let held = self.held_where(
+            "ask_id=?1 AND run_id=?2 AND live=1 AND state='pending'",
+            &[&ask_id, &run_id],
+        )?;
+        let Some(h) = held.first() else {
+            return Ok(false);
+        };
+        Ok(self
+            .routine_allow_problem(&h.teammate, h.thread_id, true)?
+            .is_none())
+    }
+
     /// Return a bounded oldest-first page. The cursor is exclusive so newly inserted rows never shift earlier pages.
     pub fn held_pending_page(&self, after_id: Option<i64>, limit: usize) -> Result<HeldAskPage> {
         let limit = limit.clamp(1, HELD_ASK_PAGE_MAX);
@@ -1684,33 +1739,41 @@ impl Store {
         })?;
         let raw = rows.collect::<Result<Vec<_>>>()?;
         drop(st);
-        let items = raw.into_iter().map(|(id,thread_id,teammate,tool,label,asked_at,deadline,live,input)| {
-            let input: Value = crate::json_from_str(&input).unwrap_or(Value::Null);
-            let (can_allow, allow_unavailable_reason) = if crate::asks::vendor_fields(&tool, &input).is_some() {
-                (false, Some(ANSWER_IN_THREAD.into()))
-            } else if live { (true, None) } else {
-                match self.teammate(&teammate)? {
-                    Some(t) if t.device.is_some() => (false, Some("This teammate is on another device; this approval cannot be replayed here.".into())),
-                    // Allow is offered only when the answer would start the routine again (`may_resume`).
-                    Some(t) if t.routine.is_some() => {
-                        let asked = thread_id.and_then(|th| self.routine_run_rev_of_thread(th));
-                        if may_resume(&t, asked.as_deref()) {
-                            (true, None)
-                        } else if t.routine.as_ref().is_some_and(|r| r.enabled) {
-                            (false, Some(ALLOW_CHANGED.into()))
-                        } else {
-                            (false, Some(ALLOW_OFF.into()))
-                        }
-                    }
-                    _ => (false, Some("This teammate's routine is no longer available.".into())),
-                }
-            };
-            let scrub = |value: &str, cap: usize| crate::proof::redact(value).chars().take(cap).collect::<String>();
-            Ok(HeldAskSummary {
-                id, thread_id, teammate: scrub(&teammate, 160), tool: scrub(&tool, 120),
-                label: scrub(&label, 500), asked_at, deadline, live, can_allow, allow_unavailable_reason,
+        let items =
+            raw.into_iter()
+                .map(
+                    |(id, thread_id, teammate, tool, label, asked_at, deadline, live, input)| {
+                        let input: Value = crate::json_from_str(&input).unwrap_or(Value::Null);
+                        let problem = self.routine_allow_problem(&teammate, thread_id, live)?;
+                        let form = crate::asks::vendor_fields(&tool, &input).is_some();
+                        let answer_in_thread = live && form && problem.is_none();
+                        let reason = problem.or_else(|| {
+                            form.then_some(if live { ANSWER_IN_THREAD } else {
+                "The run that needed an answer has ended. Start a new run to answer it."
             })
-        }).collect::<Result<Vec<_>>>()?;
+                        });
+                        let scrub = |value: &str, cap: usize| {
+                            crate::proof::redact(value)
+                                .chars()
+                                .take(cap)
+                                .collect::<String>()
+                        };
+                        Ok(HeldAskSummary {
+                            id,
+                            thread_id,
+                            teammate: scrub(&teammate, 160),
+                            tool: scrub(&tool, 120),
+                            label: scrub(&label, 500),
+                            asked_at,
+                            deadline,
+                            live,
+                            answer_in_thread,
+                            can_allow: reason.is_none(),
+                            allow_unavailable_reason: reason.map(String::from),
+                        })
+                    },
+                )
+                .collect::<Result<Vec<_>>>()?;
         let next_after_id = (items.len() == limit)
             .then(|| items.last().map(|item| item.id))
             .flatten();
@@ -4344,6 +4407,53 @@ mod tests {
     }
 
     #[test]
+    fn live_and_unversioned_questions_require_the_profile_that_asked() {
+        let s = Store::memory_db().unwrap();
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(timed(at("08:00", &[])));
+        s.put_teammate(&t).unwrap();
+        let ask = |id, rev| {
+            let run = s.start_routine_run("juniper", "every", rev).unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.put_held(
+                id,
+                "r",
+                Some(thread),
+                "juniper",
+                "Bash",
+                "npm test",
+                &Value::Null,
+                i64::MAX,
+            )
+            .unwrap();
+        };
+        let first = routine_rev(&t);
+        ask("a1", first.as_deref());
+        let offer = || s.held_pending_page(None, 10).unwrap().items.pop().unwrap();
+        assert!(offer().can_allow);
+        t.routine.as_mut().unwrap().enabled = false;
+        s.put_teammate(&t).unwrap();
+        assert!(!offer().can_allow);
+        assert_eq!(offer().allow_unavailable_reason.as_deref(), Some(ALLOW_OFF));
+        t.routine.as_mut().unwrap().enabled = true;
+        t.pilot.instructions = Some("Read only".into());
+        s.put_teammate(&t).unwrap();
+        assert!(!offer().can_allow);
+        assert_eq!(
+            offer().allow_unavailable_reason.as_deref(),
+            Some(ALLOW_CHANGED)
+        );
+        ask("a2", None);
+        s.orphan_held().unwrap();
+        assert!(!offer().can_allow);
+        assert!(offer()
+            .allow_unavailable_reason
+            .unwrap()
+            .contains("no saved version"));
+    }
+
+    #[test]
     fn an_old_question_offers_no_allow_once_its_routine_is_off_or_changed() {
         let s = Store::memory_db().unwrap();
         let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
@@ -4420,6 +4530,7 @@ mod tests {
         };
         let choice = by("runtime");
         assert!(!choice.can_allow);
+        assert!(choice.answer_in_thread);
         assert_eq!(
             choice.allow_unavailable_reason.as_deref(),
             Some(ANSWER_IN_THREAD)

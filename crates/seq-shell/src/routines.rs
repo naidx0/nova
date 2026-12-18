@@ -1076,6 +1076,16 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
         return Err(tm::ANSWER_IN_THREAD.into());
     }
     if h.live {
+        // Keep edits out until the hub has committed the answer.
+        let s = live.store.lock().expect("core locks do not poison");
+        if allow {
+            if let Some(reason) = s
+                .routine_allow_problem(&h.teammate, h.thread_id, true)
+                .map_err(crate::e)?
+            {
+                return Err(reason.into());
+            }
+        }
         let d = if allow {
             Decision::Allow
         } else {
@@ -1118,6 +1128,9 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
             let asked = h
                 .thread_id
                 .and_then(|thread| s.routine_run_rev_of_thread(thread));
+            if asked.is_none() {
+                return Err(tm::ALLOW_UNVERSIONED.into());
+            }
             if !tm::may_resume(&t, asked.as_deref()) {
                 return Err(CHANGED_SINCE_ASKED.into());
             }
@@ -1615,6 +1628,9 @@ fn claim(
             else {
                 return Ok(None);
             };
+            if saved.rev.is_none() {
+                return Err(tm::ALLOW_UNVERSIONED.into());
+            }
             if !tm::may_resume(&t, saved.rev.as_deref()) {
                 return Err(CHANGED_SINCE_ASKED.into());
             }
@@ -3291,5 +3307,43 @@ mod tests {
         assert!(apply(&catch_up).is_empty());
         assert_eq!(apply(&t)[0].status, "missed");
         assert_eq!(apply(&t).len(), 1);
+    }
+    #[test]
+    fn a_live_question_rechecks_access_before_allowing() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let mut t = hourly(tm::Access::Work);
+        let id = {
+            let s = store.lock().unwrap();
+            s.put_teammate(&t).unwrap();
+            let (_, _, run) = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Now)
+                .unwrap()
+                .unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.put_held(
+                "a1",
+                "r",
+                Some(thread),
+                &t.id,
+                "Bash",
+                "npm test",
+                &serde_json::Value::Null,
+                i64::MAX,
+            )
+            .unwrap()
+        };
+        t.routine.as_mut().unwrap().access = Some(tm::Access::Read);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        assert!(answer(&live, id, true)
+            .unwrap_err()
+            .contains("changed after it asked"));
+        t.routine.as_mut().unwrap().enabled = false;
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        assert!(answer(&live, id, true).unwrap_err().contains("is off"));
+        assert_eq!(
+            store.lock().unwrap().held(id).unwrap().unwrap().state,
+            "pending"
+        );
     }
 }
