@@ -445,7 +445,7 @@ async fn fix_selected_messages_the_threads_agent_and_a_review_again_shows_what_i
     assert_eq!(status, [Status::Fixing, Status::Fixing, Status::Open]);
     let want = review::fix_prompt(&[&v.review.findings[0], &v.review.findings[1]]);
     assert!(want.contains("1. [P1] Discount is applied twice"), "{want}");
-    assert!(want.contains("\n   src/lib.rs:2-3\n"), "{want}");
+    assert!(want.contains("\n>    src/lib.rs:2-3\n"), "{want}");
     assert!(
         want.contains("2. [P2] An empty cart divides by zero"),
         "{want}"
