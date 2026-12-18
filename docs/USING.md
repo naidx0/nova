@@ -131,8 +131,8 @@ are declined after four hours.
 **Allow** continues a live run or starts a new one after you reopen Nova. In both cases, the routine must be on.
 If a run predates saved versions, its row explains why Nova cannot accept a yes. Nova checks that
 the folder, schedule, access and Pilot settings (including model, instructions, memory and review) still match
-the run that asked. An edit synced from elsewhere counts even if it was made offline before the run started. Renaming the routine or changing how it
-handles missed runs keeps the answer valid.
+the run that asked. An edit synced from elsewhere counts even if it was made offline before the run started.
+Renaming the routine or changing how it handles missed runs keeps the answer valid.
 
 ## Approvals
 

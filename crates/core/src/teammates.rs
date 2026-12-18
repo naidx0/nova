@@ -1678,7 +1678,14 @@ impl Store {
             )
             .optional()?;
         if live && run.is_none() {
-            return Ok(None);
+            // A fast agent may ask between spawn and set_routine_thread. Wait for the link before allowing.
+            let linking = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE teammate=?1 AND thread_id IS NULL
+                    AND status='running' AND ended_at IS NULL)",
+                [teammate],
+                |r| r.get::<_, bool>(0),
+            )?;
+            return Ok(linking.then_some(ALLOW_UNVERSIONED));
         }
         let Some(t) = self.teammate(teammate)? else {
             return Ok(Some("This Pilot is no longer available."));
@@ -1739,41 +1746,42 @@ impl Store {
         })?;
         let raw = rows.collect::<Result<Vec<_>>>()?;
         drop(st);
-        let items =
-            raw.into_iter()
-                .map(
-                    |(id, thread_id, teammate, tool, label, asked_at, deadline, live, input)| {
-                        let input: Value = crate::json_from_str(&input).unwrap_or(Value::Null);
-                        let problem = self.routine_allow_problem(&teammate, thread_id, live)?;
-                        let form = crate::asks::vendor_fields(&tool, &input).is_some();
-                        let answer_in_thread = live && form && problem.is_none();
-                        let reason = problem.or_else(|| {
-                            form.then_some(if live { ANSWER_IN_THREAD } else {
-                "The run that needed an answer has ended. Start a new run to answer it."
-            })
-                        });
-                        let scrub = |value: &str, cap: usize| {
-                            crate::proof::redact(value)
-                                .chars()
-                                .take(cap)
-                                .collect::<String>()
-                        };
-                        Ok(HeldAskSummary {
-                            id,
-                            thread_id,
-                            teammate: scrub(&teammate, 160),
-                            tool: scrub(&tool, 120),
-                            label: scrub(&label, 500),
-                            asked_at,
-                            deadline,
-                            live,
-                            answer_in_thread,
-                            can_allow: reason.is_none(),
-                            allow_unavailable_reason: reason.map(String::from),
-                        })
-                    },
-                )
-                .collect::<Result<Vec<_>>>()?;
+        let items = raw
+            .into_iter()
+            .map(
+                |(id, thread_id, teammate, tool, label, asked_at, deadline, live, input)| {
+                    let input: Value = crate::json_from_str(&input).unwrap_or(Value::Null);
+                    let problem = self.routine_allow_problem(&teammate, thread_id, live)?;
+                    let form = crate::asks::vendor_fields(&tool, &input).is_some();
+                    let answer_in_thread = live && form && problem.is_none();
+                    let form_reason = if live {
+                        ANSWER_IN_THREAD
+                    } else {
+                        "The run that needed an answer has ended. Start a new run to answer it."
+                    };
+                    let reason = problem.or(form.then_some(form_reason));
+                    let scrub = |value: &str, cap: usize| {
+                        crate::proof::redact(value)
+                            .chars()
+                            .take(cap)
+                            .collect::<String>()
+                    };
+                    Ok(HeldAskSummary {
+                        id,
+                        thread_id,
+                        teammate: scrub(&teammate, 160),
+                        tool: scrub(&tool, 120),
+                        label: scrub(&label, 500),
+                        asked_at,
+                        deadline,
+                        live,
+                        answer_in_thread,
+                        can_allow: reason.is_none(),
+                        allow_unavailable_reason: reason.map(String::from),
+                    })
+                },
+            )
+            .collect::<Result<Vec<_>>>()?;
         let next_after_id = (items.len() == limit)
             .then(|| items.last().map(|item| item.id))
             .flatten();
@@ -4404,6 +4412,39 @@ mod tests {
             s.routine_run_rev_of_thread(thread).as_deref(),
             Some(first.as_str())
         );
+    }
+
+    #[test]
+    fn a_live_question_before_the_routine_thread_is_linked_has_no_allow() {
+        let s = Store::memory_db().unwrap();
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(timed(at("08:00", &[])));
+        s.put_teammate(&t).unwrap();
+        let run = s
+            .start_routine_run(&t.id, "every", routine_rev(&t).as_deref())
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.put_held(
+            "a1",
+            "r",
+            Some(thread),
+            &t.id,
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        let offer = || s.held_pending_page(None, 10).unwrap().items.remove(0);
+        assert!(!offer().can_allow);
+        assert_eq!(
+            offer().allow_unavailable_reason.as_deref(),
+            Some(ALLOW_UNVERSIONED)
+        );
+        assert!(!s.may_answer_live_held("a1", "r").unwrap());
+        s.set_routine_thread(run, thread).unwrap();
+        assert!(offer().can_allow);
+        assert!(s.may_answer_live_held("a1", "r").unwrap());
     }
 
     #[test]
