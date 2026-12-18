@@ -245,7 +245,7 @@ fn merge(thread_id: i64, action: &str) -> WorktreeArgs {
 }
 
 /// The same rule for the guest's other writes into the channel's work: a handoff into a coding thread, a delegate that
-/// starts a new one and a worktree's merge or discard each wait on the owner's named card; a worktree diff stays open.
+/// starts a new one and a worktree's merge or discard each wait on the owner's named card; only the owner may read a worktree diff.
 #[tokio::test]
 async fn a_guests_run_asks_the_owner_before_it_hands_off_delegates_or_merges() {
     let dir = scratch("guest-writes");
@@ -310,14 +310,18 @@ async fn a_guests_run_asks_the_owner_before_it_hands_off_delegates_or_merges() {
             assert_eq!(why.contains("has no worktree"), answer.allowed(), "{why}");
         }
     }
-    let diff = tokio::time::timeout(
-        WAIT,
-        AppHarness(live.clone()).worktree(&guest, &merge(ch.done, "diff")),
-    )
-    .await
-    .expect("a diff asked");
-    assert!(diff.unwrap_err().to_string().contains("has no worktree"));
-    assert!(app._asks.try_recv().is_err(), "a diff asked");
+    // Refuse before even disclosing whether this thread has a worktree.
+    for action in ["diff", "review", "review_read"] {
+        let result = tokio::time::timeout(
+            WAIT,
+            AppHarness(live.clone()).worktree(&guest, &merge(ch.done, action)),
+        )
+        .await
+        .expect("a review tool asked");
+        let why = result.unwrap_err().to_string();
+        assert!(why.contains("Only the owner"), "{action}: {why}");
+        assert!(app._asks.try_recv().is_err(), "{action} asked");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

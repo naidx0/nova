@@ -99,7 +99,7 @@ pub const COMPUTER_TOOL: &str = "computer";
 
 /// The harness's own ask before a run someone else started (a friend's or guest's prompt, a paired computer) writes to
 /// its channel's coding threads: `{action, thread_id?, title, prompt?, archived?}`, the action one of message, stop,
-/// archive, handoff, delegate, review, commit, merge or discard. Judged destructive, so that run asks the owner in every mode; the
+/// archive, handoff, delegate, commit, merge or discard. Judged destructive, so that run asks the owner in every mode; the
 /// owner's own run is never asked.
 pub const THREAD_TOOL: &str = "thread";
 
@@ -111,7 +111,7 @@ pub fn harness_asks_owner(tool: &str, input: &Value) -> bool {
     match tool.strip_prefix("mcp__seq__") {
         Some("thread") => matches!(action, Some("message" | "stop" | "archive")),
         Some("thread_message" | "thread_archive" | "handoff" | "delegate") => true,
-        Some("worktree") => matches!(action, Some("commit" | "merge" | "discard" | "review")),
+        Some("worktree") => matches!(action, Some("commit" | "merge" | "discard")),
         _ => false,
     }
 }

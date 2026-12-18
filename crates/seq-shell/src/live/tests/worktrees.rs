@@ -1724,8 +1724,15 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
         .unwrap_err()
         .to_string();
     assert!(e.contains("side thread"), "{e}");
-    // A friend's run that asks for one waits for the owner's yes, as its commit or merge would (`owner_allows`); the
-    // owner's no starts nothing. (The owner's own run above goes on at once: full auto.)
+    let patch = h
+        .worktree(&caller, &wt_args("diff", child, None))
+        .await
+        .unwrap();
+    assert!(
+        patch["patch"].as_str().unwrap().contains("+# Notes"),
+        "{patch}"
+    );
+    // Even with access to the whole worktree, a friend cannot see its patch or reviews.
     live.runs.lock().unwrap().insert("rv-friend".into(), lead);
     live.hub.set_run_peer("rv-friend", Mode::Ask);
     let friend = Caller {
@@ -1741,24 +1748,18 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
         .unwrap()
         .0;
     live.hub.set_run_root("rv-friend", PathBuf::from(&root));
-    let wanted = wt_args("review", child, None);
-    let ask = h.worktree(&friend, &wanted);
-    let answer = async {
-        let q = app._asks.recv().await.expect("the owner is asked");
-        live.hub
-            .respond(&q.id, sequence_core::approval::Decision::Deny);
-        q.input
-    };
-    let (refused, card) = tokio::join!(ask, answer);
-    assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(card["action"], "review", "{card}");
-    assert_eq!(card["thread_id"], child, "{card}");
-    let after = h
-        .worktree(&caller, &wt_args("review_read", child, None))
+    let denied = async |thread, action: &str| {
+        let args = wt_args(action, thread, None);
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            h.worktree(&friend, &args),
+        )
         .await
-        .unwrap();
-    assert_eq!(after["run_thread"], run, "no new review: {after}");
-    // An owner's yes permits a review in the shared root. A narrower grant cannot read it or start another.
+        .expect("a review tool must refuse without asking");
+        let why = result.unwrap_err().to_string();
+        assert!(why.contains("owner"), "{action}: {why}");
+    };
+    // A second review inside the share retains findings from before the thread moved.
     let pkg = project.join("pkg");
     std::fs::create_dir(&pkg).unwrap();
     std::fs::write(pkg.join("app.rs"), "change").unwrap();
@@ -1774,41 +1775,47 @@ async fn a_lead_reviews_its_side_threads_changes_on_another_agent_and_reads_the_
             Some(&pkg.to_string_lossy()),
         )
         .unwrap();
-    live.hub.set_run_root("rv-friend", project.clone());
-    let wanted = wt_args("review", nested, None);
-    let allow = async {
-        let q = app._asks.recv().await.unwrap();
-        live.hub
-            .respond(&q.id, sequence_core::approval::Decision::Allow);
-    };
-    let (started, ()) = tokio::join!(h.worktree(&friend, &wanted), allow);
-    assert_eq!(started.unwrap()["state"], "running");
-    let read = wt_args("review_read", nested, None);
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        loop {
-            let view = h.worktree(&friend, &read).await.unwrap();
-            if view["state"] != "running" {
-                assert_eq!(view["state"], "done", "{view}");
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    for location in [None, Some(root.as_str())] {
+        if let Some(folder) = location {
+            live.store
+                .lock()
+                .unwrap()
+                .set_thread_project(nested, Some(folder))
+                .unwrap();
         }
-    })
-    .await
-    .unwrap();
-    live.hub.set_run_root("rv-friend", pkg);
-    for args in [&read, &wanted] {
-        let err = h.worktree(&friend, args).await.unwrap_err().to_string();
-        assert!(err.contains(FRIEND_FOLDER_REFUSED), "{err}");
-    }
-    // Moving the thread into the grant must not expose a review made outside it.
-    live.store
-        .lock()
-        .unwrap()
-        .set_thread_project(nested, Some(&root))
+        let started = h
+            .worktree(&caller, &wt_args("review", nested, None))
+            .await
+            .unwrap();
+        assert_eq!(started["state"], "running");
+        let read = wt_args("review_read", nested, None);
+        let view = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let view = h.worktree(&caller, &read).await.unwrap();
+                if view["state"] != "running" {
+                    break view;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
         .unwrap();
-    live.hub.set_run_root("rv-friend", root.into());
-    let err = h.worktree(&friend, &read).await.unwrap_err().to_string();
-    assert!(err.contains(FRIEND_FOLDER_REFUSED), "{err}");
+        assert_eq!(view["state"], "done", "{view}");
+        assert_eq!(view["findings"][0]["file"], "pkg/app.rs", "{view}");
+        if location.is_some() {
+            assert_eq!(view["round"], 2, "{view}");
+        }
+    }
+    denied(nested, "review_read").await;
+    denied(nested, "review").await;
+    for action in ["review_read", "diff", "review"] {
+        denied(child, action).await;
+    }
+    assert!(app._asks.try_recv().is_err(), "the owner was asked");
+    let after = h
+        .worktree(&caller, &wt_args("review_read", child, None))
+        .await
+        .unwrap();
+    assert_eq!(after["run_thread"], run, "no new review: {after}");
     let _ = std::fs::remove_dir_all(dir);
 }

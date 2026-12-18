@@ -74,7 +74,7 @@ pub(crate) fn not_held(agent: &str) -> String {
 /// ([`crate::peers::thread_files::local_folder`]), a side thread sent to a linked computer (its receipt, or the
 /// destination kept after the receipt is pruned: [`sequence_core::sessions::check_local_resume`]) and a thread pinned to
 /// run on one (Run here, New on another computer). A store that cannot say refuses too.
-pub(crate) fn runs_here(s: &sequence_core::Store, thread: i64) -> Result<Option<String>, String> {
+fn runs_here(s: &sequence_core::Store, thread: i64) -> Result<Option<String>, String> {
     let folder = crate::peers::thread_files::local_folder(s, thread)?;
     let row = (s.thread(thread).map_err(|e| e.to_string())?).ok_or("That thread is gone.")?;
     sequence_core::sessions::check_local_resume(s, &row).map_err(|e| e.message)?;
@@ -153,17 +153,6 @@ fn idle(s: &sequence_core::Store, thread: i64) -> R<()> {
     Ok(())
 }
 
-// A thread can move. Earlier findings belong to the folder where the reviewer ran.
-fn load_review(s: &sequence_core::Store, thread: i64, allowed_top: Option<&Path>) -> R<Review> {
-    let r = review::load(s, thread)?;
-    if let (Some(top), Some(run)) = (allowed_top, r.run_thread) {
-        if runs_here(s, run)?.as_deref().map(Path::new) != Some(top) {
-            return Err(crate::live::FRIEND_FOLDER_REFUSED.into());
-        }
-    }
-    Ok(r)
-}
-
 impl Live {
     fn reviewers(&self) -> Vec<String> {
         self.cli_kinds()
@@ -180,8 +169,8 @@ impl Live {
     }
 
     /// Thread `thread`'s review. One kept as running that this app is not running stopped with the app before it.
-    pub fn review_view(&self, thread: i64, allowed_top: Option<&Path>) -> Result<View, String> {
-        let mut r = load_review(&self.store.guard(), thread, allowed_top)?;
+    pub fn review_view(&self, thread: i64) -> Result<View, String> {
+        let mut r = review::load(&self.store.guard(), thread)?;
         if r.state == State::Running && !self.reviews.guard().contains(&thread) {
             r.fail(STOPPED.into(), r.at_ms);
         }
@@ -261,7 +250,6 @@ impl Live {
         self: &Arc<Self>,
         thread: i64,
         pick: Reviewer,
-        allowed_top: Option<&Path>,
     ) -> Result<View, String> {
         // Fix selected reserves the turn before its status changes. Hold the same reservation through the snapshot.
         let _start = self
@@ -296,8 +284,8 @@ impl Live {
         if !self.reviews.guard().insert(thread) {
             return Err(RUNNING.into());
         }
-        match self.begin_review(thread, reviewer, allowed_top).await {
-            Ok(()) => self.review_view(thread, allowed_top),
+        match self.begin_review(thread, reviewer).await {
+            Ok(()) => self.review_view(thread),
             Err(why) => {
                 self.reviews.guard().remove(&thread);
                 Err(why)
@@ -305,23 +293,14 @@ impl Live {
         }
     }
 
-    async fn begin_review(
-        self: &Arc<Self>,
-        thread: i64,
-        reviewer: Reviewer,
-        allowed_top: Option<&Path>,
-    ) -> Result<(), String> {
+    async fn begin_review(self: &Arc<Self>, thread: i64, reviewer: Reviewer) -> Result<(), String> {
         let live = self.clone();
         let change = crate::rt::spawn_blocking(move || live.change_of(thread))
             .await
             .map_err(|e| e.to_string())??;
-        // The folder may have changed while the owner was deciding.
-        if allowed_top.is_some_and(|top| top != Path::new(&change.folder)) {
-            return Err(crate::live::FRIEND_FOLDER_REFUSED.into());
-        }
         let (run, prompt, earlier) = {
             let s = self.store.guard();
-            let mut r = load_review(&s, thread, allowed_top)?;
+            let mut r = review::load(&s, thread)?;
             let earlier: Vec<&Finding> = r.earlier();
             let prompt = review::reviewer_prompt(
                 &Scope {
@@ -452,12 +431,12 @@ impl Live {
 impl Api {
     /// `code_review`: the thread's review.
     pub fn code_review(&self, thread: i64) -> R<View> {
-        crate::live_of(self)?.review_view(thread, None)
+        crate::live_of(self)?.review_view(thread)
     }
 
     /// `code_review.start`: review the thread's changes on `pick`, else on the suggested reviewer when it names no agent.
     pub async fn code_review_start(&self, thread: i64, pick: Reviewer) -> R<View> {
-        crate::live_of(self)?.review_start(thread, pick, None).await
+        crate::live_of(self)?.review_start(thread, pick).await
     }
 
     /// `code_review.fix`: the chosen findings as one message to the agent the thread runs on now, on its model and
@@ -511,14 +490,14 @@ impl Api {
             permission_mode: None,
         })?;
         live.review_set(thread, &ids, Status::Fixing)?;
-        live.review_view(thread, None)
+        live.review_view(thread)
     }
 
     /// `code_review.dismiss`: set the chosen findings aside.
     pub fn code_review_dismiss(&self, thread: i64, ids: Vec<String>) -> R<View> {
         let live = crate::live_of(self)?;
         live.review_set(thread, &ids, Status::Dismissed)?;
-        live.review_view(thread, None)
+        live.review_view(thread)
     }
 }
 
