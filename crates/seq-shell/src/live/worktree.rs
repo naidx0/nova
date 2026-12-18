@@ -397,22 +397,19 @@ impl Live {
     ) -> Option<Value> {
         let (dir, url) = {
             let s = self.store.guard();
-            let Some(t) = s.thread(tid).ok().flatten() else {
-                return Some(json!({ "state": "none" }));
-            };
-            let dir = s
-                .thread_worktree(tid)
-                .ok()
-                .flatten()
-                .map(|(w, _)| w)
-                .filter(|w| std::path::Path::new(w).is_dir())
-                .or(t.project);
-            let Some(dir) = dir else {
-                return Some(json!({ "state": "none" }));
-            };
-            match s.session_pr(tid) {
-                Ok(url) => (std::path::PathBuf::from(dir), url),
-                Err(e) => return Some(json!({ "state": "unknown", "why": crate::e(e) })),
+            let target = read_target(
+                s.thread(tid)
+                    .map(|t| t.map(|t| t.project))
+                    .map_err(crate::e),
+                s.thread_worktree(tid)
+                    .map(|w| w.map(|(w, _)| w))
+                    .map_err(crate::e),
+                s.session_pr(tid).map_err(crate::e),
+            );
+            match target {
+                Ok(Some((dir, url))) => (std::path::PathBuf::from(dir), url),
+                Ok(None) => return Some(json!({ "state": "none" })),
+                Err(why) => return Some(json!({ "state": "unknown", "why": why })),
             }
         };
         let off = self.gh_off();
@@ -446,15 +443,12 @@ impl Live {
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let kept = 'store: {
                     let s = self.store.guard();
-                    let ours = match may_write(discovering, &url, s.session_pr(tid), &st.url) {
-                        Ok(ours) => ours,
+                    let stored = match may_write(discovering, &url, s.session_pr(tid), &st.url) {
+                        Ok(Some(now)) => now.unwrap_or_default(),
+                        Ok(None) => break 'store Ok(None),
                         Err(e) => break 'store Err(e),
                     };
-                    if !ours {
-                        break 'store Ok(None);
-                    }
                     let was = s.session_pr_state(tid).ok().flatten();
-                    let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
                     if !st.url.is_empty() {
                         let _ = s.set_session_pr(tid, &st.url);
@@ -1249,17 +1243,41 @@ impl Live {
 
 /// Whether a read may write the request GitHub answered, `read`, while the thread stores `now`: a turn's link (`link`)
 /// only over no request or the same one, a read of the stored or branch's request only while what it `began` with is
-/// still stored. An error when the store cannot say what is stored: nothing is written (fail closed).
+/// still stored. `Some` with the URL it checked when the read may write, so the write never looks the store up again;
+/// `None` when the read lost to another request; an error when the store cannot say what is stored: nothing is written
+/// (fail closed).
 pub(super) fn may_write<E: std::fmt::Display>(
     link: bool,
     began: &Option<String>,
     now: Result<Option<String>, E>,
     read: &str,
-) -> Result<bool, String> {
-    Ok(match now.map_err(crate::e)? {
-        Some(now) if link => same_pr(&now, read),
-        now => link || now == *began,
-    })
+) -> Result<Option<Option<String>>, String> {
+    let now = now.map_err(crate::e)?;
+    let ours = match &now {
+        Some(now) if link => same_pr(now, read),
+        now => link || now == began,
+    };
+    Ok(ours.then_some(now))
+}
+
+/// Where a read runs and the request stored for it: `Ok(None)` when the thread is gone or has no folder (the answer is
+/// none), an error when the store cannot say (the answer is unknown: fail closed). A worktree no longer on disk falls
+/// back to the project folder.
+pub(super) fn read_target(
+    project: Result<Option<Option<String>>, String>,
+    worktree: Result<Option<String>, String>,
+    pr: Result<Option<String>, String>,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let Some(project) = project? else {
+        return Ok(None);
+    };
+    let dir = worktree?
+        .filter(|w| std::path::Path::new(w).is_dir())
+        .or(project);
+    let Some(dir) = dir else {
+        return Ok(None);
+    };
+    Ok(Some((dir, pr?)))
 }
 
 /// Whether two request links name the same request: case and a trailing slash aside.

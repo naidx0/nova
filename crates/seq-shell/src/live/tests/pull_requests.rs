@@ -1417,7 +1417,8 @@ async fn a_request_that_keeps_changing_answers_unknown_after_three_reads() {
 }
 
 /// A read writes only over what it may: a link over no request or the same one, a read of the stored request while it
-/// is still stored; a store that cannot say what is stored lets nothing write.
+/// is still stored; a store that cannot say what is stored lets nothing write. A read that may write gets back the URL
+/// it checked, so nothing looks the store up a second time between the check and the write.
 #[test]
 fn a_store_that_cannot_say_what_is_stored_lets_no_read_write() {
     use crate::live::worktree::may_write;
@@ -1426,22 +1427,53 @@ fn a_store_that_cannot_say_what_is_stored_lets_no_read_write() {
         "https://github.com/acme/shop/pull/10",
     );
     let stored = |u: &str| Ok::<_, String>(Some(u.to_string()));
+    let empty = || Ok::<Option<String>, String>(None);
     let lost = || Err::<Option<String>, _>("disk I/O error".to_string());
     assert!(may_write(true, &None, lost(), URL).is_err());
     assert!(may_write(false, &began, lost(), URL).is_err());
-    assert_eq!(may_write(true, &None, Ok::<_, String>(None), URL), Ok(true));
+    assert!(may_write(false, &None, lost(), URL).is_err());
+    assert_eq!(may_write(true, &None, empty(), URL), Ok(Some(None)));
+    let shouted = format!("{}/", URL.to_uppercase());
     assert_eq!(
-        may_write(
-            true,
-            &None,
-            stored(&format!("{}/", URL.to_uppercase())),
-            URL
-        ),
-        Ok(true)
+        may_write(true, &None, stored(&shouted), URL),
+        Ok(Some(Some(shouted.clone())))
     );
-    assert_eq!(may_write(true, &None, stored(ten), URL), Ok(false));
-    assert_eq!(may_write(false, &began, stored(URL), URL), Ok(true));
-    assert_eq!(may_write(false, &began, stored(ten), URL), Ok(false));
+    assert_eq!(may_write(true, &None, stored(ten), URL), Ok(None));
+    assert_eq!(
+        may_write(false, &began, stored(URL), URL),
+        Ok(Some(began.clone()))
+    );
+    assert_eq!(may_write(false, &began, stored(ten), URL), Ok(None));
+    // A branch read that began with nothing stored writes while nothing is stored, and reads again once a ship stored one.
+    assert_eq!(may_write(false, &None, empty(), URL), Ok(Some(None)));
+    assert_eq!(may_write(false, &None, stored(ten), URL), Ok(None));
+    // A read of a stored request whose link was cleared meanwhile reads again.
+    assert_eq!(may_write(false, &began, empty(), URL), Ok(None));
+}
+
+/// Where a read runs and what it reads: a store that cannot say whether the thread exists, where it works or which
+/// request is stored answers unknown (fail closed), never none; a thread with no folder answers none.
+#[test]
+fn a_store_that_cannot_say_where_a_thread_works_answers_unknown() {
+    use crate::live::worktree::read_target;
+    let lost = || "disk I/O error".to_string();
+    let here = std::env::temp_dir().to_string_lossy().into_owned();
+    let gone = "/no/such/folder/for/nova".to_string();
+    let pr = || Ok::<_, String>(Some(URL.to_string()));
+    assert!(read_target(Err(lost()), Ok(None), pr()).is_err());
+    assert!(read_target(Ok(Some(Some(here.clone()))), Err(lost()), pr()).is_err());
+    assert!(read_target(Ok(Some(Some(here.clone()))), Ok(None), Err(lost())).is_err());
+    assert_eq!(read_target(Ok(None), Ok(None), pr()), Ok(None));
+    assert_eq!(read_target(Ok(Some(None)), Ok(None), pr()), Ok(None));
+    assert_eq!(
+        read_target(Ok(Some(Some(here.clone()))), Ok(None), pr()),
+        Ok(Some((here.clone(), Some(URL.to_string()))))
+    );
+    // A worktree that is no longer on disk falls back to the project folder.
+    assert_eq!(
+        read_target(Ok(Some(Some(here.clone()))), Ok(Some(gone)), pr()),
+        Ok(Some((here, Some(URL.to_string()))))
+    );
 }
 
 /// A branch read that finds no request after a ship stored one reads the shipped request instead of answering none.
