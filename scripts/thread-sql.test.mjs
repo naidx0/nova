@@ -91,7 +91,7 @@ function queries(file, source) {
 }
 
 test("new thread SQL stays in the store", () => {
-  const files = execFileSync("git", ["ls-files", "-z", "crates/**/*.rs"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const files = execFileSync("git", ["ls-files", "-z", "crates/**/*.rs"], { encoding: "utf8", windowsHide: true }).split("\0").filter(Boolean);
   const found = {};
   for (const file of files) {
     const sql = queries(file, readFileSync(file, "utf8"));
