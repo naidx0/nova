@@ -665,3 +665,24 @@ test("idle snapshots of a preceding or incomplete turn cannot clear unpersisted 
   await tick();
   assert.equal(live.getSnapshot(), undefined);
 });
+
+// Steering stops the running turn and starts the next at once. The stopped turn's finished reply used to stay as the
+// live words until the thread went idle, so the new turn showed the old reply again before it had said anything.
+test("a steered turn does not show the stopped turn's finished reply as its own", async () => {
+  const { store, answers, detail } = delayed();
+  const live = store.live("1");
+  live.subscribe(listen);
+  detail("1").subscribe(listen);
+  const row = (id: number, role: string, body: string, kind = "text") => ({ id, role, kind, body });
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "text", delta: "Yes, my loop waited" } });
+  store.flush();
+  store.dispatch("thread://event", { thread_id: 1, event: { type: "exit" } });
+  const stored = [row(1, "user", "why"), row(2, "agent", "Yes, my loop waited"), row(3, "agent", "{}", "exit")];
+  const steered = [...stored, row(4, "user", "not merged, i mean green"), row(5, "agent", "{}", "step")];
+  // The turn's end supersedes the first read, so the answer that counts is the second.
+  answers[0].resolve(snapshot("1", "obsolete"));
+  await tick();
+  answers[1].resolve({ detail: { thread_id: "1", turn_started_at_ms: 123 }, messages: steered });
+  await tick();
+  assert.equal(live.getSnapshot(), undefined);
+});
