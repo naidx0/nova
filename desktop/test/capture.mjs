@@ -268,13 +268,22 @@ try {
     const menu = page.getByRole("menu", { name: /^File actions for / });
     for (const theme of ["light", "dark"]) {
       await setTheme(theme);
-      await trigger.scrollIntoViewIfNeeded();
-      if (theme === "light") await trigger.click();
-      else await card.click({ button: "right" });
+      // A right-click can scroll a partly visible card even when its trigger is visible.
+      // Let that scroll finish first, since scrolling outside a menu dismisses it.
+      const target = theme === "light" ? trigger : card;
+      await target.scrollIntoViewIfNeeded();
+      await steady(() => target.boundingBox());
+      await target.click({ button: theme === "light" ? "left" : "right" });
+      await menu.waitFor();
+      const header = menu.locator(".menu-h");
+      await header.filter({ hasText: "Checking file…" }).waitFor({ state: "hidden" });
+      assert.ok(await menu.isVisible(), `${scene} (${theme}): menu closed before the file check finished`);
+      const status = await header.allTextContents();
       if (scene === "missing-file-menu") {
-        await menu.locator(".menu-h").filter({ hasText: /^File not found$/ }).waitFor();
+        assert.deepEqual(status, ["File not found"]);
         assert.equal(await menu.locator("button:enabled").count(), 0);
       } else {
+        assert.equal(status.length, 0, `${scene} (${theme}): ${status.join(", ")}`);
         await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();
         if (scene === "open-with-menu") {
           await menu.getByRole("menuitem", { name: "Open With" }).click();
