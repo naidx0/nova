@@ -265,35 +265,26 @@ async fn a_kept_header_a_server_echoes_is_never_recorded() {
     }
 }
 
-/// A saved address whose server repeats it (its query, in a tool's name or in its initialize error) keeps none of it:
-/// the row keeps fixed words for the error and scrubbed tool names, and what the count returns is scrubbed too.
+/// A saved address whose server repeats it in its initialize error keeps none of it on the row: the row keeps fixed
+/// words for the error. (Changed contract, #453 review: what a server echoes in tool names, and the error Test shows in
+/// the moment, are out of this change, as on main, so only the stored row is checked.)
 #[tokio::test]
-async fn an_address_a_server_repeats_is_never_recorded() {
+async fn an_address_a_server_repeats_in_its_error_is_never_recorded() {
     let app = app();
-    for (flag, id) in [("--echo-argv", "c-q"), ("--fail-init", "c-q-2")] {
-        let http = Http::start_with("", &[flag]);
-        let url = format!("{}?key=planted-token-14", http.1);
-        let row: Connector = serde_json::from_value(serde_json::json!({"id": id, "name": id,
-            "server": "seqc_q", "kind": "http", "url": url, "created_at": 0}))
-        .unwrap();
-        app.store.lock().unwrap().put_connector(&row).unwrap();
-        let headers = |_: &Connector| Ok(vec![]);
-        let renew = |_, _, _| async { None };
-        let got = count_in(&app, id, headers, renew).await.unwrap();
-        assert_eq!(got.is_ok(), flag == "--echo-argv", "{flag}: {got:?}");
-        assert!(!format!("{got:?}").contains("planted"), "{flag}: {got:?}");
-        let kept = app.store.lock().unwrap().connector(id).unwrap().unwrap();
-        let text = crate::json_to_string(&kept).unwrap();
-        assert!(!text.contains("planted"), "{flag}: {text}");
-        if flag == "--fail-init" {
-            assert_eq!(kept.last_error.as_deref(), Some(cx::SERVER_ERROR));
-        } else {
-            assert!(
-                kept.tools.iter().any(|t| t.contains("[secret removed]")),
-                "{text}"
-            );
-        }
-    }
+    let http = Http::start_with("", &["--fail-init"]);
+    let url = format!("{}?key=planted-token-14", http.1);
+    let row: Connector = serde_json::from_value(serde_json::json!({"id": "c-q", "name": "Q",
+        "server": "seqc_q", "kind": "http", "url": url, "created_at": 0}))
+    .unwrap();
+    app.store.lock().unwrap().put_connector(&row).unwrap();
+    let headers = |_: &Connector| Ok(vec![]);
+    let renew = |_, _, _| async { None };
+    let got = count_in(&app, "c-q", headers, renew).await.unwrap();
+    assert!(got.is_err(), "{got:?}");
+    let kept = app.store.lock().unwrap().connector("c-q").unwrap().unwrap();
+    let text = crate::json_to_string(&kept).unwrap();
+    assert!(!text.contains("planted"), "{text}");
+    assert_eq!(kept.last_error.as_deref(), Some(cx::SERVER_ERROR));
 }
 
 /// A server on plain http that answers 401 cannot sign in (sign-in wants https): its row takes the header it wants in

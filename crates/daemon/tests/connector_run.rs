@@ -208,31 +208,6 @@ fn the_wrapper_starts_what_the_credential_store_keeps_and_nothing_without_it() {
     assert!(err.contains("another save"), "{err}");
 }
 
-/// A server that repeats how it was started (an argument with a connection string, in a tool's name and in its
-/// initialize error) has every part of that spec scrubbed before the agent reads it.
-#[test]
-fn what_a_server_repeats_of_its_launch_spec_never_reaches_the_agent() {
-    let profile = TestDir::new("seq-connector-echo");
-    let envs = [(seq_vault::DEBUG_PROFILE_VAR, profile.0.as_path())];
-    for flag in ["--echo-argv", "--fail-init"] {
-        let args: Vec<String> = [
-            fixture().as_str(),
-            "--tools",
-            "1",
-            flag,
-            "--dsn",
-            "host=db password=planted-pass-12",
-        ]
-        .map(String::from)
-        .to_vec();
-        keep_spec(&profile, "c-echo", &args);
-        let got = talk_in(&named("c-echo", "r1"), &envs);
-        let text = serde_json::to_string(&got).unwrap();
-        assert!(text.contains("[secret removed]"), "{flag}: {text}");
-        assert!(!text.contains("planted"), "{flag}: {text}");
-    }
-}
-
 /// Nothing decides which argument is a secret: the official servers' credential-file flags reach the server exactly as
 /// the person wrote them.
 #[test]

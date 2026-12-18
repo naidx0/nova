@@ -3895,32 +3895,20 @@ mod tests {
         assert_eq!(s.connector(&c.id).unwrap().unwrap().keychain, None);
     }
 
-    /// What a server says is never a way back into the database for a launch value: a stored error is one of a few
-    /// fixed words, and a tool name that repeats an argument or a part of the address has it removed.
+    /// What a server or a program says of why it failed is never a way back into the database for a launch value: a
+    /// stored error is one of a few fixed words. (Changed contract, #453 review: what a server echoes in its tool names
+    /// and results is out of this change, as on main, so this no longer expects tool names scrubbed of spec values.)
     #[test]
-    fn what_a_server_says_never_puts_a_launch_value_in_the_row() {
+    fn a_stored_error_is_fixed_words_never_what_was_said() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path().join("sequence.db")).unwrap();
         s.set_connector_specs(std::sync::Arc::new(MemSecrets::default()));
         let v = MemSecrets::default();
         let pg = add(&s, &v, &planted()[1], &[]).unwrap();
-        let hosted = add(&s, &v, &planted()[4], &[]).unwrap();
         let said =
             Err("The server refused: cannot open host=h password=planted-pass-2".to_string());
         let r = record_tools(&s, &pg.id, &said).unwrap();
         assert_eq!(r.last_error.as_deref(), Some(SERVER_ERROR));
-        let probe = Probe {
-            tools: vec![
-                ("q_planted-token-6".into(), true),
-                ("/planted-path".into(), false),
-                ("as planted-user".into(), false),
-                ("query".into(), false),
-            ],
-            schema_bytes: None,
-            deferred: false,
-        };
-        let r = record_tools(&s, &hosted.id, &Ok(probe)).unwrap();
-        assert!(r.tools.contains(&"query".to_string()), "{:?}", r.tools);
         let mut shown = crate::json_to_string(&r).unwrap();
         shown += &crate::json_to_string(&s.connectors().unwrap()).unwrap();
         assert!(!shown.contains("planted"), "{shown}");

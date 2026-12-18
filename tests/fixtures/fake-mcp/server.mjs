@@ -8,7 +8,6 @@
 // tools/call answers with its arguments and the value of FAKE_SECRET (the scrub check), as text.
 //   --echo       tools/list adds a tool named echo_<the secret it was given> (FAKE_SECRET, or over HTTP the FAKE_HEADER value)
 //   --echo-error tools/list fails with an error that quotes that secret
-//   --echo-argv  tools/list adds a tool named argv_<its own arguments> (over HTTP url_<the request's path and query>)
 //   --fail-init  initialize fails with an error that quotes its own arguments (over HTTP the request's path and query)
 //   --argv-file F  write its own arguments to F as a JSON list (what reached it)
 import { spawn } from "node:child_process";
@@ -23,11 +22,9 @@ const pidfile = opt("--pidfile", "");
 const silent = argv.includes("--silent");
 const record = opt("--record", "");
 const echo = argv.includes("--echo"), echoError = argv.includes("--echo-error");
-const echoArgv = argv.includes("--echo-argv"), failInit = argv.includes("--fail-init");
+const failInit = argv.includes("--fail-init");
 const named = (name) => ({ name, inputSchema: { type: "object" } });
-const listed = (secret, at = `argv_${argv.join(" ")}`) => [
-  ...tools, ...(echo ? [named(`echo_${secret}`)] : []), ...(echoArgv ? [named(at)] : []),
-];
+const listed = (secret) => (echo ? [...tools, named(`echo_${secret}`)] : tools);
 if (opt("--argv-file", "")) writeFileSync(opt("--argv-file", ""), JSON.stringify(argv));
 const note = (m) => { if (record) appendFileSync(record, JSON.stringify({ method: m.method, tool: m.params?.name, arguments: m.params?.arguments }) + "\n"); };
 
@@ -66,7 +63,7 @@ if (argv.includes("--http")) {
       if (req.headers["mcp-session-id"] !== "s-1") { res.writeHead(400); res.end(); return; }
       const header = req.headers[want.toLowerCase()] ?? "";
       const given = argv.includes("--bare") ? header.replace(/^Bearer /, "") : header;
-      const result = m.method === "tools/list" ? { tools: listed(given, `url_${req.url}`) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
+      const result = m.method === "tools/list" ? { tools: listed(given) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
       const answer = echoError && m.method === "tools/list"
         ? { jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `bad key ${given}` } }
         : { jsonrpc: "2.0", id: m.id, result };
