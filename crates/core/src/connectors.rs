@@ -256,28 +256,32 @@ fn check_url(url: &str) -> Result<(), String> {
     )
 }
 
-/// Header names that carry a credential whatever they hold.
-const SECRET_HEADERS: [&str; 3] = ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE"];
-
-/// Words in a variable or header name that say it holds a credential.
-const SECRET_WORDS: [&str; 17] = [
-    "ACCESS",
-    "PRIVATE",
-    "PWD",
+/// Names written without separators still identify a credential. Short words need boundaries
+/// so PATH, KEYBOARD and COMPASS stay ordinary names.
+const SECRET_FRAGMENTS: &[&str] = &[
     "TOKEN",
-    "SECRET",
     "PASSWORD",
     "PASSWD",
-    "PASS",
-    "KEY",
+    "SECRET",
     "APIKEY",
-    "AUTH",
     "CREDENTIAL",
-    "CREDENTIALS",
-    "COOKIE",
-    "SESSION",
-    "BEARER",
+    "JWT",
+];
+const SECRET_WORDS: &[&str] = &[
+    "KEY",
     "PAT",
+    "PASS",
+    "PWD",
+    "AUTH",
+    "ACCESS",
+    "SESSION",
+    "PRIVATE",
+    "BEARER",
+    "COOKIE",
+    "AUTHORIZATION",
+    "DBPASS",
+    "PRIVATEKEY",
+    "PASSPHRASE",
 ];
 
 /// How known tokens start.
@@ -300,9 +304,9 @@ const SECRET_PREFIXES: [&str; 16] = [
     "lin_api_",
 ];
 
-/// Match entire words before trying camel case: mixed case must not split a word like ToKeN.
-pub fn named_secret(key: &str) -> bool {
-    if SECRET_HEADERS.iter().any(|h| h.eq_ignore_ascii_case(key)) {
+fn named_secret(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    if SECRET_FRAGMENTS.iter().any(|word| upper.contains(word)) {
         return true;
     }
     let matches = |w: &str| SECRET_WORDS.iter().any(|word| word.eq_ignore_ascii_case(w));
@@ -323,12 +327,17 @@ pub fn named_secret(key: &str) -> bool {
     })
 }
 
-/// Shannon bits per character. Hex tops out at four bits, so use a lower cutoff there.
+/// Measure each path segment separately. Revisions and image digests are commonly bare hex.
 fn opaque(value: &str) -> bool {
     value
-        .split(|c: char| !c.is_ascii_alphanumeric() && !"+/-_".contains(c))
+        .split(|c: char| !c.is_ascii_alphanumeric() && !"+-_".contains(c))
         .any(|run| {
-            if run.len() < 20 {
+            if run.len() < 20
+                || run.bytes().all(|b| b.is_ascii_hexdigit())
+                || !run.bytes().any(|b| b.is_ascii_uppercase())
+                || !run.bytes().any(|b| b.is_ascii_lowercase())
+                || !run.bytes().any(|b| b.is_ascii_digit())
+            {
                 return false;
             }
             let mut counts = [0usize; 128];
@@ -343,169 +352,139 @@ fn opaque(value: &str) -> bool {
                     -p * p.log2()
                 })
                 .sum();
-            entropy
-                > if run.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    3.4
-                } else {
-                    4.1
-                }
+            entropy > 4.1
         })
 }
 
 fn sensitive(key: &str, value: &str) -> bool {
-    let v = value.trim();
     if named_secret(key) {
         return true;
     }
+    let v = value.trim();
     if !SECRET_PREFIXES.iter().any(|p| v.starts_with(p)) && !opaque(v) {
         return false;
     }
-    // A slash is part of the base64 alphabet. Only an actual local path earns an exemption.
     v.starts_with("//")
         || v.starts_with("\\\\")
         || !std::fs::metadata(v).is_ok_and(|m| m.is_file() || m.is_dir())
 }
 
+fn address_has_secret(url: &str) -> bool {
+    use percent_encoding::percent_decode_str;
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return true;
+    }
+    let mut parts = rest.split(['?', ';', '#', '&']);
+    let path = parts.next().unwrap_or_default();
+    if opaque(&percent_decode_str(path).decode_utf8_lossy()) {
+        return true;
+    }
+    parts.any(|pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode_str(key).decode_utf8_lossy();
+        let value = percent_decode_str(value).decode_utf8_lossy();
+        sensitive(&key, &value) || sensitive("", &key)
+    })
+}
+
 /// A literal variable, header or argument can itself be a connection string.
 pub fn looks_secret(key: &str, value: &str) -> bool {
-    sensitive(key, value) || address(value).is_some()
+    sensitive(key, value) || address_has_secret(value)
 }
 
-pub const HIDDEN: &str = "[hidden]";
-
-/// Keep both representations together. A placeholder only ever goes to the preview, never to a server.
-#[derive(Default)]
-pub struct Inline {
-    pub args: Vec<String>,
-    pub url: String,
-    pub preview_args: Vec<String>,
-    pub preview_url: String,
-    pub fields: Vec<SecretKey>,
-}
-
-fn address(u: &str) -> Option<Inline> {
-    let (scheme, rest) = u.split_once("://")?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let mut out = Inline::default();
-    let mut header = |key: &str| {
-        out.fields.push(SecretKey {
-            key: key.into(),
-            place: Place::Header,
-        })
-    };
-    let authority = &rest[..end];
-    let host = if let Some((_, host)) = authority.rsplit_once('@') {
-        header(OAUTH_KEY);
-        host
-    } else {
-        authority
-    };
-    out.url = format!("{scheme}://{host}");
-    out.preview_url = if host == authority {
-        out.url.clone()
-    } else {
-        format!("{scheme}://{HIDDEN}@{host}")
-    };
-    let (tail, fragment) = rest[end..]
-        .split_once('#')
-        .map_or((&rest[end..], ""), |(t, f)| (t, f));
-    let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
-    if opaque(path) || path.split('/').any(opaque) {
-        header(OAUTH_KEY);
-        out.preview_url.push_str("/[hidden]");
-    } else {
-        out.url.push_str(path);
-        out.preview_url.push_str(path);
+fn json_has_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| named_secret(key) || json_has_secret(value)),
+        Value::Array(items) => items.iter().any(json_has_secret),
+        Value::String(s) => looks_secret("", s),
+        _ => false,
     }
-    let mut kept = vec![];
-    let mut preview = vec![];
-    for pair in query.split('&').filter(|p| !p.is_empty()) {
-        let (k, v) = pair.split_once('=').unwrap_or(("", pair));
-        if sensitive(k, v) || opaque(k) {
-            header(if valid_key(k) && named_secret(k) && !opaque(k) {
-                k
-            } else {
-                OAUTH_KEY
-            });
-            preview.push(if k.is_empty() || opaque(k) {
-                HIDDEN.into()
-            } else {
-                format!("{k}={HIDDEN}")
-            });
-        } else {
-            kept.push(pair);
-            preview.push(pair.to_string());
+}
+
+fn argument_has_secret(arg: &str) -> bool {
+    let arg = arg.trim();
+    if arg.starts_with(['{', '['])
+        && crate::json_from_str::<Value>(arg).is_ok_and(|v| json_has_secret(&v))
+    {
+        return true;
+    }
+    if let Some((header, value)) = arg.split_once(':') {
+        if !value.starts_with("//") && (named_secret(header) || looks_secret("", value.trim())) {
+            return true;
         }
     }
-    if !kept.is_empty() {
-        out.url.push_str(&format!("?{}", kept.join("&")));
-    }
-    if !preview.is_empty() {
-        out.preview_url.push_str(&format!("?{}", preview.join("&")));
-    }
-    if !fragment.is_empty() {
-        if sensitive("", fragment) {
-            header(OAUTH_KEY);
-            out.preview_url.push_str("#[hidden]");
-        } else {
-            out.url.push_str(&format!("#{fragment}"));
-            out.preview_url.push_str(&format!("#{fragment}"));
-        }
-    }
-    (!out.fields.is_empty()).then_some(out)
+    looks_secret("", arg)
 }
 
-/// Inline values cannot be passed safely on argv or in a URL. Import offers a replacement environment
-/// variable or header, while Add and Test refuse the original draft.
-pub fn credentials(args: &[String], url: &str) -> Inline {
-    let mut out = address(url).unwrap_or_else(|| Inline {
-        url: url.into(),
-        preview_url: url.into(),
-        ..Default::default()
-    });
-    let mut iter = args.iter().peekable();
-    while let Some(arg) = iter.next() {
-        let (lead, value) = arg
+// A short switch can be a boolean or take an ordinary module, file or port. For password
+// and token options also catch short mixed letter-and-number values below the entropy cutoff.
+fn short_secret(value: &str) -> bool {
+    value.len() >= 6
+        && value.bytes().any(|b| b.is_ascii_alphabetic())
+        && value.bytes().any(|b| b.is_ascii_digit())
+        && !value.bytes().all(|b| b.is_ascii_hexdigit())
+        && !value.contains(['/', '\\'])
+}
+
+fn command_has_secret(command: &str, args: &[String]) -> bool {
+    if looks_secret("", command) {
+        return true;
+    }
+    args.iter().enumerate().any(|(i, arg)| {
+        let arg = arg.trim();
+        // Docker -e NAME inherits the variable. Only an assignment supplies a value.
+        if i > 0 && args[i - 1] == "-e" && !arg.starts_with('-') && valid_key(arg) {
+            return false;
+        }
+        let (lead, joined) = arg
             .split_once('=')
-            .filter(|(k, v)| !v.is_empty() && valid_key(k.trim_start_matches('-')) && !opaque(k))
-            .unwrap_or((arg, ""));
-        let key = lead.trim_start_matches('-');
-        // A short option does not spell out its meaning. -y is the npx yes switch.
-        let short = lead.len() == 2 && lead.starts_with('-') && lead != "-y";
-        let named = named_secret(key) || short;
-        let split = value.is_empty()
-            && lead.starts_with('-')
-            && valid_key(key)
-            && named
-            && iter.peek().is_some();
-        let inline = !value.is_empty() && (named || looks_secret(key, value));
-        let hidden = if split {
-            iter.next();
-            out.preview_args.push(arg.clone());
-            HIDDEN.into()
-        } else if inline {
-            format!("{lead}={HIDDEN}")
-        } else if value.is_empty() && looks_secret("", arg) {
-            HIDDEN.into()
-        } else {
-            out.args.push(arg.clone());
-            out.preview_args.push(arg.clone());
-            continue;
-        };
-        out.preview_args.push(hidden);
-        let name = if short && key.eq_ignore_ascii_case("t") {
-            "TOKEN".into()
-        } else if (split || inline) && named && valid_key(key) {
-            key.replace('-', "_").to_ascii_uppercase()
-        } else {
-            format!("MCP_ARG_{}", out.preview_args.len())
-        };
-        out.fields.push(SecretKey {
-            key: name,
-            place: Place::Env,
-        });
+            .map_or((arg, None), |(k, v)| (k, Some(v)));
+        let next = args
+            .get(i + 1)
+            .map(|s| s.trim())
+            .filter(|v| !v.starts_with('-'));
+        let name = lead.trim_start_matches('-');
+        if !lead.contains("://")
+            && (joined.is_some() || (lead.starts_with('-') && next.is_some()))
+            && !lead.eq_ignore_ascii_case("--access-mode")
+            && named_secret(name)
+        {
+            return true;
+        }
+        if let Some(value) = joined {
+            if argument_has_secret(value) {
+                return true;
+            }
+        }
+        if let Some(rest) = arg.strip_prefix("-p").or_else(|| arg.strip_prefix("-t")) {
+            let value = if rest.is_empty() {
+                next.unwrap_or_default()
+            } else {
+                rest.trim_start_matches('=')
+            };
+            if short_secret(value) || argument_has_secret(value) {
+                return true;
+            }
+        }
+        argument_has_secret(arg)
+    })
+}
+
+/// Never rewrite a command to guess how its server receives credentials.
+pub fn inline_credential(command: &str, args: &[String], url: &str) -> Option<&'static str> {
+    if command_has_secret(command, args) {
+        Some("Its command line holds a credential. Pass it in an environment variable instead.")
+    } else if address_has_secret(url) {
+        Some("Its address holds a credential. Send it in a header instead.")
+    } else {
+        None
     }
-    out
 }
 
 /// Check a draft and its secrets, and make the new connector (enabled for nobody).
@@ -530,15 +509,8 @@ pub fn validate(
         Kind::Http => check_url(&d.url)?,
         _ => {}
     }
-    let inline = credentials(&d.args, &d.url);
-    if looks_secret("", &d.command) || inline.fields.iter().any(|f| f.place == Place::Env) {
-        return Err(
-            "Its command line holds a credential. Pass it in an environment variable instead."
-                .into(),
-        );
-    }
-    if !inline.fields.is_empty() {
-        return Err("Its address holds a credential. Send it in a header instead.".into());
+    if let Some(why) = inline_credential(&d.command, &d.args, &d.url) {
+        return Err(why.into());
     }
     if secrets.len() > MAX_SECRETS {
         return Err(format!("At most {MAX_SECRETS} secrets per connector."));
@@ -3491,10 +3463,8 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let checked = credentials(&args.into_iter().map(String::from).collect::<Vec<_>>(), "");
-            if checked.fields.is_empty() == expected
-                || checked.preview_args.join(" ").contains(HIDDEN) != expected
-            {
+            let args: Vec<_> = args.into_iter().map(String::from).collect();
+            if command_has_secret("server", &args) != expected {
                 failed.push(cases.len() + i);
             }
         }

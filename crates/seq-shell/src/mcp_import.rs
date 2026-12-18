@@ -634,38 +634,20 @@ fn digest(source: Source, e: &Entry) -> String {
         .collect()
 }
 
-/// Bind the original destination and the replacement plan before dropping inline credentials.
-/// Only the preview gets placeholders. Validation and launch use the stripped command or URL.
-fn prepare(source: Source, e: &mut Entry) -> (Vec<String>, String) {
-    let inline = cx::credentials(&e.found.args, &e.found.url);
-    for field in inline.fields {
-        let mut key = field.key.clone();
-        // Do not overwrite an existing variable or collapse repeated flags into a single field.
-        let mut n = 1;
-        while e
-            .found
-            .secrets
-            .iter()
-            .any(|p| p.key.eq_ignore_ascii_case(&key))
-        {
-            n += 1;
-            key = format!("{}_{n}", field.key);
-        }
-        e.found.secrets.push(SecretPlan {
-            key,
-            place: field.place,
-            keep: "enter",
-            var: None,
-        });
-    }
+/// Bind the original entry first. A skipped server has no command, address or fields to expose or save.
+fn prepare(source: Source, e: &mut Entry) {
     e.found.digest = digest(source, e);
-    e.found.args = inline.args;
-    e.found.url = inline.url;
-    if looks_secret("", &e.found.command) {
-        e.found.command = cx::HIDDEN.into();
-        e.found.skip = Some("The command contains a credential. Add the server by hand.".into());
+    let f = &mut e.found;
+    if cx::inline_credential(&f.command, &f.args, &f.url).is_some() {
+        f.skip = Some("Has a credential in its command: add it by hand".into());
+        f.command.clear();
+        f.args.clear();
+        f.url.clear();
+        f.secrets.clear();
+        e.values.clear();
+    } else if f.digest.is_empty() {
+        f.skip = Some("Could not verify this server. Restart the app and try again.".into());
     }
-    (inline.preview_args, inline.preview_url)
 }
 
 fn draft(f: &Found) -> Draft {
@@ -706,12 +688,10 @@ pub fn scan(source: Source, path: &Path, env: Env, existing: &[Connector]) -> Sc
             out.found = true;
             match parse(source, &text, env) {
                 Ok(mut entries) => {
-                    let previews: Vec<_> = entries.iter_mut().map(|e| prepare(source, e)).collect();
-                    mark(&mut entries, existing);
-                    for (e, (args, url)) in entries.iter_mut().zip(previews) {
-                        e.found.args = args;
-                        e.found.url = url;
+                    for e in &mut entries {
+                        prepare(source, e);
                     }
+                    mark(&mut entries, existing);
                     out.servers = entries.into_iter().map(|e| e.found).collect();
                 }
                 Err(e) => out.error = Some(e),

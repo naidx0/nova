@@ -3165,17 +3165,19 @@ plan and values). `connectors_import` reads the file again and imports a server 
 `digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
 before you import it.`, and nothing of it is kept or started.
 
-**A credential on a command line or in an address** is refused by Add and Test. Import shows `[hidden]` and
-requires a replacement in the credential store. The server must accept the replacement as an environment variable
-or header. The original argument (including its flag), URL userinfo or sensitive query pair is omitted at launch.
-A named flag becomes an uppercase variable with underscores, `-t` becomes `TOKEN`, and an unnamed argument becomes
-`MCP_ARG_<position>`. A credential query name becomes a header. Other URL credentials use `Authorization`.
-Repeated field names gain a numeric suffix. A credential in the executable itself blocks import.
+**A credential on a command line or in an address** is refused by Add and Test. Import skips the whole
+server with `Has a credential in its command: add it by hand`. The scan clears the command, arguments, address
+and secret plan for that server. Import saves nothing from it, even if the caller supplies replacement values.
+Other commands and addresses are kept intact. A command's `-e NAME` passes through a variable name and does
+not supply a value. The source's environment and header blocks follow the rules above.
 
-The same classifier checks literal variables, headers, short options, assignments, flag values and URL queries.
-Credential words are case insensitive. Any URL userinfo counts. Base64, base64url and hex runs of at least 20
-characters count above 4.1 Shannon bits per character (3.4 for hex). Only an existing file or directory can
-exempt a path, and a credential name takes priority. A rescan clears submitted values and leaves selections off.
+The classifier checks names case insensitively in flags, assignments, header arguments, JSON keys and decoded
+URL parameters, including semicolon parameters and fragments. Any URL userinfo counts. A short option alone
+does not identify a credential. Bare hex revisions and image digests are allowed. An opaque value needs a
+segment of at least 20 characters with mixed case, a digit and more than 4.1 Shannon bits per character.
+Only an existing file or directory can exempt a path, and a credential name takes priority. Without a random
+key the scan returns an empty digest and import refuses the entry. A rescan clears submitted values and keeps
+only unsubmitted selections whose source and digest are still offered.
 
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
 `connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is
