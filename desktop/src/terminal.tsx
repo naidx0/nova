@@ -211,6 +211,9 @@ export default function Console({
             value={query}
             onChange={(event) => {
               const text = event.target.value;
+              // Only typing on or deleting back keeps the current match. A new query starts from the newest output: from
+              // the old match the addon walks every line above it, cell by cell, before it wraps to a newer one.
+              if (!text.startsWith(query) && !query.startsWith(text)) view.current?.clearSelection();
               setQuery(text);
               find(text, true, true);
             }}

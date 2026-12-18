@@ -977,8 +977,15 @@ CREATE TABLE IF NOT EXISTS run_steps(
 CREATE TABLE IF NOT EXISTS teammates(id TEXT PRIMARY KEY, profile TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS routine_runs(
   id INTEGER PRIMARY KEY, teammate TEXT NOT NULL, trigger TEXT NOT NULL, status TEXT NOT NULL, thread_id INTEGER,
-  note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER);
+  note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER, rev TEXT);
 CREATE INDEX IF NOT EXISTS routine_runs_teammate ON routine_runs(teammate, id DESC);
+-- A routine keeps its newest 50 ended runs (`teammates::ROUTINE_RUNS_KEPT`), pruned whenever one ends.
+CREATE TRIGGER IF NOT EXISTS routine_runs_kept AFTER UPDATE OF ended_at ON routine_runs WHEN new.ended_at IS NOT NULL
+BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL AND id NOT IN (
+  SELECT id FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50); END;
+CREATE TRIGGER IF NOT EXISTS routine_runs_kept_ended AFTER INSERT ON routine_runs WHEN new.ended_at IS NOT NULL
+BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL AND id NOT IN (
+  SELECT id FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50); END;
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The uid a message written here is logged under, bound when it is written (a streamed reply's to its first row), so
 -- its live event carries it before the log takes it (`memlayers::oplog::THREADS_SCHEMA` binds it, a reply's fold moves
@@ -1168,7 +1175,10 @@ const HISTORY_COLS: &str =
 ///    with every row kept (`rooms::stage_tabs_v56`).
 /// 57: `thread_unsettle` becomes `thread_unsettle_after`: only a message from the person written after the settle
 ///    reopens a thread, so one the device sync brings in from before it leaves the thread settled.
-pub(crate) const SCHEMA_VERSION: i64 = 57;
+/// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
+///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it. A routine run records
+///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
+pub(crate) const SCHEMA_VERSION: i64 = 58;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2344,6 +2354,20 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         // Version 56: `room_stage_tabs` names the artifact a tab shows and checks its kind.
         if v < 56 {
             crate::rooms::stage_tabs_v56(conn)?;
+        }
+        // Version 58: a routine run records the version of what it does (`teammates::routine_rev`).
+        if !has("routine_runs", "rev")? {
+            conn.execute_batch("ALTER TABLE routine_runs ADD COLUMN rev TEXT")?;
+        }
+        // Version 58: a routine with no access only looks. One stored before the field ran with its Pilot's access,
+        // which nobody chose for it: it only looks too, and says so until the person saves it (fail closed).
+        if v < 58 {
+            conn.execute(
+                "UPDATE teammates SET profile=json_set(profile,'$.routine.access','read','$.routine.notice',?1)
+                 WHERE CASE WHEN json_valid(profile) THEN json_type(profile,'$.routine')='object'
+                   AND json_type(profile,'$.routine.access') IS NULL ELSE 0 END",
+                [crate::teammates::ACCESS_NOTICE],
+            )?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
@@ -4096,6 +4120,16 @@ impl Store {
             )
             .optional()
             .map(Option::flatten)
+    }
+
+    /// Whether run `run_id` of `thread_id` has its exit stored: from then on the thread reads as that run left it.
+    pub fn run_exited(&self, thread_id: i64, run_id: &str) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_messages rm JOIN messages m ON m.id=rm.msg_id AND m.thread_id=rm.thread_id
+             WHERE rm.thread_id=?1 AND rm.run_id=?2 AND m.kind='exit')",
+            params![thread_id, run_id],
+            |r| r.get(0),
+        )
     }
 
     /// `add_run_message` that also stamps the author on the message (J1: a session prompt keeps who asked).
@@ -9558,6 +9592,38 @@ mod tests {
             .unwrap()
             .messages
             .is_empty());
+    }
+
+    #[test]
+    fn a_run_reads_as_exited_once_its_own_exit_is_stored() {
+        let s = Store::memory_db().unwrap();
+        let thread = s.create_thread("shared", "claude", None).unwrap();
+        let other = s.create_thread("other", "claude", None).unwrap();
+        let exit = AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        };
+        for run in ["run-a", "run-b"] {
+            s.record_run_event_id(
+                run,
+                thread,
+                "claude",
+                "d0",
+                &AgentEvent::Text { delta: "A".into() },
+            )
+            .unwrap();
+        }
+        assert!(!s.run_exited(thread, "run-a").unwrap());
+        s.record_run_event_id("run-a", thread, "claude", "d0", &exit)
+            .unwrap();
+        assert!(s.run_exited(thread, "run-a").unwrap());
+        assert!(
+            !s.run_exited(thread, "run-b").unwrap(),
+            "another run of the thread still streams"
+        );
+        assert!(!s.run_exited(other, "run-a").unwrap());
     }
 
     #[test]

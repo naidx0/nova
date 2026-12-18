@@ -147,6 +147,8 @@ export type Pilot = {
   model?: string;
   effort?: string;
   routine?: Data;
+  /** What the Pilot may do (its profile's flattened `pilot.permission`); `read_only` makes no changes. */
+  permission?: string;
 };
 export type Home = {
   workbench: { threads: Thread[]; machine_by_thread?: Record<string, string>; sessions?: Record<string, "host" | "member"> };
@@ -558,8 +560,56 @@ export type Routine = {
   project?: string;
   every_minutes?: number;
   on?: string;
-  at?: { time: string; weekdays?: number[] };
+  /** `tz`: the IANA zone the time is in; absent follows this computer's. */
+  at?: { time: string; weekdays?: number[]; tz?: string };
+  name?: string;
+  /** What a run may do with nobody watching: only look (default), or use the Pilot's own access. */
+  access?: "read" | "work";
+  /** A slot missed while the computer slept: one late run (absent), or skipped. */
+  missed?: "run" | "skip";
+  /** A one-time note on a change the store made on its own; the routine's next save clears it. */
+  notice?: string;
 };
+/** One run of a routine (`routine_runs`). */
+export type RoutineRun = {
+  id: number;
+  teammate: string;
+  trigger: string;
+  status: "running" | "done" | "failed" | "skipped" | "missed" | string;
+  thread_id: number | null;
+  note: string;
+  started_at: number;
+  ended_at: number | null;
+};
+/** A routine's question waiting for the person (`routine_approval_page` item). */
+export type RoutineAsk = {
+  id: number;
+  thread_id: number | null;
+  label: string;
+  deadline: number;
+  live: boolean;
+  can_allow: boolean;
+  answer_in_thread: boolean;
+  allow_unavailable_reason?: string | null;
+};
+/** One routine as the Routines list shows it (`routines_overview`). */
+export type RoutineRow = {
+  id: string;
+  pilot: string;
+  agent: string;
+  title: string;
+  routine: Routine;
+  tz: string;
+  next_at: number | null;
+  waiting_for: "answer" | "run" | "activity" | null;
+  runs: RoutineRun[];
+  needs_you: RoutineAsk | null;
+  /** What a run may really do: true when the routine only looks or its Pilot is Read only. */
+  looks: boolean;
+  /** Its Pilot is Read only, so the routine cannot make changes. */
+  pilot_reads_only: boolean;
+};
+export type RoutineTemplate = { id: string; name: string; blurb: string; routine: Routine };
 export type TurnChanges = {
   id: number;
   files: (Change & { source: "worktree" | "step" })[];
@@ -985,7 +1035,14 @@ export interface DesktopRpc {
   "routine.toggle": [{ id: string; enabled: boolean }, Pilot];
   routines: [
     { space?: string },
-    { pilots: Pilot[]; state: Data; approvals: Data[]; runs: Data[] },
+    {
+      pilots: Pilot[];
+      state: Data;
+      approvals: Data[];
+      runs: Data[];
+      rows: RoutineRow[];
+      templates: RoutineTemplate[];
+    },
   ];
   prs: [
     NoArgs,

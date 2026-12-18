@@ -68,6 +68,113 @@ pub struct Routine {
     /// field reads as `None` and runs exactly as it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
+    /// What the Routines list calls it; absent reads as the start of the prompt ([`routine_title`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What a run may do with nobody watching ([`Access`]); absent reads as [`Access::Read`]. A Read only Pilot's routine
+    /// only looks whatever this says ([`only_looks`]). A routine
+    /// stored before this field ran with its Pilot's own access; schema 58 makes it only look, with [`ACCESS_NOTICE`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
+    /// A note the store left when it changed the routine on its own (schema 58: [`ACCESS_NOTICE`]), shown in its row
+    /// until the person next saves it: [`check_routine_at`] drops it, and a value sent is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// What a slot missed while this computer slept or the app was closed owes ([`Missed`]); absent is one run on wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<Missed>,
+}
+
+/// What a routine's run may do with nobody watching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    /// Look and report: the run only reads, as a Read only Pilot's does.
+    Read,
+    /// The Pilot's own access: a run of the person's own (a Read only Pilot stays read only).
+    Work,
+}
+
+impl<'de> Deserialize<'de> for Access {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        // Fail closed: a value this build does not know reads as the narrowest.
+        Ok(match String::deserialize(d)?.as_str() {
+            "work" => Access::Work,
+            _ => Access::Read,
+        })
+    }
+}
+
+/// Fingerprint the work, trigger and Pilot restrictions at launch. A synced edit can predate the run that asked
+/// for approval, so a timestamp cannot tell whether an answer still applies.
+pub fn routine_rev(t: &Teammate) -> Option<String> {
+    // New Pilot settings, including fields from a newer build, must invalidate an old answer by default.
+    let mut what = serde_json::to_value(t).ok()?;
+    let pilot = what.as_object_mut()?;
+    for key in ["name", "color", "head", "mark", "created_at"] {
+        pilot.remove(key);
+    }
+    let routine = pilot.get_mut("routine")?.as_object_mut()?;
+    for key in ["enabled", "name", "missed", "since", "notice"] {
+        routine.remove(key);
+    }
+    if let Some(at) = routine.get_mut("at").and_then(Value::as_object_mut) {
+        at.remove("since");
+    }
+    what.sort_all_objects();
+    let mut rev = crate::proof::sha256_hex(what.to_string().as_bytes());
+    rev.truncate(32);
+    Some(rev)
+}
+
+/// Whether an answer to a question a run of `t`'s routine asked may start the routine again: it is on, and what a run
+/// does is what it was when that run started (`asked`, the [`routine_rev`] the run recorded). A run with no recorded
+/// version (one an older build started) never may.
+pub fn may_resume(t: &Teammate, asked: Option<&str>) -> bool {
+    t.routine.as_ref().is_some_and(|r| r.enabled)
+        && asked.is_some()
+        && routine_rev(t).as_deref() == asked
+}
+
+/// What the row of a routine stored before [`Routine::access`] existed says once schema 58 made it only look.
+pub const ACCESS_NOTICE: &str =
+    "Now only looks. Choose Can make changes to give it its Pilot's access again.";
+
+pub const ALLOW_OFF: &str = "This routine is off. Decline this request to close it.";
+pub const ALLOW_CHANGED: &str =
+    "This routine changed after it asked. Start a new run to review the current request.";
+pub const ALLOW_UNVERSIONED: &str =
+    "This run has no saved version, so Nova cannot verify what you would approve.";
+
+/// Why a question that asks the person to pick or type an answer offers no Allow: a yes carries no answer.
+pub const ANSWER_IN_THREAD: &str = "It asks for an answer: give it in its thread.";
+
+/// Whether a run of `t`'s routine `r` only looks: the narrower of the routine's access and its Pilot's. Everything but
+/// an explicit [`Access::Work`] only looks (fail closed), and so does every routine of a Read only Pilot. Each start,
+/// the routing to another computer, the save check and the Routines row read this one answer.
+pub fn only_looks(t: &Teammate, r: &Routine) -> bool {
+    r.access != Some(Access::Work)
+        || t.pilot.permission == Some(crate::pilots::Permission::ReadOnly)
+}
+
+/// What a slot owes when it passed while this computer slept or the app was closed ([`owed_late`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Missed {
+    /// One run when the app is back, however many slots passed (the run's trigger is "late").
+    Run,
+    /// No run: one "missed" record says so, and the next slot runs as usual.
+    Skip,
+}
+
+impl<'de> Deserialize<'de> for Missed {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        // Fail closed: a value this build does not know runs nothing it was not asked to.
+        Ok(match String::deserialize(d)?.as_str() {
+            "run" => Missed::Run,
+            _ => Missed::Skip,
+        })
+    }
 }
 
 /// A routine in the shared bot shape: trigger, sources, unattended capability, run budget and folder.
@@ -105,8 +212,9 @@ pub enum Capability {
     Work,
 }
 
-/// A local time of day, on some weekdays or every day. The clock is the machine's own timezone at the time it is read, so a
-/// DST change moves nothing the person set: "09:00" stays 09:00 on the wall.
+/// A local time of day, on some weekdays or every day. The clock is its own zone (`tz`) when it names one this computer
+/// knows, else the machine's own timezone at the time it is read, so a DST change moves nothing the person set: "09:00"
+/// stays 09:00 on the wall.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct At {
     /// "HH:MM", 24 hours.
@@ -118,6 +226,9 @@ pub struct At {
     /// routine for 09:00 does not run at once. Stamped by [`check_routine_at`]; a value sent by a caller is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<i64>,
+    /// The IANA zone the time is in ("America/New_York"); absent follows this computer's zone ([`zone_of`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
 }
 
 /// The events a routine can wake on (the blueprint's triggers): a closed set, so a word outside it is refused when set
@@ -431,6 +542,15 @@ pub fn check_routine_at(
     if prompt.chars().count() > 4000 {
         return Err("Keep the routine's prompt to 4000 characters.".into());
     }
+    let name = r
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(String::from);
+    if name.as_ref().is_some_and(|n| n.chars().count() > 60) {
+        return Err("Keep the name to 60 characters.".into());
+    }
     let on =
         r.on.as_deref()
             .map(str::trim)
@@ -468,34 +588,56 @@ pub fn check_routine_at(
             if weekdays.len() == 7 {
                 weekdays.clear();
             }
-            let kept = prev
-                .filter(|p| p.enabled)
+            let tz =
+                a.tz.as_deref()
+                    .map(str::trim)
+                    .filter(|z| !z.is_empty())
+                    .map(String::from);
+            let same = prev
                 .and_then(|p| p.at.as_ref())
-                .filter(|p| p.time == a.time.trim() && p.weekdays == weekdays)
+                .filter(|p| p.time == a.time.trim() && p.weekdays == weekdays && p.tz == tz);
+            // Only a schedule that changes is checked: a zone this computer stopped knowing never blocks switching
+            // the routine off or renaming it (it then runs on this computer's zone, `zone_of`).
+            if same.is_none()
+                && tz
+                    .as_deref()
+                    .is_some_and(|z| jiff::tz::TimeZone::get(z).is_err())
+            {
+                return Err("Pick a time zone this computer knows.".into());
+            }
+            let kept = same
+                .filter(|_| prev.is_some_and(|p| p.enabled))
                 .and_then(|p| p.since);
             Some(At {
                 time: a.time.trim().to_string(),
                 weekdays,
                 since: Some(kept.unwrap_or(now_ms)),
+                tz,
             })
         }
     };
     if r.enabled && every.is_none() && on.is_none() && at.is_none() {
         return Err("Pick when it runs.".into());
     }
+    let access = Some(r.access.unwrap_or(Access::Read));
+    let project = r
+        .project
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     Ok(Routine {
         at,
         since,
         every_minutes: every,
         on,
         prompt,
+        name,
+        access,
+        missed: r.missed,
         enabled: r.enabled,
-        project: r
-            .project
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(String::from),
+        project,
+        notice: None,
     })
 }
 
@@ -572,14 +714,14 @@ pub fn lead_note(all: &[Teammate]) -> Option<String> {
     Some(s)
 }
 
-/// Whether an interval routine is due: its interval has passed since it last started, or — never run — since the
-/// interval was set (`since`; a row without one is owed at once, as before) (ms clock).
+/// Whether an interval routine is due: its interval has passed since the later of its last start and when the interval
+/// was set or switched on (`since`; a row with neither is owed at once, as before) (ms clock).
 pub fn due(r: &Routine, last_started: Option<i64>, now_ms: i64) -> bool {
     let Some(every) = r.every_minutes.filter(|_| r.enabled) else {
         return false;
     };
     last_started
-        .or(r.since)
+        .max(r.since)
         .is_none_or(|t| now_ms - t >= i64::from(every) * 60_000)
 }
 
@@ -656,16 +798,116 @@ pub fn due_at(
     now_ms: i64,
     tz: &jiff::tz::TimeZone,
 ) -> bool {
-    let Some(at) = r.at.as_ref().filter(|_| r.enabled) else {
-        return false;
-    };
-    let Some(slot) = latest_at(at, now_ms, tz) else {
-        return false;
-    };
+    owed_slot(r, last_started, now_ms, tz).is_some()
+}
+
+fn owed_slot(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    let at = r.at.as_ref().filter(|_| r.enabled)?;
+    let slot = latest_at(at, now_ms, &zone_of(at, tz))?;
     match last_started.max(at.since) {
-        Some(base) => slot > base,
-        None => now_ms - slot < AT_GRACE_MS,
+        Some(base) => (slot > base).then_some(slot),
+        None => (now_ms - slot < AT_GRACE_MS).then_some(slot),
     }
+}
+
+/// The zone `at` is read in: its own when this computer knows it, else `machine` (a zone a newer build stored that this
+/// one does not know follows the machine, as an automation's schedule does).
+pub fn zone_of(at: &At, machine: &jiff::tz::TimeZone) -> jiff::tz::TimeZone {
+    at.tz
+        .as_deref()
+        .and_then(|z| jiff::tz::TimeZone::get(z).ok())
+        .unwrap_or_else(|| machine.clone())
+}
+
+/// How long after its slot a run is late: the slot passed while this computer slept or the app was closed, not within the
+/// minute tick that starts it ([`owed_late`]).
+pub const MISSED_AFTER_MS: i64 = 10 * 60_000;
+
+/// When the run `r` owes now was owed: its time-of-day slot, or the end of its interval. `None` when nothing is owed, or
+/// when an interval has no stamp to count from (owed at once, never late).
+fn owed_since(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    if let Some(slot) = owed_slot(r, last_started, now_ms, tz) {
+        return Some(slot);
+    }
+    let every = r.every_minutes.filter(|_| due(r, last_started, now_ms))?;
+    last_started
+        .max(r.since)
+        .map(|base| base + i64::from(every) * 60_000)
+}
+
+/// Whether the run `r` owes now is for a slot that passed [`MISSED_AFTER_MS`] or more ago: this computer slept or the app
+/// was closed through it, and the routine's [`Missed`] policy decides whether it runs late or is skipped.
+pub fn owed_late(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> bool {
+    owed_since(r, last_started, now_ms, tz).is_some_and(|at| now_ms - at >= MISSED_AFTER_MS)
+}
+
+/// When `r` next runs on its own: now when a run is owed, else its next time-of-day slot or the end of its interval.
+/// `None` for a routine that is off or only wakes on an event.
+pub fn next_run(
+    r: &Routine,
+    last_started: Option<i64>,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> Option<i64> {
+    if !r.enabled {
+        return None;
+    }
+    if due_at(r, last_started, now_ms, tz) || due(r, last_started, now_ms) {
+        return Some(now_ms);
+    }
+    if let Some(at) = &r.at {
+        return next_at(at, now_ms, &zone_of(at, tz));
+    }
+    let every = r.every_minutes?;
+    last_started
+        .max(r.since)
+        .map(|base| base + i64::from(every) * 60_000)
+}
+
+/// What the Routines list calls `r`: its name, else its prompt's first line cut at a word near 48 characters.
+pub fn routine_title(r: &Routine) -> String {
+    if let Some(name) = r.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    let line = r
+        .prompt
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.is_empty() {
+        return "Routine".into();
+    }
+    if line.chars().count() <= 48 {
+        return line.to_string();
+    }
+    let mut out = String::new();
+    for word in line.split_whitespace() {
+        if !out.is_empty() && out.chars().count() + 1 + word.chars().count() > 48 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    let cut: String = out.chars().take(48).collect();
+    format!("{cut}\u{2026}")
 }
 
 /// Whether an event wakes this routine now (`last_started` keeps two wakes at least [`MIN_EVERY_MINUTES`] apart).
@@ -735,6 +977,10 @@ pub struct RoutineRun {
     pub ended_at: Option<i64>,
 }
 
+/// The ended runs of one routine its history keeps, never counting one still open: the store's `routine_runs_kept`
+/// triggers drop older ones whenever a run ends, whoever ends it.
+pub const ROUTINE_RUNS_KEPT: usize = 50;
+
 /// How long a routine's question waits for the owner before it is denied (wave 35; a setting, 1 to 168 hours).
 pub const DEFAULT_HOLD_HOURS: u32 = 4;
 const HOLD_KEY: &str = "routines.hold_hours";
@@ -796,6 +1042,7 @@ pub struct HeldAskSummary {
     pub deadline: i64,
     pub live: bool,
     pub can_allow: bool,
+    pub answer_in_thread: bool,
     pub allow_unavailable_reason: Option<String>,
 }
 
@@ -1165,6 +1412,20 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Record a run of `teammate`'s routine starting, with the [`routine_rev`] it starts at.
+    pub fn start_routine_run(
+        &self,
+        teammate: &str,
+        trigger: &str,
+        rev: Option<&str>,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at, rev) VALUES(?1, ?2, 'running', '', ?3, NULL, ?4)",
+            params![teammate, trigger, now(), rev],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
     /// Every approved relaunch not started yet (an app that stopped between saving a prior-session Allow and starting the
     /// teammate's replacement run), oldest first.
     pub fn resume_intents(&self) -> Result<Vec<ResumeIntent>> {
@@ -1182,6 +1443,7 @@ impl Store {
                 key,
                 // An intent an older build saved also names a one-time `grant`; full auto needs none, so it is not read.
                 teammate: v["teammate"].as_str().unwrap_or_default().to_string(),
+                rev: v["rev"].as_str().map(String::from),
             });
         }
         Ok(out)
@@ -1194,16 +1456,13 @@ impl Store {
         key: &str,
         teammate: &str,
         trigger: &str,
+        rev: Option<&str>,
     ) -> Result<Option<i64>> {
         let tx = self.conn.unchecked_transaction()?;
         if tx.execute("DELETE FROM app_kv WHERE key=?1", [key])? == 0 {
             return Ok(None);
         }
-        tx.execute(
-            "INSERT INTO routine_runs(teammate, trigger, status, note, started_at, ended_at) VALUES(?1, ?2, 'running', '', ?3, NULL)",
-            params![teammate, trigger, now()],
-        )?;
-        let id = tx.last_insert_rowid();
+        let id = self.start_routine_run(teammate, trigger, rev)?;
         tx.commit()?;
         Ok(Some(id))
     }
@@ -1257,6 +1516,20 @@ impl Store {
             .ok()
             .flatten()
             .is_some()
+    }
+
+    /// The [`routine_rev`] the routine run that thread `thread_id` belongs to started at, if it is one and recorded it.
+    pub fn routine_run_rev_of_thread(&self, thread_id: i64) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT rev FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
+                [thread_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
     }
 
     /// When a teammate's routine last started a run (skipped runs do not count).
@@ -1342,12 +1615,73 @@ impl Store {
         )
     }
 
+    /// Live holds also include ordinary automations and linked turns, which have no routine run to resume.
+    pub fn routine_allow_problem(
+        &self,
+        teammate: &str,
+        thread: Option<i64>,
+        live: bool,
+    ) -> Result<Option<&'static str>> {
+        let run = self
+            .conn
+            .query_row(
+                "SELECT teammate,rev FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
+                [thread],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?;
+        if live && run.is_none() {
+            // A fast agent may ask between spawn and set_routine_thread. Wait for the link before allowing.
+            let linking = self.conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE teammate=?1 AND thread_id IS NULL
+                    AND status='running' AND ended_at IS NULL)",
+                [teammate],
+                |r| r.get::<_, bool>(0),
+            )?;
+            return Ok(linking.then_some(ALLOW_UNVERSIONED));
+        }
+        let Some(t) = self.teammate(teammate)? else {
+            return Ok(Some("This Pilot is no longer available."));
+        };
+        let asked = run
+            .as_ref()
+            .filter(|(id, _)| id == teammate)
+            .and_then(|(_, rev)| rev.as_deref());
+        Ok(if t.device.is_some() {
+            Some("This Pilot runs on another device. Nova cannot approve this request here.")
+        } else if t.routine.is_none() {
+            Some("This routine is no longer available.")
+        } else if may_resume(&t, asked) {
+            None
+        } else if !t.routine.as_ref().is_some_and(|r| r.enabled) {
+            Some(ALLOW_OFF)
+        } else if asked.is_none() {
+            Some(ALLOW_UNVERSIONED)
+        } else {
+            Some(ALLOW_CHANGED)
+        })
+    }
+
+    /// A thread's approval card answers the same live question as the Routines list.
+    pub fn may_answer_live_held(&self, ask_id: &str, run_id: &str) -> Result<bool> {
+        let held = self.held_where(
+            "ask_id=?1 AND run_id=?2 AND live=1 AND state='pending'",
+            &[&ask_id, &run_id],
+        )?;
+        let Some(h) = held.first() else {
+            return Ok(false);
+        };
+        Ok(self
+            .routine_allow_problem(&h.teammate, h.thread_id, true)?
+            .is_none())
+    }
+
     /// Return a bounded oldest-first page. The cursor is exclusive so newly inserted rows never shift earlier pages.
     pub fn held_pending_page(&self, after_id: Option<i64>, limit: usize) -> Result<HeldAskPage> {
         let limit = limit.clamp(1, HELD_ASK_PAGE_MAX);
         let total = self.held_pending_count()?;
         let mut st = self.conn.prepare(
-            "SELECT id,thread_id,teammate,tool,label,asked_at,deadline,live FROM held_approvals
+            "SELECT id,thread_id,teammate,tool,label,asked_at,deadline,live,input FROM held_approvals
              WHERE state='pending' AND (?1 IS NULL OR id>?1) ORDER BY id ASC LIMIT ?2",
         )?;
         let rows = st.query_map(params![after_id, limit as i64], |r| {
@@ -1360,24 +1694,47 @@ impl Store {
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
                 r.get::<_, i64>(7)? != 0,
+                r.get::<_, String>(8)?,
             ))
         })?;
         let raw = rows.collect::<Result<Vec<_>>>()?;
         drop(st);
-        let items = raw.into_iter().map(|(id,thread_id,teammate,tool,label,asked_at,deadline,live)| {
-            let (can_allow, allow_unavailable_reason) = if live { (true, None) } else {
-                match self.teammate(&teammate)? {
-                    Some(t) if t.device.is_some() => (false, Some("This teammate is on another device; this approval cannot be replayed here.".into())),
-                    Some(t) if t.routine.is_some() => (true, None),
-                    _ => (false, Some("This teammate's routine is no longer available.".into())),
-                }
-            };
-            let scrub = |value: &str, cap: usize| crate::proof::redact(value).chars().take(cap).collect::<String>();
-            Ok(HeldAskSummary {
-                id, thread_id, teammate: scrub(&teammate, 160), tool: scrub(&tool, 120),
-                label: scrub(&label, 500), asked_at, deadline, live, can_allow, allow_unavailable_reason,
-            })
-        }).collect::<Result<Vec<_>>>()?;
+        let items = raw
+            .into_iter()
+            .map(
+                |(id, thread_id, teammate, tool, label, asked_at, deadline, live, input)| {
+                    let input: Value = crate::json_from_str(&input).unwrap_or(Value::Null);
+                    let problem = self.routine_allow_problem(&teammate, thread_id, live)?;
+                    let form = crate::asks::vendor_fields(&tool, &input).is_some();
+                    let answer_in_thread = live && form && problem.is_none();
+                    let form_reason = if live {
+                        ANSWER_IN_THREAD
+                    } else {
+                        "The run that needed an answer has ended. Start a new run to answer it."
+                    };
+                    let reason = problem.or(form.then_some(form_reason));
+                    let scrub = |value: &str, cap: usize| {
+                        crate::proof::redact(value)
+                            .chars()
+                            .take(cap)
+                            .collect::<String>()
+                    };
+                    Ok(HeldAskSummary {
+                        id,
+                        thread_id,
+                        teammate: scrub(&teammate, 160),
+                        tool: scrub(&tool, 120),
+                        label: scrub(&label, 500),
+                        asked_at,
+                        deadline,
+                        live,
+                        answer_in_thread,
+                        can_allow: reason.is_none(),
+                        allow_unavailable_reason: reason.map(String::from),
+                    })
+                },
+            )
+            .collect::<Result<Vec<_>>>()?;
         let next_after_id = (items.len() == limit)
             .then(|| items.last().map(|item| item.id))
             .flatten();
@@ -1510,23 +1867,44 @@ impl Store {
             .collect())
     }
 
-    /// The teammate's newest routine run has not ended: its record is open and its thread is running or waiting on a
-    /// question. A record left open by a crash does not count (its thread is no longer running).
+    /// Any of the teammate's routine runs has not ended, whatever was recorded after it: one claimed whose thread is not
+    /// made yet, or one whose thread is queued, running or waiting on a question. A record left open by a crash does not
+    /// count (its thread is no longer running; [`Store::end_interrupted_routine_runs`] ends it at start). A failed read
+    /// counts as running, so nothing starts twice.
     pub fn routine_running(&self, teammate: &str) -> bool {
-        self.routine_runs(Some(teammate), 1)
-            .ok()
-            .and_then(|v| v.into_iter().next())
-            .is_some_and(|r| {
-                r.status == "running"
-                    && r.thread_id
-                        .and_then(|id| self.thread(id).ok().flatten())
-                        .is_some_and(|th| {
-                            matches!(
-                                ThreadStatus::parse(&th.status),
-                                Some(ThreadStatus::Running | ThreadStatus::Waiting)
-                            )
-                        })
-            })
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM routine_runs r LEFT JOIN threads t ON t.id=r.thread_id
+                   WHERE r.teammate=?1 AND r.ended_at IS NULL AND r.status='running'
+                     AND (r.thread_id IS NULL OR t.status IN (?2, ?3, ?4)))",
+                params![
+                    teammate,
+                    ThreadStatus::Queued.as_str(),
+                    ThreadStatus::Running.as_str(),
+                    ThreadStatus::Waiting.as_str()
+                ],
+                |r| r.get(0),
+            )
+            .unwrap_or(true)
+    }
+
+    /// End every open run a stop cut short, at startup after [`Store::settle_orphans`]: one that never got a thread (none
+    /// is being started yet), and one whose thread is no longer queued, running or waiting. Exactly what
+    /// [`Store::routine_running`] does not count, so the Routines list and the scheduler agree on what still runs. A run
+    /// whose question still waits for the person keeps its thread waiting, and stays open for the answer.
+    pub fn end_interrupted_routine_runs(&self) -> Result<usize> {
+        self.conn.execute(
+            "UPDATE routine_runs SET status='failed', ended_at=?1, note=CASE WHEN thread_id IS NULL
+               THEN 'The app stopped before this run started.' ELSE 'This run ended when the app closed.' END
+             WHERE ended_at IS NULL AND status='running' AND (thread_id IS NULL
+               OR thread_id NOT IN (SELECT id FROM threads WHERE status IN (?2, ?3, ?4)))",
+            params![
+                now(),
+                ThreadStatus::Queued.as_str(),
+                ThreadStatus::Running.as_str(),
+                ThreadStatus::Waiting.as_str()
+            ],
+        )
     }
 
     /// Newest first; `teammate` None is every teammate's.
@@ -1559,12 +1937,14 @@ pub const RESUME_INTENT_PREFIX: &str = "routine_resume:";
 pub struct ResumeIntent {
     pub key: String,
     pub teammate: String,
+    /// The [`routine_rev`] of the run whose question was allowed; a relaunch of a changed routine is refused.
+    pub rev: Option<String>,
 }
 
 /// Record, inside the transaction that saves the Allow, that `h`'s teammate must be started again. Startup replays what a
 /// stopped app left behind ([`Store::resume_intents`]).
-pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk) -> Result<()> {
-    let value = serde_json::json!({ "teammate": h.teammate }).to_string();
+pub fn record_resume_intent(tx: &Transaction<'_>, h: &HeldAsk, rev: Option<&str>) -> Result<()> {
+    let value = serde_json::json!({ "teammate": h.teammate, "rev": rev }).to_string();
     tx.execute(
         "INSERT INTO app_kv(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![format!("{RESUME_INTENT_PREFIX}{:020}", h.id), value],
@@ -2184,6 +2564,7 @@ mod tests {
             time: time.into(),
             weekdays: weekdays.to_vec(),
             since: None,
+            tz: None,
         }
     }
     fn timed(a: At) -> Routine {
@@ -2992,12 +3373,19 @@ mod tests {
         assert_eq!(rest.next_after_id, None);
     }
 
+    // Changed fixture: Allow is offered only when it would start the routine again, so the local row's routine is on,
+    // and its question comes from a run that recorded the routine's version.
     #[test]
     fn held_inbox_marks_prior_rows_without_a_local_routine_as_not_allowable() {
         let s = Store::memory_db().unwrap();
         let mut local = validate(&draft("Juniper"), None, &[]).unwrap();
-        local.routine = Some(Routine::default());
+        local.routine = Some(timed(at("08:00", &[])));
         s.put_teammate(&local).unwrap();
+        let run = s
+            .start_routine_run("juniper", "every", routine_rev(&local).as_deref())
+            .unwrap();
+        let local_thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(run, local_thread).unwrap();
         let mut remote = validate(&draft("Miso"), None, &[]).unwrap();
         remote.routine = Some(Routine::default());
         remote.device = Some(Device {
@@ -3033,7 +3421,7 @@ mod tests {
             .put_held(
                 "c",
                 "r3",
-                None,
+                Some(local_thread),
                 "juniper",
                 "Bash",
                 "label",
@@ -3202,7 +3590,7 @@ mod tests {
             s.orphan_held().unwrap();
             let answered = s
                 .answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-                    record_resume_intent(tx, h)
+                    record_resume_intent(tx, h, Some("version"))
                 })
                 .unwrap();
             assert!(answered.is_some());
@@ -3212,8 +3600,14 @@ mod tests {
         let intents = s.resume_intents().unwrap();
         assert_eq!(intents.len(), 1, "{intents:?}");
         assert_eq!(intents[0].teammate, "juniper");
+        assert_eq!(intents[0].rev.as_deref(), Some("version"));
         let run = s
-            .begin_routine_run_for_intent(&intents[0].key, "juniper", "resume")
+            .begin_routine_run_for_intent(
+                &intents[0].key,
+                "juniper",
+                "resume",
+                intents[0].rev.as_deref(),
+            )
             .unwrap();
         assert!(
             run.is_some(),
@@ -3221,8 +3615,13 @@ mod tests {
         );
         assert!(s.resume_intents().unwrap().is_empty());
         assert_eq!(
-            s.begin_routine_run_for_intent(&intents[0].key, "juniper", "resume")
-                .unwrap(),
+            s.begin_routine_run_for_intent(
+                &intents[0].key,
+                "juniper",
+                "resume",
+                intents[0].rev.as_deref()
+            )
+            .unwrap(),
             None,
             "a second launch of the same approval does nothing"
         );
@@ -3248,7 +3647,7 @@ mod tests {
             .unwrap();
         s.orphan_held().unwrap();
         let failed = s.answer_held_with(id, HeldState::Allowed, 5, |tx, h| {
-            record_resume_intent(tx, h)?;
+            record_resume_intent(tx, h, None)?;
             Err(rusqlite::Error::QueryReturnedNoRows)
         });
         assert!(failed.is_err());
@@ -3377,5 +3776,899 @@ mod tests {
             [status(done), status(long), status(failed), status(lost)],
             ["done", "done", "failed", "failed"]
         );
+    }
+
+    #[test]
+    fn a_time_of_day_in_its_own_zone_runs_on_that_zones_wall_clock() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let nine_ny = At {
+            tz: Some("America/New_York".into()),
+            ..at("09:00", &[])
+        };
+        // This computer is on UTC; 09:00 in New York in October is 13:00 UTC, after fall back it is 14:00 UTC.
+        assert_eq!(
+            next_run(
+                &since_at(nine_ny.clone(), "2026-10-30T00:00:00Z"),
+                None,
+                ms("2026-10-30T12:00:00Z"),
+                &utc
+            ),
+            Some(ms("2026-10-30T13:00:00Z"))
+        );
+        assert_eq!(
+            next_run(
+                &since_at(nine_ny.clone(), "2026-10-30T00:00:00Z"),
+                Some(ms("2026-10-31T13:00:05Z")),
+                ms("2026-10-31T13:01:00Z"),
+                &utc
+            ),
+            Some(ms("2026-11-01T14:00:00Z"))
+        );
+        let r = since_at(nine_ny.clone(), "2026-10-30T00:00:00Z");
+        assert!(
+            !due_at(&r, None, ms("2026-10-30T09:30:00Z"), &utc),
+            "09:00 UTC is not 09:00 in New York"
+        );
+        assert!(due_at(&r, None, ms("2026-10-30T13:00:00Z"), &utc));
+        let saved = check_routine_at(
+            None,
+            &timed(At {
+                tz: Some(" America/New_York ".into()),
+                ..at("09:00", &[])
+            }),
+            5,
+        )
+        .unwrap();
+        assert_eq!(saved.at.unwrap().tz.as_deref(), Some("America/New_York"));
+        assert_eq!(
+            check_routine_at(
+                None,
+                &timed(At {
+                    tz: Some("Mars/Olympus_Mons".into()),
+                    ..at("09:00", &[])
+                }),
+                5
+            )
+            .unwrap_err(),
+            "Pick a time zone this computer knows."
+        );
+        let moved = check_routine_at(
+            Some(&since_at(at("09:00", &[]), "2026-10-01T00:00:00Z")),
+            &timed(nine_ny.clone()),
+            ms("2026-10-30T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(moved.at.unwrap().since, Some(ms("2026-10-30T00:00:00Z")));
+        // Stored by a newer build with a zone this one does not know: this computer's zone.
+        let unknown = since_at(
+            At {
+                tz: Some("Mars/Olympus_Mons".into()),
+                ..at("09:00", &[])
+            },
+            "2026-10-30T00:00:00Z",
+        );
+        assert!(due_at(&unknown, None, ms("2026-10-30T09:00:00Z"), &utc));
+        assert!(!crate::json_to_string(&timed(at("09:00", &[])))
+            .unwrap()
+            .contains("\"tz\""));
+    }
+
+    fn since_at(a: At, when: &str) -> Routine {
+        timed(At {
+            since: Some(ms(when)),
+            ..a
+        })
+    }
+
+    #[test]
+    fn next_run_is_the_next_slot_or_the_end_of_the_interval() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let weekdays = since("09:00", &[1, 2, 3, 4, 5], "2026-10-26T00:00:00Z");
+        // Friday 10:00 after Friday's run: Monday 09:00.
+        assert_eq!(
+            next_run(
+                &weekdays,
+                Some(ms("2026-10-30T09:00:05Z")),
+                ms("2026-10-30T10:00:00Z"),
+                &utc
+            ),
+            Some(ms("2026-11-02T09:00:00Z"))
+        );
+        // Owed and not run yet (asleep through it): it runs now.
+        assert_eq!(
+            next_run(
+                &weekdays,
+                Some(ms("2026-10-29T09:00:05Z")),
+                ms("2026-10-30T10:00:00Z"),
+                &utc
+            ),
+            Some(ms("2026-10-30T10:00:00Z"))
+        );
+        // DST: the next 09:00 in New York after fall back is 25 hours after the one before.
+        let daily = since("09:00", &[], "2026-10-26T00:00:00Z");
+        assert_eq!(
+            next_run(
+                &daily,
+                Some(ms("2026-10-31T13:00:05Z")),
+                ms("2026-10-31T13:05:00Z"),
+                &ny()
+            ),
+            Some(ms("2026-11-01T14:00:00Z"))
+        );
+        let every = |since: Option<i64>| Routine {
+            every_minutes: Some(30),
+            since,
+            enabled: true,
+            prompt: "Check CI".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            next_run(&every(Some(0)), Some(60_000), 120_000, &utc),
+            Some(60_000 + 1_800_000)
+        );
+        assert_eq!(
+            next_run(&every(Some(0)), None, 120_000, &utc),
+            Some(1_800_000)
+        );
+        // A hand-written row with no stamp is owed at once.
+        assert_eq!(
+            next_run(&every(Some(0)), Some(0), 9_000_000, &utc),
+            Some(9_000_000)
+        );
+        assert_eq!(next_run(&every(None), None, 7, &utc), Some(7));
+        let event = Routine {
+            on: Some("ci_failed".into()),
+            enabled: true,
+            prompt: "Fix it".into(),
+            ..Default::default()
+        };
+        assert_eq!(next_run(&event, None, 0, &utc), None);
+        let off = Routine {
+            enabled: false,
+            ..every(Some(0))
+        };
+        assert_eq!(next_run(&off, None, 0, &utc), None);
+    }
+
+    #[test]
+    fn a_run_owed_long_after_its_slot_was_missed() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let daily = since("09:00", &[], "2026-10-26T00:00:00Z");
+        let last = Some(ms("2026-10-29T09:00:05Z"));
+        assert!(!owed_late(&daily, last, ms("2026-10-30T09:00:30Z"), &utc));
+        assert!(!owed_late(&daily, last, ms("2026-10-30T09:09:59Z"), &utc));
+        assert!(owed_late(&daily, last, ms("2026-10-30T09:10:00Z"), &utc));
+        assert!(owed_late(&daily, last, ms("2026-10-30T14:00:00Z"), &utc));
+        assert!(!owed_late(
+            &daily,
+            Some(ms("2026-10-30T09:00:05Z")),
+            ms("2026-10-30T14:00:00Z"),
+            &utc
+        ));
+        let every = Routine {
+            every_minutes: Some(60),
+            since: Some(0),
+            enabled: true,
+            prompt: "Check CI".into(),
+            ..Default::default()
+        };
+        // Last started at 0: owed at 60 min, late from 70 min.
+        assert!(!owed_late(&every, Some(0), 3_600_000 + 60_000, &utc));
+        assert!(owed_late(&every, Some(0), 3_600_000 + 600_000, &utc));
+        let bare = Routine {
+            since: None,
+            ..every.clone()
+        };
+        assert!(!owed_late(&bare, None, 99_000_000, &utc));
+    }
+
+    /// Each field is written only when set, so an older row reads and writes as it did.
+    #[test]
+    fn a_routines_name_access_and_missed_policy_round_trip_and_fail_closed() {
+        let saved = check_routine_at(
+            None,
+            &Routine {
+                name: Some("  Morning triage ".into()),
+                access: Some(Access::Read),
+                missed: Some(Missed::Skip),
+                ..timed(at("08:00", &[]))
+            },
+            5,
+        )
+        .unwrap();
+        assert_eq!(saved.name.as_deref(), Some("Morning triage"));
+        let json = serde_json::to_value(&saved).unwrap();
+        assert_eq!(json["access"], "read");
+        assert_eq!(json["missed"], "skip");
+        let back: Routine = serde_json::from_value(json).unwrap();
+        assert_eq!(back, saved);
+        let blank = check_routine_at(
+            None,
+            &Routine {
+                name: Some("   ".into()),
+                ..timed(at("08:00", &[]))
+            },
+            5,
+        )
+        .unwrap();
+        assert_eq!(blank.name, None);
+        assert_eq!(
+            check_routine_at(
+                None,
+                &Routine {
+                    name: Some("x".repeat(61)),
+                    ..timed(at("08:00", &[]))
+                },
+                5
+            )
+            .unwrap_err(),
+            "Keep the name to 60 characters."
+        );
+        let older = crate::json_to_string(&timed(at("08:00", &[]))).unwrap();
+        for key in ["\"name\"", "\"access\"", "\"missed\""] {
+            assert!(!older.contains(key), "{key} in {older}");
+        }
+        let newer: Routine = crate::json_from_str(
+            r#"{"prompt":"x","enabled":true,"every_minutes":30,"access":"sudo","missed":"queue"}"#,
+        )
+        .unwrap();
+        assert_eq!(newer.access, Some(Access::Read));
+        assert_eq!(newer.missed, Some(Missed::Skip));
+    }
+
+    #[test]
+    fn a_routines_title_is_its_name_else_the_start_of_its_prompt() {
+        let named = Routine {
+            name: Some("Inbox".into()),
+            prompt: "Go through my inbox".into(),
+            ..Default::default()
+        };
+        assert_eq!(routine_title(&named), "Inbox");
+        let short = Routine {
+            prompt: "Check CI\nthen report".into(),
+            ..Default::default()
+        };
+        assert_eq!(routine_title(&short), "Check CI");
+        let long = Routine {
+            prompt:
+                "Go through the pull requests opened yesterday and summarise what changed in each"
+                    .into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            routine_title(&long),
+            "Go through the pull requests opened yesterday…"
+        );
+        assert_eq!(routine_title(&Routine::default()), "Routine");
+    }
+
+    #[test]
+    fn run_history_keeps_the_newest_runs_of_each_routine() {
+        let s = Store::memory_db().unwrap();
+        let open = s
+            .begin_routine_run("juniper", "every", "running", "")
+            .unwrap();
+        for i in 0..ROUTINE_RUNS_KEPT + 5 {
+            let id = s
+                .begin_routine_run("juniper", "every", "running", "")
+                .unwrap();
+            s.end_routine_run(id, "done", &format!("run {i}")).unwrap();
+        }
+        s.begin_routine_run("miso", "every", "skipped", "Paused")
+            .unwrap();
+        let runs = s.routine_runs(Some("juniper"), 500).unwrap();
+        let ended: Vec<&RoutineRun> = runs.iter().filter(|r| r.ended_at.is_some()).collect();
+        assert_eq!(ended.len(), ROUTINE_RUNS_KEPT);
+        assert_eq!(ended[0].note, format!("run {}", ROUTINE_RUNS_KEPT + 4));
+        assert_eq!(ended.last().unwrap().note, "run 5");
+        assert!(runs.iter().any(|r| r.id == open), "the open run stays");
+        assert_eq!(
+            s.routine_runs(Some("miso"), 10).unwrap().len(),
+            1,
+            "another routine's history is its own"
+        );
+        // A missed slot recorded under the skip policy counts as the slot's run, so the next slot is owed normally.
+        s.begin_routine_run("tide", "every", "missed", "Missed")
+            .unwrap();
+        assert!(s.last_routine_start("tide").is_some());
+    }
+
+    #[test]
+    fn every_template_expands_to_a_routine_the_store_accepts() {
+        let all = crate::routine_templates::all();
+        let ids: std::collections::BTreeSet<&str> = all.iter().map(|t| t.id).collect();
+        assert_eq!(ids.len(), all.len(), "ids are unique");
+        assert_eq!(
+            ids.into_iter().collect::<Vec<_>>(),
+            ["ci", "deps", "inbox", "prs", "standup"]
+        );
+        for t in &all {
+            let r = crate::routine_templates::expand(t.id, Some("C:/src/app"), 1_000).unwrap();
+            assert!(r.enabled, "{}", t.id);
+            assert_eq!(r.project.as_deref(), Some("C:/src/app"));
+            assert_eq!(r.name.as_deref(), Some(t.name));
+            assert!(
+                t.name.chars().count() <= 60 && !t.blurb.is_empty(),
+                "{}",
+                t.id
+            );
+            assert_eq!(check_routine_at(None, &r, 1_000).unwrap(), r, "{}", t.id);
+        }
+        let get = |id| crate::routine_templates::expand(id, None, 1_000).unwrap();
+        let inbox = get("inbox");
+        assert_eq!(
+            inbox
+                .at
+                .as_ref()
+                .map(|a| (a.time.as_str(), a.weekdays.len())),
+            Some(("08:00", 0))
+        );
+        assert_eq!(inbox.access, Some(Access::Read));
+        let ci = get("ci");
+        assert_eq!(ci.on.as_deref(), Some("ci_failed"));
+        assert_eq!(ci.access, Some(Access::Work));
+        let deps = get("deps");
+        assert_eq!(deps.at.as_ref().map(|a| a.weekdays.clone()), Some(vec![1]));
+        assert_eq!(deps.access, Some(Access::Work));
+        assert_eq!(get("standup").missed, Some(Missed::Skip));
+        assert_eq!(get("prs").access, Some(Access::Read));
+        assert_eq!(get("prs").project, None);
+        assert!(crate::routine_templates::expand("nope", None, 0).is_err());
+    }
+
+    #[test]
+    fn a_routine_saved_without_access_only_looks() {
+        let missing = check_routine_at(None, &timed(at("08:00", &[])), 5).unwrap();
+        assert_eq!(missing.access, Some(Access::Read));
+        let null: Routine = crate::json_from_str(
+            r#"{"prompt":"x","enabled":true,"every_minutes":30,"access":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            check_routine_at(None, &null, 5).unwrap().access,
+            Some(Access::Read)
+        );
+        let work = Routine {
+            access: Some(Access::Work),
+            ..timed(at("08:00", &[]))
+        };
+        assert_eq!(
+            check_routine_at(None, &work, 5).unwrap().access,
+            Some(Access::Work)
+        );
+    }
+
+    #[test]
+    fn a_store_from_before_run_versions_keeps_its_history_without_granting_a_version() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("sequence.db");
+        let conn = Store::open(&db).unwrap().conn;
+        conn.execute_batch(
+            "PRAGMA user_version=57;
+             DROP TABLE routine_runs;
+             CREATE TABLE routine_runs(id INTEGER PRIMARY KEY, teammate TEXT NOT NULL, trigger TEXT NOT NULL,
+                 status TEXT NOT NULL, thread_id INTEGER, note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL,
+                 ended_at INTEGER);
+             INSERT INTO routine_runs VALUES(1,'juniper','every','done',3,'',1,2);",
+        ).unwrap();
+        drop(conn);
+        let s = Store::open(&db).unwrap();
+        let old: Option<String> = s
+            .conn
+            .query_row("SELECT rev FROM routine_runs WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(old, None);
+    }
+
+    // Changed contract: schema 58 no longer grants such a routine its Pilot's access (no one chose it). It only looks
+    // from now on, and its row says so until the person saves it.
+    #[test]
+    fn a_routine_stored_before_access_existed_only_looks_and_says_so() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("sequence.db");
+        let s = Store::open(&db).unwrap();
+        for (id, access) in [("legacy", None), ("looks", Some(Access::Read))] {
+            let mut t: Teammate = serde_json::from_value(
+                serde_json::json!({ "id": id, "name": id, "agent": "claude" }),
+            )
+            .unwrap();
+            t.routine = Some(Routine {
+                access,
+                ..timed(at("08:00", &[]))
+            });
+            s.put_teammate(&t).unwrap();
+        }
+        s.conn.execute_batch("PRAGMA user_version=57;").unwrap();
+        drop(s);
+        let s = Store::open(&db).unwrap();
+        let access = |id: &str| s.teammate(id).unwrap().unwrap().routine.unwrap().access;
+        let notice = |id: &str| -> Option<String> {
+            s.conn
+                .query_row(
+                    "SELECT json_extract(profile,'$.routine.notice') FROM teammates WHERE id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(access("legacy"), Some(Access::Read));
+        assert_eq!(notice("legacy").as_deref(), Some(ACCESS_NOTICE));
+        assert_eq!(access("looks"), Some(Access::Read));
+        assert_eq!(notice("looks"), None, "it chose to look");
+        let legacy = s.teammate("legacy").unwrap().unwrap().routine.unwrap();
+        let saved = check_routine_at(Some(&legacy), &legacy, 9).unwrap();
+        assert_eq!(saved.notice, None, "the next save drops it");
+    }
+
+    #[test]
+    fn an_unknown_stored_time_zone_blocks_no_switch_off_or_rename() {
+        let stored = timed(At {
+            tz: Some("Mars/Olympus".into()),
+            since: Some(5),
+            ..at("08:00", &[])
+        });
+        let off = Routine {
+            enabled: false,
+            ..stored.clone()
+        };
+        assert!(check_routine_at(Some(&stored), &off, 10).is_ok());
+        let renamed = Routine {
+            name: Some("Brief".into()),
+            ..stored.clone()
+        };
+        assert!(check_routine_at(Some(&stored), &renamed, 10).is_ok());
+        assert!(check_routine_at(Some(&off), &stored, 10).is_ok(), "back on");
+        let moved = Routine {
+            at: Some(At {
+                time: "09:00".into(),
+                ..stored.at.clone().unwrap()
+            }),
+            ..stored.clone()
+        };
+        assert_eq!(
+            check_routine_at(Some(&stored), &moved, 10).unwrap_err(),
+            "Pick a time zone this computer knows.",
+            "a schedule that changes is checked"
+        );
+        assert!(check_routine_at(None, &stored, 10).is_err());
+    }
+
+    #[test]
+    fn a_run_the_app_stopped_ends_at_start_unless_a_question_waits_on_it() {
+        use crate::threadstatus::ThreadStatus;
+        let s = Store::memory_db().unwrap();
+        let attached = |mate: &str, status: ThreadStatus| {
+            let run = s.begin_routine_run(mate, "every", "running", "").unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.set_thread_status(thread, status, 1).unwrap();
+            thread
+        };
+        attached("juniper", ThreadStatus::Running);
+        let asked = attached("tide", ThreadStatus::Waiting);
+        s.put_held(
+            "a1",
+            "r1",
+            Some(asked),
+            "tide",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        s.begin_routine_run("miso", "every", "running", "").unwrap();
+        // What the app does at start: settle the runs the last close cut short, then their routines' records.
+        s.settle_orphans("This run ended when the app closed.")
+            .unwrap();
+        s.end_interrupted_routine_runs().unwrap();
+        let newest = |mate: &str| s.routine_runs(Some(mate), 1).unwrap().remove(0);
+        for mate in ["juniper", "miso"] {
+            let run = newest(mate);
+            assert_eq!(
+                (run.status.as_str(), run.ended_at.is_some()),
+                ("failed", true),
+                "{mate}"
+            );
+            assert!(!s.routine_running(mate));
+        }
+        let waits = newest("tide");
+        assert_eq!((waits.status.as_str(), waits.ended_at), ("running", None));
+        assert!(
+            s.routine_running("tide"),
+            "its question can still be answered"
+        );
+    }
+
+    #[test]
+    fn a_read_only_pilots_routine_only_looks_whatever_it_was_saved_with() {
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        let work = Routine {
+            access: Some(Access::Work),
+            ..timed(at("08:00", &[]))
+        };
+        assert!(!only_looks(&t, &work));
+        assert!(only_looks(&t, &Routine::default()), "no access only looks");
+        t.pilot.permission = Some(crate::pilots::Permission::ReadOnly);
+        assert!(only_looks(&t, &work), "its Pilot is Read only");
+    }
+
+    #[test]
+    fn a_run_waiting_on_a_question_keeps_its_routine_busy_after_a_skip() {
+        let s = Store::memory_db().unwrap();
+        let waiting = s
+            .begin_routine_run("juniper", "every", "running", "")
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(waiting, thread).unwrap();
+        s.set_thread_status(thread, crate::threadstatus::ThreadStatus::Waiting, 1)
+            .unwrap();
+        s.begin_routine_run(
+            "juniper",
+            "every",
+            "skipped",
+            "Skipped: the last run is still going",
+        )
+        .unwrap();
+        assert!(s.routine_running("juniper"));
+        s.begin_routine_run("tide", "every", "running", "").unwrap();
+        assert!(
+            s.routine_running("tide"),
+            "claimed, its thread not made yet"
+        );
+    }
+
+    #[test]
+    fn an_interval_switched_back_on_owes_its_first_run_one_interval_after() {
+        let r = Routine {
+            every_minutes: Some(30),
+            enabled: true,
+            prompt: "x".into(),
+            since: Some(100 * 60_000),
+            ..Default::default()
+        };
+        let utc = jiff::tz::TimeZone::UTC;
+        let now = 101 * 60_000;
+        assert!(!due(&r, Some(0), now));
+        assert!(!owed_late(&r, Some(0), now, &utc));
+        assert_eq!(next_run(&r, Some(0), now, &utc), Some(130 * 60_000));
+        assert!(due(&r, Some(0), 130 * 60_000));
+    }
+
+    #[test]
+    fn history_stays_within_its_limit_when_two_open_runs_end() {
+        let s = Store::memory_db().unwrap();
+        for _ in 0..ROUTINE_RUNS_KEPT {
+            let id = s
+                .begin_routine_run("juniper", "every", "running", "")
+                .unwrap();
+            s.end_routine_run(id, "done", "").unwrap();
+        }
+        let a = s
+            .begin_routine_run("juniper", "every", "running", "")
+            .unwrap();
+        let b = s
+            .begin_routine_run("juniper", "manual", "running", "")
+            .unwrap();
+        s.end_routine_run(a, "done", "").unwrap();
+        s.end_routine_run(b, "failed", "").unwrap();
+        let ended = s
+            .routine_runs(Some("juniper"), 500)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.ended_at.is_some())
+            .count();
+        assert_eq!(ended, ROUTINE_RUNS_KEPT);
+    }
+
+    // Changed contract: a routine's version is a hash of what a run does, not the time it last changed, so an edit made
+    // earlier on another computer and synced in later still moves it; a run with no recorded version never resumes.
+    #[test]
+    fn a_routines_version_moves_when_what_a_run_does_changes() {
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(check_routine_at(None, &timed(at("08:00", &[])), 100).unwrap());
+        let first = routine_rev(&t).unwrap();
+        assert_eq!(first.len(), 32);
+        assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
+        let saved = check_routine_at(t.routine.as_ref(), t.routine.as_ref().unwrap(), 200).unwrap();
+        assert_eq!(
+            routine_rev(&Teammate {
+                routine: Some(saved),
+                ..t.clone()
+            })
+            .unwrap(),
+            first
+        );
+        let with = |change: &dyn Fn(&mut Teammate)| {
+            let mut u = t.clone();
+            change(&mut u);
+            routine_rev(&u).unwrap()
+        };
+        fn r(u: &mut Teammate) -> &mut Routine {
+            u.routine.as_mut().unwrap()
+        }
+        assert_eq!(with(&|_| {}), first, "the same content, the same version");
+        for same in [
+            with(&|u| r(u).enabled = false),
+            with(&|u| r(u).name = Some("Brief".into())),
+            with(&|u| r(u).missed = Some(Missed::Skip)),
+            with(&|u| r(u).since = Some(999)),
+            with(&|u| r(u).at.as_mut().unwrap().since = Some(999)),
+            with(&|u| r(u).notice = Some(ACCESS_NOTICE.into())),
+            with(&|u| u.name = "Juniper Two".into()),
+        ] {
+            assert_eq!(same, first);
+        }
+        for changed in [
+            with(&|u| r(u).prompt = "Evening brief".into()),
+            with(&|u| r(u).access = Some(Access::Work)),
+            with(&|u| r(u).project = Some("C:/src/other".into())),
+            with(&|u| r(u).at.as_mut().unwrap().time = "09:00".into()),
+            with(&|u| r(u).at.as_mut().unwrap().tz = Some("Asia/Tokyo".into())),
+            with(&|u| {
+                r(u).at = None;
+                r(u).on = Some("app_start".into());
+            }),
+            with(&|u| u.pilot.permission = Some(crate::pilots::Permission::ReadOnly)),
+            with(&|u| u.agent = "codex".into()),
+            with(&|u| u.id = "another".into()),
+            with(&|u| {
+                u.device = Some(Device {
+                    key: "a".repeat(64),
+                    name: "Desk".into(),
+                })
+            }),
+            with(&|u| u.approval = Some(Mode::Ask)),
+            with(&|u| u.tools = Some(vec!["Read".into()])),
+            with(&|u| u.pilot.ask_before.push("publish".into())),
+            with(&|u| u.pilot.sandbox = Some("local".into())),
+            with(&|u| r(u).at.as_mut().unwrap().weekdays = vec![1]),
+            with(&|u| r(u).every_minutes = Some(60)),
+            with(&|u| r(u).on = Some("ci_failed".into())),
+        ] {
+            assert_ne!(changed, first);
+        }
+        // Exercise every serialized field, including optional Pilot settings and an unknown future field.
+        let mut full = serde_json::to_value(&t).unwrap();
+        full.as_object_mut().unwrap().extend(serde_json::json!({
+            "role":"research", "job":"report", "model":"small", "effort":"high", "routing":"news",
+            "pilot_uid":"stable", "routines":[{}], "sandbox":"local", "spend_cap_month_usd":12,
+            "skills":["search"], "paused":true, "voice":{"cite":true}, "instructions":"read",
+            "done_when":"tested", "rules":["test"], "memory":{"read":["own"],"write":"off"},
+            "review":{"reviewer":"auto"}, "future_setting":true,
+            "mark":{"family":"arc","lines":3,"angle":0}
+        }).as_object().unwrap().clone());
+        let profile: Teammate = serde_json::from_value(full).unwrap();
+        let full = serde_json::to_value(&profile).unwrap();
+        let rev = routine_rev(&profile).unwrap();
+        for key in full.as_object().unwrap().keys() {
+            let mut change = full.clone();
+            match key.as_str() {
+                "id" | "agent" | "name" | "color" => change[key] = "different".into(),
+                "head" => change[key] = "triangle".into(),
+                "created_at" => change[key] = 999.into(),
+                _ => {
+                    change.as_object_mut().unwrap().remove(key);
+                }
+            }
+            let edited: Teammate = serde_json::from_value(change).unwrap();
+            let cosmetic = matches!(
+                key.as_str(),
+                "name" | "color" | "head" | "mark" | "created_at"
+            );
+            assert_eq!(
+                routine_rev(&edited).as_ref() == Some(&rev),
+                cosmetic,
+                "{key}"
+            );
+        }
+        let mut writing = profile.clone();
+        writing.pilot.memory.as_mut().unwrap().write = Some("unreviewed".into());
+        assert_ne!(routine_rev(&writing).unwrap(), rev);
+        assert!(may_resume(&t, Some(&first)));
+        assert!(!may_resume(&t, Some("an earlier version")), "changed");
+        assert!(!may_resume(&t, None), "no version recorded");
+        let mut off = t.clone();
+        r(&mut off).enabled = false;
+        assert!(!may_resume(&off, Some(&first)), "switched off");
+        assert_eq!(
+            routine_rev(&Teammate {
+                routine: None,
+                ..t.clone()
+            }),
+            None
+        );
+        let s = Store::memory_db().unwrap();
+        let run = s
+            .start_routine_run("juniper", "every", Some(&first))
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(run, thread).unwrap();
+        assert_eq!(
+            s.routine_run_rev_of_thread(thread).as_deref(),
+            Some(first.as_str())
+        );
+    }
+
+    #[test]
+    fn a_live_question_before_the_routine_thread_is_linked_has_no_allow() {
+        let s = Store::memory_db().unwrap();
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(timed(at("08:00", &[])));
+        s.put_teammate(&t).unwrap();
+        let run = s
+            .start_routine_run(&t.id, "every", routine_rev(&t).as_deref())
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.put_held(
+            "a1",
+            "r",
+            Some(thread),
+            &t.id,
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        let offer = || s.held_pending_page(None, 10).unwrap().items.remove(0);
+        assert!(!offer().can_allow);
+        assert_eq!(
+            offer().allow_unavailable_reason.as_deref(),
+            Some(ALLOW_UNVERSIONED)
+        );
+        assert!(!s.may_answer_live_held("a1", "r").unwrap());
+        s.set_routine_thread(run, thread).unwrap();
+        assert!(offer().can_allow);
+        assert!(s.may_answer_live_held("a1", "r").unwrap());
+    }
+
+    #[test]
+    fn live_and_unversioned_questions_require_the_profile_that_asked() {
+        let s = Store::memory_db().unwrap();
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(timed(at("08:00", &[])));
+        s.put_teammate(&t).unwrap();
+        let ask = |id, rev| {
+            let run = s.start_routine_run("juniper", "every", rev).unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.put_held(
+                id,
+                "r",
+                Some(thread),
+                "juniper",
+                "Bash",
+                "npm test",
+                &Value::Null,
+                i64::MAX,
+            )
+            .unwrap();
+        };
+        let first = routine_rev(&t);
+        ask("a1", first.as_deref());
+        let offer = || s.held_pending_page(None, 10).unwrap().items.pop().unwrap();
+        assert!(offer().can_allow);
+        t.routine.as_mut().unwrap().enabled = false;
+        s.put_teammate(&t).unwrap();
+        assert!(!offer().can_allow);
+        assert_eq!(offer().allow_unavailable_reason.as_deref(), Some(ALLOW_OFF));
+        t.routine.as_mut().unwrap().enabled = true;
+        t.pilot.instructions = Some("Read only".into());
+        s.put_teammate(&t).unwrap();
+        assert!(!offer().can_allow);
+        assert_eq!(
+            offer().allow_unavailable_reason.as_deref(),
+            Some(ALLOW_CHANGED)
+        );
+        ask("a2", None);
+        s.orphan_held().unwrap();
+        assert!(!offer().can_allow);
+        assert!(offer()
+            .allow_unavailable_reason
+            .unwrap()
+            .contains("no saved version"));
+    }
+
+    #[test]
+    fn an_old_question_offers_no_allow_once_its_routine_is_off_or_changed() {
+        let s = Store::memory_db().unwrap();
+        let mut t = validate(&draft("Juniper"), None, &[]).unwrap();
+        t.routine = Some(timed(at("08:00", &[])));
+        s.put_teammate(&t).unwrap();
+        let run = s
+            .start_routine_run("juniper", "every", routine_rev(&t).as_deref())
+            .unwrap();
+        let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.set_routine_thread(run, thread).unwrap();
+        s.put_held(
+            "a1",
+            "r1",
+            Some(thread),
+            "juniper",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        s.orphan_held().unwrap();
+        let offer = || {
+            let item = s.held_pending_page(None, 10).unwrap().items.remove(0);
+            (item.can_allow, item.allow_unavailable_reason)
+        };
+        assert_eq!(offer(), (true, None), "on and unchanged");
+        let mut off = t.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        s.put_teammate(&off).unwrap();
+        assert_eq!(offer(), (false, Some(ALLOW_OFF.into())));
+        let mut changed = t.clone();
+        changed.routine.as_mut().unwrap().prompt = "Evening brief".into();
+        s.put_teammate(&changed).unwrap();
+        assert_eq!(offer(), (false, Some(ALLOW_CHANGED.into())));
+    }
+
+    #[test]
+    fn a_question_that_asks_for_a_choice_cannot_be_allowed_with_a_yes() {
+        let s = Store::memory_db().unwrap();
+        let choice = serde_json::json!({ "questions": [{
+            "question": "Which runtime should the brief assume?",
+            "options": [{ "label": "Node" }, { "label": "Bun" }]
+        }] });
+        s.put_held(
+            "a1",
+            "r1",
+            None,
+            "juniper",
+            "AskUserQuestion",
+            "Which runtime?",
+            &choice,
+            i64::MAX,
+        )
+        .unwrap();
+        s.put_held(
+            "a2",
+            "r1",
+            None,
+            "juniper",
+            "Bash",
+            "npm test",
+            &Value::Null,
+            i64::MAX,
+        )
+        .unwrap();
+        let page = s.held_pending_page(None, 10).unwrap();
+        let by = |ask: &str| {
+            page.items
+                .iter()
+                .find(|i| i.label.contains(ask))
+                .cloned()
+                .unwrap()
+        };
+        let choice = by("runtime");
+        assert!(!choice.can_allow);
+        assert!(choice.answer_in_thread);
+        assert_eq!(
+            choice.allow_unavailable_reason.as_deref(),
+            Some(ANSWER_IN_THREAD)
+        );
+        assert!(by("npm").can_allow);
+    }
+
+    #[test]
+    fn a_template_that_only_looks_needs_no_shell() {
+        for t in crate::routine_templates::all() {
+            if t.routine.access != Some(Access::Read) {
+                continue;
+            }
+            for shell in [" gh ", "CLI", " git ", "terminal", "shell"] {
+                assert!(
+                    !t.routine.prompt.contains(shell),
+                    "{} asks for {shell:?}: {}",
+                    t.id,
+                    t.routine.prompt
+                );
+            }
+        }
     }
 }

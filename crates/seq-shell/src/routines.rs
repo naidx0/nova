@@ -677,7 +677,7 @@ impl crate::Api {
             }
             t
         };
-        run_with(live, &t, "manual", None)
+        run_with(live, &t, "manual", Ask::Now)
     }
 
     /// A routine trigger told from outside the run engine (a connector's new email or error spike, a pull request
@@ -691,6 +691,20 @@ impl crate::Api {
         event(name);
         Ok(())
     }
+}
+
+/// What a routine's question is kept as, for its "Waits for you" line and its run's note: an agent's own question is what
+/// it asks (the hub's label for one is the tool's name); every other call keeps the hub's label.
+fn held_label(tool: &str, input: &serde_json::Value, label: &str) -> String {
+    if !sequence_core::asks::VENDOR_ASK_TOOLS.contains(&tool) {
+        return label.to_string();
+    }
+    ["/questions/0/question", "/message"]
+        .into_iter()
+        .find_map(|at| input.pointer(at).and_then(serde_json::Value::as_str))
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map_or_else(|| label.to_string(), |q| q.chars().take(200).collect())
 }
 
 /// The thread id encoded in a legacy or registry-generated run id.
@@ -900,7 +914,7 @@ fn hold_questions(live: &Arc<Live>) {
                         tid,
                         &mate,
                         &request.tool,
-                        &request.label,
+                        &held_label(&request.tool, &request.input, &request.label),
                         &request.input,
                         *deadline_ms,
                     );
@@ -1058,7 +1072,20 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
         .map_err(|e| e.to_string())?
         .filter(|h| h.state == "pending")
         .ok_or("That question was already answered.")?;
+    if allow && sequence_core::asks::vendor_fields(&h.tool, &h.input).is_some() {
+        return Err(tm::ANSWER_IN_THREAD.into());
+    }
     if h.live {
+        // Keep edits out until the hub has committed the answer.
+        let s = live.store.lock().expect("core locks do not poison");
+        if allow {
+            if let Some(reason) = s
+                .routine_allow_problem(&h.teammate, h.thread_id, true)
+                .map_err(crate::e)?
+            {
+                return Err(reason.into());
+            }
+        }
         let d = if allow {
             Decision::Allow
         } else {
@@ -1089,15 +1116,29 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
         // Keep the Store lock through validation and claim so a concurrent teammate edit/remove
         // cannot make us launch a stale routine snapshot after the approval is committed.
         let mate = if allow {
-            Some(
-                s.teammate(&h.teammate)
-                    .map_err(|error| error.to_string())?
-                    .filter(|t| t.routine.is_some() && t.device.is_none())
-                    .ok_or("That teammate's local routine is gone or remote, so nothing ran.")?,
-            )
+            let t = s
+                .teammate(&h.teammate)
+                .map_err(|error| error.to_string())?
+                .filter(|t| t.routine.is_some() && t.device.is_none())
+                .ok_or("That teammate's local routine is gone or remote, so nothing ran.")?;
+            if !t.routine.as_ref().is_some_and(|r| r.enabled) {
+                return Err(OFF_OR_GONE.into());
+            }
+            // The version of the run that asked: the routine must still be exactly that.
+            let asked = h
+                .thread_id
+                .and_then(|thread| s.routine_run_rev_of_thread(thread));
+            if asked.is_none() {
+                return Err(tm::ALLOW_UNVERSIONED.into());
+            }
+            if !tm::may_resume(&t, asked.as_deref()) {
+                return Err(CHANGED_SINCE_ASKED.into());
+            }
+            Some((t, asked))
         } else {
             None
         };
+        let rev = mate.as_ref().and_then(|(_, rev)| rev.as_deref());
         let answer = s.answer_held_with(id, if allow { tm::HeldState::Allowed } else { tm::HeldState::Denied }, now, |tx, h| {
             if let Some(t) = h.thread_id {
                 let thread_exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1)", [t], |r| r.get::<_, bool>(0))?;
@@ -1112,7 +1153,7 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
             }
             // The replacement run is owed from the moment the Allow is saved: a stop before it starts is replayed at startup.
             if allow {
-                tm::record_resume_intent(tx, h)?;
+                tm::record_resume_intent(tx, h, rev)?;
             }
             Ok(())
         }).map_err(|error| error.to_string())?;
@@ -1125,12 +1166,12 @@ pub fn answer(live: &Arc<Live>, id: i64, allow: bool) -> Result<String, String> 
     emit_routine_approval_list_changed(live);
     refresh_waiting(live);
     if allow {
-        let t = mate.expect("validated above");
+        let (t, _) = mate.expect("validated above");
         run_with(
             live,
             &t,
             "resume",
-            Some(&format!("{}{:020}", tm::RESUME_INTENT_PREFIX, h.id)),
+            Ask::Resume(&format!("{}{:020}", tm::RESUME_INTENT_PREFIX, h.id)),
         )
         .map_err(|error| {
             format!("Approval was saved, but routine launch did not complete cleanly: {error}")
@@ -1160,7 +1201,7 @@ fn resume_approved(live: &Arc<Live>) {
             .filter(|t| t.routine.is_some() && t.device.is_none());
         match mate {
             Some(t) => {
-                if let Err(error) = run_with(live, &t, "resume", Some(&intent.key)) {
+                if let Err(error) = run_with(live, &t, "resume", Ask::Resume(&intent.key)) {
                     eprintln!("[routines] approved relaunch of {} failed: {error}", t.id);
                 }
             }
@@ -1182,6 +1223,14 @@ pub fn start(live: Arc<Live>) {
         return;
     }
     hold_questions(&live);
+    if let Err(error) = live
+        .store
+        .lock()
+        .expect("core locks do not poison")
+        .end_interrupted_routine_runs()
+    {
+        eprintln!("[routines] runs a stop cut short could not be closed: {error}");
+    }
     resume_approved(&live);
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     crate::rt::spawn(async move {
@@ -1320,12 +1369,18 @@ fn idle_sweep(store: &sequence_core::sync::Mutex<sequence_core::Store>, minutes:
 pub enum Wake {
     Run(&'static str),
     Skip,
+    /// A slot missed while the computer slept or the app was closed, under a routine set to skip it: one "missed" record.
+    Missed,
     No,
 }
 
-/// Whether `t`'s routine runs now: on `event`, or (no event) when its interval is due; `braked` or `running` (its last
-/// run has not ended) turn a run into a skip unless the newest record already says so. A time-of-day routine reads the
-/// machine's timezone.
+pub const MISSED_NOTE: &str =
+    "Missed while this computer was asleep or the app was closed. Skipped, as this routine is set to.";
+
+/// Whether `t`'s routine runs now: on `event`, or (no event) when its interval or time of day is due; `braked` or `running`
+/// (its last run has not ended) turn a run into a skip unless the newest record already says so. A run owed for a slot
+/// that passed while the computer slept ([`tm::owed_late`]) is "late", or [`Wake::Missed`] when the routine skips missed
+/// slots. A time-of-day routine reads its own zone, else the machine's.
 pub fn wake(
     t: &Teammate,
     event: Option<&str>,
@@ -1367,7 +1422,13 @@ fn wake_in(
             .find(|e| **e == ev)
             .filter(|_| tm::fires_on(r, ev, last, now))
             .copied(),
-        None => (tm::due(r, last, now) || tm::due_at(r, last, now, tz)).then_some("every"),
+        None => (tm::due(r, last, now) || tm::due_at(r, last, now, tz)).then(|| {
+            if tm::owed_late(r, last, now, tz) {
+                "late"
+            } else {
+                "every"
+            }
+        }),
     };
     match why {
         None => Wake::No,
@@ -1375,6 +1436,7 @@ fn wake_in(
         // skipped record says so, then nothing until it ends.
         Some(_) if (braked || running) && last_was_skip => Wake::No,
         Some(_) if braked || running => Wake::Skip,
+        Some("late") if r.missed == Some(tm::Missed::Skip) => Wake::Missed,
         Some(w) => Wake::Run(w),
     }
 }
@@ -1391,7 +1453,7 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
     if event.is_none() || event == Some("app_start") {
         refresh_waiting(live);
     }
-    let plan: Vec<(Teammate, Wake)> = {
+    let plan: Vec<(Teammate, Wake, Option<i64>)> = {
         let s = live.store.lock().unwrap();
         let braked = tm::braked(s.seen_at(), now, s.brake_hours());
         s.teammates()
@@ -1404,44 +1466,64 @@ fn tick(live: &Arc<Live>, event: Option<&str>) {
                     .and_then(|v| v.into_iter().next());
                 let last_skip = newest.as_ref().is_some_and(|r| r.status == "skipped");
                 let running = s.routine_running(&t.id);
-                let w = wake(
-                    &t,
-                    event,
-                    s.last_routine_start(&t.id),
-                    now,
-                    braked,
-                    last_skip,
-                    running,
-                );
-                (t, w)
+                let last = s.last_routine_start(&t.id);
+                let w = wake(&t, event, last, now, braked, last_skip, running);
+                (t, w, last)
             })
             .collect()
     };
-    for (t, w) in plan {
-        match w {
-            Wake::No => {}
-            Wake::Skip => {
-                let hours = live.store.lock().unwrap().brake_hours();
-                let still = live.store.lock().unwrap().routine_running(&t.id);
-                let _ = live.store.lock().unwrap().begin_routine_run(
-                    &t.id,
-                    event.unwrap_or("every"),
-                    "skipped",
-                    &if still {
-                        "Skipped: the last run is still going".to_string()
-                    } else {
-                        format!("Paused: nobody has looked in {hours} hours")
-                    },
-                );
-                let _ = live.events.send(
-                    "routines://run",
-                    serde_json::json!({ "teammate": t.id, "status": "skipped" }),
-                );
-            }
-            Wake::Run(why) => run(live, &t, why),
+    for (t, w, last) in plan {
+        apply_wake(live, &t, w, last, event);
+    }
+}
+
+fn apply_wake(live: &Arc<Live>, t: &Teammate, w: Wake, last: Option<i64>, event: Option<&str>) {
+    match w {
+        Wake::No => {}
+        Wake::Skip => {
+            let hours = live.store.lock().unwrap().brake_hours();
+            let still = live.store.lock().unwrap().routine_running(&t.id);
+            let _ = live.store.lock().unwrap().begin_routine_run(
+                &t.id,
+                event.unwrap_or("every"),
+                "skipped",
+                &if still {
+                    "Skipped: the last run is still going".to_string()
+                } else {
+                    format!("Paused: nobody has looked in {hours} hours")
+                },
+            );
+            let _ = live.events.send(
+                "routines://run",
+                serde_json::json!({ "teammate": t.id, "status": "skipped" }),
+            );
+        }
+        Wake::Missed | Wake::Run(_) => {
+            let plan = Plan {
+                rev: tm::routine_rev(t),
+                last,
+            };
+            let (why, ask) = if let Wake::Run(why) = w {
+                (why, Ask::Planned(plan))
+            } else {
+                ("late", Ask::Missed(plan))
+            };
+            let _ = run_with(live, t, why, ask);
         }
     }
 }
+
+fn run_mate(t: &Teammate) -> Teammate {
+    let mut t = t.clone();
+    if t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r)) {
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+    }
+    t
+}
+
+/// Why a routine that only looks cannot run on another computer: the wire cannot carry a read-only seat.
+pub const READ_ONLY_HERE: &str =
+    "This Pilot runs elsewhere. Move it to this computer to run a routine that only looks.";
 
 /// The teammate's own chat (made on its first run, in the routine's folder), where its routine threads live.
 fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String> {
@@ -1453,7 +1535,12 @@ fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String>
         .flatten()
         .and_then(|v| v.parse::<i64>().ok())
     {
-        if s.thread(id).ok().flatten().is_some() {
+        // A run works in the routine's folder: a home made for another one is left to its runs, and a new one made.
+        if s.thread(id)
+            .ok()
+            .flatten()
+            .is_some_and(|th| th.project.as_deref() == project)
+        {
             return Ok(id);
         }
     }
@@ -1464,42 +1551,133 @@ fn home(live: &Live, t: &Teammate, project: Option<&str>) -> Result<i64, String>
     Ok(id)
 }
 
-fn run(live: &Arc<Live>, t: &Teammate, why: &str) {
-    let _ = run_with(live, t, why, None);
+/// Why nothing ran for a routine that is off or gone.
+const OFF_OR_GONE: &str = "That routine is off or gone, so nothing ran.";
+/// Why an answer to a question asked by an earlier version of a routine starts nothing.
+const CHANGED_SINCE_ASKED: &str = "That routine changed after it asked, so nothing ran.";
+
+/// How a start was asked for. [`claim`] reads the routine again under the store lock for each.
+#[derive(Debug, Clone)]
+enum Ask<'a> {
+    /// The person's Run now.
+    Now,
+    /// A scheduler pass (the routine's slot came, or an event it wakes on), with what the pass saw.
+    Planned(Plan),
+    /// A skipped late slot consumes the same claim as a start.
+    Missed(Plan),
+    /// An approved relaunch, saved under this key.
+    Resume(&'a str),
 }
 
-/// Start `t`'s routine. With `intent` (an approved relaunch), the run record and the consumption of the relaunch are one
-/// write, so one approval starts at most one run; an intent already consumed starts nothing.
-fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> Result<(), String> {
-    let Some(r) = t.routine.clone() else {
-        return Err("Teammate routine is missing.".into());
-    };
-    // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311),
-    // and its approvals come back here (docs/PEER-CHATS-PLAN.md 17d).
-    if t.device.is_some() {
-        let parent = home(live, t, r.project.as_deref())?;
-        crate::peers::commands::ask_device(live, parent, t, &r.prompt, crate::pilot_run_mode(t))
-            .map_err(|error| error.to_string())?;
-        return Ok(());
+/// What a scheduler pass saw of a routine when it decided to start it: the version of what a run does
+/// ([`tm::routine_rev`]) and its last start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Plan {
+    rev: Option<String>,
+    last: Option<i64>,
+}
+
+/// The run `why` claims for teammate `id`, read again from the store under the caller's lock: its profile as it runs
+/// (read only when its routine only looks), the routine, and the run record. `None` for a missed slot, stale plan or consumed
+/// relaunch. A routine that is off, gone, already running, or changed since an approved relaunch was saved claims nothing.
+fn claim(
+    s: &sequence_core::Store,
+    events: &dyn crate::Events,
+    id: &str,
+    why: &str,
+    ask: &Ask,
+) -> Result<Option<(Teammate, tm::Routine, i64)>, String> {
+    let t = s
+        .teammate(id)
+        .map_err(|e| e.to_string())?
+        .ok_or(OFF_OR_GONE)?;
+    let r = t.routine.clone().filter(|r| r.enabled).ok_or(OFF_OR_GONE)?;
+    let rev = tm::routine_rev(&t);
+    if let Ask::Planned(plan) | Ask::Missed(plan) = ask {
+        // An edit or another start won the race, even if that run has already finished.
+        if rev.is_none() || rev != plan.rev || s.last_routine_start(id) != plan.last {
+            return Ok(None);
+        }
+        // A missed-slot preference can change without invalidating an approval.
+        if why == "late" && matches!(ask, Ask::Missed(_)) != (r.missed == Some(tm::Missed::Skip)) {
+            return Ok(None);
+        }
     }
-    let id = {
-        let s = live.store.lock().unwrap();
-        if why == "manual" && s.routine_running(&t.id) {
-            return Err("That routine is already running.".into());
+    if s.routine_running(id) {
+        return Err("That routine is already running.".into());
+    }
+    if !matches!(ask, Ask::Missed(_)) && tm::only_looks(&t, &r) && t.device.is_some() {
+        // A migration or a later Pilot edit can make a saved routine local-only. Consume the slot once.
+        if matches!(ask, Ask::Planned(_)) {
+            s.begin_routine_run(id, why, "failed", READ_ONLY_HERE)
+                .map_err(|e| e.to_string())?;
+            events.emit(
+                "routines://run",
+                serde_json::json!({ "teammate": id, "status": "failed", "note": READ_ONLY_HERE }),
+            );
         }
-        match intent {
-            Some(key) => match s
-                .begin_routine_run_for_intent(key, &t.id, why)
-                .map_err(|error| error.to_string())?
+        return Err(READ_ONLY_HERE.into());
+    }
+    let run = match ask {
+        Ask::Resume(key) => {
+            let Some(saved) = s
+                .resume_intents()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|i| i.key == *key)
+            else {
+                return Ok(None);
+            };
+            if saved.rev.is_none() {
+                return Err(tm::ALLOW_UNVERSIONED.into());
+            }
+            if !tm::may_resume(&t, saved.rev.as_deref()) {
+                return Err(CHANGED_SINCE_ASKED.into());
+            }
+            match s
+                .begin_routine_run_for_intent(key, id, why, rev.as_deref())
+                .map_err(|e| e.to_string())?
             {
-                Some(id) => id,
-                None => return Ok(()),
-            },
-            None => s
-                .begin_routine_run(&t.id, why, "running", "")
-                .map_err(|error| error.to_string())?,
+                Some(run) => run,
+                None => return Ok(None),
+            }
+        }
+        Ask::Missed(_) => {
+            s.begin_routine_run(id, why, "missed", MISSED_NOTE)
+                .map_err(|e| e.to_string())?;
+            events.emit(
+                "routines://run",
+                serde_json::json!({ "teammate": id, "status": "missed", "note": MISSED_NOTE }),
+            );
+            return Ok(None);
+        }
+        Ask::Now | Ask::Planned(_) => s
+            .start_routine_run(id, why, rev.as_deref())
+            .map_err(|e| e.to_string())?,
+    };
+    Ok(Some((run_mate(&t), r, run)))
+}
+
+/// Start `t`'s routine on every path (its schedule, an event, Run now, an approved relaunch). The routine is read again,
+/// checked and its run recorded under one store lock ([`claim`]), so a switch turned off, an edit or another start
+/// between the plan and here wins. With `Ask::Resume`, the record consumes the relaunch, so one approval starts at most one
+/// run; a relaunch that can no longer run is dropped.
+fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), String> {
+    let (t, r, id) = {
+        let s = live.store.lock().expect("core locks do not poison");
+        match claim(&s, live.events.as_ref(), &t.id, why, &ask) {
+            Ok(Some(claimed)) => claimed,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                if let Ask::Resume(key) = ask {
+                    let _ = s.drop_resume_intent(key);
+                }
+                return Err(error);
+            }
         }
     };
+    let t = &t;
+    let read_only = tm::only_looks(t, &r);
     // Read before the spawn, which takes the store itself.
     let hold_ms = u64::from(
         live.store
@@ -1508,6 +1686,19 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
             .hold_hours(),
     ) * 3_600_000;
     let started = home(live, t, r.project.as_deref()).and_then(|parent| {
+        // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311), and
+        // its approvals come back here (docs/PEER-CHATS-PLAN.md 17d). Recorded above first, so a send that fails or
+        // never answers is not sent again every pass.
+        if t.device.is_some() {
+            let (tid, _) = crate::peers::commands::ask_device(
+                live,
+                parent,
+                t,
+                &r.prompt,
+                crate::pilot_run_mode(t),
+            )?;
+            return Ok((parent, tid));
+        }
         // Auto (item 4): the router picks the computer for this run; none qualifies fails the run, never runs here.
         let place = live
             .store
@@ -1518,15 +1709,10 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
         if place.as_deref() == Ok(sequence_core::sandboxes::AUTO) {
             let p = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
             if let Some(k) = p.strip_prefix("device:") {
-                let d = crate::peers::devices::device_pilot(
-                    &live.store.lock().unwrap_or_else(|e| e.into_inner()),
-                    k,
-                )
-                .ok_or("That computer is unlinked.")?;
-                let mode = crate::pilot_run_mode(t);
-                let (tid, _) =
-                    crate::peers::commands::ask_device(live, parent, &d, &r.prompt, mode)?;
-                return Ok((parent, tid));
+                if read_only {
+                    return Err(READ_ONLY_HERE.to_string());
+                }
+                return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
             }
         }
         let run = {
@@ -1572,6 +1758,27 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, intent: Option<&str>) -> 
             Err(why)
         }
     }
+}
+
+/// Send a run of `t`'s routine to the linked computer `key` the router picked, as `parent`'s side thread there. It goes
+/// as its own Pilot, as a chat's delegation placed there does (`ask_pilot_on`), so the Pilot's restrictions go with it,
+/// and one the wire cannot carry (Read only, custom approval words) refuses the send.
+fn on_computer(
+    live: &Arc<Live>,
+    parent: i64,
+    t: &Teammate,
+    key: &str,
+    prompt: &str,
+) -> Result<i64, String> {
+    let device = crate::peers::devices::placement(
+        &live.store.lock().unwrap_or_else(|e| e.into_inner()),
+        key,
+    )
+    .ok_or("That computer is unlinked.")?;
+    let mode = crate::pilot_run_mode(t);
+    let (tid, _) =
+        crate::peers::commands::ask_pilot_on(live, parent, &device, t, prompt, mode, None, None)?;
+    Ok(tid)
 }
 
 #[cfg(test)]
@@ -1916,13 +2123,15 @@ mod tests {
             dir.path().join("home"),
             Box::new(Vec::new),
         );
+        // Changed contract: a start reads the routine again and refuses one that is off, and one with no access only
+        // looks (an auto Pilot may not send it elsewhere), so the routine here is on and makes changes.
         let t: Teammate = serde_json::from_value(serde_json::json!({
             "id": "ada", "name": "Ada", "agent": "claude", "sandbox": "auto",
-            "routine": { "every_minutes": 60, "prompt": "check the inbox" }
+            "routine": { "every_minutes": 60, "prompt": "check the inbox", "enabled": true, "access": "work" }
         }))
         .unwrap();
         store.lock().unwrap().put_teammate(&t).unwrap();
-        let e = run_with(&live, &t, "every", None).unwrap_err();
+        let e = run_with(&live, &t, "every", Ask::Now).unwrap_err();
         assert!(e.contains("(claude)"), "{e}");
         let runs = store.lock().unwrap().routine_runs(Some("ada"), 5).unwrap();
         assert_eq!(runs.len(), 1, "{runs:?}");
@@ -2405,13 +2614,15 @@ mod tests {
                 time: "09:00".into(),
                 weekdays: vec![1, 2, 3, 4, 5],
                 since: Some(ms("2026-10-26T08:00:00Z")),
+                tz: None,
             }),
             enabled: true,
             prompt: "Morning brief".into(),
             ..Default::default()
         });
         let last = Some(ms("2026-10-26T09:00:10Z"));
-        // Before Tuesday's slot: nothing. Woken on Friday after sleeping through the week: one run.
+        // Before Tuesday's slot: nothing. Woken on Friday after sleeping through the week: one run. Changed contract: that
+        // run is "late", not "every", so its history says it ran for a slot missed while the computer slept.
         assert_eq!(
             wake_in(
                 &daily,
@@ -2436,7 +2647,7 @@ mod tests {
                 false,
                 &utc
             ),
-            Wake::Run("every")
+            Wake::Run("late")
         );
         // Started, so the next tick owes nothing.
         assert_eq!(
@@ -2535,5 +2746,604 @@ mod tests {
             ..Routine::default()
         });
         assert_eq!(wake(&off, None, None, 0, false, false, false), Wake::No);
+    }
+
+    #[test]
+    fn a_missed_slot_runs_late_or_is_recorded_as_missed_by_the_routines_policy() {
+        let utc = jiff::tz::TimeZone::UTC;
+        let hourly = |missed| {
+            mate(Routine {
+                every_minutes: Some(60),
+                since: Some(0),
+                missed,
+                enabled: true,
+                prompt: "Check CI".into(),
+                ..Default::default()
+            })
+        };
+        let on_time = 3_600_000 + 60_000;
+        let asleep = 5 * 3_600_000;
+        let at = |t: &Teammate, now, braked, running| {
+            wake_in(t, None, Some(0), now, braked, false, running, &utc)
+        };
+        for missed in [None, Some(tm::Missed::Run)] {
+            assert_eq!(
+                at(&hourly(missed), on_time, false, false),
+                Wake::Run("every")
+            );
+            assert_eq!(at(&hourly(missed), asleep, false, false), Wake::Run("late"));
+        }
+        let skip = hourly(Some(tm::Missed::Skip));
+        assert_eq!(at(&skip, on_time, false, false), Wake::Run("every"));
+        assert_eq!(at(&skip, asleep, false, false), Wake::Missed);
+        assert_eq!(at(&skip, asleep, true, false), Wake::Skip, "the brake wins");
+        assert_eq!(
+            at(&skip, asleep, false, true),
+            Wake::Skip,
+            "a run still going wins"
+        );
+        let event = mate(Routine {
+            on: Some("ci_failed".into()),
+            missed: Some(tm::Missed::Skip),
+            enabled: true,
+            prompt: "Fix it".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            wake_in(
+                &event,
+                Some("ci_failed"),
+                None,
+                asleep,
+                false,
+                false,
+                false,
+                &utc
+            ),
+            Wake::Run("ci_failed")
+        );
+    }
+
+    #[test]
+    fn a_routines_question_is_kept_by_what_it_asks() {
+        let ask = serde_json::json!({"questions": [{"question": " Which runtime? "}, {"question": "Which folder?"}]});
+        assert_eq!(
+            held_label("AskUserQuestion", &ask, "AskUserQuestion"),
+            "Which runtime?"
+        );
+        assert_eq!(
+            held_label("request_user_input", &ask, "request_user_input"),
+            "Which runtime?"
+        );
+        assert_eq!(
+            held_label(
+                "elicitation",
+                &serde_json::json!({"message": "Pick a repository"}),
+                "elicitation"
+            ),
+            "Pick a repository"
+        );
+        let long = serde_json::json!({"questions": [{"question": "x".repeat(300)}]});
+        assert_eq!(
+            held_label("AskUserQuestion", &long, "").chars().count(),
+            200
+        );
+        assert_eq!(
+            held_label("AskUserQuestion", &serde_json::json!({}), "AskUserQuestion"),
+            "AskUserQuestion"
+        );
+        assert_eq!(held_label("Bash", &ask, "Bash: git push"), "Bash: git push");
+    }
+
+    #[test]
+    fn a_routine_that_only_looks_runs_its_pilot_read_only() {
+        use sequence_core::pilots::Permission;
+        let mut t = mate(Routine {
+            access: Some(tm::Access::Read),
+            ..Default::default()
+        });
+        t.pilot.permission = Some(Permission::FullAutonomy);
+        let read = run_mate(&t);
+        assert_eq!(read.pilot.permission, Some(Permission::ReadOnly));
+        assert_eq!(
+            crate::pilot_run_mode(&read),
+            sequence_core::approval::Mode::Ask
+        );
+        // Changed contract: a routine with no access only looks (fail closed); before, it ran with its Pilot's access.
+        let mut none = mate(Routine::default());
+        none.pilot.permission = Some(Permission::FullAutonomy);
+        assert_eq!(run_mate(&none).pilot.permission, Some(Permission::ReadOnly));
+        let mut work = mate(Routine {
+            access: Some(tm::Access::Work),
+            ..Default::default()
+        });
+        work.pilot.permission = Some(Permission::FullAutonomy);
+        assert_eq!(run_mate(&work), work);
+    }
+
+    fn live_on() -> (
+        Arc<Live>,
+        Arc<sequence_core::sync::Mutex<sequence_core::Store>>,
+        tempfile::TempDir,
+        impl Sized,
+    ) {
+        let (hub, asks) =
+            sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Auto);
+        let dir = tempfile::Builder::new()
+            .prefix("seq-routine-")
+            .tempdir()
+            .unwrap();
+        let store = Arc::new(sequence_core::sync::Mutex::new(
+            sequence_core::Store::memory_db().unwrap(),
+        ));
+        let live = Live::new_in(
+            store.clone(),
+            hub,
+            Arc::new(sequence_core::runs::RunRegistry::default()),
+            dir.path().join("socket"),
+            dir.path().join("seqd"),
+            Arc::new(crate::NoEvents),
+            dir.path().join("data"),
+            dir.path().join("home"),
+            Box::new(Vec::new),
+        );
+        (live, store, dir, asks)
+    }
+
+    fn hourly(access: tm::Access) -> Teammate {
+        mate(Routine {
+            every_minutes: Some(60),
+            enabled: true,
+            prompt: "Check CI".into(),
+            access: Some(access),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn a_start_reads_the_routine_again_and_claims_it_under_one_lock() {
+        let (live, store, _dir, _asks) = live_on();
+        let t = hourly(tm::Access::Work);
+        let mut off = t.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        store.lock().unwrap().put_teammate(&off).unwrap();
+        let e = run_with(&live, &t, "every", Ask::Now).unwrap_err();
+        assert!(e.contains("is off"), "{e}");
+        assert!(store
+            .lock()
+            .unwrap()
+            .routine_runs(Some(&t.id), 5)
+            .unwrap()
+            .is_empty());
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        {
+            let s = store.lock().unwrap();
+            let waiting = s.begin_routine_run(&t.id, "every", "running", "").unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(waiting, thread).unwrap();
+            s.set_thread_status(thread, sequence_core::store::ThreadStatus::Waiting, 1)
+                .unwrap();
+            s.begin_routine_run(&t.id, "every", "skipped", "Skipped")
+                .unwrap();
+        }
+        for why in ["every", "manual", "late"] {
+            let e = run_with(&live, &t, why, Ask::Now).unwrap_err();
+            assert!(e.contains("already running"), "{why}: {e}");
+        }
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .routine_runs(Some(&t.id), 5)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_routine_sent_to_another_computer_is_recorded_before_it_is_sent() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.device = Some(tm::Device {
+            key: "a".repeat(64),
+            name: "Desk".into(),
+        });
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let _ = run_with(&live, &t, "every", Ask::Now);
+        let s = store.lock().unwrap();
+        let runs = s.routine_runs(Some(&t.id), 5).unwrap();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let last = s.last_routine_start(&t.id);
+        assert!(!tm::due(t.routine.as_ref().unwrap(), last, now_ms()));
+    }
+
+    #[test]
+    fn a_routine_works_in_its_own_folder_after_the_folder_changes() {
+        let (live, _store, dir, _asks) = live_on();
+        let folder = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let (a_dir, b_dir) = (folder("a"), folder("b"));
+        let t = hourly(tm::Access::Work);
+        let a = home(&live, &t, Some(&a_dir)).unwrap();
+        assert_eq!(home(&live, &t, Some(&a_dir)).unwrap(), a);
+        let b = home(&live, &t, Some(&b_dir)).unwrap();
+        assert_ne!(a, b);
+        let thread = live.store.lock().unwrap().thread(b).unwrap().unwrap();
+        assert_eq!(thread.project.as_deref(), Some(b_dir.as_str()));
+    }
+
+    #[test]
+    fn an_answer_to_an_old_question_starts_nothing_once_the_routine_changed_or_went_off() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let mut t = hourly(tm::Access::Work);
+        t.routine = Some(tm::check_routine_at(None, t.routine.as_ref().unwrap(), 0).unwrap());
+        let ask = |t: &Teammate| {
+            let s = store.lock().unwrap();
+            s.put_teammate(t).unwrap();
+            let run = s
+                .start_routine_run(&t.id, "every", tm::routine_rev(t).as_deref())
+                .unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            let id = s
+                .put_held(
+                    &format!("a{run}"),
+                    "r",
+                    Some(thread),
+                    &t.id,
+                    "Bash",
+                    "npm test",
+                    &serde_json::Value::Null,
+                    i64::MAX,
+                )
+                .unwrap();
+            s.orphan_held().unwrap();
+            id
+        };
+        let first = ask(&t);
+        let mut edited = t.clone();
+        edited.routine = Some(
+            tm::check_routine_at(
+                t.routine.as_ref(),
+                &Routine {
+                    prompt: "Check CI and fix it".into(),
+                    ..t.routine.clone().unwrap()
+                },
+                now_ms() + 60_000,
+            )
+            .unwrap(),
+        );
+        store.lock().unwrap().put_teammate(&edited).unwrap();
+        let e = answer(&live, first, true).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let mut off = edited.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        let second = ask(&off);
+        let e = answer(&live, second, true).unwrap_err();
+        assert!(e.contains("is off"), "{e}");
+        store.lock().unwrap().put_teammate(&edited).unwrap();
+        let key = format!("{}{:020}", tm::RESUME_INTENT_PREFIX, 999);
+        store
+            .lock()
+            .unwrap()
+            .set_kv(
+                &key,
+                &serde_json::json!({ "teammate": t.id, "rev": "an earlier version" }).to_string(),
+            )
+            .unwrap();
+        let e = run_with(&live, &edited, "resume", Ask::Resume(&key)).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let s = store.lock().unwrap();
+        assert!(s.resume_intents().unwrap().is_empty(), "dropped, not kept");
+        assert!(s
+            .routine_runs(Some(&t.id), 10)
+            .unwrap()
+            .iter()
+            .all(|r| r.trigger != "resume"));
+    }
+
+    #[test]
+    fn a_yes_cannot_answer_a_question_that_asks_for_a_choice() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let choice = serde_json::json!({ "questions": [{
+            "question": "Which runtime should the brief assume?",
+            "options": [{ "label": "Node" }, { "label": "Bun" }]
+        }] });
+        let id = store
+            .lock()
+            .unwrap()
+            .put_held(
+                "a1",
+                "r1",
+                None,
+                "juniper",
+                "AskUserQuestion",
+                "Which runtime?",
+                &choice,
+                i64::MAX,
+            )
+            .unwrap();
+        assert_eq!(answer(&live, id, true).unwrap_err(), tm::ANSWER_IN_THREAD);
+        assert_eq!(
+            store.lock().unwrap().held(id).unwrap().unwrap().state,
+            "pending"
+        );
+    }
+
+    /// A pass plans to start a routine; then a Run now starts and ends, or the routine is switched to wake only on an
+    /// event, before the pass claims it. The planned start starts nothing: the slot is not run twice, or run as it was.
+    #[test]
+    fn a_planned_start_starts_nothing_once_a_run_or_an_edit_came_between() {
+        let (_live, store, _dir, _asks) = live_on();
+        let t = hourly(tm::Access::Work);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let plan = |t: &Teammate| Plan {
+            rev: tm::routine_rev(t),
+            last: store.lock().unwrap().last_routine_start(&t.id),
+        };
+        let p = plan(&t);
+        {
+            let s = store.lock().unwrap();
+            let (_, _, run) = claim(&s, &crate::NoEvents, &t.id, "manual", &Ask::Now)
+                .unwrap()
+                .unwrap();
+            s.end_routine_run(run, "done", "").unwrap();
+            let planned = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Planned(p)).unwrap();
+            assert!(planned.is_none(), "a run came between");
+        }
+        let p = plan(&t);
+        let mut event = t.clone();
+        let r = event.routine.as_mut().unwrap();
+        r.every_minutes = None;
+        r.on = Some("app_start".into());
+        store.lock().unwrap().put_teammate(&event).unwrap();
+        let s = store.lock().unwrap();
+        let planned = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Planned(p)).unwrap();
+        assert!(planned.is_none(), "its trigger changed");
+        drop(s);
+        let p = plan(&event);
+        let s = store.lock().unwrap();
+        assert!(
+            claim(&s, &crate::NoEvents, &t.id, "app_start", &Ask::Planned(p))
+                .unwrap()
+                .is_some(),
+            "a plan that still holds starts it"
+        );
+        assert_eq!(s.routine_runs(Some(&t.id), 10).unwrap().len(), 2);
+    }
+
+    /// A routine edited on another computer before its run started, and synced in after the run asked, has changed all
+    /// the same: an answer to that question starts nothing. Unchanged, the answer starts it again.
+    #[test]
+    fn an_edit_synced_in_after_a_question_stops_its_answer_whenever_it_was_made() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let ask = |t: &Teammate| {
+            let s = store.lock().unwrap();
+            s.put_teammate(t).unwrap();
+            let (_, _, run) = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Now)
+                .unwrap()
+                .unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            let id = s
+                .put_held(
+                    &format!("a{run}"),
+                    "r",
+                    Some(thread),
+                    &t.id,
+                    "Bash",
+                    "npm test",
+                    &serde_json::Value::Null,
+                    i64::MAX,
+                )
+                .unwrap();
+            s.orphan_held().unwrap();
+            id
+        };
+        let mut t = hourly(tm::Access::Work);
+        t.routine = Some(tm::check_routine_at(None, t.routine.as_ref().unwrap(), 0).unwrap());
+        let asked = ask(&t);
+        let mut synced = t.clone();
+        synced.routine = Some(
+            tm::check_routine_at(
+                t.routine.as_ref(),
+                &Routine {
+                    prompt: "Check CI and deploy".into(),
+                    ..t.routine.clone().unwrap()
+                },
+                1,
+            )
+            .unwrap(),
+        );
+        store.lock().unwrap().put_teammate(&synced).unwrap();
+        let e = answer(&live, asked, true).unwrap_err();
+        assert!(e.contains("changed after it asked"), "{e}");
+        let again = ask(&synced);
+        if let Err(e) = answer(&live, again, true) {
+            assert!(!e.contains("changed after it asked"), "unchanged: {e}");
+        }
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap();
+        assert!(runs.iter().any(|r| r.trigger == "resume"), "{runs:?}");
+    }
+
+    /// A Read only Pilot's routine only looks whatever access it was saved with, so it is never sent to the computer its
+    /// Pilot works on (the wire cannot carry a read-only seat), and nothing is recorded.
+    #[test]
+    fn a_read_only_pilots_routine_is_not_sent_to_another_computer() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+        t.device = Some(tm::Device {
+            key: "a".repeat(64),
+            name: "Desk".into(),
+        });
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let e = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        assert_eq!(e, READ_ONLY_HERE);
+        assert!(store
+            .lock()
+            .unwrap()
+            .routine_runs(Some(&t.id), 5)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A routine the router sends to another computer goes as its own Pilot, with that Pilot's restrictions: one with
+    /// custom approval words, which the wire cannot carry, is refused before anything is sent.
+    #[test]
+    fn a_routine_the_router_sends_elsewhere_keeps_its_pilots_restrictions() {
+        let (live, store, _dir, _asks) = live_on();
+        let key = "b".repeat(64);
+        let desk: Teammate = serde_json::from_value(serde_json::json!({
+            "id": "desk", "name": "Desk", "agent": "claude", "device": { "key": key, "name": "Desk" }
+        }))
+        .unwrap();
+        let mut t = hourly(tm::Access::Work);
+        t.pilot.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        t.pilot.ask_before = vec!["git push".into()];
+        let parent = {
+            let s = store.lock().unwrap();
+            s.put_teammate(&desk).unwrap();
+            s.put_teammate(&t).unwrap();
+            s.create_thread("Home", "claude", None).unwrap()
+        };
+        let before = store.lock().unwrap().threads().unwrap().len();
+        let e = on_computer(&live, parent, &run_mate(&t), &key, "Check CI").unwrap_err();
+        assert!(e.contains("restrictions require a local run"), "{e}");
+        assert_eq!(
+            store.lock().unwrap().threads().unwrap().len(),
+            before,
+            "nothing was sent"
+        );
+    }
+
+    #[test]
+    fn a_slot_skipped_after_sleep_is_recorded_as_late_and_missed() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        let r = t.routine.as_mut().unwrap();
+        r.since = Some(0);
+        r.missed = Some(tm::Missed::Skip);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        tick(&live, None);
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 5).unwrap();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        assert_eq!(
+            (runs[0].trigger.as_str(), runs[0].status.as_str()),
+            ("late", "missed")
+        );
+    }
+    #[test]
+    fn a_pilot_assigned_to_a_device_keeps_its_approval_words() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.device = Some(tm::Device {
+            key: "b".repeat(64),
+            name: String::new(),
+        });
+        t.pilot.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        t.pilot.ask_before = vec!["push".into()];
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let error = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        assert!(
+            error.contains("restrictions require a local run"),
+            "{error}"
+        );
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 1).unwrap();
+        assert_eq!(runs[0].status, "failed");
+        assert_eq!(runs[0].note, error);
+        assert_eq!(runs[0].thread_id, None);
+    }
+    #[test]
+    fn a_remote_routine_that_only_looks_records_one_failed_attempt() {
+        for access in [tm::Access::Read, tm::Access::Work] {
+            let (live, store, _dir, _asks) = live_on();
+            let mut t = hourly(access);
+            t.routine.as_mut().unwrap().since = Some(0);
+            t.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: String::new(),
+            });
+            if access == tm::Access::Work {
+                t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+            }
+            store.lock().unwrap().put_teammate(&t).unwrap();
+            tick(&live, None);
+            tick(&live, None);
+            let s = store.lock().unwrap();
+            let runs = s.routine_runs(Some(&t.id), 5).unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].status, "failed");
+            assert_eq!(runs[0].note, READ_ONLY_HERE);
+            assert!(runs[0].ended_at.is_some());
+            assert!(!s.routine_running(&t.id));
+        }
+    }
+    #[test]
+    fn a_missed_slot_rechecks_the_plan_before_recording_it() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Read);
+        t.routine.as_mut().unwrap().missed = Some(tm::Missed::Skip);
+        let apply = |current: &Teammate| {
+            store.lock().unwrap().put_teammate(current).unwrap();
+            apply_wake(&live, &t, Wake::Missed, None, None);
+            store.lock().unwrap().routine_runs(Some(&t.id), 10).unwrap()
+        };
+        let mut off = t.clone();
+        off.routine.as_mut().unwrap().enabled = false;
+        assert!(apply(&off).is_empty());
+        let mut edited = t.clone();
+        edited.routine.as_mut().unwrap().prompt = "Different job".into();
+        assert!(apply(&edited).is_empty());
+        let mut catch_up = t.clone();
+        catch_up.routine.as_mut().unwrap().missed = None;
+        assert!(apply(&catch_up).is_empty());
+        assert_eq!(apply(&t)[0].status, "missed");
+        assert_eq!(apply(&t).len(), 1);
+    }
+    #[test]
+    fn a_live_question_rechecks_access_before_allowing() {
+        let (live, store, _dir, _asks) = live_on();
+        retry_startup_orphaning(&live);
+        let mut t = hourly(tm::Access::Work);
+        let id = {
+            let s = store.lock().unwrap();
+            s.put_teammate(&t).unwrap();
+            let (_, _, run) = claim(&s, &crate::NoEvents, &t.id, "every", &Ask::Now)
+                .unwrap()
+                .unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.put_held(
+                "a1",
+                "r",
+                Some(thread),
+                &t.id,
+                "Bash",
+                "npm test",
+                &serde_json::Value::Null,
+                i64::MAX,
+            )
+            .unwrap()
+        };
+        t.routine.as_mut().unwrap().access = Some(tm::Access::Read);
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        assert!(answer(&live, id, true)
+            .unwrap_err()
+            .contains("changed after it asked"));
+        t.routine.as_mut().unwrap().enabled = false;
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        assert!(answer(&live, id, true).unwrap_err().contains("is off"));
+        assert_eq!(
+            store.lock().unwrap().held(id).unwrap().unwrap().state,
+            "pending"
+        );
     }
 }
