@@ -262,7 +262,8 @@ test("a blocked question explains why inline, with no way to allow it from the r
 
 test("the collapsed row shows a failed launch and what delays the next run", () => {
   const note = "This Pilot runs on another computer.";
-  for (const [waiting_for, words] of [["answer", "Waiting for you"], ["run", "After this run"], ["activity", "Paused for inactivity"]]) {
+  // The adjacent badge already says "Needs you". The schedule column explains when the next run can start.
+  for (const [waiting_for, words] of [["answer", "After your reply"], ["run", "After this run"], ["activity", "Paused for inactivity"]]) {
     const row = {
       id: "atlas", pilot: "Atlas", title: "Morning triage", routine: routine({ every_minutes: 60 }),
       next_at: null, waiting_for, runs: [run({ status: "failed", note, thread_id: null })],
@@ -273,7 +274,7 @@ test("the collapsed row shows a failed launch and what delays the next run", () 
     const text = html.replace(/<[^>]+>/g, "");
     assert.ok(text.includes(note));
     assert.ok(text.includes(words));
-    assert.doesNotMatch(text, /Next Now/);
+    assert.doesNotMatch(text, /Next Now|Waiting for you/);
   }
 });
 

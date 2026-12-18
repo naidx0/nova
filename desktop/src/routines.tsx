@@ -316,7 +316,7 @@ export function RoutineItem({
   const running = last?.status === "running";
   const failedStart = last?.status === "failed" && !last.thread_id && last.note;
   const waiting = row.waiting_for && {
-    answer: "Waiting for you",
+    answer: "After your reply",
     run: "After this run",
     activity: "Paused for inactivity",
   }[row.waiting_for];
