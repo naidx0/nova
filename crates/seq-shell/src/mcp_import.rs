@@ -139,6 +139,9 @@ pub struct Found {
     pub kind: Kind,
     pub command: String,
     pub args: Vec<String>,
+    /// Compare the actual argv across sources, independent of how the sheet displays it.
+    #[serde(skip)]
+    args_digest: [u8; 32],
     pub url: String,
     pub secrets: Vec<SecretPlan>,
     /// "user", or the project folder Claude Code lists it under (its local scope).
@@ -304,8 +307,15 @@ fn entry(
     s: Secrets,
     scope: &str,
 ) -> Entry {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for arg in &args {
+        hash.update((arg.len() as u64).to_le_bytes());
+        hash.update(arg.as_bytes());
+    }
     Entry {
         found: Found {
+            args_digest: hash.finalize().into(),
             name: name.trim().to_string(),
             kind,
             command,
@@ -561,7 +571,14 @@ pub fn mark_across(scans: &mut [Scan]) {
         for f in rest[0].servers.iter_mut().filter(|f| f.skip.is_none()) {
             let first = before.iter().find_map(|s| {
                 let g = s.servers.iter().find(|g| {
-                    g.skip.is_none() && same_server(f, g.kind, &g.command, &g.args, &g.url)
+                    g.skip.is_none()
+                        && f.kind == g.kind
+                        && match f.kind {
+                            Kind::Stdio => f.command == g.command && f.args_digest == g.args_digest,
+                            Kind::Http => {
+                                f.url.trim_end_matches('/') == g.url.trim_end_matches('/')
+                            }
+                        }
                 })?;
                 Some((g.name.clone(), s.label))
             });
@@ -574,7 +591,7 @@ pub fn mark_across(scans: &mut [Scan]) {
 
 fn digest_key(fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>) -> Option<[u8; 32]> {
     let mut key = [0; 32];
-    let _ = fill(&mut key);
+    fill(&mut key).ok()?;
     Some(key)
 }
 
