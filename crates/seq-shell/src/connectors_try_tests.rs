@@ -277,8 +277,8 @@ async fn launch_echo_never_reaches_tool_names_or_inspect_output() {
     };
     let mut c = cx::validate(&d, &[], &[]).unwrap();
     c.tool_scopes.insert("tool_0".into(), cx::Scope::Read);
-    app.store.lock().unwrap().put_connector(&c).unwrap();
     let draft = app.connector_try(d, None).await.unwrap();
+    app.store.lock().unwrap().put_connector(&c).unwrap();
     let count = count_in(&app, &c.id, |_| Ok(vec![]), |_, _, _| async { None })
         .await
         .unwrap()
