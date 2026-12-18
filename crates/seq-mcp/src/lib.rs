@@ -1741,6 +1741,16 @@ fn parse_runlog_kinds(names: &[String]) -> Vec<sequence_core::runlog::Kind> {
         .collect()
 }
 
+/// A review transcript stays private even when a tool requests the calling run's own log.
+pub fn check_runlog_thread(store: &sequence_core::Store, thread: i64) -> Result<(), HarnessError> {
+    match store.thread(thread) {
+        Ok(Some(t)) if t.kind != "review" => Ok(()),
+        _ => Err(HarnessError::Failed(
+            "This chat has no accessible run log.".into(),
+        )),
+    }
+}
+
 /// The calling run's thread, or an error: another `thread_id` is refused (this chat only).
 pub fn own_runlog_thread(own: Option<i64>, asked: Option<i64>) -> Result<i64, HarnessError> {
     let own = own.ok_or_else(|| {

@@ -3866,8 +3866,8 @@ card's Build it is the only control; replying in the chat changes the plan first
 A second pair of eyes on a coding thread's changes before they are merged. A review runs on the agent and model the
 person picks (by default another agent than the one that wrote the code, else another of its models) in a side thread
 of its own, "Code review", with kind `review`. Schema 59 moves earlier `chat` rows with an `app_kv` mark
-`review.run.<side thread>` to this kind. Harness thread reads, listings, chat search, workspace reads and
-handoff routes exclude review transcripts. The desktop can still read them. Every run there is held
+`review.run.<side thread>` to this kind. Harness thread reads, listings, chat search, workspace reads, run logs,
+Pilot session search and handoff routes exclude review transcripts. The desktop can still read them. Every run there is held
 read only (`ApprovalHub::set_run_pilot`: the CLI starts without its shell and edit tools, and the hub refuses each ask
 that is not a read), whoever sends it a message and across a restart. It fails closed (`review::read_only`): a mark
 that does not parse, or a store that cannot read it, holds the run read only too. So does every thread under the side

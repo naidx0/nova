@@ -1993,6 +1993,7 @@ impl Harness for AppHarness {
         let caller = &self.at(caller);
         let own = mapped_run_thread(&self.0.runs, &caller.run_id).ok();
         let thread = seq_mcp::own_runlog_thread(own, thread_id)?;
+        seq_mcp::check_runlog_thread(&self.0.store.guard(), thread)?;
         let root = self.0.data.join("runlogs");
         sequence_core::runlog::RunLog::at(root)
             .search(query, Some(thread), kinds, limit as usize)
@@ -2009,6 +2010,7 @@ impl Harness for AppHarness {
         let caller = &self.at(caller);
         let own = mapped_run_thread(&self.0.runs, &caller.run_id).ok();
         let thread = seq_mcp::own_runlog_thread(own, Some(thread_id))?;
+        seq_mcp::check_runlog_thread(&self.0.store.guard(), thread)?;
         let root = self.0.data.join("runlogs");
         let log = sequence_core::runlog::RunLog::at(&root);
         log.read_page(thread, from, to)

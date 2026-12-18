@@ -452,7 +452,8 @@ impl Store {
     pub fn pilot_sessions(&self, pilot: &str) -> rusqlite::Result<Vec<i64>> {
         ids(
             &self.conn,
-            "SELECT DISTINCT thread_id FROM messages WHERE kind='teammate' AND json_extract(body,'$.id')=?1
+            "SELECT DISTINCT thread_id FROM messages m JOIN threads t ON t.id=m.thread_id
+             WHERE t.kind!='review' AND m.kind='teammate' AND json_extract(m.body,'$.id')=?1
              ORDER BY thread_id",
             [pilot],
         )
@@ -485,7 +486,8 @@ impl Store {
         let pool = if self.sessions_shared().map_err(db)? {
             ids(
                 &self.conn,
-                "SELECT DISTINCT thread_id FROM messages WHERE kind='teammate' ORDER BY thread_id",
+                "SELECT DISTINCT thread_id FROM messages m JOIN threads t ON t.id=m.thread_id
+                 WHERE t.kind!='review' AND m.kind='teammate' ORDER BY thread_id",
                 rusqlite::params![],
             )
         } else {

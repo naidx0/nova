@@ -1105,6 +1105,17 @@ async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent(
         "review"
     );
     assert!(a.said(run).contains("src/lib.rs"));
+    let reviewer = Caller {
+        run_id: "reviewer".into(),
+        depth: 0,
+    };
+    a.live
+        .runs
+        .lock()
+        .unwrap()
+        .insert(reviewer.run_id.clone(), run);
+    assert!(h.run_read(&reviewer, run, 1, None).await.is_err());
+    assert!(h.run_search(&reviewer, "lib", None, &[], 10).await.is_err());
 }
 
 #[cfg(unix)]

@@ -1041,7 +1041,7 @@ impl Live {
         }
     }
 
-    /// One action on side thread `tid`'s worktree, for its lead's `worktree` tool and the app's commands: `diff` (the
+    /// One action on side thread `tid`'s worktree, for the desktop and the lead's `worktree` tool: `diff` (desktop only, the
     /// patch cut at `patch_max`), `commit` (`message`), `merge` (the project's push and merge gates on the result, each
     /// run kept in the gate history; merged, the worktree and its branch are removed) or `discard` (over uncommitted
     /// changes only with `force`, the person's). Refused while the thread is still working, except a diff. Blocking.
