@@ -788,6 +788,7 @@ export function SharedPreview({ thread, hidden }: { thread: string; hidden: bool
 }
 export function Workbench({
   scope,
+  working,
   teachProject,
   panel,
   open,
@@ -801,6 +802,7 @@ export function Workbench({
   error,
 }: {
   scope: Data;
+  working: boolean;
   teachProject?: string;
   panel: Panel;
   open: (p?: Panel) => void;
@@ -922,7 +924,7 @@ export function Workbench({
       case "Review":
         return reviewable ? (
           <Suspense fallback={<small>Opening review...</small>}>
-            <ReviewPanel thread={scope.thread} open={open} prefs={prefs} />
+            <ReviewPanel working={working} thread={scope.thread} open={open} prefs={prefs} />
           </Suspense>
         ) : (
           <p>Open a thread on this computer to review its changes.</p>

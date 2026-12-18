@@ -433,3 +433,29 @@ test("an expanded prompt stays expanded when the next turn begins", async () => 
   expect(host.querySelector(".prompt")).toBe(prompt);
   expect(prompt.dataset.fold).toBe("open");
 });
+
+test("a review falls back to a visible reviewer and never sends a hidden suggestion", async () => {
+  const providers = ["claude", "codex"].map(id => ({
+    id, name: id, models: [{ id: "default", name: id + " model", efforts: [] }],
+  }));
+  const review = { state: "idle", findings: [], reviewers: ["claude", "codex"], suggested: { provider: "claude", model: "hidden" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  const render = hidden => act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{ hidden }} />));
+  await render(["claude"]);
+  expect(host.querySelector(".reviewBar .model").textContent).toContain("codex");
+  await act(async () => host.querySelector(".reviewBar .sq").click());
+  expect(window.nova.call).toHaveBeenCalledWith("code_review.start", { thread: "17", provider: "codex", model: "default" });
+  await render(["claude", "codex"]);
+  expect(host.querySelector(".reviewBar .model").textContent).toContain("No reviewer");
+  expect(host.querySelector(".reviewBar .sq").disabled).toBe(true);
+});
+
+test("Review again waits for the thread's turn", async () => {
+  const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
+  const review = { state: "done", findings: [], reviewers: ["claude"], suggested: { provider: "claude" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  for (const working of [true, false]) {
+    await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} working={working} />));
+    expect(host.querySelector(".reviewBar .sq").disabled).toBe(working);
+  }
+});

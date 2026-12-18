@@ -51,7 +51,12 @@ function failed(title: string, err: unknown) {
   notify((toast) => toast.error(title, { description: reason(err), duration: errorTime(title, reason(err)) }));
 }
 
-export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p: Panel) => void; prefs: Prefs }) {
+export function ReviewPanel({ thread, open, prefs, working }: {
+  thread: string;
+  open: (p: Panel) => void;
+  prefs: Prefs;
+  working?: boolean;
+}) {
   const [rev, bump] = useState(0);
   useEffect(
     () => window.nova.listen(({ topic, payload }) => {
@@ -62,7 +67,7 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
   const { data, error } = useQuery<CodeReview>("code_review", { thread }, rev);
   const models = useQuery<{ providers: Provider[] }>("models");
   const providers = useMemo(
-    () => visibleProviders(models.data?.providers || [], prefs.hidden).filter((p) => data?.reviewers.includes(p.id)),
+    () => visibleProviders(models.data?.providers || [], prefs.hidden).filter((p) => p.models.length && data?.reviewers.includes(p.id)),
     [models.data, prefs.hidden, data?.reviewers],
   );
   const [picked, pick] = useState<Reviewer & { effort?: string }>();
@@ -79,7 +84,14 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
 
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <small>Opening review...</small>;
-  const reviewer = picked || data.suggested;
+  const preferred = picked || data.suggested;
+  const visible = providers.find((p) => p.id === preferred?.provider);
+  const provider = visible || providers[0];
+  const reviewer: Reviewer | undefined = provider && (
+    preferred?.model && modelOf(visible, preferred.model)
+      ? preferred
+      : { provider: provider.id, model: provider.models[0].id }
+  );
   const running = data.state === "running";
   const { left, settled } = arrange(data.findings);
   const findings = [...left, ...settled];
@@ -103,7 +115,7 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
         thread,
         ...(reviewer && { provider: reviewer.provider }),
         ...(reviewer?.model && { model: reviewer.model }),
-        ...(picked?.effort && { effort: picked.effort }),
+        ...(reviewer?.effort && { effort: reviewer.effort }),
       }));
   const ids = () => findings.filter((f) => chosen.has(f.id)).map((f) => f.id);
   const fix = () =>
@@ -123,7 +135,7 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
       return next;
     });
 
-  const current = modelOf(providers.find((p) => p.id === reviewer?.provider), reviewer?.model || undefined);
+  const current = modelOf(provider, reviewer?.model || undefined);
   const levels = current?.efforts || [];
   return (
     <div className="review">
@@ -151,10 +163,10 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
           onClick={() => showPicker(picking ? undefined : under(pickButton.current!))}
         >
           <b className="truncate">{named(reviewer, providers)}</b>
-          {picked?.effort && levels.length > 0 && <span className="meLevel">{effortName(levels, picked.effort)}</span>}
+          {reviewer?.effort && levels.length > 0 && <span className="meLevel">{effortName(levels, reviewer.effort)}</span>}
           <ChevronDown />
         </button>
-        <button className="sq row" disabled={running || busy || !reviewer} onClick={() => void start()}>
+        <button className="sq row" disabled={running || working || busy || !reviewer} onClick={() => void start()}>
           <ScanSearch />
           {data.state === "idle" ? "Review changes" : "Review again"}
         </button>
@@ -162,10 +174,10 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
       {picking && (
         <ModelPicker
           at={picking}
-          provider={providers.find((p) => p.id === reviewer?.provider)}
+          provider={provider}
           providers={providers}
           model={current}
-          effort={picked?.effort || current?.recommended || levels[0] || ""}
+          effort={reviewer?.effort || current?.recommended || levels[0] || ""}
           close={() => showPicker(undefined)}
           selectModel={(p, m, effort) => pick({ provider: p.id, model: m.id, effort })}
         />
@@ -183,7 +195,10 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
         </div>
       )}
       {data.state === "failed" && data.error && <p className="reviewError" role="alert">{data.error}</p>}
-      {data.state === "idle" && (
+      {!reviewer && models.data && !running && (
+        <p className="reviewEmpty">Show or add Claude Code or Codex in Settings to review changes.</p>
+      )}
+      {data.state === "idle" && reviewer && (
         <p className="reviewEmpty">
           A reviewer reads this thread's changes and the files they touch, changes nothing, and lists what to fix
           before you merge.
@@ -218,7 +233,7 @@ export function ReviewPanel({ thread, open, prefs }: { thread: string; open: (p:
           <button className="sq row" disabled={busy || !chosen.size} onClick={() => void dismiss()}>
             Dismiss
           </button>
-          <button className="sq row solid" disabled={busy || running || !chosen.size} onClick={() => void fix()}>
+          <button className="sq row solid" disabled={busy || running || working || !chosen.size} onClick={() => void fix()}>
             Fix selected{chosen.size ? " (" + chosen.size + ")" : ""}
           </button>
         </div>

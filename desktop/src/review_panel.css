@@ -145,6 +145,7 @@
   accent-color: var(--t1);
 }
 .findingPlace {
+  overflow-wrap: anywhere;
   align-self: flex-start;
   font: 400 var(--f12) / 1.5 var(--mono);
   color: var(--t2);
