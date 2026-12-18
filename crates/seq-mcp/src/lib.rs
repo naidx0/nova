@@ -2952,7 +2952,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Sub-agent git worktree: diff; commit {message}; merge (runs gates); discard (clean only); review; review_read."
+        description = "Child: diff, commit {message}, merge (runs gates), discard (clean only), review, review_read."
     )]
     async fn worktree(
         &self,
