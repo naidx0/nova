@@ -497,7 +497,8 @@ pub fn dispatch(
             .filter(|c| c.extra.get("plugin").is_some_and(|v| v["id"].is_string()))
             .collect::<Vec<_>>()),
         "routines" => {
-            json!({"pilots":api.teammates_list(s("space").ok())?,"state":api.routines_state(),"approvals":api.routine_approvals()?,"runs":api.routine_runs(None,None)?})
+            json!({"pilots":api.teammates_list(s("space").ok())?,"state":api.routines_state(),"approvals":api.routine_approvals()?,"runs":api.routine_runs(None,None)?,
+                "rows":api.routines_overview(s("space").ok())?,"templates":sequence_core::routine_templates::all()})
         }
         "routine.toggle" => {
             let pilot = s("id")?;
@@ -814,6 +815,16 @@ pub fn dispatch(
         },
         "thread_file" => files::thread_file(api, &p)?,
         "file_locate" => files::locate(api, &p)?,
+        "output_file" => files::output(api, &p)?,
+        "output_handler_roots" => {
+            let (_, mut roots) = sequence_core::runfolder::own_folders()?;
+            roots.extend(
+                api.reads(|db| db.project_folders().map_err(e))?
+                    .into_iter()
+                    .map(std::path::PathBuf::from),
+            );
+            json!(roots)
+        }
         "pasted_picture" => files::pasted_picture(
             api,
             &p,

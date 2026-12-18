@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -341,7 +341,11 @@ test(
     assert.equal(typeof (await call("models")).providers[0].id, "string");
     assert.ok(Array.isArray((await call("memory")).notes));
     assert.ok(Array.isArray(await call("audit")));
-    assert.ok(Array.isArray((await call("routines")).pilots));
+    const routines = await call("routines");
+    assert.ok(Array.isArray(routines.pilots));
+    assert.deepEqual(routines.rows, []);
+    assert.deepEqual(routines.templates.map((t) => t.id), ["inbox", "prs", "ci", "deps", "standup"]);
+    assert.ok(routines.templates.every((t) => t.name && t.blurb && t.routine.prompt && t.routine.enabled));
     assert.ok(
       (
         await call("search", {
@@ -891,4 +895,101 @@ test("headless Connect registers a fresh proof and stops when the pending sessio
   assert.match(output, /Waiting for approval/);
   assert.doesNotMatch(output, /Serving sealed/);
   assert.ok(![grant, sessionId, nonce].some((value) => output.includes(value)));
+});
+
+test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
+  const { call, project, env } = await session(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  t.after(() => db.close());
+  db.exec("PRAGMA busy_timeout=5000");
+  const add = () => String(db.prepare("INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Draft','claude',?,1,1)").run(project).lastInsertRowid);
+  const thread = add(), other = add();
+  const widget = (path, role = "assistant") => db.prepare(
+    "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?,?,'widget',?,1)",
+  ).run(thread, role, JSON.stringify({ type: "widget", kind: "file", data: { path } })).lastInsertRowid;
+  const artifact = (path) => db.prepare(
+    "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,created_at) VALUES(?,?,1,'Notes',?,'markdown','markdown','Draft',1)",
+  ).run(thread, path, path).lastInsertRowid;
+  const lookup = (spec) => call("output_file", { thread, ...spec });
+  const file = join(project, "notes.md");
+  writeFileSync(file, "Draft");
+  // The rejection must precede any filesystem lookup (no remote path is contacted by this test).
+  if (process.platform !== "win32") {
+    for (const name of ["C:notes.md", "C:/notes.md", "C:\\notes.md", "\\\\host\\share\\notes.md", "//host/share/notes.md", "\\/host/share/notes.md"])
+      await assert.rejects(lookup({ message_id: widget(name) }), /No such output in this thread/);
+  }
+  const message_id = widget("notes.md"), artifact_id = artifact("notes.md");
+  for (const spec of [{ message_id }, { artifact_id }]) {
+    const found = await lookup(spec);
+    assert.equal(found.path, file);
+    assert.equal(found.root, project);
+    assert.equal(found.opens, true);
+    await assert.rejects(lookup({ ...spec, thread: other }));
+    await assert.rejects(lookup({ ...spec, path: "unrelated.md" }));
+  }
+  if (process.platform === "darwin") {
+    const bundle = join(project, "Editor.app");
+    mkdirSync(bundle);
+    const app = await lookup({ artifact_id: artifact("Editor.app") });
+    assert.equal(app.path, bundle);
+    assert.equal(app.opens, false);
+    const owned = join(env.SEQUENCE_DATA, "worktree");
+    mkdirSync(join(owned, "Preview.app"), { recursive: true });
+    db.prepare("UPDATE threads SET worktree=? WHERE id=?").run(owned, thread);
+    assert.equal((await lookup({ artifact_id: artifact("Preview.app") })).path, join(owned, "Preview.app"));
+    db.prepare("UPDATE threads SET worktree=NULL WHERE id=?").run(thread);
+    symlinkSync(project, join(project, "Alias.app"));
+    await assert.rejects(lookup({ artifact_id: artifact("Alias.app") }));
+  }
+  const stored = artifact("");
+  const saved = await lookup({ artifact_id: stored });
+  assert.equal(readFileSync(saved.path, "utf8"), "Draft");
+  assert.equal(saved.opens, true);
+  assert.equal(saved.stored, true);
+  assert.equal((await lookup({ artifact_id: stored })).path, saved.path);
+  if (process.platform !== "win32") assert.equal(statSync(saved.path).mode & 0o777, 0o400);
+  else assert.equal(statSync(saved.path).mode & 0o222, 0);
+  // An editor may replace even a read-only export. Keep those edits and materialize the original again.
+  chmodSync(saved.path, 0o600);
+  writeFileSync(saved.path, "Other");
+  chmodSync(saved.path, 0o400);
+  const fresh = await lookup({ artifact_id: stored });
+  assert.notEqual(fresh.root, saved.root);
+  assert.equal(readFileSync(fresh.path, "utf8"), "Draft");
+  assert.equal((await lookup({ artifact_id: stored })).path, fresh.path);
+  assert.equal(readFileSync(saved.path, "utf8"), "Other");
+  const tree = join(project, "..", "writing");
+  mkdirSync(tree);
+  db.prepare("UPDATE threads SET worktree=? WHERE id=?").run(tree, thread);
+  await assert.rejects(lookup({ artifact_id }));
+  writeFileSync(join(tree, "notes.md"), "Tree");
+  assert.equal((await lookup({ artifact_id })).path, join(tree, "notes.md"));
+  db.prepare("UPDATE threads SET worktree=NULL WHERE id=?").run(thread);
+  await assert.rejects(lookup({ message_id, artifact_id }));
+  await assert.rejects(lookup({ message_id: widget("notes.md", "user") }));
+  await assert.rejects(lookup({ path: "notes.md", project }));
+  const outside = join(project, "..", "outside.md");
+  writeFileSync(outside, "Private");
+  for (const path of ["../outside.md", outside, "sub/../notes.md", "sub\\..\\notes.md", "missing.md"])
+    await assert.rejects(lookup({ message_id: widget(path) }));
+  if (process.platform !== "win32") {
+    symlinkSync(outside, join(project, "escape.md"));
+    await assert.rejects(lookup({ artifact_id: artifact("escape.md") }));
+  }
+  db.prepare("INSERT INTO sync_thread_owner(id,device) VALUES(?,?)").run(thread, "Studio");
+  await assert.rejects(lookup({ artifact_id: stored }));
+  await assert.rejects(lookup({ message_id }));
+});
+
+test("output_handler_roots includes projects, other worktrees and the application stores", async (t) => {
+  const { call, project, env } = await session(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const store = join(env.SEQUENCE_DEBUG_PROFILE, "app");
+  const db = new DatabaseSync(join(store, "sequence.db"));
+  t.after(() => db.close());
+  const other = join(project, "..", "other"), tree = join(project, "..", "tree");
+  db.prepare("INSERT INTO threads(title,agent,project,worktree,created_at,updated_at) VALUES('Other','claude',?,?,1,1)").run(other, tree);
+  const roots = await call("output_handler_roots");
+  for (const path of [project, other, tree, store, env.SEQUENCE_DATA]) assert.ok(roots.includes(path), path);
 });

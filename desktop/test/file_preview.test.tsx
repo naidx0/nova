@@ -493,7 +493,7 @@ test("inline references keep their place, discard untrusted fields and load the 
   ], "");
   assert.deepEqual(reply, ["Start", "End"]);
   assert.deepEqual(visuals, [
-    { at: 1, key: "w1", data: { path: "plan.md", title: "Plan" } },
+    { at: 1, key: "w1", data: { path: "plan.md", title: "Plan", message_id: 1 } },
     { at: 2, key: "w2", data: { artifact_id: 17, language: "json", title: "Data" } },
   ]);
   // Chat shares the pane's loader so both the code and stylesheet stay behind one dynamic import.
@@ -544,6 +544,7 @@ test("each artifact and its own preview toggle stay together in one row", async 
   assert.equal(groups.length, artifacts.length);
   groups.forEach(([, group], i) => {
     const label = artifacts[i].title + ".md";
+    assert.ok(group.includes('aria-label="File actions for ' + label + '"'));
     assert.ok(group.includes(label + '</button><button class="artAct"'));
     assert.ok(group.includes('aria-label="Preview in chat: ' + label + '" aria-expanded="false"'));
   });
@@ -574,4 +575,192 @@ test("inline preview dimensions and spacing use theme tokens", () => {
   const raw = /\d(?:px|vh)\b/;
   assert.doesNotMatch(css, raw);
   assert.match(rules(".inlineFile button { gap: 6px; }"), raw);
+});
+
+test("output actions recheck the engine path for every handoff and never open scripts", async (t) => {
+  // Match the engine's long Windows paths even when TEMP uses an 8.3 alias.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "output-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "notes.md");
+  writeFileSync(path, "Draft");
+  const ref = { thread: "1", artifact_id: 2 };
+  const file = { root, path, opens: true, size: 5, modified: null, probe: createHash("sha256").update("Draft").digest("hex") };
+  const calls: unknown[] = [];
+  const record = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
+  const os = {
+    platform: "darwin", shell: { openPath: record("open"), showItemInFolder: record("show") },
+    clipboard: { writeText: record("text"), writeBuffer: record("buffer") },
+    win: { previewFile: record("look") }, share: record("share"),
+    roots: async () => [], policy: () => (id: string) => ["reader", "chosen"].includes(id),
+    copyFile: record("file"), choose: async () => "chosen",
+    apps: async () => [{ name: "Reader", id: "reader" }], openWith: record("with"),
+  };
+  const act = (action: string, found = file, app?: string) =>
+    host.outputAction(ref, action, app, async (method: string, spec: unknown) => {
+      assert.equal(method, "output_file");
+      assert.deepEqual(spec, ref);
+      return found;
+    }, os);
+  assert.deepEqual(await act("apps"), [{ name: "Reader", id: "reader" }]);
+  await act("open");
+  await act("with", file, "reader");
+  await assert.rejects(act("with", file, "/unlisted"));
+  await act("show");
+  await act("path");
+  await act("look");
+  await act("share");
+  await act("copy");
+  assert.deepEqual(calls, [["open", path], ["with", path, "reader"], ["show", path], ["text", path],
+    ["look", path], ["share", path], ["buffer", "public.file-url", Buffer.from((await import("node:url")).pathToFileURL(path).href)]]);
+  calls.length = 0;
+  os.platform = "win32";
+  assert.deepEqual(await act("look"), { path });
+  assert.deepEqual(await act("look", { ...file, stored: true } as typeof file), { stored: true });
+  await act("copy");
+  await act("with");
+  assert.deepEqual(calls.splice(0), [["file", path], ["with", path, "chosen"]]);
+  await assert.rejects(act("share"));
+  for (const action of ["open", "apps", "with", "show", "look", "share", "copy", "path"]) {
+    await assert.rejects(act(action, { ...file, root: join(root, "elsewhere") }));
+    await assert.rejects(act(action, { ...file, path: root + "/sub/../notes.md" }));
+  }
+  await assert.rejects(act("unknown"));
+  assert.deepEqual(calls, []);
+  for (const ext of ["app", "exe", "bat", "cmd", "sh", "command", "ps1", "js", "jar", "lnk"]) {
+    const script = join(root, "file." + ext);
+    writeFileSync(script, "Draft");
+    const unsafe = { ...file, path: script, opens: false };
+    await act("open", unsafe);
+    assert.deepEqual(await act("apps", unsafe), []);
+    await assert.rejects(act("with", unsafe, "reader"));
+    assert.deepEqual(calls.splice(0), [["show", script]]);
+  }
+  if (process.platform === "darwin") {
+    const bundle = join(root, "Editor.app");
+    mkdirSync(bundle);
+    await act("open", { ...file, opens: false, path: bundle, size: statSync(bundle).size });
+    assert.deepEqual(calls.splice(0), [["show", bundle]]);
+  }
+  renameSync(path, join(root, "old.md"));
+  if (process.platform !== "win32") symlinkSync(join(root, "old.md"), path);
+  await assert.rejects(act("copy"));
+  assert.deepEqual(calls, []);
+});
+
+const output = createRequire(import.meta.url)("../output.cjs");
+
+test("only canonical installed applications may receive an output, including chooser picks", async (t) => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "handlers-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, "project");
+  const bundle = (dir: string, name = "TextEdit") => {
+    const id = join(home, dir, name + ".app");
+    mkdirSync(id, { recursive: true });
+    return { name, id };
+  };
+  const planted = bundle("project"), cache = bundle(".cache"), legit = bundle("Applications");
+  const twin = bundle("Applications/Other");
+  const link = join(home, "Applications", "Alias.app");
+  symlinkSync(cache.id, link, "junction");
+  const path = join(root, "memo.md");
+  writeFileSync(path, "memo");
+  const file = { path, root, opens: true, size: 4, modified: null, probe: createHash("sha256").update("memo").digest("hex") };
+  const calls: unknown[] = [];
+  const run = async (exe: string, args: string[]) => {
+    if (exe === "/usr/bin/osascript") return { stdout: JSON.stringify([planted, cache, legit, twin, { ...legit, id: link }]) };
+    calls.push([exe, args]);
+  };
+  let choice = cache.id;
+  const os = { ...output.native("darwin", run, home), platform: "darwin", roots: async () => [], choose: async () => choice };
+  const action = (how: string, id?: string, lookup = async () => file) =>
+    host.outputAction({ thread: "1", artifact_id: 2 }, how, id, lookup, os);
+  const apps = await action("apps");
+  assert.deepEqual(apps.map((a: any) => a.id).sort(), [legit.id, twin.id].sort());
+  for (const app of apps) assert.ok(app.name.includes(app.id));
+  for (const blocked of [planted.id, cache.id, link]) {
+    choice = blocked;
+    await assert.rejects(action("with", blocked));
+    await assert.rejects(action("with"));
+  }
+  choice = legit.id;
+  let reads = 0;
+  const other = join(root, "other.md");
+  writeFileSync(other, "memo");
+  await assert.rejects(action("with", undefined, async () => ++reads === 1 ? file : { ...file, path: other }), /changed/);
+  assert.deepEqual(calls, []);
+  await action("with", legit.id);
+  await action("with");
+  assert.deepEqual(calls, Array(2).fill(["/usr/bin/open", ["-a", legit.id, "--", path]]));
+});
+
+test("Windows handlers must be installed, including the target of a Store alias", () => {
+  const env = { ProgramFiles: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    SystemRoot: "C:\\Windows", LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local" };
+  const programs = env.LOCALAPPDATA + "\\Programs";
+  const alias = env.LOCALAPPDATA + "\\Microsoft\\WindowsApps\\Reader.exe";
+  const temp = env.LOCALAPPDATA + "\\Temp\\x.exe";
+  const store = env.ProgramFiles + "\\WindowsApps\\Reader\\Reader.exe";
+  const excluded = ["Work", "Other", "Tree", "Nova"].map(dir => programs + "\\" + dir);
+  const policy = (target: string) => output.handlerPolicy("win32", excluded, "", (path: string) =>
+    path === alias || path === programs + "\\Alias.exe" ? target : path, env);
+  const allowed = policy(store);
+  assert.equal(allowed(temp), false);
+  for (const dir of excluded) assert.equal(allowed(dir.toLowerCase() + "\\evil.exe"), false);
+  for (const path of ["C:\\Worker\\reader.exe", programs + "\\reader.cmd", "\\\\host\\share\\reader.exe", "NotAnExecutable"])
+    assert.equal(allowed(path), false);
+  for (const dir of [env.ProgramFiles, env["ProgramFiles(x86)"], env.SystemRoot, programs, programs + "\\Worker"])
+    assert.equal(allowed(dir + "\\reader.exe"), true);
+  assert.equal(allowed(alias), true);
+  for (const target of [alias, temp, programs + "\\Reader.exe", env.ProgramFiles + "\\WindowsApps2\\x.exe"])
+    assert.equal(policy(target)(alias), false);
+  assert.equal(policy(temp)(programs + "\\Alias.exe"), false);
+});
+
+test("Safari's link and its sealed bundle are both installed locations", () => {
+  const link = "/Applications/Safari.app";
+  const sealed = "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app";
+  const allowed = output.handlerPolicy("darwin", [], "/home", () => sealed);
+  assert.equal(allowed(link), true);
+  assert.equal(allowed(sealed), true);
+  assert.equal(allowed("/tmp/Safari.app"), false);
+  if (process.platform === "darwin") assert.equal(output.native("darwin").policy([])(link), true);
+});
+
+test("the file check is a menu header and loading labels use an ellipsis", () => {
+  const menu = source("src/output_menu.tsx");
+  assert.match(menu, /className="menu-h"[^>]*>\{state === "checking" \? "Checking file…" : state\}/);
+  assert.ok(menu.includes("Loading apps…"));
+});
+
+if (process.platform === "win32") test("the Windows Shell lists an allowed text handler without invoking it", async (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "win-handlers-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "Notes.txt");
+  writeFileSync(path, "test");
+  const file = { root, path, opens: true, size: 4, modified: null, probe: createHash("sha256").update("test").digest("hex") };
+  const apps = await host.outputAction({ thread: "1", artifact_id: 2 }, "apps", undefined, async () => file,
+    { ...output.native("win32"), roots: async () => [] });
+  assert.ok(apps.length > 0);
+  for (const app of apps) assert.ok(app.id && app.name);
+});
+
+test("output paths accept Windows drive spelling and verified short names, never a sibling or redirect", () => {
+  const root = "C:\\Users\\Runner Admin\\Temp";
+  const path = root + "\\Notes.md";
+  const short = "C:\\Users\\RUNNER~1\\Temp";
+  const real = (p: string) => p.replace(short, root).replace(/^c:\\users/i, "C:\\Users").replace("notes.md", "Notes.md");
+  const identity = () => ({ dev: 1n, ino: 42n, isSymbolicLink: () => false });
+  const resolve = (dir: string, name: string, read = real, stat = identity) =>
+    host.outputPaths({ root: dir, path: name }, "win32", read, stat);
+  assert.deepEqual(resolve("\\\\?\\" + root.replace("C:\\Users", "c:\\users"), path.replace("Notes", "notes")), { root, path });
+  assert.deepEqual(resolve(short, short + "\\Notes.md"), { root, path });
+  assert.throws(() => resolve(short, path, real, () => ({ ...identity(), isSymbolicLink: () => true })));
+  assert.throws(() => resolve(short, path, real, (p?: string) => ({ ...identity(), ino: p?.includes("~") ? 4n : 7n })));
+  for (const bad of [root + "2\\Notes.md", root + "\\..\\Notes.md", "D:\\Notes.md", "\\\\?\\UNC\\host\\share\\notes.md"])
+    assert.throws(() => resolve(root, bad), /Outside the output folder/);
+  assert.throws(() => resolve(root, path, p => p === path ? root + "\\Different.md" : p));
+  const local = { root: "/tmp/work", path: "/tmp/work/notes.md" };
+  assert.deepEqual(host.outputPaths(local, "darwin", (p: string) => p), local);
+  assert.throws(() => host.outputPaths(local, "darwin", (p: string) => p.toUpperCase()));
+  assert.throws(() => host.outputPaths({ ...local, path: "/tmp/work2/notes.md" }, "darwin", (p: string) => p));
 });
