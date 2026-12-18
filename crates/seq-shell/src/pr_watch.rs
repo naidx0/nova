@@ -876,14 +876,17 @@ mod tests {
     fn red_to_red_counts_each_sha_even_when_an_old_head_returns() {
         let mut w = Watch::default();
         let red = |head| pr(head, "MERGEABLE", &[("build", "fail")]);
+        // Space pushes beyond the cross-head backoff to isolate the per-SHA limit.
+        let mut now = 0;
         for i in 1..=FIX_TURNS {
             for head in ["a", "b"] {
-                assert!(step(&mut w, &red(head), None, 1).ask.is_some(), "{head}");
+                now += 4_000_000;
+                assert!(step(&mut w, &red(head), None, now).ask.is_some(), "{head}");
                 assert_eq!(w.tries, i);
-                assert!(step(&mut w, &red(head), None, 2).ask.is_none());
+                assert!(step(&mut w, &red(head), None, now + 1).ask.is_none());
             }
         }
-        assert!(step(&mut w, &red("a"), None, 3).ask.is_none());
+        assert!(step(&mut w, &red("a"), None, now + 4_000_000).ask.is_none());
         assert_eq!(w.tries, FIX_TURNS);
     }
 
@@ -973,11 +976,11 @@ mod tests {
             .unwrap()
             .text
             .starts_with("Stopped asking: 3 follow-ups on a1"));
-        // A push: a new head, a new count.
+        // A push: a new head, a new count after the backoff.
         let pushed = pr("b2", "MERGEABLE", &[("build", "pending")]);
         assert_eq!(step(&mut w, &pushed, None, 8).ask, None);
         let red_again = pr("b2", "MERGEABLE", &[("build", "fail")]);
-        let ask = step(&mut w, &red_again, None, 9)
+        let ask = step(&mut w, &red_again, None, 60_009)
             .ask
             .expect("the new head has follow-ups");
         assert_eq!(
@@ -990,7 +993,7 @@ mod tests {
         assert_eq!((w.tries, w.fixes), (1, 4));
         let mut merged = pr("b2", "UNKNOWN", &[]);
         merged.state = "merged".into();
-        let p = step(&mut w, &merged, None, 10);
+        let p = step(&mut w, &merged, None, 60_010);
         assert!(p.landed && p.ask.is_none());
     }
 

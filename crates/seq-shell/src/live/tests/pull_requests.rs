@@ -138,6 +138,15 @@ fn pr_thread(tag: &str) -> (PathBuf, TestApp, i64, FakeGh) {
     (dir, app, tid, gh)
 }
 
+// Simulate the wait between pushes without sleeping through a real watch interval.
+fn after_backoff(live: &Live, tid: i64) {
+    let s = live.store.guard();
+    let key = format!("thread.pr_watch.{tid}");
+    let mut w: Value = crate::json_from_str(&s.kv(&key).unwrap().unwrap()).unwrap();
+    w["last_sent_at"] = json!(0);
+    s.set_kv(&key, &w.to_string()).unwrap();
+}
+
 /// The panel says whether a request can merge in one word, reads its review threads, people and merge methods, and
 /// reads nothing past a status GitHub could not give.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -376,7 +385,8 @@ async fn a_watch_sends_each_comment_once_and_stops_at_the_cap_for_a_head() {
         .as_str()
         .unwrap()
         .starts_with("Stopped asking"));
-    // A push: the waiting comment goes.
+    // A push: the waiting comment goes after the delay.
+    after_backoff(&live, tid);
     gh.set(world(
         red(HEAD_B),
         graphql(&[
@@ -551,6 +561,7 @@ async fn a_watch_hands_on_only_words_from_someone_who_can_push() {
     assert_eq!(asked().len(), before);
     assert_eq!(queued(&live, tid).len(), 1);
     // A push, and the reader may now push: asked again, and their words go.
+    after_backoff(&live, tid);
     w["view"]["headRefOid"] = json!(HEAD_B);
     w["perms"]["mal"] = json!("maintain");
     gh.set(w);
