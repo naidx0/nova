@@ -1744,13 +1744,19 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   the status's head (the last good read's head while GitHub cannot be read). Each panel read takes a ticket before it
   asks GitHub and lands only when no newer read did, so a slow read for an old head changes nothing; a status and
   detail that both came back are a good read, anything else a failed one. Every pull request read of a thread (panel,
-  poll or watch) also takes the thread's read generation, and checks it is still the newest before each side effect:
-  after GitHub answers (before any store write, event, merge book entry or watch step), after every wait of the watch
-  step on GitHub (before it notes, records or sends a follow-up), and before the routines' check count and settling. A
-  read a newer one overtook stops at the first such check, from there on writing, emitting, sending and settling
-  nothing, and answers with `superseded: true` (on the status, `none` included, and on the panel read). The panel never
-  draws a superseded read: it reads again at once up to three times, then at its poll interval, keeping what it
-  shows. `can_merge` holds only when the state is `idle`, the newest
+  poll, watch start or Work on this) also takes the thread's read generation (`Live::pr_reads`). Once GitHub has
+  answered, the read checks it is still the thread's newest before any store write, event, merge book entry or watch
+  post; a read a newer one overtook stops there and answers with `superseded: true` (on the status, `none` included,
+  and on the panel read). A read that passes posts its status to the thread's watch worker (`Live::pr_watch_post`):
+  one per thread, it steps the newest status posted, replacing an older one still waiting, so no read is skipped
+  because a step is running. The step checks the generation after each wait on GitHub (review threads, who can push,
+  the failing check's log) and gives up when overtaken, and it decides for good under the store's lock: in the
+  transaction that records the read, and in the one that queues or starts a follow-up, which writes nothing once a
+  newer read has begun, after the log was read, cleaned and the follow-up written. A merged or closed read is never
+  given up: it records, stops the watch, takes back the waiting follow-ups and settles the thread. After its watch
+  post the read checks once more before the routines' check count. Starting a watch reads again past a superseded
+  answer, three times at most, and never refuses or writes a watch from one. The panel never draws a superseded read:
+  it reads again at once up to three times, then at its poll interval, keeping what it shows. `can_merge` holds only when the state is `idle`, the newest
   read was good and named this head, and it said the request is ready (`mergeability` `ready`), open, not queued and
   not from a fork, with a full head commit. `pr_merge {thread_id, url, head, base, method, delete_branch,
   delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation named. `url` must be the thread's stored request (else an error). For a

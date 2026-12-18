@@ -510,10 +510,20 @@ impl Live {
                     });
                     self.pr_merge_read(tid, &st.url, *ticket, seen);
                 }
-                self.pr_watch_step(tid, &st, &at, &gh_path, detail, &current)
-                    .await;
-                // The watch waited on GitHub: a read overtaken meanwhile wakes no routine and settles nothing.
+                let post = crate::pr_watch::Post {
+                    generation,
+                    st: st.clone(),
+                    dir: at.clone(),
+                    path: gh_path.clone(),
+                    detail,
+                };
+                self.pr_watch_post(tid, post).await;
+                // The watch may have waited on GitHub: a read overtaken meanwhile wakes no routine. A merged or closed
+                // request settles all the same, since no newer read can unmerge it.
                 if !current() {
+                    if matches!(st.state.as_str(), "merged" | "closed") {
+                        self.pr_settle(tid, &st.state);
+                    }
                     v["superseded"] = json!(true);
                     return v;
                 }

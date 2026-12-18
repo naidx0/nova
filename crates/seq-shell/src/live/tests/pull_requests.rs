@@ -1707,3 +1707,121 @@ async fn a_merge_by_a_method_the_repository_no_longer_uses_is_refused() {
     assert!(gh.merges().is_empty(), "{:?}", gh.calls());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Wait, without asking GitHub, until `gh` has been called with arguments starting `prefix`.
+async fn called(gh: &FakeGh, prefix: &str) {
+    for _ in 0..200 {
+        if gh.calls().iter().any(|c| c.starts_with(prefix)) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("gh was never called with {prefix}: {:?}", gh.calls());
+}
+
+/// A merged read arrives while an older failing read waits on its check's log: the merge is never dropped. The watch
+/// stops, its waiting follow-up is taken back, and the old failure sends nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merged_read_stops_the_watch_while_an_older_failure_waits() {
+    let (dir, app, tid, gh) = pr_thread("pr-watch-merged-late");
+    let live = app.live.clone();
+    live.store.guard().set_status(tid, "running").unwrap();
+    gh.set(world(
+        view(HEAD_B, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    ));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    assert_eq!(
+        queued(&live, tid).len(),
+        1,
+        "a follow-up waits for the agent"
+    );
+    after_backoff(&live, tid);
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    );
+    w["log_wait"] = json!(1);
+    gh.set(w);
+    let calls = gh.calls().len();
+    let (l, p) = (live.clone(), gh.path.clone());
+    let slow = tokio::spawn(async move { l.thread_pr_status(tid, p).await });
+    for _ in 0..200 {
+        if gh.calls()[calls..]
+            .iter()
+            .any(|c| c.starts_with("run view"))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let mut merged = view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]);
+    merged["state"] = json!("MERGED");
+    gh.set(world(merged, graphql(&[])));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    slow.await.unwrap();
+    assert_eq!(live.pr_watch_state(tid)["watching"], false);
+    assert!(queued(&live, tid).is_empty(), "{:?}", queued(&live, tid));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A newer read starts after the failing check's log came back and the follow-up was written, but before it is sent:
+/// the decision is taken under the store's lock against the thread's newest read, so nothing goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_that_starts_after_the_log_but_before_the_send_stops_the_fix() {
+    let (dir, app, tid, gh) = pr_thread("pr-watch-before-send");
+    let live = app.live.clone();
+    live.store.guard().set_status(tid, "running").unwrap();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    // What a newer read does first: it takes the thread's next generation.
+    *live.pr_watch_before_send.guard() = Some(Box::new(|live: &Live, tid: i64| {
+        *live.pr_reads.guard().entry(tid).or_default() += 1;
+    }));
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    ));
+    live.thread_pr_status(tid, gh.path.clone()).await;
+    assert!(queued(&live, tid).is_empty(), "{:?}", queued(&live, tid));
+    assert_eq!(live.pr_watch_state(tid)["fixes"], 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Turning the watch on reads the request first; a read a newer one overtook is never its answer. An overtaken "no
+/// request" or an overtaken fork does not refuse the watch: it reads again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn turning_a_watch_on_reads_again_past_an_overtaken_answer() {
+    for (tag, old) in [
+        ("pr-watch-on-none", Value::Null),
+        ("pr-watch-on-fork", {
+            let mut v = view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]);
+            v["isCrossRepository"] = json!(true);
+            v
+        }),
+    ] {
+        let (dir, app, tid, gh) = pr_thread(tag);
+        let live = app.live.clone();
+        let mut w = world(old, graphql(&[]));
+        w["view_wait"] = json!(1);
+        gh.set(w);
+        let (l, p) = (live.clone(), gh.path.clone());
+        let on = tokio::spawn(async move { l.pr_watch_set(tid, true, p).await });
+        called(&gh, "pr view").await;
+        gh.set(world(
+            view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+            graphql(&[]),
+        ));
+        live.thread_pr_status(tid, gh.path.clone()).await;
+        let w = on.await.unwrap();
+        assert_eq!(
+            w.as_ref().map(|w| w["watching"].clone()),
+            Ok(json!(true)),
+            "{tag}: {w:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

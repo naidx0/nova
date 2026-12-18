@@ -32,13 +32,24 @@ fn watch_in(s: &sequence_core::Store, tid: i64) -> Option<Watch> {
         .filter(|w| !w.stopped)
 }
 
-/// Thread `.1`'s watch step is running; dropping it lets the next one run.
-struct Stepping<'a>(&'a Live, i64);
+/// One finished read of a watched thread's request, posted to the thread's watch worker ([`Live::pr_watch_post`]):
+/// the read's generation (`Live::pr_reads`), what `gh pr view` said, where gh runs, and the review threads the panel
+/// read already, if it did.
+pub(crate) struct Post {
+    pub generation: u64,
+    pub st: PrStatus,
+    pub dir: std::path::PathBuf,
+    pub path: std::ffi::OsString,
+    pub detail: Option<crate::R<PrDetail>>,
+}
 
-impl Drop for Stepping<'_> {
-    fn drop(&mut self) {
-        self.0.pr_steps.guard().remove(&self.1);
-    }
+/// A thread's watch worker: the newest read posted and not yet stepped, whether a worker is stepping, and the newest
+/// generation it took, so an older post that arrives late is never stepped after a newer one.
+#[derive(Default)]
+pub(crate) struct Mailbox {
+    newest: Option<Post>,
+    working: bool,
+    taken: u64,
 }
 
 /// `merged`, `closed`, `conflict`, `red` (a check failed), `pending` (checks running, or GitHub still working out
@@ -406,8 +417,8 @@ impl Live {
                 "limit": FIX_TURNS, "log": w.log })
     }
 
-    /// Start (`on`) or stop watching thread `tid`'s request. Starting reads it first: a thread with no request, or one
-    /// from a fork, is refused and not left watching; else the watch's first read follows at once, so the first verdict
+    /// Start (`on`) or stop watching thread `tid`'s request. Starting reads it first, again past a read a newer one
+    /// overtook: a thread with no request, or one from a fork, is refused and not left watching; else the watch's first read follows at once, so the first verdict
     /// is told now, not after the next poll.
     pub async fn pr_watch_set(
         &self,
@@ -419,7 +430,17 @@ impl Live {
             if self.watch_row(tid).is_some() {
                 return Ok(self.pr_watch_state(tid));
             }
-            let st = self.thread_pr_status(tid, path.clone()).await;
+            // A read a newer one overtook is not an answer: read again, a few times at most.
+            let mut st = Value::Null;
+            for _ in 0..3 {
+                st = self.thread_pr_status(tid, path.clone()).await;
+                if st["superseded"] != true {
+                    break;
+                }
+            }
+            if st["superseded"] == true {
+                return Err("The pull request changed while Nova read it. Try again.".into());
+            }
             if st["state"] == "none" {
                 return Err(format!("Thread {tid} has no pull request to watch."));
             }
@@ -485,27 +506,73 @@ impl Live {
         self.save_watch(&s, tid, Some(&w)).is_ok()
     }
 
+    /// Post a finished read to thread `tid`'s watch worker, one per thread, which steps the NEWEST read posted. A read
+    /// never skips because a step is running: it leaves its status in the thread's mailbox (an older one waiting there
+    /// is replaced) and returns, and the running worker takes it next. With no worker running, this caller becomes the
+    /// worker and steps until nothing newer waits. A step overtaken by a newer read gives up at its next check and the
+    /// worker moves on to the newest post; a merged or closed read is never given up, so its stop and clean-up always
+    /// run.
+    pub(crate) async fn pr_watch_post(&self, tid: i64, post: Post) {
+        if self.watch_row(tid).is_none() {
+            return;
+        }
+        {
+            let mut boxes = self.pr_watchers.guard();
+            let b = boxes.entry(tid).or_default();
+            if post.generation > b.taken
+                && b.newest
+                    .as_ref()
+                    .is_none_or(|p| p.generation < post.generation)
+            {
+                b.newest = Some(post);
+            }
+            if b.working {
+                return;
+            }
+            b.working = true;
+        }
+        loop {
+            let next = {
+                let mut boxes = self.pr_watchers.guard();
+                let b = boxes.entry(tid).or_default();
+                match b.newest.take() {
+                    Some(p) => {
+                        b.taken = p.generation;
+                        p
+                    }
+                    None => {
+                        b.working = false;
+                        return;
+                    }
+                }
+            };
+            self.pr_watch_step(tid, next).await;
+        }
+    }
+
     /// One good read of a watched thread's request, `st`, from `dir` (called by every good `gh pr view` read). Everything
     /// the follow-up needs is read first, its review threads, who can push and the failing check's log: when any of them
     /// cannot be read nothing is sent and nothing is recorded, so the next read decides again with all its follow-ups
     /// left. [`plan`] decides under the store's lock, and one step per thread runs at a time, so two reads never send
     /// the same follow-up twice. A verdict that changed is told in the chat once and emitted as `thread://pr_watch`; a
-    /// follow-up is recorded once it went; landed ends the watch. An unwatched thread is left alone. `current` says
-    /// whether the read that called it is still the thread's newest: it is asked after every wait on GitHub, and a
-    /// read a newer one overtook stops there, sending and recording nothing.
-    pub(crate) async fn pr_watch_step(
-        &self,
-        tid: i64,
-        st: &PrStatus,
-        dir: &std::path::Path,
-        path: &std::ffi::OsStr,
-        panel: Option<crate::R<PrDetail>>,
-        current: &(dyn Fn() -> bool + Sync),
-    ) {
-        if self.watch_row(tid).is_none() || !self.pr_steps.guard().insert(tid) {
+    /// follow-up is recorded once it went; landed ends the watch. An unwatched thread is left alone. Only the worker
+    /// ([`Live::pr_watch_post`]) runs it, one at a time per thread. Whether its read is still the thread's newest is
+    /// asked after every wait on GitHub, and decided for good under the store's lock: in the transaction that records
+    /// the read, and in the one that queues or starts the follow-up. An overtaken read records and sends nothing; a
+    /// merged or closed one always records, stops the watch and takes back its waiting follow-ups.
+    async fn pr_watch_step(&self, tid: i64, post: Post) {
+        let Post {
+            generation,
+            st,
+            dir,
+            path,
+            detail: panel,
+        } = post;
+        let (st, dir, path) = (&st, dir.as_path(), path.as_os_str());
+        let current = || self.pr_reads.guard().get(&tid) == Some(&generation);
+        if self.watch_row(tid).is_none() {
             return;
         }
-        let _stepping = Stepping(self, tid);
         let open = matches!(st.state.as_str(), "open" | "draft");
         if open && st.head_sha.trim().is_empty() {
             self.pr_watch_note(tid, "Could not read the head commit. Nothing sent.");
@@ -577,6 +644,10 @@ impl Live {
         let now = seq_accounts::now_ms();
         let (decided, ask) = {
             let s = self.store.guard();
+            // Under the lock every newer read's writes wait on: an overtaken open read records nothing.
+            if open && !current() {
+                return;
+            }
             let Some(w) = watch_in(&s, tid) else {
                 return;
             };
@@ -644,9 +715,14 @@ impl Live {
             st,
             log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())),
         );
+        #[cfg(test)]
+        if let Some(hook) = self.pr_watch_before_send.guard().as_ref() {
+            hook(self, tid);
+        }
         let s = self.store.guard();
         let result = s.queue_transaction(|| {
-            if !s.pr_fix_wanted(tid) {
+            // Decided with the follow-up written, under the store's lock: a read that began since sends it nothing.
+            if !current() || !s.pr_fix_wanted(tid) {
                 return Ok(None);
             }
             let Some(w) = watch_in(&s, tid) else {
