@@ -518,6 +518,7 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
     if let TokenScope::Connector {
         run_id,
         connector_id,
+        rev,
     } = call.scope()
     {
         let op = v["op"].as_str().unwrap_or("approve");
@@ -533,6 +534,10 @@ async fn dispatch(h: &dyn Harness, v: Value) -> Value {
             || !connector_op
             || v["connector"].as_str() != Some(connector_id)
         {
+            return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
+        }
+        // Every request, not only the start: a connector removed and added again (or changed) is another save.
+        if !h.connector_current(connector_id, rev) {
             return json!({"error": HarnessError::Failed(sequence_core::refusal::Refusal::RelayNotAccepted.message())});
         }
     }

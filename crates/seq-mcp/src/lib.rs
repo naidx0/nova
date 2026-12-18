@@ -242,6 +242,9 @@ pub enum TokenScope {
     Connector {
         run_id: String,
         connector_id: String,
+        /// The connector's save the wrapper was launched from (its row's `launch_rev` then): every request with this
+        /// token is refused once the row names another ([`Harness::connector_current`]).
+        rev: String,
     },
 }
 
@@ -1059,6 +1062,13 @@ pub trait Harness: Send + Sync {
     ) -> (Decision, Option<String>) {
         let _ = (caller, connector, input);
         (Decision::Deny, None)
+    }
+
+    /// Whether connector `connector`'s row still names save `rev`: a wrapper token's every request asks
+    /// ([`TokenScope::Connector`]). Harnesses without connector rows have nothing to check.
+    fn connector_current(&self, connector: &str, rev: &str) -> bool {
+        let _ = (connector, rev);
+        true
     }
 
     /// Whether `seqd connector-run` may start exactly this registered argv for `connector` in the caller's run.
@@ -3526,7 +3536,8 @@ mod private_config_tests {
             token(&b, "seqc_files").as_deref(),
             Some("connector-token-run-b")
         );
-        assert_eq!(a["mcpServers"]["seqc_files"]["args"][8], "run-a");
+        // The wrapper's line names the save after the socket (`--rev`), then the run.
+        assert_eq!(a["mcpServers"]["seqc_files"]["args"][10], "run-a");
         assert_eq!(
             token(&a, "lookalike"),
             None,

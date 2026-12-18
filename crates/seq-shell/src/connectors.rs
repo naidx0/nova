@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
 
 /// What GitHub's row and its server say while Nova's GitHub sign-in is not kept.
-pub const GITHUB_SIGN_IN: &str = "Sign in with GitHub in Settings > Profile to connect it.";
+pub const GITHUB_SIGN_IN: &str = cx::GITHUB_SIGN_IN;
 
 /// The env flag that lets the accounts' init-line records mark catalogue rows "Through Claude" (#568):
 /// off for everyone until the owner has done one real sign-in through Claude Code, which a fake CLI
@@ -27,6 +27,12 @@ const THROUGH_CLAUDE: &str = "SEQ_THROUGH_CLAUDE";
 
 /// The OS credential store, for connectors.
 pub struct Vault;
+
+/// Keep every store's connector launch specs in the credential store ([`cx::use_keychain`]): the app calls it once at
+/// start, before it reads a connector.
+pub fn use_keychain() {
+    cx::use_keychain(Arc::new(Vault));
+}
 
 impl cx::Secrets for Vault {
     fn put(&self, id: &str, key: &str, value: &str) -> Result<(), String> {
@@ -63,6 +69,17 @@ pub struct ConnectorsView {
     pub strict: bool,
     pub warn_at: u32,
     pub harness_tools: u32,
+    /// What each connector's server last answered, by connector id ([`Api::connectors_list`] fills it).
+    pub states: std::collections::BTreeMap<String, ServerState>,
+}
+
+/// What one connector's server last answered, as Connectors shows it on its row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ServerState {
+    pub answer: Answer,
+    /// Why it failed, when `answer` is `broken`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 fn e<E: std::fmt::Display>(x: E) -> String {
@@ -87,16 +104,32 @@ pub fn view(s: &sequence_core::Store, providers: &[&str]) -> R<ConnectorsView> {
             .is_some_and(|v| v == "1"),
         warn_at: cx::TOOL_WARN,
         harness_tools: seq_mcp::TOOL_COUNT,
+        states: Default::default(),
     })
 }
 
 impl Api {
+    /// Every connector with what its server last answered (`states`, [`last_answer`]). The credential store is read
+    /// outside the store lock.
     pub fn connectors_list(&self, providers: Option<Vec<String>>) -> R<ConnectorsView> {
         let p: Vec<&str> = match &providers {
             Some(p) if !p.is_empty() => p.iter().map(String::as_str).collect(),
             _ => PROVIDERS.to_vec(),
         };
-        view(&self.store.lock().unwrap(), &p)
+        let (mut v, held) = {
+            let s = self.store.lock().unwrap();
+            let v = view(&s, &p)?;
+            let held = limits(&s, &v.connectors);
+            (v, held)
+        };
+        for c in &v.connectors {
+            let answer = last_answer(cx::as_listed(c).as_ref(), &held, &Vault)?;
+            let error = (answer == Answer::Broken)
+                .then(|| broken_reason(c).or_else(|| spent_why(&held, &c.id)))
+                .flatten();
+            v.states.insert(c.id.clone(), ServerState { answer, error });
+        }
+        Ok(v)
     }
 
     /// Add a connector. It is enabled for no agent until the person switches it on; its tools are counted right after.
@@ -121,6 +154,24 @@ impl Api {
             .connector(&c.id)
             .map_err(e)?
             .unwrap_or(c))
+    }
+
+    /// How connector `id`'s server starts (Show command), read from the credential store now and kept nowhere else:
+    /// its command line, or its whole address. A store that does not give it says why.
+    pub fn connector_launch(&self, id: String) -> R<cx::Spec> {
+        let c = lock(&self.store)
+            .connector(&id)
+            .map_err(e)?
+            .ok_or("That connector is gone.")?;
+        if let Some(why) = c.keychain {
+            return Err(why);
+        }
+        Ok(cx::Spec {
+            command: c.command,
+            args: c.args,
+            url: c.url,
+            rev: String::new(),
+        })
     }
 
     /// Remove a connector, its secrets and (#1051) its "Always allow" rules in the live hub, under the store lock, so
@@ -1206,21 +1257,23 @@ pub struct TestResult {
     pub connector: Connector,
 }
 
+/// What Test connection on the add sheet found for a server not saved yet.
+#[derive(Debug, Serialize)]
+pub struct TryResult {
+    pub tools: Vec<String>,
+    pub error: Option<String>,
+    /// The server answered 401: it signs in once it is added.
+    pub sign_in: bool,
+}
+
 fn env_var(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-/// The person's home and `$CODEX_HOME`: where Claude Code, Codex and Cursor keep their own config files.
-fn import_homes() -> (std::path::PathBuf, Option<std::path::PathBuf>) {
-    (
-        crate::live::user_home(),
-        std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from),
-    )
-}
-
 impl Api {
-    /// Import (ui-wave2 slices 2 and 13): the MCP servers listed in Claude Code's, Codex's and Cursor's own config files,
-    /// read-only, with secret names and how each would be kept; never a value.
+    /// Import (ui-wave2 slices 2 and 13): the MCP servers listed in Claude Code's, Claude Desktop's, Codex's, Cursor's
+    /// and VS Code's own config files, read-only, with secret names and how each would be kept; never a value. A server
+    /// an earlier file already lists is marked ([`mcp_import::mark_across`]).
     pub async fn connectors_import_scan(&self) -> R<Vec<mcp_import::Scan>> {
         let store = self.store.clone();
         crate::blocking(move || {
@@ -1229,32 +1282,54 @@ impl Api {
                 .unwrap_or_else(|p| p.into_inner())
                 .connectors()
                 .map_err(e)?;
-            let (home, codex) = import_homes();
-            Ok(mcp_import::SOURCES
+            let homes = mcp_import::Homes::here(crate::live::user_home());
+            let mut scans: Vec<_> = mcp_import::SOURCES
                 .iter()
-                .map(|s| {
-                    mcp_import::scan(*s, &s.path(&home, codex.as_deref()), &env_var, &existing)
-                })
-                .collect())
+                .map(|s| mcp_import::scan(*s, &s.path(&homes), &env_var, &existing))
+                .collect();
+            mcp_import::mark_across(&mut scans);
+            Ok(scans)
         })
         .await
     }
 
-    /// Add the servers `names` from `source`'s file (read again now; secret values go straight to the credential store),
-    /// switched on for `agents`. Their tools are counted after this returns.
+    /// Server `name`'s whole command line or address in `source`'s file, for the import sheet's Show command: read from
+    /// the file again for the entry the person looked at (`digest`), and kept nowhere ([`mcp_import::show`]).
+    pub async fn connectors_import_show(
+        &self,
+        source: String,
+        name: String,
+        digest: String,
+    ) -> R<cx::Spec> {
+        let src = mcp_import::Source::from_id(&source).ok_or("Unknown source.")?;
+        crate::blocking(move || {
+            let path = src.path(&mcp_import::Homes::here(crate::live::user_home()));
+            mcp_import::show(src, &path, &env_var, &name, &digest)
+        })
+        .await
+    }
+
+    /// Add the servers `names` from `source`'s file (read again now; secret values go straight to the credential store,
+    /// with what the person entered in `values` for those the file's value was not copied from), switched on for
+    /// `agents`, each only when its entry is still the one the person looked at (`digests`, from the scan). Their tools
+    /// are counted after this returns.
     pub async fn connectors_import(
         self: &Arc<Self>,
         source: String,
         names: Vec<String>,
+        digests: std::collections::BTreeMap<String, String>,
+        values: mcp_import::Typed,
         agents: Vec<String>,
     ) -> R<mcp_import::Imported> {
         let src = mcp_import::Source::from_id(&source).ok_or("Unknown source.")?;
         let store = self.store.clone();
         let got = crate::blocking(move || {
-            let (home, codex) = import_homes();
             let s = store.lock().unwrap_or_else(|p| p.into_inner());
-            let path = src.path(&home, codex.as_deref());
-            mcp_import::import(&s, &Vault, src, &path, &env_var, &names, &agents)
+            let path = src.path(&mcp_import::Homes::here(crate::live::user_home()));
+            let (vault, env) = (&Vault, &env_var);
+            mcp_import::import(
+                &s, vault, src, &path, env, &names, &digests, &values, &agents,
+            )
         })
         .await?;
         {
@@ -1273,6 +1348,51 @@ impl Api {
             changed(&app);
         });
         Ok(got)
+    }
+
+    /// The add sheet's Test connection: the draft's checks ([`cx::validate`], an error when they refuse), then its server
+    /// started (a command, with the typed values in its environment) or asked (an address, with the typed headers) for
+    /// its tools, as a count asks a saved one. Nothing is saved, and no value reaches the credential store; a typed value
+    /// is scrubbed from the tools' names and the error (a server can echo what it was given).
+    pub async fn connector_try(
+        &self,
+        draft: Draft,
+        secrets: Option<Vec<SecretValue>>,
+    ) -> R<TryResult> {
+        let secrets = secrets.unwrap_or_default();
+        let existing = lock(&self.store).connectors().map_err(e)?;
+        let c = cx::validate(&draft, &secrets, &existing)?;
+        let pairs: Vec<(String, String)> = secrets
+            .iter()
+            .map(|s| (s.key.clone(), s.value.clone()))
+            .collect();
+        let mut values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
+        let got: Result<Vec<String>, String> = if c.kind == cx::Kind::Http {
+            match Bridge::new(&c.url, &pairs, cx::PROBE_TIMEOUT) {
+                Ok(b) => {
+                    let got = b.tools().await;
+                    values = bridge_secrets(&b);
+                    got.map(|t| t.into_iter().map(|(n, _)| n).collect())
+                }
+                Err(err) => Err(err),
+            }
+        } else {
+            cx::list_tools(&c.command, &c.args, &pairs, cx::PROBE_TIMEOUT)
+                .await
+                .map(|p| p.tools.into_iter().map(|(n, _)| n).collect())
+        };
+        Ok(match got {
+            Ok(tools) => TryResult {
+                tools: tools.iter().map(|t| cx::scrub(t, &values)).collect(),
+                error: None,
+                sign_in: false,
+            },
+            Err(why) => TryResult {
+                tools: vec![],
+                sign_in: why.starts_with(SIGN_IN_WANTED),
+                error: Some(cx::scrub(&why, &values)),
+            },
+        })
     }
 
     /// Count the connector's tools now (the Test button): its tool names, or why it failed.
@@ -2113,7 +2233,7 @@ pub(crate) fn kept_401(c: &Connector) -> Option<Challenge> {
 }
 
 /// What a 401 that no refresh answered says.
-const SIGN_IN_WANTED: &str = "the server wants a sign-in (HTTP 401)";
+const SIGN_IN_WANTED: &str = cx::SIGN_IN_WANTED;
 
 /// How long a sign-in waits for the browser to come back.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
@@ -2485,19 +2605,33 @@ where
         .connector(id)
         .map_err(e)?
         .ok_or("That connector is gone.")?;
-    let got = if c.kind == cx::Kind::Http {
+    let got = if let Some(why) = &c.keychain {
+        // Its launch spec is not in the credential store: nothing is started or asked.
+        Err(why.clone())
+    } else if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
         let h = headers(&c);
-        match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
+        let mut sent: Vec<String> = h.iter().flatten().map(|(_, v)| v.clone()).collect();
+        let got = match h.and_then(|h| Bridge::new(&c.url, &h, cx::PROBE_TIMEOUT)) {
             Ok(b) => {
                 let again = |ch| renew(app.store.clone(), c.clone(), ch);
                 let got = b.tools().await;
-                once_more(&c, &b, got, again, || b.tools())
-                    .await
-                    .map(cx::Probe::unmetered)
+                let result = once_more(&c, &b, got, again, || b.tools()).await;
+                // Read after the retry so a renewed bearer and its bare token are covered too.
+                sent = bridge_secrets(&b);
+                result.map(cx::Probe::unmetered)
             }
             Err(err) => Err(err),
-        }
+        };
+        // A server can echo a header it was sent, in a tool's name or its error: none of it is kept or shown. (A stdio
+        // server's answer comes through the wrapper, which scrubs it.)
+        got.map(|mut p| {
+            p.tools
+                .iter_mut()
+                .for_each(|t| t.0 = cx::scrub(&t.0, &sent));
+            p
+        })
+        .map_err(|e| cx::scrub(&e, &sent))
     } else {
         let lv = app.live.get().ok_or("The app is still starting.")?.clone();
         let mut l = cx::launch(
@@ -3236,7 +3370,8 @@ mod catalog_tests {
                 args: k.args.iter().map(|a| a.to_string()).collect(),
                 url: String::new(),
             };
-            let run = cx::launch(&cx::validate(&d, &[], &[]).unwrap(), "seqd", "S", None).args;
+            let c = cx::validate(&d, &[], &[]).unwrap();
+            let run = cx::run_args(&c.command, &c.args);
             for package in k.args.iter().filter(|a| !a.starts_with('-')) {
                 let ran = run
                     .iter()
@@ -3452,6 +3587,9 @@ mod catalog_tests {
             Some("Bearer ghp_fake123")
         );
         let all = s.connectors().unwrap();
+        assert!(all
+            .iter()
+            .any(|r| r.id == c.id && r.url == "https://api.githubcopilot.com/mcp/"));
         for p in PROVIDERS {
             let on: Vec<cx::Launch> = cx::for_run(&all, p, None, 0)
                 .into_iter()
@@ -3459,8 +3597,9 @@ mod catalog_tests {
                 .collect();
             let cfg: Value = crate::json_from_str(&cx::claude_config("{}", &on)).unwrap();
             let args = cfg["mcpServers"][&c.server]["args"].to_string();
+            // The wrapper reads the address from the credential store: the config names the connector only.
             assert!(
-                args.contains("https://api.githubcopilot.com/mcp/"),
+                args.contains(&c.id) && !args.contains("https://"),
                 "{p}: {cfg}"
             );
             assert!(
@@ -4855,9 +4994,8 @@ mod sign_in_tests {
         let (state, why) = row("linear");
         assert_eq!(state, ToolState::Broken, "{why:?}");
         let why = why.expect("a broken row says why");
-        // Contract change (coordinator, after #85): the reason is plain words naming the address, not the HTTP
-        // library's "did not answer: error sending request for url (...)".
-        assert_eq!(why, format!("nothing answered at 127.0.0.1:{port}"));
+        // Changed contract (#453): a row keeps fixed words for why, never a message naming the address.
+        assert_eq!(why, cx::UNREACHABLE);
         assert!(!why.contains("tok-fake-r6"), "{why}");
         // Up again at the same address: the next probe brings it back.
         let _again = FakeHttp::start(port);
@@ -6047,6 +6185,10 @@ mod rev1259;
 #[cfg(test)]
 #[path = "connectors_web_search_tests.rs"]
 mod web_search_tests;
+
+#[cfg(test)]
+#[path = "connectors_try_tests.rs"]
+mod try_tests;
 
 #[cfg(test)]
 /// #1051: dedup keys on the connector, a failed post is forgotten, a re-attached
