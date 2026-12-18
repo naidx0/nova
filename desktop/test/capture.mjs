@@ -152,7 +152,7 @@ const child = spawn(
     "--no-proxy-server",
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0",
-    ...(process.argv[2] ? [] : ["."]),
+    ...(process.argv[2] ? [] : ["test/capture_host.cjs"]),
   ],
   { env, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] },
 );
@@ -276,6 +276,43 @@ try {
       await page.screenshot({
         path: join(evidence, "shots", name + "-" + theme + ".png"),
       });
+    }
+  };
+  const shootMenu = async (card, scene) => {
+    const trigger = card.getByRole("button", { name: /^File actions for / }).first();
+    const menu = page.getByRole("menu", { name: /^File actions for / });
+    for (const theme of ["light", "dark"]) {
+      await setTheme(theme);
+      // A right-click can scroll a partly visible card even when its trigger is visible.
+      // Let that scroll finish first, since scrolling outside a menu dismisses it.
+      const target = theme === "light" ? trigger : card;
+      await target.scrollIntoViewIfNeeded();
+      await steady(() => target.boundingBox());
+      await target.click({ button: theme === "light" ? "left" : "right" });
+      await menu.waitFor();
+      const header = menu.locator(".menu-h");
+      await header.filter({ hasText: "Checking file…" }).waitFor({ state: "hidden" });
+      assert.ok(await menu.isVisible(), `${scene} (${theme}): menu closed before the file check finished`);
+      const status = await header.allTextContents();
+      if (scene === "missing-file-menu") {
+        assert.deepEqual(status, ["File not found"]);
+        assert.equal(await menu.locator("button:enabled").count(), 0);
+      } else {
+        assert.equal(status.length, 0, `${scene} (${theme}): ${status.join(", ")}`);
+        await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();
+        if (scene === "open-with-menu") {
+          await menu.getByRole("menuitem", { name: "Open With" }).click();
+          const apps = page.getByRole("menu", { name: "Open With", exact: true });
+          await apps.getByRole("menuitem", { name: "Choose another app" }).waitFor();
+          assert.ok(await apps.getByRole("menuitem").count() > 2);
+          if (!process.argv[2]) assert.deepEqual(await apps.getByRole("menuitem").allTextContents(), [
+            "Grid (/Applications/Grid.app)", "Grid (/Applications/Tools/Grid.app)", "Text Editor", "Choose another app", "Back",
+          ]);
+        } else await menu.getByRole("menuitem", { name: "Quick Look" }).hover({ trial: true });
+      }
+      await page.screenshot({ path: join(evidence, "shots", scene + "-" + theme + ".png") });
+      await page.keyboard.press("Escape");
+      await page.locator(".outputMenu").waitFor({ state: "detached" });
     }
   };
   await page.waitForSelector("textarea");
@@ -1391,6 +1428,13 @@ try {
   await cards.last().getByRole("button", { name: "Expand" }).click();
   await page.locator(".bench .td").filter({ hasText: "12800" }).waitFor();
   await click("Close preview");
+  await shootMenu(cards.last(), "transcript-menu");
+  await shootMenu(cards.last(), "open-with-menu");
+  rmSync(join(project, "totals.json"));
+  await shootMenu(cards.filter({ has: page.locator('[title="totals.json"]') }), "missing-file-menu");
+  await shootMenu(launchers.locator(".artifactChipGroup").first(), "chip-menu");
+  await click("Artifacts");
+  await shootMenu(page.locator("section").filter({ has: page.getByTitle("File actions") }).first(), "artifacts-menu");
   await click("Usage");
   await page.locator(".usagePop .usageOpen").click();
   await page.locator(".usage").waitFor();

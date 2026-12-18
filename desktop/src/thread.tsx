@@ -1,5 +1,6 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
+import { OutputCard } from "./output_menu";
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
@@ -222,7 +223,7 @@ const TurnSection = memo(function TurnSection({
     if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
       ("path" in data && data.path === a.path))) return [];
     const label = chipLabel(a, group);
-    const data = a.path ? { path: a.path, title: label } : { artifact_id: a.id, title: label, language: a.language || a.kind };
+    const data = a.path ? { path: a.path, title: label, artifact_id: a.id } : { artifact_id: a.id, title: label, language: a.language || a.kind };
     return [{ artifact: a, label, data }];
   });
   const selected = launchers?.find(({ artifact }) => artifact.id === preview);
@@ -279,18 +280,22 @@ const TurnSection = memo(function TurnSection({
           {launchers.map(({ artifact: a, label }) => {
             const expanded = preview === a.id;
             return (
-              <div className="artifactChipGroup" key={a.id}>
-                <ArtifactChip artifact={a} label={label} onOpen={() =>
-                  void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-                } />
-                {thread && (
-                  <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
-                    aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
-                    aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
-                    {expanded ? <ChevronDown /> : <ChevronRight />}
-                  </button>
-                )}
-              </div>
+              <OutputCard className="artifactChipGroup" key={a.id} name={label}
+                file={thread ? { thread, artifact_id: a.id } : undefined} preview={() => select(a.id)}>
+                {(trigger) => <>
+                  <ArtifactChip artifact={a} label={label} onOpen={() =>
+                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
+                  } />
+                  {thread && (
+                    <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
+                      aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
+                      aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
+                      {expanded ? <ChevronDown /> : <ChevronRight />}
+                    </button>
+                  )}
+                  {trigger}
+                </>}
+              </OutputCard>
             );
           })}
         </div>

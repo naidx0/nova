@@ -83,6 +83,8 @@ export function under(el: HTMLElement): Point {
 // A search field in the menu hands ArrowDown to the first row under it.
 export function Menu({
   label,
+  role = "group",
+  dismissOnScroll = "any",
   close,
   className = "",
   keepOpenOnPick = false,
@@ -90,6 +92,8 @@ export function Menu({
   children,
 }: {
   label: string;
+  role?: "group" | "menu";
+  dismissOnScroll?: "any" | "input";
   close: () => void;
   className?: string;
   keepOpenOnPick?: boolean;
@@ -104,7 +108,7 @@ export function Menu({
     const root = ref.current!;
     (root.querySelector<HTMLElement>("input[type='search']") ||
       root.querySelector<HTMLElement>("[data-current]") ||
-      items(root)[0]
+      items(root)[0] || (role === "menu" ? root : null)
     )?.focus({ preventScroll: true });
     return () => {
       if (!document.activeElement || document.activeElement === document.body)
@@ -132,22 +136,36 @@ export function Menu({
       shut.current();
     };
     const away = () => shut.current();
+    // A scroll from before the menu opened may arrive after it mounted. File cards
+    // also move as the transcript streams, so listen for new input outside the menu.
+    const scrollKey = (e: KeyboardEvent) => {
+      if (!e.defaultPrevented && ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key))
+        outside(e);
+    };
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("scroll", outside, true);
+    if (dismissOnScroll === "input") {
+      document.addEventListener("wheel", outside, { capture: true, passive: true });
+      document.addEventListener("touchmove", outside, { capture: true, passive: true });
+      document.addEventListener("keydown", scrollKey);
+    } else document.addEventListener("scroll", outside, true);
     window.addEventListener("resize", away);
     window.addEventListener("blur", away);
     return () => {
       observer.disconnect();
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("scroll", outside, true);
+      document.removeEventListener("wheel", outside, true);
+      document.removeEventListener("touchmove", outside, true);
+      document.removeEventListener("keydown", scrollKey);
       window.removeEventListener("resize", away);
       window.removeEventListener("blur", away);
     };
-  }, [at?.x, at?.y, at?.end]);
+  }, [at?.x, at?.y, at?.end, dismissOnScroll]);
   const menu = (
     <div
       ref={ref}
-      role="group"
+      role={role}
+      tabIndex={role === "menu" ? -1 : undefined}
       aria-label={label}
       className={"menu " + (at ? "floating " : "") + className}
       style={at ? { position: "fixed", left: at.x, top: at.y, bottom: "auto" } : undefined}
