@@ -238,19 +238,15 @@ impl AppHarness {
     /// group member's run acts in its channel).
     pub(super) fn works_in(&self, caller: &Caller, thread_id: i64) -> Result<(), HarnessError> {
         let own = self.lead_of(caller)?;
-        let store = self.0.store.guard();
-        let visible = |id| {
-            store
-                .thread(id)
-                .ok()
-                .flatten()
-                .filter(|t| t.kind != "review")
-        };
-        let current = visible(own);
-        let parent = current.as_ref().and_then(|t| t.parent_id);
-        if (own == thread_id && current.is_some())
-            || (parent == Some(thread_id) && visible(thread_id).is_some())
-        {
+        let parent = self
+            .0
+            .store
+            .guard()
+            .thread(own)
+            .ok()
+            .flatten()
+            .and_then(|t| t.parent_id);
+        if own == thread_id || parent == Some(thread_id) {
             Ok(())
         } else {
             Err(HarnessError::Failed(format!(
@@ -1465,7 +1461,7 @@ impl Harness for AppHarness {
         let caller = &self.at(caller);
         let from = self.lead_within_depth(caller)?;
         let target = self.0.store.guard().thread(to).ok().flatten();
-        if let Some(t) = target.filter(|t| t.kind != "review") {
+        if let Some(t) = target {
             let works_in = self.friend_reaches(caller, to)?;
             let ask = json!({ "action": "handoff", "thread_id": to, "title": t.title, "prompt": body, "folder": works_in });
             self.owner_allows(caller, || Ok(ask)).await?;
@@ -1993,7 +1989,6 @@ impl Harness for AppHarness {
         let caller = &self.at(caller);
         let own = mapped_run_thread(&self.0.runs, &caller.run_id).ok();
         let thread = seq_mcp::own_runlog_thread(own, thread_id)?;
-        seq_mcp::check_runlog_thread(&self.0.store.guard(), thread)?;
         let root = self.0.data.join("runlogs");
         sequence_core::runlog::RunLog::at(root)
             .search(query, Some(thread), kinds, limit as usize)
@@ -2010,7 +2005,6 @@ impl Harness for AppHarness {
         let caller = &self.at(caller);
         let own = mapped_run_thread(&self.0.runs, &caller.run_id).ok();
         let thread = seq_mcp::own_runlog_thread(own, Some(thread_id))?;
-        seq_mcp::check_runlog_thread(&self.0.store.guard(), thread)?;
         let root = self.0.data.join("runlogs");
         let log = sequence_core::runlog::RunLog::at(&root);
         log.read_page(thread, from, to)

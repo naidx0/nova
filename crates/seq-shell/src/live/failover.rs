@@ -96,6 +96,24 @@ impl Live {
         })
     }
 
+    /// A direct session needs the selected account's CLI overrides too (including proxy routing).
+    pub(crate) fn review_account(
+        &self,
+        parent: i64,
+        provider: &str,
+    ) -> crate::R<(AccountEnv, Vec<String>)> {
+        let account = self.try_account_for(parent, provider)?;
+        let args = if account.account_id == format!("default-{provider}") {
+            Vec::new()
+        } else {
+            self.accounts
+                .with(|db| db.cli_args(&account.account_id))
+                .ok_or("Accounts could not be opened")?
+                .map_err(crate::e)?
+        };
+        Ok((account, args))
+    }
+
     /// [`Self::try_account_for`] for naming the account (usage, display): one that cannot be read is named as the CLI's
     /// default home. A session opens only through `try_account_for`.
     pub fn account_for(&self, thread_id: i64, provider: &str) -> AccountEnv {

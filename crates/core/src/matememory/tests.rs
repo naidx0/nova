@@ -524,11 +524,6 @@ fn a_pilot_searches_all_its_own_sessions_and_another_s_only_when_shared() {
     mark(a, "scout");
     mark(b, "scout");
     mark(c, "atlas");
-    let review = s
-        .create_thread_as("Review", "claude", Some(a), "chat", None)
-        .unwrap();
-    mark(review, "scout");
-    s.set_thread_kind(review, "review").unwrap();
     let log = crate::runlog::RunLog::open(&root).unwrap();
     for (t, text) in [
         (a, "the free tier is capped at three seats"),
@@ -563,7 +558,6 @@ fn a_pilot_searches_all_its_own_sessions_and_another_s_only_when_shared() {
     // Shared (Settings > Memory, off by default): every Pilot's session, still never a chat no Pilot ran.
     assert!(!s.sessions_shared().unwrap());
     s.set_sessions_shared(true).unwrap();
-    assert!(s.session_scope("atlas", Some(review)).is_err());
     assert_eq!(found("fifteen", None), [c]);
     assert_eq!(found("fifteen", Some(c)), [c]);
     assert!(found("aside", None).is_empty());

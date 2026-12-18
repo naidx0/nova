@@ -83,7 +83,7 @@ fn pick_agent(live: &Live, asked: Option<&str>) -> Result<String, String> {
 }
 
 /// What the agent said at the end of its last turn: the text messages after its last tool or step.
-pub(crate) fn last_reply(s: &Store, thread: i64) -> String {
+fn last_reply(s: &Store, thread: i64) -> String {
     let msgs = s.messages(thread, 0, 5000).unwrap_or_default();
     let mut parts: Vec<String> = vec![];
     for m in msgs.iter().rev() {

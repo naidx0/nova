@@ -450,7 +450,12 @@ const SHARED_SESSIONS: &str = "memory.shared_sessions";
 impl Store {
     /// The chats `pilot` ran in, oldest first.
     pub fn pilot_sessions(&self, pilot: &str) -> rusqlite::Result<Vec<i64>> {
-        self.pilot_session_ids(Some(pilot))
+        ids(
+            &self.conn,
+            "SELECT DISTINCT thread_id FROM messages WHERE kind='teammate' AND json_extract(body,'$.id')=?1
+             ORDER BY thread_id",
+            [pilot],
+        )
     }
 
     /// The Pilot whose chat `thread` is, by its marker.
@@ -478,7 +483,11 @@ impl Store {
     /// one it may not read is refused.
     pub fn session_scope(&self, pilot: &str, asked: Option<i64>) -> Result<Vec<i64>, String> {
         let pool = if self.sessions_shared().map_err(db)? {
-            self.pilot_session_ids(None)
+            ids(
+                &self.conn,
+                "SELECT DISTINCT thread_id FROM messages WHERE kind='teammate' ORDER BY thread_id",
+                rusqlite::params![],
+            )
         } else {
             self.pilot_sessions(pilot)
         }

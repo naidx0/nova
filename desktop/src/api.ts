@@ -180,10 +180,9 @@ export type ReviewFinding = {
 };
 export type Reviewer = { provider: string; model: string | null; effort?: string };
 export type CodeReview = {
-  state: "idle" | "running" | "done" | "failed";
+  state: "idle" | "running" | "done" | "failed" | "cancelled";
   error?: string;
   reviewer: Reviewer | null;
-  run_thread: number | null;
   scope: string | null;
   round: number;
   next: number;
@@ -1053,6 +1052,7 @@ export interface DesktopRpc {
   job_review: [{ id: string }, JobReview];
   code_review: [{ thread: string }, CodeReview];
   "code_review.start": [{ thread: string; provider?: string; model?: string; effort?: string }, CodeReview];
+  "code_review.cancel": [{ thread: string }, CodeReview];
   "code_review.fix": [{ thread: string; ids: string[] }, CodeReview];
   "code_review.dismiss": [{ thread: string; ids: string[] }, CodeReview];
   job_events: [{ id: string; after?: number }, JobState[]];

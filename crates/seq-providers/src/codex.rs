@@ -196,7 +196,7 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
     {
         p["developerInstructions"] = json!(i);
     }
-    if !spec.mcp_servers.is_empty() {
+    if spec.mcp_strict || !spec.mcp_servers.is_empty() {
         let mut config = serde_json::Map::new();
         let mut table = serde_json::Map::new();
         for m in &spec.mcp_servers {
@@ -1393,6 +1393,11 @@ mod tests {
         assert!(super::thread_start_params(&spec).get("ephemeral").is_none());
         spec.ephemeral = true;
         assert_eq!(super::thread_start_params(&spec)["ephemeral"], true);
+        spec.mcp_strict = true;
+        spec.codes_elsewhere = true;
+        let p = super::thread_start_params(&spec);
+        assert_eq!(p["sandbox"], "read-only");
+        assert_eq!(p["config"]["mcp_servers"], serde_json::json!({}));
     }
 
     /// Codex and the approval hub judge writes by one list: a setup list naming any write the hub refuses a run that

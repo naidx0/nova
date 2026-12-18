@@ -59,6 +59,7 @@ pub enum State {
     #[default]
     Idle,
     Running,
+    Cancelled,
     Done,
     /// The last review did not give findings: [`Review::error`] says why. Earlier findings stand.
     Failed,
@@ -83,8 +84,6 @@ pub struct Review {
     pub error: Option<String>,
     /// Who ran the newest review.
     pub reviewer: Option<Reviewer>,
-    /// The side thread the newest review ran in.
-    pub run_thread: Option<i64>,
     /// What the newest review read: "2 files changed, +12 -3 against main".
     pub scope: Option<String>,
     /// Where the thread's folder sits in its repository ("packages/app"), empty at its top: a finding's `file` is from
@@ -400,12 +399,11 @@ impl Review {
             .collect()
     }
 
-    /// A review starts on `reviewer` in side thread `run_thread`; earlier findings stand until it ends.
-    pub fn begin(&mut self, reviewer: Reviewer, run_thread: i64, scope: String, now_ms: i64) {
+    /// A review starts on `reviewer`; earlier findings stand until it ends.
+    pub fn begin(&mut self, reviewer: Reviewer, scope: String, now_ms: i64) {
         self.state = State::Running;
         self.error = None;
         self.reviewer = Some(reviewer);
-        self.run_thread = Some(run_thread);
         self.scope = Some(scope);
         self.at_ms = now_ms;
     }
@@ -436,7 +434,6 @@ impl Review {
                 round: self.round,
             });
         }
-        self.run_thread = None;
         self.state = State::Done;
         self.error = None;
         self.at_ms = now_ms;
@@ -444,7 +441,6 @@ impl Review {
 
     /// The review ended without findings, for `why`; earlier findings stand as they were.
     pub fn fail(&mut self, why: String, now_ms: i64) {
-        self.run_thread = None;
         self.state = State::Failed;
         self.error = Some(why);
         self.at_ms = now_ms;
@@ -493,32 +489,18 @@ pub fn load(s: &Store, thread: i64) -> Result<Review, String> {
 
 pub fn save(s: &Store, thread: i64, r: &Review) -> Result<(), String> {
     let raw = serde_json::to_string(r).map_err(|e| e.to_string())?;
-    s.review_save(thread, &raw).map_err(|e| e.to_string())
-}
-
-/// How many parents [`under_review`] reads before it calls a chain a review's: deeper than any delegation goes.
-const UNDER_MAX: usize = 16;
-
-/// Whether `thread` is a review's side thread or a thread under one (what a review run delegates): every run there
-/// only reads. Fails closed: a parent it cannot read, or a chain deeper than [`UNDER_MAX`], is
-/// a review's.
-pub fn under_review(s: &Store, thread: i64) -> bool {
-    let mut at = thread;
-    for _ in 0..UNDER_MAX {
-        if s.is_review_thread(at).unwrap_or(true) {
-            return true;
+    if let Err(error) = s.review_save(thread, &raw) {
+        // The upsert is a single SQLite transaction. Retry only the status after rollback.
+        if matches!(r.state, State::Done | State::Failed | State::Cancelled) {
+            s.fail_running_reviews(Some(thread), "The review result could not be saved.")
+                .map_err(|e| e.to_string())?;
         }
-        match s.thread(at) {
-            Ok(Some(t)) => match t.parent_id {
-                Some(parent) => at = parent,
-                None => return false,
-            },
-            Ok(None) => return false,
-            Err(_) => return true,
-        }
+        return Err(error.to_string());
     }
-    true
+    Ok(())
 }
+
+pub const STOPPED: &str = "The review stopped before it finished.";
 
 #[cfg(test)]
 mod tests;

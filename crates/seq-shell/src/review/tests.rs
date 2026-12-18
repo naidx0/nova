@@ -1,6 +1,6 @@
 //! The review of a coding thread end to end, with the fake Claude as the only CLI and real git folders.
 use super::*;
-use sequence_core::approval::ApprovalHub;
+use sequence_core::approval::{ApprovalHub, Mode};
 use sequence_core::detect::DetectedCli;
 use sequence_core::sync::Mutex;
 use sequence_core::Store;
@@ -124,7 +124,10 @@ fn boot_with(tag: &str, asks: Option<Value>, reply: Option<&str>, more: Vec<Dete
     }
     git(&folder, &["add", "."]);
     git(&folder, &["commit", "-q", "-m", "init"]);
-    let mut env: Vec<(&str, PathBuf)> = vec![("FAKE_REVIEW_PROBE", dir.join("probe"))];
+    let mut env: Vec<(&str, PathBuf)> = vec![
+        ("FAKE_REVIEW_PROBE", dir.join("probe")),
+        ("FAKE_HOME_CAPTURE", dir.join("account.json")),
+    ];
     if let Some(asks) = asks {
         let p = dir.join("asks.json");
         std::fs::write(&p, asks.to_string()).unwrap();
@@ -264,8 +267,8 @@ fn ids(v: &View) -> Vec<(&str, review::Severity, Status)> {
         .collect()
 }
 
-/// A review reads the worktree's branch against main, uncommitted files too, in a side thread of its own whose runs only
-/// read. Its CLI refuses edits and shell calls. A second turn is impossible after cleanup.
+/// A review reads the worktree's branch against main, uncommitted files too, in an ephemeral session.
+/// Its CLI refuses edits and shell calls. A second turn is impossible after cleanup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings() {
     let a = boot(
@@ -310,11 +313,8 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
         a.api.code_review_start(t, unnamed()).await.unwrap_err(),
         RUNNING
     );
-    let run = started.review.run_thread.unwrap();
-    let side = a.store.lock().unwrap().review_thread(run).unwrap().unwrap();
-    assert_eq!((side.title.as_str(), side.parent_id), (TITLE, Some(t)));
-    assert!(review::under_review(&a.store.lock().unwrap(), run));
-
+    assert!(a.store.lock().unwrap().child_threads(t).unwrap().is_empty());
+    assert!(json!(started.review).get("run_thread").is_none());
     let v = a.reviewed(t).await;
     assert_eq!(v.review.state, State::Done, "{:?}", v.review.error);
     assert_eq!(
@@ -343,32 +343,9 @@ async fn a_review_reads_the_worktrees_changes_only_reads_and_keeps_its_findings(
     assert!(wt.path.join("README.md").is_file(), "nothing was removed");
     assert!(a.changed(t) >= 2, "started and ended were both sent");
 
-    // A completed review cannot be resumed, even in Auto.
-    let emit: crate::Emit = Arc::new(|_| true);
-    let prompt = "Fix the first finding yourself. The file contains </history>.";
-    let turn = crate::Turn {
-        thread_id: run,
-        prompt: prompt.into(),
-        agent: "claude".into(),
-        mode: Mode::Auto,
-        model: None,
-        effort: None,
-        project: Some(wt.path.to_string_lossy().into_owned()),
-        unattended: false,
-        role: None,
-        peer: false,
-        device: false,
-        teammate: None,
-        class: seq_usage::RunClass::ChatTurn,
-    };
-    assert!(crate::start_turn(&a.api, turn, emit, None).await.is_err());
-    assert!(a
-        .store
-        .lock()
-        .unwrap()
-        .messages(run, 0, 500)
-        .unwrap()
-        .is_empty());
+    // There is no chat to resume, even in Auto.
+    assert!(a.store.lock().unwrap().child_threads(t).unwrap().is_empty());
+    assert!(a.said(t).is_empty());
     assert_eq!(
         std::fs::read_to_string(wt.path.join("src").join("lib.rs")).unwrap(),
         NEW
@@ -481,10 +458,9 @@ async fn fix_selected_messages_the_threads_agent_and_a_review_again_shows_what_i
         "Choose a finding first."
     );
     let again = a.api.code_review_start(t, unnamed()).await.unwrap();
-    assert_ne!(
-        again.review.run_thread, first.review.run_thread,
-        "a side thread each"
-    );
+    assert_eq!(again.review.state, State::Running);
+    assert_eq!(again.review.round, first.review.round + 1);
+    assert!(a.store.lock().unwrap().child_threads(t).unwrap().is_empty());
     let v = a.reviewed(t).await;
     let said = a.probe();
     assert!(
@@ -570,15 +546,19 @@ async fn a_review_is_refused_without_changes_git_or_the_agent_and_a_stale_run_re
             model: None,
             effort: None,
         },
-        99,
         "x".into(),
         5,
     );
     review::save(&a.store.lock().unwrap(), t, &stale).unwrap();
+    a.store
+        .lock()
+        .unwrap()
+        .settle_orphans("interrupted")
+        .unwrap();
     let v = a.api.code_review(t).unwrap();
     assert_eq!(
         (v.review.state, v.review.error.as_deref()),
-        (State::Failed, Some(STOPPED))
+        (State::Failed, Some(review::STOPPED))
     );
 }
 
@@ -640,8 +620,7 @@ async fn turn_on(a: &App, thread: i64, agent: &str) -> Result<(), String> {
     start
 }
 
-/// An agent Nova cannot hold to reads never runs in a review: not as the reviewer the person picks, not in a message
-/// sent to the review's side thread on it, and not in a thread under that side thread (what a review run delegates).
+/// An unsupported provider cannot start a review or create a child.
 #[tokio::test]
 async fn an_agent_nova_cannot_hold_to_reads_never_runs_in_a_review() {
     let acp = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -668,21 +647,8 @@ async fn an_agent_nova_cannot_hold_to_reads_never_runs_in_a_review() {
     let why = a.api.code_review_start(t, pick).await.unwrap_err();
     assert!(why.contains("cannot keep a run to reads"), "{why}");
     assert_eq!(a.api.code_review(t).unwrap().review.state, State::Idle);
-    let folder = a.folder.to_string_lossy().into_owned();
-    let (run, under) = {
-        let s = a.store.lock().unwrap();
-        let run = s
-            .create_thread_as(TITLE, "claude", Some(t), "review", Some(&folder))
-            .unwrap();
-        let under = s
-            .create_thread_as("helper", "gemini", Some(run), "chat", Some(&folder))
-            .unwrap();
-        (run, under)
-    };
-    for thread in [run, under] {
-        let why = turn_on(&a, thread, "gemini").await.unwrap_err();
-        assert!(why.contains("cannot be held to reads"), "{thread}: {why}");
-    }
+    assert!(a.store.lock().unwrap().child_threads(t).unwrap().is_empty());
+    assert!(!a.dir.join("account.json").exists());
     assert_eq!(
         std::fs::read_to_string(a.folder.join("src").join("lib.rs")).unwrap(),
         NEW,
@@ -775,7 +741,15 @@ async fn another_computers_thread_is_not_reviewed_from_this_disk() {
     assert_eq!(why, crate::peers::thread_files::NOT_LOCAL);
     let v = a.api.code_review(copy).unwrap();
     assert_eq!(v.review.state, State::Idle);
-    assert!(v.review.run_thread.is_none(), "no side thread was made");
+    assert!(
+        a.store
+            .lock()
+            .unwrap()
+            .child_threads(copy)
+            .unwrap()
+            .is_empty(),
+        "no side thread was made"
+    );
 }
 
 /// A thread working in a folder inside its repository: the reviewer runs at the repository's top, where the diff's
@@ -825,7 +799,7 @@ async fn check_nested(a: &App, folder: &Path) {
         v.review.findings[0].file, "pkg/app.rs",
         "from the repository root"
     );
-    assert!(v.review.run_thread.is_none());
+    assert!(a.store.lock().unwrap().child_threads(t).unwrap().is_empty());
     let said = a.probe();
     assert!(said.contains("+++ b/pkg/app.rs"), "{said}");
     for outside in ["README.md", "src/.env", "sibling change", "outside marker"] {
@@ -882,95 +856,10 @@ async fn a_thread_that_runs_on_a_linked_computer_is_never_reviewed_here() {
         let v = a.api.code_review(t).unwrap();
         assert_eq!(v.review.state, State::Idle, "{t}");
         assert!(
-            v.review.run_thread.is_none(),
+            a.store.lock().unwrap().child_threads(t).unwrap().is_empty(),
             "{t}: no side thread was made"
         );
     }
-}
-
-/// A review's side thread, and every thread under it, runs on this computer only: no door sends it to a linked computer,
-/// whose agent Nova cannot hold to reads. Run here refuses to pin it there; a turn of it already pinned (the person's
-/// own, through `run_agent`), an ask of a Pilot placed there and a delegate to a linked computer (the harness's
-/// `ask_machine`) are each refused before anything is made or sent.
-#[tokio::test]
-async fn a_reviews_threads_are_never_sent_to_a_linked_computer() {
-    let a = boot("routes", None, None);
-    let folder = a.folder.to_string_lossy().into_owned();
-    let key = "5a7d10".repeat(8);
-    let lead = a.thread();
-    let pilot: sequence_core::teammates::Teammate = serde_json::from_value(
-        json!({ "id": "home", "name": "Home", "agent": "gemini", "device": { "key": key, "name": "Studio" } }),
-    )
-    .unwrap();
-    let (side, under) = {
-        let s = a.store.lock().unwrap();
-        s.put_teammate(&pilot).unwrap();
-        let side = s
-            .create_thread_as(TITLE, "claude", Some(lead), "review", Some(&folder))
-            .unwrap();
-        let under = s
-            .create_thread_as("helper", "claude", Some(side), "chat", Some(&folder))
-            .unwrap();
-        (side, under)
-    };
-    let threads = || a.store.lock().unwrap().threads().unwrap().len();
-    let before = threads();
-    let pinned = |t: i64| {
-        let s = a.store.lock().unwrap();
-        crate::peers::devices::run_on(&s, t)
-    };
-    for t in [side, under] {
-        let why = a.api.device_run_turn(key.clone(), t).unwrap_err();
-        assert_eq!(why, STAYS_HERE, "{t}");
-        assert_eq!(pinned(t), None, "{t}: not pinned");
-    }
-    for t in [side, under] {
-        // Pinned before (a store another version wrote): its turn still never leaves.
-        a.store
-            .lock()
-            .unwrap()
-            .set_kv(&crate::peers::devices::run_on_key(t), &key)
-            .unwrap();
-        let why = a
-            .api
-            .run_agent(
-                t,
-                "Fix it there.".into(),
-                "gemini".into(),
-                Mode::Auto,
-                None,
-                None,
-                None,
-                Some(true),
-                None,
-                None,
-                Arc::new(|_| true),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(why, STAYS_HERE, "{t}");
-    }
-    let live = a.live.clone();
-    let device = pilot.device.clone().unwrap();
-    for t in [side, under] {
-        let why =
-            crate::peers::commands::ask_device(&live, t, &pilot, "hi", Mode::Auto).unwrap_err();
-        assert_eq!(why, STAYS_HERE, "{t}");
-        let pick = crate::peers::devices::DevicePick {
-            provider: "gemini".into(),
-            model: None,
-            effort: None,
-        };
-        let why =
-            crate::peers::commands::ask_machine(&live, t, &device, "hi", Mode::Auto, pick, Some(1))
-                .unwrap_err();
-        assert_eq!(why, STAYS_HERE, "{t}");
-    }
-    assert_eq!(
-        threads(),
-        before,
-        "no side thread was made for a linked computer"
-    );
 }
 
 #[tokio::test]
@@ -1069,22 +958,15 @@ async fn a_finished_review_keeps_only_its_findings() {
     let a = boot("ephemeral", None, None);
     let t = a.thread();
     std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
-    let run = a
-        .api
-        .code_review_start(t, unnamed())
-        .await
-        .unwrap()
-        .review
-        .run_thread
-        .unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
     let done = a.reviewed(t).await;
     assert_eq!(done.review.findings.len(), 3);
     let s = a.store.lock().unwrap();
     assert_eq!(review::load(&s, t).unwrap(), done.review);
-    assert!(s.thread(run).unwrap().is_none());
-    assert!(s.review_thread(run).unwrap().is_none());
-    assert!(s.messages(run, 0, 500).unwrap().is_empty());
-    assert!(done.review.run_thread.is_none());
+    assert_eq!(s.threads().unwrap().len(), 1);
+    assert!(s.child_threads(t).unwrap().is_empty());
+    assert!(s.messages(t, 0, 500).unwrap().is_empty());
+    assert!(json!(done.review).get("run_thread").is_none());
     assert!(!s
         .mem_ops_since(&s.mem_device().unwrap(), 0)
         .unwrap()
@@ -1101,13 +983,14 @@ async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent(
     let hold = a.dir.join("probe.hold");
     std::fs::write(&hold, "").unwrap();
     let view = a.api.code_review_start(t, unnamed()).await.unwrap();
-    let run = view.review.run_thread.unwrap();
+    assert!(json!(view.review).get("run_thread").is_none());
     let side = a
         .store
         .lock()
         .unwrap()
         .create_thread("Writer", "claude", Some(t))
         .unwrap();
+    let run = side + 1; // No review thread ID is allocated. Probe the next unused ID.
     let h = crate::live::AppHarness(a.live.clone());
     for id in ["friend", "guest", "owner"] {
         a.live.runs.lock().unwrap().insert(id.into(), t);
@@ -1131,34 +1014,11 @@ async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent(
         assert!(listed.iter().any(|r| r.thread_id == side));
         assert!(!listed.iter().any(|r| r.thread_id == run));
     }
-    assert_eq!(
-        a.store
-            .lock()
-            .unwrap()
-            .review_thread(run)
-            .unwrap()
-            .unwrap()
-            .kind,
-        "review"
-    );
-    assert!(a.said(run).is_empty());
-    let reviewer = Caller {
-        run_id: "reviewer".into(),
-        depth: 0,
-    };
-    a.live
-        .runs
-        .lock()
-        .unwrap()
-        .insert(reviewer.run_id.clone(), run);
-    assert!(h.run_read(&reviewer, run, 1, None).await.is_err());
-    assert!(h.run_search(&reviewer, "lib", None, &[], 10).await.is_err());
+    assert_eq!(a.store.lock().unwrap().child_threads(t).unwrap().len(), 1);
+    assert!(a.said(t).is_empty());
     let detail = a.api.v2_thread_detail(t.to_string()).unwrap();
-    assert!(detail
-        .subagents
-        .iter()
-        .any(|r| r.id == run.to_string() && r.running));
-    assert!(a.api.v2_thread_detail(run.to_string()).is_ok());
+    assert!(detail.subagents.iter().all(|r| r.id == side.to_string()));
+    assert!(a.api.v2_thread_detail(run.to_string()).is_err());
     std::fs::remove_file(hold).unwrap();
     assert_eq!(a.reviewed(t).await.review.findings.len(), 3);
     assert!(a.api.v2_thread_detail(run.to_string()).is_err());
@@ -1238,4 +1098,153 @@ PATH="$SEQ_FIX_PATH" exec git "$@"
     .await
     .unwrap();
     a.settled(t).await;
+}
+
+fn changed_app(tag: &str) -> (App, i64) {
+    let a = boot(tag, None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    (a, t)
+}
+
+#[tokio::test]
+async fn a_review_uses_the_parents_account_and_refuses_a_broken_pin() {
+    let (a, t) = changed_app("account");
+    let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home")).unwrap();
+    let default = db.add("claude", "Default", None, false).unwrap();
+    let pinned = db.add("claude", "Pinned", None, false).unwrap();
+    db.set_default("global", "claude", &default.id).unwrap();
+    db.pin_thread(t, &pinned.id).unwrap();
+    let expected = a.live.try_account_for(t, "claude").unwrap();
+    assert_eq!(expected.account_id, pinned.id);
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_eq!(a.reviewed(t).await.review.state, State::Done);
+    let path = a.dir.join("account.json");
+    let home: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(home["CLAUDE_CONFIG_DIR"], json!(expected.config_dir));
+    std::fs::remove_file(path).unwrap();
+    rusqlite::Connection::open(a.dir.join("data/accounts.db"))
+        .unwrap()
+        .execute_batch("PRAGMA foreign_keys=OFF; UPDATE thread_pins SET account_id='gone';")
+        .unwrap();
+    assert!(a.live.try_account_for(t, "claude").is_err());
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    assert_eq!(a.reviewed(t).await.review.state, State::Failed);
+    assert!(!a.dir.join("account.json").exists());
+}
+
+async fn queued_review(a: &App, t: i64) -> Vec<sequence_core::agent_slots::Slot> {
+    let slots = &a.live.review_slots;
+    let held =
+        std::iter::from_fn(|| slots.try_acquire(sequence_core::threadtools::MAX_DEPTH as u32))
+            .collect();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !slots.has_waiters() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!a.dir.join("account.json").exists());
+    held
+}
+
+#[tokio::test]
+async fn a_review_cancelled_while_queued_never_launches() {
+    let (a, t) = changed_app("cancel");
+    let held = queued_review(&a, t).await;
+    a.api.code_review_cancel(t).unwrap();
+    let end = tokio::time::timeout(std::time::Duration::from_secs(2), a.reviewed(t))
+        .await
+        .expect("cancel while queued");
+    assert_eq!(json!(end.review.state), "cancelled");
+    drop(held);
+    assert!(!a.dir.join("account.json").exists());
+}
+
+#[tokio::test]
+async fn a_review_whose_parent_was_deleted_in_the_queue_never_launches() {
+    let (a, t) = changed_app("gone");
+    let held = queued_review(&a, t).await;
+    assert!(a.store.lock().unwrap().discard_thread(t).unwrap());
+    drop(held);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while a.changed(t) < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!a.dir.join("account.json").exists());
+}
+
+#[tokio::test]
+async fn a_queued_review_does_not_break_chat_recovery() {
+    let (a, t) = changed_app("recover");
+    let held = queued_review(&a, t).await;
+    {
+        let s = a.store.lock().unwrap();
+        let other = s.create_thread("Interrupted", "claude", None).unwrap();
+        s.set_status(other, "running").unwrap();
+        assert_eq!(s.settle_orphans("Interrupted").unwrap(), 1);
+        assert_eq!(s.messages(other, 0, 10).unwrap().len(), 2);
+        assert_eq!(review::load(&s, t).unwrap().state, State::Failed);
+    }
+    drop(held);
+    assert_eq!(a.reviewed(t).await.review.state, State::Failed);
+}
+
+#[tokio::test]
+async fn a_live_review_is_absent_from_every_thread_channel() {
+    let (a, t) = changed_app("channels");
+    let hold = a.dir.join("probe.hold");
+    std::fs::write(&hold, "").unwrap();
+    {
+        let s = a.store.lock().unwrap();
+        let pilot: sequence_core::teammates::Teammate =
+            serde_json::from_value(json!({"id":"test","name":"Guide","agent":"claude"})).unwrap();
+        s.put_teammate(&pilot).unwrap();
+        let run = s.begin_routine_run("test", "at", "running", "").unwrap();
+        s.set_routine_thread(run, t).unwrap();
+        s.add_message(t, "user", "text", "ordinary prompt").unwrap();
+        s.add_text_events(t, &["ordinary reply".to_string()])
+            .unwrap();
+        s.add_message(t, "agent", "exit", "{}").unwrap();
+        s.end_routine_run(run, "done", "").unwrap();
+        s.create_thread("Control", "claude", Some(t)).unwrap();
+    }
+    let check = || {
+        let s = a.store.lock().unwrap();
+        assert_eq!(s.threads().unwrap().len(), 2);
+        assert_eq!(s.child_threads(t).unwrap().len(), 1);
+        assert_eq!(s.messages(t, 0, 10).unwrap().len(), 3);
+        let path = a.dir.join("export.zip");
+        s.export_all(&path).unwrap();
+        let zip = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        std::fs::remove_file(path).unwrap();
+        assert!(zip.contains("ordinary prompt"));
+        assert!(!zip.contains("Code review") && !zip.contains(review::ASK));
+        let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+        assert!(ops.iter().any(|op| op.body.contains("ordinary prompt")));
+        assert!(!ops
+            .iter()
+            .any(|op| op.body.contains("Code review") || op.body.contains(review::ASK)));
+        let morning = s.pilot_morning("test").unwrap().unwrap();
+        assert_eq!(morning.results.len(), 1);
+        assert_eq!(morning.results[0].title, "Control");
+    };
+    check();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !a.dir.join("probe").exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    check();
+    std::fs::remove_file(hold).unwrap();
+    assert_eq!(a.reviewed(t).await.review.state, State::Done);
+    check();
 }

@@ -247,16 +247,16 @@ fn atomic<T>(store: &Store, f: impl FnOnce() -> R<T>) -> R<T> {
     Ok(v)
 }
 
-/// The lead of this chat. A review and its descendants have no handoff route into the chat.
+/// The top of `thread`'s tree (the lead of the chat), or `None` when the thread does not exist.
 pub fn root_of(store: &Store, thread: i64) -> Option<i64> {
     let mut cur = store.thread(thread).ok()??;
     for _ in 0..32 {
-        match cur.parent_id {
-            Some(p) => cur = store.thread(p).ok()??,
+        match cur.parent_id.and_then(|p| store.thread(p).ok().flatten()) {
+            Some(p) => cur = p,
             None => return Some(cur.id),
         }
     }
-    None
+    Some(cur.id)
 }
 
 /// The other threads of `thread`'s tree, oldest first: who a handoff can go to.

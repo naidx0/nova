@@ -603,3 +603,15 @@ test.each([
   expect(document.querySelector('[role="menu"]')).toBeNull();
   delete window.nova.outputAction;
 });
+
+test("Cancel stops a queued review without opening a side thread", async () => {
+  const review = { state: "running", findings: [], reviewers: ["claude"], reviewer: { provider: "claude" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers: [] } : review);
+  const open = vi.fn();
+  await act(async () => root.render(<ReviewPanel thread="17" open={open} prefs={{}} />));
+  const cancel = host.querySelector(".reviewState button");
+  expect(cancel?.textContent).toBe("Cancel");
+  await act(async () => cancel.click());
+  expect(window.nova.call).toHaveBeenCalledWith("code_review.cancel", { thread: "17" });
+  expect(open).not.toHaveBeenCalled();
+});

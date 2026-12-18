@@ -402,7 +402,7 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `crates/seq-shell/src/provider_status.rs` | person-asked provider status checks, one provider at a time through the free probe; nothing scans at launch or polls at idle |
 | `crates/seq-shell/src/providers.rs` | Connect <provider>: the CLI's own login, headless, on a new account, one line of progress; install links and local models for Settings > Providers |
 | `crates/seq-shell/src/receipt.rs` | the receipt under a run: `Api::run_receipt` sums the thread's run log; `Api::plugin_preview` reads a plugin's tool scopes before install (folder, git source or catalog id); `plugin_install` / `plugin_uninstall` |
-| `crates/seq-shell/src/review.rs` | a coding thread's code review: the reviewer picked or suggested, its read only run in a side thread on the diff, its findings kept, and Fix selected sent to the thread's agent |
+| `crates/seq-shell/src/review.rs` | a coding thread's code review: the reviewer picked or suggested, its ephemeral read-only session on the diff, its findings kept, and Fix selected sent to the thread's agent |
 | `crates/seq-shell/src/routines.rs` | teammate routines while the app is open: interval, time of day in its own zone, events; a slot missed while asleep runs late or is recorded as missed; a routine that only looks runs read only; a run's question is held and named by what it asks |
 | `crates/seq-shell/src/savelog.rs` | holds a run's events when the store cannot write and flushes them when it can |
 | `crates/seq-shell/src/services.rs` | the background work both shells start once the Api is set: routines, idle archive, the automation scheduler and the CLI update check |

@@ -291,11 +291,6 @@ pub struct Live {
     /// Threads whose turn is a Leave this plan: it only reads, so its agent starts without its shell and edit tools
     /// (Codex in its read-only sandbox). The provider refuses a write, not the hub (`leave::spawn_run`).
     pub(crate) plan_turns: Mutex<std::collections::HashSet<i64>>,
-    /// Threads whose code review this app is running now (`review::Live::review_start`): one kept as running that is
-    /// not here stopped with an earlier run of the app.
-    pub(crate) reviews: Mutex<std::collections::HashSet<i64>>,
-    /// The desktop Watch view reads this buffer only while the private session is alive.
-    pub(crate) review_text: Mutex<HashMap<i64, String>>,
     /// Stop handles of delegated threads, so stopping a lead thread stops what it started.
     pub children: sequence_core::runs::ChildStops,
     /// How many sub-threads each turn started, against its cap.
@@ -323,6 +318,9 @@ pub struct Live {
     pub worktree_made: std::sync::OnceLock<WorktreeMade>,
     /// Side threads whose turn runs on another of the person's computers (17d), by task id.
     remote: Mutex<HashMap<String, RemoteSide>>,
+    pub(crate) review_slots: Arc<sequence_core::agent_slots::AgentSlots>,
+    /// Cancellation handles by parent, held from the snapshot through publication.
+    pub(crate) reviews: Mutex<HashMap<i64, tokio::sync::watch::Sender<bool>>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
     /// CLI is ever started or asked for its status.
     detect: Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>,
@@ -880,8 +878,6 @@ impl Live {
             child_runs: Mutex::default(),
             thread_starts: Mutex::default(),
             plan_turns: Mutex::default(),
-            reviews: Mutex::default(),
-            review_text: Mutex::default(),
             children: Default::default(),
             turn_spawns: Default::default(),
             limits: broadcast::channel(16).0,
@@ -891,6 +887,12 @@ impl Live {
             guest_preview: Default::default(),
             actions: Default::default(),
             worktree_made: Default::default(),
+            review_slots: if cfg!(test) {
+                sequence_core::agent_slots::AgentSlots::new(sequence_core::agent_slots::MIN_CAP)
+            } else {
+                sequence_core::agent_slots::global().clone()
+            },
+            reviews: Mutex::default(),
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
@@ -974,9 +976,6 @@ impl Live {
         if !self.hub.has_policy(run_id) {
             return Err(sequence_core::refusal::Refusal::Unseated.message());
         }
-        // A code review's side thread, and every thread under it, reads only, on this computer with an agent
-        // Nova holds to reads (`review::seat`).
-        let reviewing = crate::review::seat(&self.store.guard(), thread_id, agent, true)?;
         let (chat, mate, pilot) = match how {
             Opening::Chat(pilot) => (true, None, pilot),
             Opening::Continuation(_) => (true, None, None),
@@ -1015,7 +1014,6 @@ impl Live {
             ));
         }
         let mut spec = SessionSpec::new(program, account);
-        spec.ephemeral = reviewing;
         if agent == "claude" {
             let settings = sequence_core::router::load(&self.data.join("agent-settings.json"));
             spec.account
@@ -1061,9 +1059,6 @@ impl Live {
         // A Leave this plan turn reads until the person's yes, and so do the children it delegates to.
         if self.plan_turns.guard().contains(&thread_id) {
             self.hub.set_run_plan(run_id);
-        }
-        if reviewing {
-            self.hub.set_run_pilot(run_id, true, &[]);
         }
         // A read only Pilot, and a plan turn, read as a run outside a coding thread does: its CLI refuses its writes
         // itself, and the hub refuses an ACP agent's ask to write.
@@ -1120,7 +1115,7 @@ impl Live {
         }
         let resume = shaped
             .clone()
-            .filter(|_| !reviewing && mate.is_none() && self.native_resume_on());
+            .filter(|_| mate.is_none() && self.native_resume_on());
         // A warm session runs in the mode it was started in, so another mode opens a new one; the resume key leaves the
         // mode out, so the new one resumes the same conversation.
         let key = shaped.filter(|_| chat).map(|s| crate::sessions::Key {

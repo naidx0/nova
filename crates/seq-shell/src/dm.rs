@@ -300,11 +300,10 @@ fn chat_view(t: &Thread) -> Value {
     v
 }
 
-/// Threads the workspace tool may read, newest first.
+/// Every thread but the DMs, newest first.
 fn threads(store: &Mutex<Store>) -> Result<Vec<Thread>, String> {
     let s = store.lock().unwrap();
     let mut all = without_dms(&s, s.threads().map_err(e)?);
-    all.retain(|t| t.kind != "review");
     all.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
     Ok(all)
 }
@@ -586,8 +585,7 @@ fn chat_of(s: &Store, a: &WorkspaceArgs, what: &str) -> Result<Thread, String> {
         .thread(id)
         .map_err(e)?
         .filter(|t| {
-            t.kind != "review"
-                && teammate_of(s, t.id).is_none()
+            teammate_of(s, t.id).is_none()
                 && !(t.kind == "member" && t.agent.is_empty() && person_of(s, t.id).is_some())
         })
         .ok_or_else(|| format!("there is no chat {id}"))?;
@@ -1295,7 +1293,7 @@ mod tests {
     #[test]
     fn the_dm_reads_the_persons_chats_and_a_chats_messages_and_files() {
         let (store, ctx, dir) = world();
-        let (launch, group, review) = {
+        let (launch, group) = {
             let s = store.lock().unwrap();
             let c = s
                 .create_thread_as("brain-storming", "claude", None, "project", None)
@@ -1319,22 +1317,11 @@ mod tests {
                 .find(|t| t.title == "Plan the launch")
                 .unwrap()
                 .id;
-            let review = s
-                .create_thread_as("Private review", "claude", Some(launch), "review", None)
-                .unwrap();
-            (launch, g, review)
+            (launch, g)
         };
         std::fs::write(dir.join("design-notes.md"), "# Design notes\nGrid notes").unwrap();
         let call = |a: WorkspaceArgs| workspace_call(&store, None, &ctx, &a, 0);
         let ch = call(args("chats", None)).unwrap();
-        assert!(!ch.to_string().contains("Private review"));
-        for action in ["read", "file"] {
-            assert!(call(WorkspaceArgs {
-                chat_id: Some(review),
-                ..args(action, None)
-            })
-            .is_err());
-        }
         let rows: Vec<(&str, &str)> = ch["chats"]
             .as_array()
             .unwrap()

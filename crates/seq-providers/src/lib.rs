@@ -907,11 +907,7 @@ pub async fn open(spec: SessionSpec) -> Result<Box<dyn Session>> {
     }
     let slot = match spec.keepalive.iter().find(|k| (**k).is::<Slot>()) {
         Some(slot) => slot.clone(),
-        None => std::sync::Arc::new(
-            global()
-                .acquire(0, sequence_core::threadtools::MAX_DEPTH as u32)
-                .await,
-        ),
+        None => std::sync::Arc::new(global().acquire_unthreaded().await),
     };
     let inner: Box<dyn Session> = match transport_for(&spec.account.provider) {
         Transport::ClaudeStreamJson => Box::new(claude::ClaudeSession::start(spec).await?),

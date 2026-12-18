@@ -440,7 +440,11 @@ impl LiveHost {
                 let r = task.rx.borrow();
                 r.status == TaskStatus::Running
                     && r.thread_id.is_some_and(|child| {
-                        sequence_core::team::owned(&store, self.thread_id, child).is_ok()
+                        store
+                            .thread(child)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|t| t.parent_id == Some(self.thread_id))
                     })
             })
             .map(|(id, task)| (id.clone(), task.rx.clone()))

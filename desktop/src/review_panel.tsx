@@ -193,13 +193,16 @@ export function ReviewPanel({ thread, open, prefs, working }: {
         <div className="reviewState" role="status">
           <Ring />
           <span className="shimmer">Reviewing on {named(data.reviewer, providers)}</span>
-          {data.run_thread != null && (
-            <button className="sq row" onClick={() => open({ tool: "Side thread", name: String(data.run_thread) })}>
-              Watch
-            </button>
-          )}
+          <button
+            className="sq row"
+            disabled={busy}
+            onClick={() => void act("Could not cancel the review", () => rpc("code_review.cancel", { thread }))}
+          >
+            Cancel
+          </button>
         </div>
       )}
+      {data.state === "cancelled" && <p className="reviewEmpty" role="status">Review cancelled.</p>}
       {data.state === "failed" && data.error && <p className="reviewError" role="alert">{data.error}</p>}
       {!offline && !reviewer && models.data && !running && (
         <p className="reviewEmpty">Show or add Claude Code or Codex in Settings to review changes.</p>

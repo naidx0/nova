@@ -230,11 +230,14 @@ fn a_review_again_marks_what_it_resolved_fixed_reopens_an_unfixed_fix_and_number
             model: None,
             effort: None,
         },
-        7,
         "1 file changed".into(),
         1,
     );
-    assert_eq!((r.state, r.run_thread), (State::Running, Some(7)));
+    assert_eq!(r.state, State::Running);
+    assert!(serde_json::to_value(&r)
+        .unwrap()
+        .get("run_thread")
+        .is_none());
     r.finish(
         parse_reply(
             &fenced(&format!(
@@ -266,7 +269,6 @@ fn a_review_again_marks_what_it_resolved_fixed_reopens_an_unfixed_fix_and_number
             model: None,
             effort: None,
         },
-        8,
         "1 file changed".into(),
         3,
     );
@@ -306,7 +308,6 @@ fn a_failed_review_keeps_the_earlier_findings_and_says_why() {
             model: Some("sonnet".into()),
             effort: None,
         },
-        9,
         "x".into(),
         2,
     );
@@ -403,31 +404,6 @@ fn a_reply_of_arrays_or_with_words_after_its_block_is_refused() {
     );
 }
 
-/// A review's side thread and every thread under it (what its runs delegate) only read; the reviewed thread and its
-/// other side threads do not. A thread whose parents cannot be read counts as under review.
-#[test]
-fn a_thread_under_a_reviews_side_thread_only_reads() {
-    let s = Store::memory_db().unwrap();
-    let t = s.create_thread("work", "claude", None).unwrap();
-    let run = s
-        .create_thread_as("Code review", "claude", Some(t), "review", None)
-        .unwrap();
-    let child = s.create_thread("helper", "claude", Some(run)).unwrap();
-    let grandchild = s.create_thread("helper", "claude", Some(child)).unwrap();
-    let other = s.create_thread("side", "claude", Some(t)).unwrap();
-    for under in [run, child, grandchild] {
-        assert!(under_review(&s, under), "{under}");
-    }
-    for free in [t, other] {
-        assert!(!under_review(&s, free), "{free}");
-    }
-    s.conn.execute_batch("DROP TABLE threads;").unwrap();
-    assert!(
-        under_review(&s, other),
-        "a thread whose parents cannot be read"
-    );
-}
-
 /// docs/CORE-API.md "Code review": the reply it shows parses, and the review it shows is the stored shape.
 #[test]
 fn the_documented_reply_and_review_are_what_the_code_reads() {
@@ -504,28 +480,55 @@ fn a_cut_patch_names_only_the_first_hundred_files_and_counts_the_rest() {
 }
 
 #[test]
-fn review_threads_are_outside_the_harness_thread_tree() {
+fn startup_persists_a_failed_review_without_opening_its_panel() {
     let s = Store::memory_db().unwrap();
-    let lead = s.create_thread("Lead", "claude", None).unwrap();
-    let run = s
-        .create_thread_as("Review", "claude", Some(lead), "chat", None)
-        .unwrap();
-    let side = s.create_thread("Writer", "claude", Some(lead)).unwrap();
-    let child = s.create_thread("Nested", "claude", Some(run)).unwrap();
-    s.add_message(run, "user", "text", "Private patch").unwrap();
-    s.set_thread_kind(run, "review").unwrap();
-    assert_eq!(
-        crate::team::with_lead_context(&s, run, "inspect"),
-        "inspect"
-    );
-    assert!(under_review(&s, run));
-    assert!(under_review(&s, child));
-    assert!(crate::team::owned(&s, lead, run).is_err());
-    assert!(crate::team::editable(&s, lead, Some(run)).is_err());
-    assert!(crate::team::editable(&s, run, None).is_err());
-    assert_eq!(crate::inbox::root_of(&s, run), None);
-    assert_eq!(crate::inbox::root_of(&s, child), None);
-    let team = crate::inbox::team(&s, lead);
-    assert_eq!(team.len(), 1);
-    assert_eq!(team[0].thread_id, side);
+    let t = s.create_thread("Work", "claude", None).unwrap();
+    let active = Review {
+        state: State::Running,
+        ..Review::default()
+    };
+    save(&s, t, &active).unwrap();
+    s.settle_orphans("interrupted").unwrap();
+    assert_eq!(load(&s, t).unwrap().state, State::Failed);
+}
+
+#[test]
+fn a_failed_review_commit_preserves_earlier_findings_and_persists_failure() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("Work", "claude", None).unwrap();
+    let mut r = Review::default();
+    r.finish(parse_reply(ONE, &[]).unwrap(), 1);
+    r.state = State::Running;
+    save(&s, t, &r).unwrap();
+    s.conn.execute_batch("CREATE TRIGGER fail_publish BEFORE UPDATE ON code_reviews WHEN json_extract(NEW.findings,'$.state')='done' BEGIN SELECT RAISE(ABORT,'full'); END").unwrap();
+    let mut done = r.clone();
+    done.finish(parse_reply(ONE, &[]).unwrap(), 2);
+    assert!(save(&s, t, &done).is_err());
+    let kept = load(&s, t).unwrap();
+    assert_eq!(kept.findings, r.findings);
+    assert_eq!(kept.state, State::Failed);
+}
+
+#[test]
+fn review_recovery_errors_do_not_block_interrupted_chats() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("Work", "claude", None).unwrap();
+    save(
+        &s,
+        t,
+        &Review {
+            state: State::Running,
+            ..Review::default()
+        },
+    )
+    .unwrap();
+    let chat = s.create_thread("Interrupted", "claude", None).unwrap();
+    s.set_status(chat, "queued").unwrap();
+    s.conn.execute_batch("CREATE TRIGGER fail_recovery BEFORE UPDATE ON code_reviews BEGIN SELECT RAISE(ABORT,'full'); END").unwrap();
+    assert!(s.settle_orphans("interrupted").is_err());
+    assert_eq!(s.messages(chat, 0, 10).unwrap().len(), 2);
+    s.conn.execute_batch("DROP TRIGGER fail_recovery").unwrap();
+    assert_eq!(s.settle_orphans("interrupted").unwrap(), 0);
+    assert_eq!(load(&s, t).unwrap().state, State::Failed);
+    assert_eq!(s.messages(chat, 0, 10).unwrap().len(), 2);
 }

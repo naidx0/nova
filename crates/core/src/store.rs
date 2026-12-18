@@ -61,9 +61,8 @@ pub struct Thread {
     pub parent_id: Option<i64>,
     pub updated_at: i64,
     /// One of [`THREAD_KINDS`]: "chat" (the default), "project" (an orchestrator session: a lead that plans and starts side
-    /// threads), "review" (a private review transcript), "member" (one agent's runs inside a group chat), "automation" (an
-    /// unattended run) or "handoff" (the exchange of a Pilot and the peer it handed work to, a child of the channel:
-    /// `groupchat::Handoff`).
+    /// threads), "member" (one agent's runs inside a group chat), "automation" (an unattended run) or "handoff" (the
+    /// exchange of a Pilot and the peer it handed work to, a child of the channel: `groupchat::Handoff`).
     pub kind: String,
     /// The project folder the thread works in, when it was recorded.
     pub project: Option<String>,
@@ -184,7 +183,6 @@ pub struct TurnOutcome {
 /// The kinds a thread can have. Anything else is refused, so a typo never makes a thread vanish from every list.
 pub const THREAD_KINDS: &[&str] = &[
     "chat",
-    "review",
     "project",
     "member",
     "automation",
@@ -242,12 +240,6 @@ CREATE TABLE IF NOT EXISTS bot_proposals(
 CREATE TABLE IF NOT EXISTS bot_actions(proposal_id INTEGER PRIMARY KEY, thread_id INTEGER, started_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_outward(proposal_id INTEGER PRIMARY KEY, plan TEXT NOT NULL, updated_at INTEGER NOT NULL);
 "#;
-
-/// The sync sweep never publishes an imported thread or a private reviewer. Before
-/// the imported column existed there were no reviews, either.
-pub(crate) const PENDING_MESSAGES: &str = "SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE (m.uid IS NULL OR m.uid='') AND t.imported IS NULL AND t.kind!='review'";
-pub(crate) const LEGACY_PENDING_MESSAGES: &str =
-    "SELECT m.id FROM messages m WHERE (m.uid IS NULL OR m.uid='')";
 
 const THREAD_COLS: &str = "id,title,agent,status,parent_id,updated_at,kind,project,topic,archived,pinned,(SELECT substr(m.body,1,200) FROM messages m WHERE m.thread_id=threads.id AND m.role='agent' AND m.kind='text' ORDER BY m.id DESC LIMIT 1),worktree,CASE WHEN worktree<>'' THEN (SELECT p.bot||char(31)||p.id FROM bot_actions a JOIN bot_proposals p ON p.id=a.proposal_id WHERE a.thread_id=threads.id) END";
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
@@ -1576,12 +1568,6 @@ fn init(conn: &Connection) -> Result<()> {
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
     conn.execute_batch(crate::rooms::TRIGGERS_V55)?;
-    // Protect every writer, including direct SQL and streamed batches. The reviewer only streams in memory.
-    conn.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS no_review_messages BEFORE INSERT ON messages
-        WHEN EXISTS(SELECT 1 FROM threads WHERE id=NEW.thread_id AND kind='review')
-        BEGIN SELECT RAISE(ABORT, 'Private review'); END;",
-    )?;
     // Side tables shipped after version 55 was stamped. Read first: an up-to-date store must not take the
     // write lock. A missing table, trigger, or summary is created here.
     crate::rooms::ensure_v55_side(conn)?;
@@ -3198,17 +3184,11 @@ impl Store {
         status: &str,
     ) -> Result<i64> {
         let t = now();
-        // A stale Watch link must never open the next chat SQLite allocates after cleanup.
         self.conn.execute(
-            "INSERT INTO threads(id,title,agent,parent_id,created_at,updated_at,kind,project,status)
-             VALUES(CASE WHEN ?5='review' THEN -1-abs(random()%9007199254740991) END,?1,?2,?3,?4,?4,?5,?6,?7)",
+            "INSERT INTO threads(title,agent,parent_id,created_at,updated_at,kind,project,status) VALUES(?1,?2,?3,?4,?4,?5,?6,?7)",
             params![title, agent, parent_id, t, kind, project, status],
         )?;
         let id = self.conn.last_insert_rowid();
-        // A transient reviewer has no room or sync identity.
-        if kind == "review" {
-            return Ok(id);
-        }
         let room = crate::rooms::resolve_or_create_conn(
             &self.conn,
             id,
@@ -3623,10 +3603,10 @@ impl Store {
     /// Turn a thread into another kind ("Make this a project"). `false` when there is no such thread.
     pub fn set_thread_kind(&self, id: i64, kind: &str) -> Result<bool> {
         kind_ok(kind)?;
-        Ok(self.conn.execute(
-            "UPDATE threads SET kind=?2 WHERE id=?1 AND kind!='review'",
-            params![id, kind],
-        )? > 0)
+        Ok(self
+            .conn
+            .execute("UPDATE threads SET kind=?2 WHERE id=?1", params![id, kind])?
+            > 0)
     }
     /// Rename a thread (the sidebar's Rename). An empty name is an error; `false` when there is no such thread.
     pub fn rename_thread(&self, id: i64, title: &str) -> Result<bool> {
@@ -3973,6 +3953,8 @@ impl Store {
             crate::memlayers::oplog::msg_pending(&tx)?;
         }
         tx.commit()?;
+        // A failed review write must never roll back recovery of interrupted chats.
+        self.fail_running_reviews(None, crate::review::STOPPED)?;
         Ok(orphans.len())
     }
     /// The `app_kv` key a `seqd brief` run keeps its process id under while it drives `thread`.
@@ -4098,7 +4080,7 @@ impl Store {
     }
     pub fn threads(&self) -> Result<Vec<Thread>> {
         let mut s = self.conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLS} FROM threads WHERE kind!='review' AND {} AND {} ORDER BY updated_at DESC, id DESC",
+            "SELECT {THREAD_COLS} FROM threads WHERE {} AND {} ORDER BY updated_at DESC, id DESC",
             crate::memlayers::oplog::not_dropped("threads.id"),
             crate::memlayers::oplog::not_dropped("threads.parent_id"),
         ))?;
@@ -4109,7 +4091,7 @@ impl Store {
     /// threads, never every thread (each of which may read its worktree's `.git`).
     pub fn child_threads(&self, parent: i64) -> Result<Vec<Thread>> {
         let mut s = self.conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLS} FROM threads WHERE kind!='review' AND parent_id=?1 AND {} AND {} ORDER BY updated_at DESC, id DESC",
+            "SELECT {THREAD_COLS} FROM threads WHERE parent_id=?1 AND {} AND {} ORDER BY updated_at DESC, id DESC",
             crate::memlayers::oplog::not_dropped("threads.id"),
             crate::memlayers::oplog::not_dropped("threads.parent_id"),
         ))?;
@@ -4123,7 +4105,7 @@ impl Store {
         }
         let ids = serde_json::Value::from(ids).to_string();
         let mut s = self.conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLS} FROM threads WHERE kind!='review' AND id IN (SELECT value FROM json_each(?1)) AND {} AND {}
+            "SELECT {THREAD_COLS} FROM threads WHERE id IN (SELECT value FROM json_each(?1)) AND {} AND {}
              ORDER BY updated_at DESC, id DESC",
             crate::memlayers::oplog::not_dropped("threads.id"),
             crate::memlayers::oplog::not_dropped("threads.parent_id"),
@@ -4134,7 +4116,7 @@ impl Store {
     /// Whether `parent_id` has any child/side threads (uses the `threads_parent` index).
     pub fn has_child_threads(&self, parent_id: i64) -> Result<bool> {
         self.conn
-            .prepare_cached("SELECT 1 FROM threads WHERE parent_id=?1 AND kind!='review' LIMIT 1")?
+            .prepare_cached("SELECT 1 FROM threads WHERE parent_id=?1 LIMIT 1")?
             .exists([parent_id])
     }
     /// Every stored provider switch, oldest first, as `{thread_id,from,to,reason,at}`; one thread's when `thread_id` is given.
@@ -4632,9 +4614,6 @@ impl Store {
     }
     /// The text of thread `thread_id`'s prompts (the person's own messages) that contain `needle`.
     pub fn prompts_containing(&self, thread_id: i64, needle: &str) -> Result<Vec<String>> {
-        if self.is_review_thread(thread_id)? {
-            return Ok(Vec::new());
-        }
         let mut s = self.conn.prepare_cached(
             "SELECT body FROM messages WHERE thread_id=?1 AND role='user' AND instr(body, ?2) > 0",
         )?;
@@ -4646,9 +4625,6 @@ impl Store {
     /// `limit` messages, still oldest first: a reopened or re-packed thread needs its tail, not its
     /// first rows.
     pub fn messages(&self, thread_id: i64, after_id: i64, limit: i64) -> Result<Vec<Message>> {
-        if self.is_review_thread(thread_id)? {
-            return Ok(Vec::new());
-        }
         let sql = if after_id == 0 {
             "SELECT id,thread_id,role,kind,body,created_at FROM (SELECT id,thread_id,role,kind,body,created_at FROM messages WHERE thread_id=?1 AND id>?2 ORDER BY id DESC LIMIT ?3) ORDER BY id"
         } else {
@@ -4678,9 +4654,6 @@ impl Store {
         from_id: i64,
         before_id: i64,
     ) -> Result<Vec<Message>> {
-        if self.is_review_thread(thread_id)? {
-            return Ok(Vec::new());
-        }
         let mut s = self.conn.prepare_cached("SELECT id,thread_id,role,kind,body,created_at FROM messages WHERE thread_id=?1 AND id>=?2 AND id<?3 ORDER BY id")?;
         let r = s.query_map(params![thread_id, from_id, before_id], |r| {
             Ok(Message {
@@ -4705,9 +4678,6 @@ impl Store {
         before_id: i64,
         limit: i64,
     ) -> Result<Vec<Message>> {
-        if self.is_review_thread(thread_id)? {
-            return Ok(Vec::new());
-        }
         let mut s = self.conn.prepare_cached("SELECT id,thread_id,role,kind,body,created_at FROM (SELECT id,thread_id,role,kind,body,created_at FROM messages WHERE thread_id=?1 AND id<?2 ORDER BY id DESC LIMIT ?3) ORDER BY id")?;
         let r = s.query_map(params![thread_id, before_id, limit], |r| {
             Ok(Message {
@@ -4746,9 +4716,6 @@ impl Store {
     /// rows (steps, plans, approvals, patches) are not read at all, so they cannot crowd the conversation out of the
     /// limit either.
     pub fn text_messages(&self, thread_id: i64, limit: i64) -> Result<Vec<Message>> {
-        if self.is_review_thread(thread_id)? {
-            return Ok(Vec::new());
-        }
         let mut s = self.conn.prepare_cached("SELECT id,thread_id,role,kind,body,created_at FROM (SELECT id,thread_id,role,kind,body,created_at FROM messages WHERE thread_id=?1 AND kind='text' ORDER BY id DESC LIMIT ?2) ORDER BY id")?;
         let r = s.query_map(params![thread_id, limit], |r| {
             Ok(Message {
@@ -5538,37 +5505,6 @@ impl Store {
             .optional()
     }
 
-    /// A private run is never a chat, even for a caller who knows its id.
-    pub fn is_review_thread(&self, id: i64) -> Result<bool> {
-        self.conn
-            .prepare_cached("SELECT 1 FROM threads WHERE id=?1 AND kind='review'")?
-            .exists([id])
-    }
-
-    /// Only the desktop review API needs the live run's metadata.
-    pub fn review_thread(&self, id: i64) -> Result<Option<Thread>> {
-        self.conn
-            .query_row(
-                &format!("SELECT {THREAD_COLS} FROM threads WHERE id=?1 AND kind='review'"),
-                [id],
-                thread_row,
-            )
-            .optional()
-    }
-
-    pub fn review_child(&self, parent: i64) -> Result<Option<Thread>> {
-        self.conn.query_row(&format!("SELECT {THREAD_COLS} FROM threads WHERE parent_id=?1 AND kind='review' AND id<0 ORDER BY updated_at DESC LIMIT 1"),[parent],thread_row).optional()
-    }
-
-    pub(crate) fn pilot_session_ids(&self, pilot: Option<&str>) -> Result<Vec<i64>> {
-        let mut stmt=self.conn.prepare_cached(
-            "SELECT DISTINCT m.thread_id FROM messages m JOIN threads t ON t.id=m.thread_id
-             WHERE t.kind!='review' AND m.kind='teammate' AND (?1 IS NULL OR json_extract(m.body,'$.id')=?1)
-             ORDER BY m.thread_id")?;
-        let rows = stmt.query_map([pilot], |r| r.get(0))?;
-        rows.collect()
-    }
-
     pub(crate) fn review_record(&self, id: i64) -> Result<Option<String>> {
         self.conn
             .query_row(
@@ -5588,27 +5524,20 @@ impl Store {
         Ok(())
     }
 
-    /// Publish the result and remove only its own temporary child in the same transaction.
-    /// The messages foreign key cascades on deletion.
-    pub fn review_end(&self, parent: i64, run: i64, result: &crate::review::Review) -> Result<()> {
-        let tx = Savepoint::new(&self.conn, "review_end")?;
-        if self.conn.execute(
-            "DELETE FROM threads WHERE id=?1 AND parent_id=?2 AND kind='review'",
-            params![run, parent],
-        )? != 1
-        {
-            return Err(rusqlite::Error::QueryReturnedNoRows);
-        }
-        let data = serde_json::to_string(result)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        self.review_save(parent, &data)?;
-        tx.release()
+    /// Only update the status, preserving the previous findings even if publishing new ones failed.
+    pub(crate) fn fail_running_reviews(&self, thread: Option<i64>, reason: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE code_reviews SET findings=json_set(findings,'$.state','failed','$.error',?2)
+             WHERE (?1 IS NULL OR thread_id=?1) AND json_valid(findings) AND json_extract(findings,'$.state')='running'",
+            params![thread,reason],
+        )?;
+        Ok(())
     }
 
     pub fn thread(&self, id: i64) -> Result<Option<Thread>> {
         self.conn
             .query_row(
-                &format!("SELECT {THREAD_COLS} FROM threads WHERE kind!='review' AND id=?1"),
+                &format!("SELECT {THREAD_COLS} FROM threads WHERE id=?1"),
                 params![id],
                 thread_row,
             )
@@ -7191,56 +7120,6 @@ mod tests {
         assert!(s.set_thread_settled(a, false, 3_000).unwrap());
         assert!(s.set_thread_color(b, None).unwrap());
         assert!(s.thread_marks().unwrap().is_empty());
-    }
-
-    #[test]
-    fn a_live_review_never_enters_the_oplog_or_transcript() {
-        let s = Store::memory_db().unwrap();
-        let t = s.create_thread("Writer", "claude", None).unwrap();
-        let run = s
-            .create_thread_as("Review", "claude", Some(t), "chat", None)
-            .unwrap();
-        s.add_message(t, "user", "text", "public control").unwrap();
-        // The pending row predates the privacy change. An offer still must not export it.
-        s.conn.execute("INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,'user','text','private patch',1)",[run]).unwrap();
-        s.set_thread_kind(run, "review").unwrap();
-        let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
-        assert!(ops.iter().any(|o| o.body.contains("public control")));
-        assert!(!ops.iter().any(|o| o.body.contains("private patch")));
-        assert!(s.transcript(run, 10).unwrap().is_empty());
-        assert!(s.messages(run, 0, 10).unwrap().is_empty());
-        assert!(s.messages_before(run, i64::MAX, 10).unwrap().is_empty());
-        assert!(s.text_messages(run, 10).unwrap().is_empty());
-        assert!(s.child_threads(t).unwrap().is_empty());
-        assert!(!s.has_child_threads(t).unwrap());
-    }
-
-    #[test]
-    fn a_review_cannot_write_messages_and_its_result_replaces_the_child_atomically() {
-        let s = Store::memory_db().unwrap();
-        let t = s.create_thread("Writer", "claude", None).unwrap();
-        let run = s.create_thread("Code review", "claude", Some(t)).unwrap();
-        let other = s.create_thread("Code review", "claude", Some(t)).unwrap();
-        s.add_message(run, "user", "text", "private").unwrap();
-        s.set_thread_kind(run, "review").unwrap();
-        let mut r = crate::review::Review::default();
-        r.fail("Stopped".into(), 1);
-        s.conn.execute_batch("CREATE TRIGGER fail_review BEFORE INSERT ON code_reviews BEGIN SELECT RAISE(ABORT,'full'); END").unwrap();
-        assert!(s.review_end(t, run, &r).is_err());
-        assert!(s.review_thread(run).unwrap().is_some());
-        s.conn.execute_batch("DROP TRIGGER fail_review").unwrap();
-        assert!(s.add_message(run, "user", "text", "new").is_err());
-        assert!(s.review_end(t, other, &r).is_err());
-        s.review_end(t, run, &r).unwrap();
-        assert!(s.thread(other).unwrap().is_some());
-        assert!(s.review_thread(run).unwrap().is_none());
-        assert!(!s
-            .conn
-            .prepare("SELECT 1 FROM messages WHERE thread_id=?1")
-            .unwrap()
-            .exists([run])
-            .unwrap());
-        assert_eq!(crate::review::load(&s, t).unwrap(), r);
     }
 
     /// A store already at version 56 kept the old `thread_unsettle` trigger (a migration runs only below the version),

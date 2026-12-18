@@ -277,12 +277,6 @@ pub fn dispatch(
         ))?),
         "thread" => json!({"row":api.store.lock().map_err(e)?.thread(id()?).map_err(e)?}),
         "detail" => {
-            let run = id()?;
-            if run < 0 {
-                return Ok(
-                    json!({"checkpoint":null,"pilot":null,"members":[],"detail":api.v2_thread_detail(run.to_string())?,"messages":api.review_messages(run)?,"artifacts":[],"host":null}),
-                );
-            }
             let pilot = {
                 let db = api.store.lock().map_err(e)?;
                 seq_shell::dm::teammate_of(&db, id()?)
@@ -526,6 +520,7 @@ pub fn dispatch(
             };
             json!(seq_shell::rt::block_on(api.code_review_start(id()?, pick))?)
         }
+        "code_review.cancel" => json!(api.code_review_cancel(id()?)?),
         "code_review.fix" => {
             json!(api.code_review_fix(id()?, from_value(p["ids"].clone()).map_err(e)?)?)
         }

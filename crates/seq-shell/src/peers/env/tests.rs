@@ -724,34 +724,6 @@ fn a_stale_copy_drops_over_the_channel_only_for_the_old_host() {
 }
 
 #[test]
-fn a_live_review_refuses_sharing_and_an_existing_session_snapshot() {
-    use crate::peers::{commands, session};
-    let net = MemNetwork::new();
-    let a = pc("Host", &net);
-    let _here = start(&a);
-    let api = Arc::new(api_of(&a));
-    let t = a
-        .store
-        .lock()
-        .unwrap()
-        .create_thread("Writer", "claude", None)
-        .unwrap();
-    a.peers.with(|m| m.acknowledge(now_ms())).unwrap();
-    commands::share_session(&api, &a.peers, t).unwrap();
-    let snapshot = || session::dispatch(&api, t, "session.snapshot", json!({}));
-    snapshot().unwrap();
-    // Model a binding made before the row became private.
-    assert!(a
-        .store
-        .lock()
-        .unwrap()
-        .set_thread_kind(t, "review")
-        .unwrap());
-    assert!(snapshot().is_err());
-    assert!(commands::share_session(&api, &a.peers, t).is_err());
-}
-
-#[test]
 fn connect_requires_both_admissions_and_transfers_a_thread_and_loopback_bytes() {
     use crate::peers::connect;
     use std::io::{Read, Write};
@@ -782,13 +754,6 @@ fn connect_requires_both_admissions_and_transfers_a_thread_and_loopback_bytes() 
     let info = connect::info(&api, b.key).unwrap();
     assert_eq!(info["os"], std::env::consts::OS);
     assert!(info["rtt_ms"].is_u64() && info["providers"].is_array());
-    let run = a
-        .store
-        .lock()
-        .unwrap()
-        .create_thread_as("Review", "claude", Some(id), "review", None)
-        .unwrap();
-    assert!(connect::handoff(&api, &key, run).is_err());
     let reply = connect::handoff(&api, &key, id).unwrap();
     let tid = reply["thread"].as_str().unwrap().parse::<i64>().unwrap();
     assert_eq!(

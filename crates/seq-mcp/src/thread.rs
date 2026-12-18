@@ -992,29 +992,6 @@ mod tests {
         assert_ne!(v["answer"].as_str().unwrap(), long.as_str());
     }
 
-    #[tokio::test]
-    async fn pilot_thread_read_refuses_a_live_review() {
-        let db = sequence_core::Store::memory_db().unwrap();
-        let parent = db.create_thread("Writer", "claude", None).unwrap();
-        let run = db
-            .create_thread_as("Review", "claude", Some(parent), "review", None)
-            .unwrap();
-        let db = Arc::new(Mutex::new(db));
-        for (thread_id, denied) in [(parent, false), (run, true)] {
-            let scope = Scope {
-                thread_id,
-                pilot: "claude".into(),
-                read_only: true,
-                on_its_own: false,
-            };
-            let reply = ThreadServer::new(db.clone(), scope)
-                .thread_read(Parameters(ReadArgs { cursor: None }))
-                .await
-                .unwrap();
-            assert_eq!(reply.is_error.unwrap_or(false), denied, "{thread_id}");
-        }
-    }
-
     /// Contract change (agents' settings tools): nine tools became eleven with settings_read and settings_change; twelve
     /// with goal_set (genui slice 7a: a Pilot can name the thread's goal).
     #[test]

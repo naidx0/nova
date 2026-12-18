@@ -1062,10 +1062,8 @@ fn ask_target(
     pick: Option<&super::devices::DevicePick>,
     depth: Option<u32>,
 ) -> R<(i64, String)> {
-    use sequence_core::pilots::Permission;
-    // Every ask of a linked computer comes here: a code review's threads never go (`review::seat`), whatever the door.
-    crate::review::seat(&*live.store.lock().map_err(crate::e)?, parent, agent, false)?;
     // Neither direct nor routed requests can carry a read-only seat or custom approval words.
+    use sequence_core::pilots::Permission;
     if let Some(t) = mate {
         if t.pilot.permission == Some(Permission::ReadOnly)
             || (t.pilot.permission != Some(Permission::FullAutonomy)

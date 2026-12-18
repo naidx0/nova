@@ -3864,18 +3864,11 @@ card's Build it is the only control; replying in the chat changes the plan first
 
 ## Code review (`sequence_core::review`, `crates/seq-shell/src/review.rs`)
 A second pair of eyes on a coding thread's changes before they are merged. A review runs on the agent and model the
-person picks (by default another agent than the one that wrote the code, else another of its models) in a side thread
-of its own, "Code review", with kind `review`. Only the owner's desktop starts a review. Watch reads the
-live reply in memory through `review_messages`. The reviewer uses an ephemeral provider session outside the
-chat event pump. Nova never saves the prompt, patch or raw reply to a chat, run log or device operation.
-The store hides review children from normal thread reads, messages, listings and transcripts and refuses message
-inserts. The oplog excludes review rows. The reviewer has no shared room or sync identity. Each run is read only
-(`ApprovalHub::set_run_pilot`), including descendants (`review::under_review`).
-Only an agent Nova itself holds to reads reviews or runs
-there: Claude and Codex. An ACP agent keeps its own settings and MCP servers, and Pi asks nothing, so a session of either
-never opens in or under a review's side thread. Nor is any of those threads sent to a linked computer, whose agent Nova
-cannot hold (`review::seat`): Run here refuses to pin one there, and every ask of a linked computer (a pinned turn, a
-Pilot placed there, a delegate to one) refuses one before anything is made or sent. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
+person picks (by default another agent than the writer, else another of its models). Only the owner's desktop can
+start or cancel a review. Claude and Codex run read-only in a direct ephemeral session without harness tools.
+The session takes an agent slot, resolves the parent's account and checks that the parent still exists and runs
+locally in the same project before launching. It creates no thread, messages, run log or sync identity.
+Nova holds the prompt, patch and reply in memory. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its
 uncommitted and new files; a thread without a worktree, only changes inside its folder against `HEAD`, including new files),
 cut at 48 KB with the first 100 changed files named and a count of the rest, and the files the diff touches.
 While the review takes its snapshot, `thread_message` refuses to resume the writer on that thread.
@@ -3906,19 +3899,18 @@ of at most 120 characters and why of one line, a path of at most 1024 characters
 the review whole. The review's `error` keeps `BAD_REPLY` and a short reason without quoting the reply.
 Earlier findings stand.
 
-When the session ends, one transaction removes the child and its messages and saves the result.
-`run_thread` names the transient child only while the review runs. A thread's review is kept in
+Nova saves the result in
 `code_reviews` by thread ID (`sequence_core::review::Review`):
 
 ```json
-{"state":"done","reviewer":{"provider":"codex","model":"gpt-5.5"},"run_thread":null,"scope":"1 file changed, +3 -1 against main","round":1,"next":1,"findings":[{"id":"f1","severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing","status":"open","round":1}],"at_ms":1766000000000}
+{"state":"done","reviewer":{"provider":"codex","model":"gpt-5.5"},"scope":"1 file changed, +3 -1 against main","round":1,"next":1,"findings":[{"id":"f1","severity":"P1","title":"Total ignores the discount","why":"total() adds the full price, so every discounted order is overcharged","file":"src/lib.rs","start":12,"end":18,"fix":"Subtract the discount before summing","status":"open","round":1}],"at_ms":1766000000000}
 ```
 
-`state` is `idle` (never reviewed), `running`, `done` or `failed` (with `error`). A finding's `status` is `open`,
+`state` is `idle` (never reviewed), `running`, `cancelled`, `done` or `failed` (with `error`). A finding's `status` is `open`,
 `fixing` (sent to the thread's agent with Fix selected), `fixed` (a later review resolved it) or `dismissed`; its `id`
 (`f<n>`) stays across reviews. A review again is told every `open` and `fixing` finding by id: each it resolves turns
 `fixed`, a `fixing` one it does not resolve is `open` again, and its new findings join, numbered on from `next`. A
-review still `running` when the app started again reads as `failed`: "The review stopped before it finished."
+review still `running` at startup is saved as `failed`: "The review stopped before it finished."
 
 Desktop RPCs (`crates/seq-bridge/src/rpc.rs`). Each returns the stored review plus `reviewers`, an array of detected
 provider IDs that Nova can hold to reads. The picker offers only visible agents from that list. The default reviewer,
@@ -3928,6 +3920,7 @@ provider IDs that Nova can hold to reads. The picker offers only visible agents 
 |---|---|---|
 | `code_review` | `{thread}` | reads it |
 | `code_review.start` | `{thread, provider?, model?, effort?}` | starts a review. Refused while a review runs or a thread turn is starting or working, when the thread has no changes or no git folder, and when the agent is not here or cannot run read only |
+| `code_review.cancel` | `{thread}` | requests cancellation even while waiting for a slot. The completion event reports the final state. Earlier findings stand. |
 | `code_review.fix` | `{thread, ids}` | sends the chosen findings as one message to the agent the thread runs on now, on its model and effort (`Store::thread_side`; no model recorded: that agent's default), under that agent's saved permission mode, then marks them `fixing`. Refused while the thread's agent or a review is working |
 | `code_review.dismiss` | `{thread, ids}` | marks them `dismissed` |
 
