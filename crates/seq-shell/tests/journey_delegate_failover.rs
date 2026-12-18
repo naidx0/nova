@@ -234,7 +234,7 @@ fn messages(api: &Api, thread: i64) -> Vec<Message> {
 /// What run `run` said: the deltas of the text events the store tied to that run, joined in order. A row another task
 /// writes while the run streams (a card from the harness) splits the run's text into rows without adding to it. Another
 /// run's words, the person's, a row no run wrote, and a row that is no text event never make up a phrase.
-pub(crate) fn run_text(msgs: &[Message], run: &str) -> String {
+fn run_text(msgs: &[Message], run: &str) -> String {
     msgs.iter()
         .filter(|m| m.role == "agent" && m.kind == "text" && m.run_id.as_deref() == Some(run))
         .filter_map(|m| serde_json::from_str::<serde_json::Value>(&m.body).ok())
@@ -248,20 +248,54 @@ pub(crate) fn turn_said(msgs: &[Message], run: &str, said: &str) -> bool {
     run_text(msgs, run).contains(said)
 }
 
-/// The run the prompt holding `prompt` started: the run the store tied that prompt's row to. `None` until it starts.
-pub(crate) fn run_of<'a>(msgs: &'a [Message], prompt: &str) -> Option<&'a str> {
-    msgs.iter()
-        .find(|m| m.role == "user" && m.body.contains(prompt))
-        .and_then(|m| m.run_id.as_deref())
+/// The run of the one prompt whose row is exactly `prompt`. Panics, listing every prompt, unless exactly one user row
+/// is `prompt` and the store tied it to a run: a test names the turn it checks, never the first or a near match.
+pub(crate) fn run_of<'a>(msgs: &'a [Message], prompt: &str) -> &'a str {
+    let rows: Vec<&Message> = (msgs.iter())
+        .filter(|m| m.role == "user" && m.body == prompt)
+        .collect();
+    let prompts: Vec<(&str, Option<&str>)> = (msgs.iter().filter(|m| m.role == "user"))
+        .map(|m| (m.body.as_str(), m.run_id.as_deref()))
+        .collect();
+    match rows.as_slice() {
+        [one] => one
+            .run_id
+            .as_deref()
+            .unwrap_or_else(|| panic!("the prompt {prompt:?} is tied to no run: {prompts:?}")),
+        _ => panic!(
+            "{} prompts are {prompt:?}, not one: {prompts:?}",
+            rows.len()
+        ),
+    }
 }
 
-/// The prompt the app sends a lead once the threads it started have ended (`sequence_core::runs`): its wake turn's.
-const WAKE: &str = "The tasks you delegated have ended";
+/// The first line of the prompt the app sends a lead once the threads it started have ended
+/// (`sequence_core::runs::continuation`); the lines after it list the settled tasks, which a test does not know.
+const WAKE: &str = "The tasks you delegated have ended:";
 
-/// Whether the wake turn of `thread` ([`WAKE`]) said `said`; false until that turn starts.
+/// The runs of the wake turns in `msgs`, in order: the user rows whose first line is [`WAKE`]. Panics on a wake prompt
+/// the store tied to no run.
+fn wake_runs(msgs: &[Message]) -> Vec<&str> {
+    (msgs.iter())
+        .filter(|m| m.role == "user" && m.body.lines().next() == Some(WAKE))
+        .map(|m| {
+            (m.run_id.as_deref()).unwrap_or_else(|| panic!("a wake prompt tied to no run: {m:?}"))
+        })
+        .collect()
+}
+
+/// Whether `thread`'s one wake turn said `said`: false until it starts, and a second wake turn panics.
 fn wake_said(api: &Api, thread: i64, said: &str) -> bool {
     let msgs = messages(api, thread);
-    run_of(&msgs, WAKE).is_some_and(|run| turn_said(&msgs, run, said))
+    let wakes = wake_runs(&msgs);
+    assert!(wakes.len() <= 1, "more than one wake turn: {wakes:?}");
+    wakes.first().is_some_and(|run| turn_said(&msgs, run, said))
+}
+
+/// Whether any of `thread`'s wake turns said `said`, each read on its own.
+fn a_wake_said(api: &Api, thread: i64, said: &str) -> bool {
+    let msgs = messages(api, thread);
+    (wake_runs(&msgs).iter()).any(|run| turn_said(&msgs, run, said))
 }
 
 fn row(role: &str, kind: &str, body: String, run: Option<&str>) -> Message {
@@ -309,7 +343,7 @@ fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
     assert!(!turn_said(&two_turns, "r1", "wake tool deny"));
     assert!(!turn_said(&two_turns, "r2", "wake tool deny"));
     let persons = [
-        row("user", "text", "wake ".into(), r1),
+        row("user", "text", delta("wake "), r1),
         row("agent", "text", delta("tool deny"), r1),
     ];
     assert!(!turn_said(&persons, "r1", "wake tool deny"));
@@ -372,13 +406,79 @@ fn rows_no_run_wrote_never_make_up_a_runs_words() {
         !turn_said(&mixed, "r1", said),
         "an untagged row finished r1's words"
     );
-    // A prompt's run is the one its row is tied to; a prompt no run wrote has none.
+}
+
+#[test]
+fn run_of_reads_the_one_prompt_that_is_exactly_it() {
+    // The longer prompt comes first: a first match on its words would take it.
     let prompts = [
-        row("user", "text", "please delegate".into(), Some("r1")),
-        row("user", "text", "later".into(), None),
+        row(
+            "user",
+            "text",
+            "please delegate the CLI detection task with a patch".into(),
+            Some("r2"),
+        ),
+        row(
+            "user",
+            "text",
+            "please delegate the CLI detection task".into(),
+            Some("r1"),
+        ),
     ];
-    assert_eq!(run_of(&prompts, "please delegate"), Some("r1"));
-    assert_eq!(run_of(&prompts, "later"), None);
+    assert_eq!(
+        run_of(&prompts, "please delegate the CLI detection task"),
+        "r1"
+    );
+}
+
+#[test]
+#[should_panic(expected = "not one")]
+fn run_of_refuses_two_equal_prompts() {
+    let prompts = [
+        row("user", "text", "check the build".into(), Some("r1")),
+        row("user", "text", "check the build".into(), Some("r2")),
+    ];
+    run_of(&prompts, "check the build");
+}
+
+#[test]
+#[should_panic(expected = "not one")]
+fn run_of_refuses_a_prompt_that_only_holds_the_words() {
+    let prompts = [row(
+        "user",
+        "text",
+        "please delegate the CLI detection task with a patch".into(),
+        Some("r1"),
+    )];
+    run_of(&prompts, "please delegate the CLI detection task");
+}
+
+#[test]
+#[should_panic(expected = "tied to no run")]
+fn run_of_refuses_a_prompt_no_run_wrote() {
+    let prompts = [row("user", "text", "later".into(), None)];
+    run_of(&prompts, "later");
+}
+
+#[test]
+fn every_wake_is_found_by_its_first_line_alone() {
+    let rows = [
+        row(
+            "user",
+            "text",
+            format!("{WAKE}\n- t1 (done): ok"),
+            Some("r1"),
+        ),
+        row(
+            "user",
+            "text",
+            "Did the tasks you delegated have ended: yet?".into(),
+            Some("r2"),
+        ),
+        row("agent", "text", delta(WAKE), Some("r2")),
+        row("user", "text", format!("{WAKE}\n- t2 (failed)"), Some("r3")),
+    ];
+    assert_eq!(wake_runs(&rows), ["r1", "r3"]);
 }
 
 #[test]
@@ -580,7 +680,7 @@ async fn a_leads_delegate_is_a_child_run_whose_result_returns_to_the_turn() {
     // The child's result came back inside the lead's own turn: the await text says so, and the
     // run's report is recorded under the parent thread.
     let msgs = messages(&api, lead);
-    let turn = run_of(&msgs, "please delegate the CLI detection task").expect("the lead's turn");
+    let turn = run_of(&msgs, "please delegate the CLI detection task");
     assert!(
         turn_said(&msgs, turn, "Codex reported back: done:"),
         "the child's result returns to the lead's turn: {msgs:?}"
@@ -696,8 +796,7 @@ async fn a_leads_delegate_starts_a_titled_child_on_the_asked_model_and_effort() 
         "the child CLI got the asked flags: {spawns:?}"
     );
     let msgs = messages(&api, lead);
-    let turn = run_of(&msgs, "please delegate a coding thread called tree drawing")
-        .expect("the lead's turn");
+    let turn = run_of(&msgs, "please delegate a coding thread called tree drawing");
     assert!(
         turn_said(&msgs, turn, "done:"),
         "the child result returned to the lead: {msgs:?}"
@@ -1248,9 +1347,8 @@ async fn assert_pilot_dm_delegate(api: &Api, provider: &str, project: &Path) -> 
     let msgs = messages(api, dm);
     let turn = run_of(
         &msgs,
-        "start a coding thread for me under a Sonnet 5.5 subagent",
-    )
-    .expect("the DM's turn");
+        "start a coding thread for me under a Sonnet 5.5 subagent, call it tree drawing",
+    );
     assert!(
         turn_said(
             &msgs,
@@ -1343,9 +1441,8 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
     let msgs = messages(&api, dm);
     let turn = run_of(
         &msgs,
-        "start a coding thread for me under a Sonnet 5.5 subagent",
-    )
-    .expect("the DM's turn");
+        "start a coding thread for me under a Sonnet 5.5 subagent, call it tree drawing",
+    );
     assert!(
         turn_said(&msgs, turn, "\"delegate\""),
         "the ACP run's own tool list includes delegate: {msgs:?}"
@@ -1565,9 +1662,8 @@ async fn a_pilot_dm_reports_an_unknown_model_without_starting_a_child() {
     let msgs = messages(&api, dm);
     let turn = run_of(
         &msgs,
-        "start a coding thread for me under a Sonnet 5.5 subagent",
-    )
-    .expect("the DM's turn");
+        "start a coding thread for me under a Sonnet 5.5 subagent, call it tree drawing",
+    );
     assert!(
         turn_said(&msgs, turn, "has no model") && turn_said(&msgs, turn, "Use one of:"),
         "{msgs:?}"
@@ -1871,7 +1967,7 @@ async fn a_friends_wake_turn_still_asks_the_owner() {
         "the friend's wake turn to ask the owner",
         || {
             assert!(
-                !wake_said(&api, chat, "wake tool allow"),
+                !a_wake_said(&api, chat, "wake tool allow"),
                 "a friend's wake turn ran its tool without asking the owner"
             );
             asked = api
@@ -2005,7 +2101,7 @@ async fn a_friends_queued_wake_turn_still_asks_the_owner() {
         "the friend's queued wake turn to ask the owner",
         || {
             assert!(
-                !wake_said(&api, chat, "wake tool allow"),
+                !a_wake_said(&api, chat, "wake tool allow"),
                 "a friend's queued wake turn ran its tool without asking the owner"
             );
             asked = api

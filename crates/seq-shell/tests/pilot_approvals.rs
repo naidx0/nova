@@ -7,7 +7,7 @@
 //! `item/*/requestApproval` path, and Ask launches it in the read-only sandbox (#1890) so the edit
 //! asks at all. Fake CLIs only; no network, no real account.
 #![cfg(unix)]
-use crate::journey_delegate_failover::{run_of, run_text, turn_said};
+use crate::journey_delegate_failover::{run_of, turn_said};
 use seq_mcp::HarnessServer;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit};
@@ -401,7 +401,7 @@ async fn a_read_only_pilot_on_an_acp_agent_is_refused_its_edit_and_delete_with_n
         assert_eq!(project.join("made.txt").exists(), wrote, "{id}: {rows:?}");
         assert_eq!(!project.join("stale.txt").exists(), wrote, "{id}: {rows:?}");
         let answer = if wrote { "allow" } else { "reject" };
-        let turn = run_of(&rows, "perm-edit perm-delete").expect("the turn");
+        let turn = run_of(&rows, "perm-edit perm-delete");
         assert!(
             turn_said(&rows, turn, &format!(" edit={answer}")),
             "{id}: {rows:?}"
@@ -471,7 +471,7 @@ async fn a_read_only_run_takes_a_seq_ask_only_from_a_bound_name_and_a_read_kind(
         .unwrap();
         wait_idle(&api, t).await;
         let rows = api.store.lock().unwrap().messages(t, 0, 200).unwrap();
-        let turn = run_of(&rows, "perm-seq").expect("the turn");
+        let turn = run_of(&rows, "perm-seq");
         let (read, title, del) = if reads == 1 {
             ("allow", "reject", "reject")
         } else {
@@ -489,7 +489,10 @@ async fn a_read_only_run_takes_a_seq_ask_only_from_a_bound_name_and_a_read_kind(
             turn_said(&rows, turn, &format!(" seqdel={del}")),
             "{id}: {rows:?}"
         );
-        let calls = run_text(&rows, turn).matches(" inbox=").count();
+        // Every call in the thread counts, whichever row or run it landed in.
+        let calls: usize = (rows.iter())
+            .map(|m| m.body.matches(" inbox=").count())
+            .sum();
         assert_eq!(
             calls, reads,
             "{id}: only the allowed asks may call: {rows:?}"
