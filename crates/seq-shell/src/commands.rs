@@ -1897,7 +1897,7 @@ impl Api {
         message: Option<String>,
     ) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         lv.worktree_ship(thread_id, message, path).await.map_err(e)
     }
 
@@ -1908,7 +1908,7 @@ impl Api {
     /// the session row too.
     pub async fn thread_pr_status(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         Ok(lv.thread_pr_status(thread_id, path).await)
     }
 
@@ -1916,7 +1916,7 @@ impl Api {
     /// panel").
     pub async fn thread_pr_panel(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         Ok(lv.thread_pr_panel(thread_id, path).await)
     }
 
@@ -1934,7 +1934,7 @@ impl Api {
         delete_branch: bool,
         delete_branch_default: bool,
     ) -> R<serde_json::Value> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         let ask = crate::pr_merge::Ask {
             head,
             base,
@@ -1948,14 +1948,14 @@ impl Api {
     /// Mark thread `thread_id`'s draft pull request ready for review, then answer as `thread_pr_status` does.
     pub async fn pr_mark_ready(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         lv.pr_mark_ready(thread_id, path).await
     }
 
     /// The log of the check whose page is `url`, on thread `thread_id`'s pull request: `{log}`.
     pub async fn pr_check_log(&self, thread_id: i64, url: String) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         lv.pr_check_log(thread_id, url, path).await
     }
 
@@ -1975,7 +1975,7 @@ impl Api {
     /// commit (`crate::pr_watch`).
     pub async fn thread_pr_watch(&self, thread_id: i64, on: bool) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         lv.pr_watch_set(thread_id, on, path).await
     }
 
@@ -1991,7 +1991,7 @@ impl Api {
     /// `{thread_id, title, pr}`; an error when the thread has no request `gh` or the store knows of.
     pub async fn work_on_pr(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;
-        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::ffi::OsString::from(seq_clis::app_path());
         lv.work_on_pr(thread_id, path).await
     }
 }
