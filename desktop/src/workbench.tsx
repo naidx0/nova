@@ -651,7 +651,7 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
   const shown = Math.max(limit, at + 1);
   const head = (selected: string) => (
     <>
-      <button className="@lg:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
+      <button className="@lg/files:hidden!" title="Back to files" onClick={() => select()}><ArrowLeft /></button>
       <span className="truncate mono" title={selected}>{selected}</span>
     </>
   );
@@ -663,7 +663,7 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
     </Editor>
   );
   return (
-    <div className="@container flex-1 min-h-0">
+    <div className="@container/files flex-1 min-h-0">
       <div className="flex h-full">
         <div className={"min-w-0 flex-col gap-2 @lg:flex @lg:w-58 @lg:border-r @lg:border-(--line) @lg:pr-2 " +
           (name ? "hidden" : "flex w-full")}>

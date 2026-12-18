@@ -1258,14 +1258,26 @@ try {
   const filesPane = page.locator(".benchPane[data-tool=Files]");
   await filesPane.getByText("Best learning rate").waitFor();
   assert.equal(await filesPane.count(), 1, "one Files pane");
+  const narrow = await page.context().newCDPSession(page);
+  const tall = await page.evaluate(() => innerHeight);
+  await narrow.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: tall, deviceScaleFactor: 0, mobile: false });
+  const sweepRow = filesPane.locator('button[title="results/sweep.md"]');
+  await sweepRow.waitFor();
+  assert.equal(await filesPane.getByTitle("Back to files").isVisible(), false, "no Back while the tree is visible");
   await snap("chat-file-link");
   // Narrower than its two columns (a smaller screen) Files shows the file alone. Back to files returns to the list with
   // that file still marked and in view, and a folder folded since opens again when a link names a file in it.
-  const narrow = await page.context().newCDPSession(page);
-  const tall = await page.evaluate(() => innerHeight);
   await narrow.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: tall, deviceScaleFactor: 0, mobile: false });
-  const sweepRow = filesPane.locator('button[title="results/sweep.md"]');
   await sweepRow.waitFor({ state: "hidden" });
+  const previewBar = filesPane.locator(".filePreview .fileBar");
+  await previewBar.getByTitle("Show in folder").waitFor();
+  assert.ok(await previewBar.evaluate(bar => {
+    const bounds = bar.getBoundingClientRect();
+    return [...bar.querySelectorAll("button")].every(button => {
+      const rect = button.getBoundingClientRect();
+      return rect.left >= bounds.left && rect.right <= bounds.right && rect.width > 0;
+    });
+  }), "a narrow linked preview keeps every file action inside the toolbar");
   await filesPane.getByTitle("Back to files").click();
   await sweepRow.waitFor();
   assert.equal(await sweepRow.getAttribute("aria-current"), "true");
