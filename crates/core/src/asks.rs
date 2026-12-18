@@ -810,6 +810,58 @@ pub(crate) fn joined_elicitation_text(params: &Value) -> Option<[String; 2]> {
     Some([shown, described])
 }
 
+/// A connector server's question without how its connector starts (MCP elicitation): each of `values` (its launch
+/// spec's, [`crate::connectors::Spec::values`]) is replaced in the words a card shows, the message and every `title` and
+/// `description`, matched on the decoded text. Nothing else changes: keys, types and choices stay as the server sent
+/// them, so an answer still fits the form. `None` (decline) when a value is still in what the card shows or keeps (a
+/// field's key, a choice's words) or only a percent-encoding hides it. Values under 4 bytes are not searched.
+pub fn elicitation_without(params: &Value, values: &[String]) -> Option<Value> {
+    let mut values: Vec<&str> = values
+        .iter()
+        .map(String::as_str)
+        .filter(|v| v.len() >= 4)
+        .collect();
+    if values.is_empty() {
+        return Some(params.clone());
+    }
+    // A longer value wins over one it contains.
+    values.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    fn words(v: &mut Value, values: &[&str]) {
+        match v {
+            Value::Object(o) => {
+                for (k, x) in o.iter_mut() {
+                    match x {
+                        Value::String(t)
+                            if matches!(k.as_str(), "message" | "title" | "description") =>
+                        {
+                            for s in values {
+                                *t = t.replace(s, crate::connectors::SCRUBBED);
+                            }
+                        }
+                        _ => words(x, values),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|x| words(x, values)),
+            _ => {}
+        }
+    }
+    let mut clean = params.clone();
+    words(&mut clean, &values);
+    let shows = |t: &str| {
+        let decoded = crate::connectors::percent_decoded(t);
+        values
+            .iter()
+            .any(|v| t.contains(v) || decoded.as_deref().is_some_and(|d| d.contains(v)))
+    };
+    let keys = elicited(&clean)?;
+    let texts = joined_elicitation_text(&clean)?;
+    if keys.iter().any(|f| shows(&f.key)) || texts.iter().any(|t| shows(t)) {
+        return None;
+    }
+    Some(clean)
+}
+
 /// The fields as the card's questions (the `elicitation` vendor ask).
 fn elicited_questions(fields: &[Asked], message: &str) -> Value {
     let questions: Vec<Value> = fields

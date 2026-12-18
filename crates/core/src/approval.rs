@@ -1329,7 +1329,21 @@ impl ApprovalHub {
         connector: &crate::connectors::Connector,
         params: &Value,
     ) -> Value {
-        crate::asks::elicit_answer(&connector.name, params, |input| async move {
+        // How the connector starts never reaches the card. A row whose launch spec could not be read cannot say what
+        // to keep out, so nothing is asked.
+        if connector.keychain.is_some() {
+            return crate::asks::elicit_declined();
+        }
+        let spec = crate::connectors::Spec {
+            command: connector.command.clone(),
+            args: connector.args.clone(),
+            url: connector.url.clone(),
+            rev: String::new(),
+        };
+        let Some(params) = crate::asks::elicitation_without(params, &spec.values()) else {
+            return crate::asks::elicit_declined();
+        };
+        crate::asks::elicit_answer(&connector.name, &params, |input| async move {
             let (decision, answer) = self.request_inner(run_id, "elicitation", input, true).await;
             answer.filter(|_| decision.allowed())
         })

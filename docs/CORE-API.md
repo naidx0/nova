@@ -3460,7 +3460,12 @@ it; seqd loads the header values only to scrub replies. The row's count uses `se
   arbitrary transformations, separators or reordered fragments. Only the scrubbed `params` go
   to the app (socket op `connector_elicit {connector, params}`). Only the connector's own scoped token may send that op:
   the run's token, or another connector's, is refused. The socket takes the connector id from that scope and the
-  name from the stored row. Generic `approve` (including its legacy shape) refuses `elicitation`, `connector`,
+  name from the stored row. The app then takes out how the connector starts (`asks::elicitation_without` with
+  `Spec::values`: the command, each argument, the address's user, password, path and query, as written and
+  percent-decoded): each is replaced with `[secret removed]` in the message and every `title` and `description`,
+  matched on the decoded text; keys, types and choices are never rewritten. A value left in a field's key or a
+  choice's words, one only a percent-encoding hides, or a row whose launch spec cannot be read declines the question
+  with no card. Generic `approve` (including its legacy shape) refuses `elicitation`, `connector`,
   connector attribution and headers of the form `<name>: <message>`. The app asks the run's hub with tool `elicitation` and the card's
   questions (`asks::elicit_answer`, the same card an ACP agent's form gets through `asks::elicit_form`, its label the
   message as `<connector name>: <message>`, each question followed by its field's limits, as in `Port (1 to 65535)`).

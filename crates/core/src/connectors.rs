@@ -51,7 +51,7 @@ pub const APPROVAL_TOOL: &str = "connector";
 pub const MAX_NAME: usize = 40;
 pub const MAX_SECRETS: usize = 16;
 const END_FENCE: &str = "[end connector data]";
-const SCRUBBED: &str = "[secret removed]";
+pub(crate) const SCRUBBED: &str = "[secret removed]";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -140,10 +140,58 @@ impl Spec {
     pub fn same(&self, other: &Spec) -> bool {
         (&self.command, &self.args, &self.url) == (&other.command, &other.args, &other.url)
     }
+    /// Every value of how it starts that a server's question must not show ([`crate::asks::elicitation_without`]): the
+    /// command, each argument, and the address's user, password, path and query (whole and each segment or value), as
+    /// written and percent-decoded. The host is not one: the row shows it.
+    pub fn values(&self) -> Vec<String> {
+        let mut out: Vec<String> = std::iter::once(&self.command)
+            .chain(&self.args)
+            .cloned()
+            .collect();
+        if let Ok(u) = url::Url::parse(self.url.trim()) {
+            out.push(u.username().to_owned());
+            out.extend(u.password().map(String::from));
+            out.push(u.path().to_owned());
+            out.extend(u.path_segments().into_iter().flatten().map(String::from));
+            if let Some(q) = u.query() {
+                out.push(q.to_owned());
+                out.extend(
+                    q.split('&')
+                        .map(|pair| pair.split_once('=').map_or(pair, |(_, v)| v).to_owned()),
+                );
+            }
+        }
+        let decoded: Vec<String> = out.iter().filter_map(|v| percent_decoded(v)).collect();
+        out.extend(decoded);
+        out.retain(|v| !v.is_empty());
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
     /// The item's text.
     pub fn text(&self) -> String {
         crate::json_to_string(self).unwrap_or_default()
     }
+}
+
+/// `v` with each `%XX` read as its byte, when it has one and the result is text: `None` when it reads the same.
+pub(crate) fn percent_decoded(v: &str) -> Option<String> {
+    let b = v.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if let (b'%', Some(&[h, l])) = (b[i], b.get(i + 1..i + 3)) {
+            if let (Some(h), Some(l)) = (hex(h), hex(l)) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok().filter(|d| d != v)
 }
 
 /// What a row keeps of why its server failed ([`FAULTS`]), from what the app's own code said: never the words
