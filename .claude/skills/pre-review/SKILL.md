@@ -1,6 +1,6 @@
 ---
 name: pre-review
-description: "Review your own diff before you push it, for the bugs Nova's independent reviewers kept finding: a sibling entry point the fix missed, a fail-open on an unknown or error result, events that replaced polling and miss signals or trigger themselves, a cache or limit smaller than what it serves, indices not shifted when a list is spliced, tests that never drive the real path, and lint traps only CI's clippy catches. Use it before every push and every pull request, after the tests are green and before asking for review."
+description: "Review your own diff before you push it, for the bugs Nova's independent reviewers kept finding: a sibling entry point the fix missed, a fail-open on an unknown or error result, events that replaced polling and miss signals or trigger themselves, a cache or limit smaller than what it serves, indices not shifted when a list is spliced, tests that never drive the real path, lint traps only CI's clippy catches, and the CI failures a push keeps meeting (capture scene lists, Windows paths, secret scanners, streamed-text matchers, merge conflicts after a merge, images in the branch, flaky tests). Use it before every push and every pull request, after the tests are green and before asking for review."
 ---
 
 # Pre-review
@@ -116,6 +116,47 @@ commit of an old pull request.
 - Windows-only code that does not compile on Windows (a nested fn used outside its scope, a `cfg(windows)` import
   unused elsewhere). The scan cannot see this one: read every `#[cfg(windows)]` block in the diff as the compiler would,
   name each item it uses and where that item is defined. #292.
+
+## 8. What CI keeps failing on
+
+Each of these failed CI on one or more of #451 to #462 in a single day, and each was visible before the push. Check the
+ones your diff touches.
+
+- **Run the lint scan first.** `node scripts/lint-traps.mjs --strict` before every push, not after CI. #455 met
+  `await_holding_lock` in CI after section 7 already named it.
+- **A new capture scene needs the scene list.** `desktop/test/capture.mjs` is counted by
+  `scripts/verify-nova.test.mjs` (the number of light and dark loops and the sorted scene list). Add the scene there in
+  the same commit and run `node --test scripts/verify-nova.test.mjs`. #460.
+- **A merge of main into your branch.** When another pull request lands, files that hold lists (the scene list above,
+  tool lists, CORE-API tables) conflict. Keep the union of both sides, keep every negative control, and rerun that
+  file's test. Merge, never rebase. #451 after #460.
+- **Capture in CI's window.** CI shoots at 1024 by 680. A menu or popover opened on a partly visible element can scroll
+  the transcript and close itself. Open without scrolling (`focus({ preventScroll: true })`), close only on scrolling
+  the person does, and shoot once at that size before pushing. A capture that passes here and times out in CI is
+  usually this. #460.
+- **Windows paths.** CI's Windows job is the first real Windows run. Compare paths in canonical form: strip `\\?\`,
+  compare drive letters without case, and treat an 8.3 short name (`RUNNER~1`) as the same folder only when it is the
+  same file. Refuse drive and network (`\\host\share`) paths before resolving them. Test both branches with the
+  platform as a parameter, on the Mac. #460.
+- **Secret scanners read history.** gitleaks scans every commit of the pull request, and a later commit cannot remove
+  a finding without a force-push, which we never do. GitGuardian flags password-shaped literals even in tests.
+  - In tests, write low-entropy placeholders such as `planted-pass` or `planted-token`. Never write a realistic
+    password like `Winter2024!`, or a key-shaped string.
+  - If a key-shaped string is the point of the test, add a `.gitleaks.toml` entry pinned to that file AND that exact
+    line, in the same commit.
+  - Run `gitleaks git --config .gitleaks.toml --log-opts=origin/main..HEAD` before pushing.
+  - #453.
+- **Streamed replies in tests.** Fake agents stream a reply word by word, and rows can split between any two words.
+  Match on decoded text with `turn_said`, never on joined raw JSON bodies. #457, #462.
+- **No images in the branch.** Before-and-after shots go on the never-merged `pr-shots` branch and into the pull
+  request's table (#447 shows how). A squash merge would put PNGs in main. `git diff --stat origin/main...HEAD -- '*.png'`
+  must be empty unless a doc links the image. #453, #456.
+- **A red test your diff does not touch.** Before chasing it:
+  1. Check whether it fails on main's recent runs, or on other pull requests in the same hour.
+  2. Rerun only the failed job, once, after the whole run finishes.
+  3. If it fails again, it is real: report it with the job link and the timing. Never loosen it.
+  - Fixed so far: the terminal Find p95, the `context_handoff` tail race and the wake-turn matcher (#462).
+  - Still watched: the `limit_hold` Windows timeout and `room_tests` reconnect.
 
 ## Done
 
