@@ -440,17 +440,19 @@ impl Api {
     /// being fixed. Refused while the agent works.
     pub fn code_review_fix(&self, thread: i64, ids: Vec<String>) -> R<View> {
         let live = crate::live_of(self)?;
-        if live.reviews.guard().contains(&thread) {
-            return Err(RUNNING.into());
-        }
-        let (r, folder, side) = {
+        let (start, r, folder, side) = {
             let s = live.store.guard();
+            // Exclude new snapshots from the findings read through path checks and turn launch.
+            let start = self.runs.reserve_start(thread).map_err(|_| WORKING)?;
+            if live.reviews.guard().contains(&thread) {
+                return Err(RUNNING.into());
+            }
             idle(&s, thread)?;
             let r = review::load(&s, thread)?;
             let side = (s.thread_side(thread).map_err(|e| e.to_string())?)
                 .filter(|side| !side.agent.is_empty());
             let folder = runs_here(&s, thread)?.ok_or(NO_GIT)?;
-            (r, folder, side)
+            (start, r, folder, side)
         };
         let chosen = r.chosen(&ids)?;
         review::check_files(Path::new(&folder), &chosen)?;
@@ -474,18 +476,23 @@ impl Api {
             }
             None => (None, String::new(), String::new()),
         };
-        self.v2_send_prompt(V2PromptRequest {
-            provider,
-            thread_id: Some(thread.to_string()),
-            project: None,
-            machine: None,
-            model,
-            effort,
-            text,
-            mentions: vec![],
-            worktree: false,
-            permission_mode: None,
-        })?;
+        self.submit_prompt(
+            V2PromptRequest {
+                provider,
+                thread_id: Some(thread.to_string()),
+                project: None,
+                machine: None,
+                model,
+                effort,
+                text,
+                mentions: vec![],
+                worktree: false,
+                permission_mode: None,
+            },
+            None,
+            Some(start),
+        )?
+        .ok_or(WORKING)?;
         live.review_set(thread, &ids, Status::Fixing)?;
         live.review_view(thread)
     }

@@ -1342,16 +1342,21 @@ impl Api {
     /// [`crate::turn::NO_PROJECT`]. A run that then fails to start leaves the prompt and the reason
     /// in the thread and says so on `thread://event`.
     pub fn v2_send_prompt(&self, req: V2PromptRequest) -> R<String> {
-        self.submit_prompt(req, None)?
+        self.submit_prompt(req, None, None)?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
     /// Retry the same steer while another turn is running or starting. A removed row is already handled.
     pub fn v2_try_send_queued(&self, req: V2PromptRequest, row: i64) -> R<bool> {
-        Ok(self.submit_prompt(req, Some(row))?.is_some())
+        Ok(self.submit_prompt(req, Some(row), None)?.is_some())
     }
 
-    fn submit_prompt(&self, req: V2PromptRequest, queued: Option<i64>) -> R<Option<String>> {
+    pub(crate) fn submit_prompt(
+        &self,
+        req: V2PromptRequest,
+        queued: Option<i64>,
+        mut reservation: Option<sequence_core::runs::StartReservation>,
+    ) -> R<Option<String>> {
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1400,7 +1405,6 @@ impl Api {
             );
         }
 
-        let mut reservation = None;
         let (tid, agent, resolved_project, is_working) = if let Some(raw_id) =
             req.thread_id.as_deref().filter(|s| !s.trim().is_empty())
         {
@@ -1418,10 +1422,10 @@ impl Api {
                 // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
                 let working =
                     ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
-                if working && queued.is_some() {
+                if working && (queued.is_some() || reservation.is_some()) {
                     return Ok(None);
                 }
-                if live_app.is_some() && !working {
+                if live_app.is_some() && !working && reservation.is_none() {
                     let Ok(start) = self.runs.reserve_start(tid) else {
                         return Ok(None);
                     };

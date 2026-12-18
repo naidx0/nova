@@ -3879,6 +3879,7 @@ Pilot placed there, a delegate to one) refuses one before anything is made or se
 uncommitted and new files; a thread without a worktree, only changes inside its folder against `HEAD`, including new files),
 cut at 48 KB with the first 100 changed files named and a count of the rest, and the files the diff touches.
 While the review takes its snapshot, `thread_message` refuses to resume the writer on that thread.
+Fix selected reserves the turn before reading findings, so a new review cannot start during path checks or launch.
 If Git fails while producing the patch, the review refuses to start even if Git returned partial output.
 Only a thread that runs on this computer is reviewed (`review::runs_here`, before any diff): a copy of another computer's thread or a shared guest's
 (`thread_files::local_folder`), a side thread sent to a linked computer (its receipt, or the destination kept after it is

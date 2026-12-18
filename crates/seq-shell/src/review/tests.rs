@@ -1106,3 +1106,78 @@ async fn a_review_transcript_is_private_even_to_an_attended_guest_in_the_parent(
     );
     assert!(a.said(run).contains("src/lib.rs"));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_concurrent_review_cannot_start_while_fix_selected_validates_paths() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    // Block only the fix's prefix lookup, in a child process with its own PATH.
+    let Some(dir) = std::env::var_os("SEQ_FIX_BARRIER").map(PathBuf::from) else {
+        let bin = tempfile::tempdir().unwrap();
+        let git = bin.path().join("git");
+        std::fs::write(
+            &git,
+            r#"#!/bin/sh
+case " $* " in
+  *" rev-parse --show-prefix "*)
+    if mv "$SEQ_FIX_BARRIER/arm" "$SEQ_FIX_BARRIER/blocked" 2>/dev/null; then
+      while test -e "$SEQ_FIX_BARRIER/blocked"; do sleep 0.02; done
+    fi ;;
+esac
+PATH="$SEQ_FIX_PATH" exec git "$@"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let paths = std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&path));
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        sequence_core::process::hide_console(&mut cmd);
+        let out = cmd
+            .arg("a_concurrent_review_cannot_start_while_fix_selected_validates_paths")
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .env("SEQ_FIX_PATH", path)
+            .env("SEQ_FIX_BARRIER", bin.path())
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && log.contains("1 passed"),
+            "{log} {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    };
+    let a = boot("fix-race", None, None);
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    a.reviewed(t).await;
+    std::fs::write(dir.join("arm"), "").unwrap();
+    let api = a.api.clone();
+    let fix = tokio::task::spawn_blocking(move || api.code_review_fix(t, vec!["f1".into()]));
+    let blocked = dir.join("blocked");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !blocked.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let concurrent = a.api.code_review_start(t, unnamed()).await;
+    std::fs::remove_file(blocked).unwrap();
+    assert_eq!(concurrent.unwrap_err(), WORKING);
+    assert_eq!(
+        fix.await.unwrap().unwrap().review.findings[0].status,
+        Status::Fixing
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !a.said(t).contains("Fix these findings") {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    a.settled(t).await;
+}
