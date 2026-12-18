@@ -3,7 +3,8 @@ const { createHash } = require("node:crypto");
 const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } = require("node:fs");
 const { mkdtemp, writeFile } = require("node:fs/promises");
 const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { join, posix, win32 } = require("node:path");
 
 // Device widths in CSS pixels. Desktop fills the pane.
 const VIEWPORTS = { desktop: 0, tablet: 768, phone: 390 };
@@ -198,6 +199,15 @@ async function systemOpen(spec, reveal, request, shell) {
   const found = await request("file_locate", { thread: spec.thread, project: spec.project, path });
   if (reveal) return shell.showItemInFolder(found.path);
   if (found.opens !== true) throw Error("Nova never opens a program or a script: it shows it in its folder instead");
+  return checkedFile(found, () => openDocument(shell, found.path));
+}
+
+async function openDocument(shell, path) {
+  const failed = await shell.openPath(path);
+  if (failed) throw Error(failed);
+}
+
+async function checkedFile(found, dispatch) {
   // shell.openPath takes a name, not a descriptor. Recheck synchronously up to dispatch, keeping
   // the handle open through the call. The OS still controls how the receiving app resolves the name.
   const changed = Error("The file changed. Show it in its folder instead.");
@@ -206,12 +216,16 @@ async function systemOpen(spec, reveal, request, shell) {
     if (realpathSync.native(found.path) !== found.path) throw changed;
     fd = openSync(found.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd, { bigint: true });
-    if (!stat.isFile() || Number(stat.size) !== found.size || (process.platform !== "win32" && (stat.mode & 0o111n)))
+    const bundle = process.platform === "darwin" && found.opens === false && /\.app$/i.test(found.path) && stat.isDirectory();
+    if ((!stat.isFile() && !bundle) || Number(stat.size) !== found.size ||
+        (found.opens && process.platform !== "win32" && (stat.mode & 0o111n)))
       throw changed;
     if (found.modified !== null && Number(stat.mtimeMs) !== found.modified) throw changed;
-    const head = Buffer.alloc(Math.min(found.size, 8192));
-    if (readSync(fd, head, 0, head.length, 0) !== head.length || createHash("sha256").update(head).digest("hex") !== found.probe)
-      throw changed;
+    if (found.opens) {
+      const head = Buffer.alloc(Math.min(found.size, 8192));
+      if (readSync(fd, head, 0, head.length, 0) !== head.length || createHash("sha256").update(head).digest("hex") !== found.probe)
+        throw changed;
+    }
     const current = lstatSync(found.path, { bigint: true });
     if (current.dev !== stat.dev || current.ino !== stat.ino || current.ctimeNs !== stat.ctimeNs ||
         current.mode !== stat.mode || realpathSync.native(found.path) !== found.path) throw changed;
@@ -220,11 +234,99 @@ async function systemOpen(spec, reveal, request, shell) {
     throw changed;
   }
   try {
-    const failed = await shell.openPath(found.path);
-    if (failed) throw Error(failed);
+    return await dispatch();
   } finally {
     closeSync(fd);
   }
+}
+
+// Rust returns ordinary drive paths. Only accept an expanded 8.3 component when both names
+// identify the same entry without following a junction or symlink.
+function outputPaths(file, platform = process.platform, real = realpathSync.native, stat = lstatSync) {
+  const windows = platform === "win32";
+  const paths = windows ? win32 : posix;
+  const outside = Error("Outside the output folder");
+  const plain = (name) => {
+    if (windows) {
+      name = name.replace(/^\\\\\?\\/, "");
+      if (!/^[a-z]:\\/i.test(name)) throw outside;
+    }
+    if (!paths.isAbsolute(name) || name.split(/[\\/]/).includes("..")) throw outside;
+    return name;
+  };
+  const checked = (input) => {
+    const name = plain(input);
+    const resolved = plain(real(name));
+    if (name === resolved) return resolved;
+    if (!windows) throw outside;
+    const parts = name.split("\\"), actual = resolved.split("\\");
+    if (parts.length !== actual.length) throw outside;
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i].toLowerCase() === actual[i].toLowerCase()) continue;
+      if (!/~\d+(?:\.[^.]+)?$/.test(parts[i])) throw outside;
+      const entry = (names) => stat(names.slice(0, i + 1).join("\\"), { bigint: true });
+      const a = entry(parts), b = entry(actual);
+      if (a.isSymbolicLink() || b.isSymbolicLink() || !a.ino || a.dev !== b.dev || a.ino !== b.ino) throw outside;
+    }
+    return resolved;
+  };
+  const root = checked(file.root), path = checked(file.path);
+  const below = paths.relative(root, path);
+  if (!below || paths.isAbsolute(below) || /^\.\.(?:[\\/]|$)/.test(below)) throw outside;
+  return { ...file, root, path };
+}
+
+// Only stored ids cross IPC. Resolve afresh even after a system chooser or app lookup.
+async function outputAction(ref, action, app, request, os) {
+  const resolve = async () => outputPaths(await request("output_file", ref));
+  let file = await resolve();
+  const { path } = file;
+  const policy = async () => os.policy([file.root, ...await os.roots()]);
+  const handlers = async () => {
+    const rows = await os.apps(path).catch(() => []);
+    const allowed = await policy();
+    const unique = new Map();
+    for (const { id, name } of rows) if (allowed(id)) unique.set(id, name);
+    const names = [...unique.values()];
+    return [...unique].map(([id, name]) => ({
+      id, name: names.indexOf(name) === names.lastIndexOf(name) ? name : name + " (" + id + ")",
+    }));
+  };
+  let allowed;
+  if (action === "with") {
+    if (file.opens !== true) throw Error("Cannot open this file");
+    if (app === undefined) {
+      app = await os.choose(path);
+      if (!app) return;
+    } else if (!(await handlers()).some(({ id }) => id === app)) throw Error("Unknown application");
+    allowed = await policy();
+    file = await resolve();
+    if (file.path !== path || file.opens !== true) throw Error("The file changed");
+  }
+  return checkedFile(file, () => {
+    switch (action) {
+      case "open":
+        if (file.opens === true) return openDocument(os.shell, path);
+        return os.shell.showItemInFolder(path);
+      case "show": return os.shell.showItemInFolder(path);
+      case "apps": return file.opens === true ? handlers() : [];
+      case "with":
+        if (!allowed(app)) throw Error("Application outside the allowed folders");
+        return os.openWith(path, app);
+      case "path": return os.clipboard.writeText(path);
+      case "copy":
+        if (os.platform === "darwin") return os.clipboard.writeBuffer("public.file-url", Buffer.from(pathToFileURL(path).href));
+        if (os.platform === "win32") return os.copyFile(path);
+        break;
+      case "look":
+        if (os.platform === "darwin") return os.win.previewFile(path);
+        if (os.platform === "win32") return file.stored ? { stored: true } : { path };
+        break;
+      case "share":
+        if (os.platform === "darwin") return os.share(path);
+    }
+    throw Error("Unsupported file action");
+  });
 }
 
 // An artifact's page for the system browser: a new folder only this user can read (mkdtemp makes it 0700) holding a
@@ -239,5 +341,5 @@ async function writePage(html, root = tmpdir()) {
 
 module.exports = {
   VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl,
-  admits, writeDocument, systemOpen,
+  admits, writeDocument, systemOpen, outputAction, outputPaths,
 };
