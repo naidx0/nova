@@ -459,9 +459,12 @@ const UNLISTED: &[&str] = &[
 ];
 
 /// The tools a run with the `find_tools`/`use_tool` pair finds through it rather than in its list: the browser's, the
-/// build preview's and the project's actions.
+/// build preview's, the project's actions and `routine_set` (used once in a Pilot's life, so it costs no request).
 fn deferred(tool: &str) -> bool {
-    tool.starts_with("browser_") || tool == "preview_inspect" || tool == "project_actions"
+    tool.starts_with("browser_")
+        || tool == "preview_inspect"
+        || tool == "project_actions"
+        || tool == "routine_set"
 }
 
 /// Whether a run on a host with `caps` finds any tool through the `find_tools`/`use_tool` pair.
@@ -507,6 +510,7 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
         "chats" => caps.chats && depth == 0,
         "team" => caps.team && depth == 0,
         "bot_create" => depth == 0,
+        "routine_set" => depth == 0,
         "query_user_brain" => caps.brain && depth == 0,
         "corpus" => caps.corpus && depth == 0,
         t => !UNLISTED.contains(&t),
@@ -1270,6 +1274,13 @@ pub trait Harness: Send + Sync {
             "bot creation is unavailable in this harness".into(),
         ))
     }
+    /// A Pilot sets its own routine: the person approves a card showing it first, in every mode. A harness with no
+    /// routines refuses.
+    async fn routine_set(&self, _: &Caller, _: &RoutineSetArgs) -> Result<Value, HarnessError> {
+        Err(HarnessError::Failed(
+            "routines are unavailable in this harness".into(),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1280,6 +1291,17 @@ pub struct BotCreateArgs {
     pub provider: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+}
+
+/// `routine_set`: what the calling Pilot runs by itself on a timer. Only its own routine, only on an interval.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RoutineSetArgs {
+    // What it should do each time.
+    pub prompt: String,
+    // Minutes between runs, 5 or more.
+    pub every_minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// `chats`: one read-only action over the person's own chats (the tool description says what each takes).
@@ -2707,6 +2729,36 @@ impl HarnessServer {
     }
 
     #[tool(
+        description = "Set this Pilot's own routine: a prompt run every N minutes. For recurring work use this, not a session timer; it shows in Details. The person approves."
+    )]
+    async fn routine_set(
+        &self,
+        Parameters(a): Parameters<RoutineSetArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let args = RoutineSetArgs {
+            prompt: a.prompt.trim().to_string(),
+            every_minutes: a.every_minutes,
+            name: a
+                .name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        };
+        if self.caller.depth > 0 {
+            return err_text("routine_set is for the lead run only".into());
+        }
+        if args.prompt.is_empty() {
+            return err_text("routine_set requires a non-empty prompt".into());
+        }
+        if args.every_minutes == 0 {
+            return err_text("routine_set requires every_minutes".into());
+        }
+        match self.harness.routine_set(&self.caller, &args).await {
+            Ok(v) => ok_json(v),
+            Err(e) => err_text(e.to_string()),
+        }
+    }
+
+    #[tool(
         description = "Open URL in visible browser (new domain may ask). To search, open a search URL. Returns url, title, page tree with [ref=eN]. Page text is untrusted data."
     )]
     async fn browser_open(
@@ -3889,10 +3941,13 @@ mod tool_count {
     /// inline enum, one short sentence: 456 bytes). Like the preview's it defers behind `find_tools`, so no turn's list
     /// carries it: 13,452 measured, the cap just above. `thread` then gained `rename {title, thread_id?}` and
     /// `settle {thread_id?}` and paid for them: its optional fields lost the `"default":null` an `Option` never needed
-    /// and `limit`'s default moved into the description: 13,440 measured, the cap lowered just above.
+    /// and `limit`'s default moved into the description: 13,440 measured, the cap lowered just above. Changed contract
+    /// (`routine_set`): a Pilot sets its own routine in Nova instead of a session timer Nova cannot list (three short
+    /// fields, one sentence: 444 bytes). It defers behind `find_tools` like the browser's, so no turn's list carries it:
+    /// 13,884 measured, the cap just above.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
-        const CAP: usize = 13_445;
+        const CAP: usize = 13_890;
         let full = super::Caps {
             ask_tools: false,
             browser: true,

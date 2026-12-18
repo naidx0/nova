@@ -327,7 +327,7 @@ const BROWSER_TOOLS: [&str; 8] = [
     "browser_write",
 ];
 
-const LEAD_TOOLS: [&str; 12] = [
+const LEAD_TOOLS: [&str; 13] = [
     "artifact",
     "await",
     "bot_create",
@@ -336,6 +336,7 @@ const LEAD_TOOLS: [&str; 12] = [
     "inbox",
     "memory",
     "repo",
+    "routine_set",
     "run_read",
     "run_search",
     "show",
@@ -372,6 +373,53 @@ impl Harness for Capable {
     async fn bot_create(&self, _: &Caller, args: &BotCreateArgs) -> Result<Value, HarnessError> {
         Ok(serde_json::to_value(args).unwrap())
     }
+    async fn routine_set(&self, _: &Caller, args: &RoutineSetArgs) -> Result<Value, HarnessError> {
+        Ok(serde_json::to_value(args).unwrap())
+    }
+}
+
+/// A Pilot's own routine: the server trims what it is given, refuses what cannot be one, and reaches the host only
+/// for the lead run. (The 5 minute floor, the one routine per Pilot and the person's yes are the host's, tested where
+/// the routine is saved.)
+#[tokio::test]
+async fn routine_set_refuses_what_cannot_be_a_routine_and_routes_the_rest() {
+    let c = client(Arc::new(Capable(Caps::default())), 0).await;
+    for args in [
+        json!({"every_minutes": 7}),
+        json!({"prompt": "  ", "every_minutes": 7}),
+        json!({"prompt": "sweep"}),
+        json!({"prompt": "sweep", "every_minutes": 0}),
+    ] {
+        let result = c
+            .call_tool(
+                CallToolRequestParams::new("routine_set")
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await;
+        assert!(
+            result.is_err() || result.unwrap().is_error == Some(true),
+            "{args}"
+        );
+    }
+    let (ok, result) = call(
+        &c,
+        "routine_set",
+        json!({"prompt": " sweep ", "every_minutes": 7, "name": "  "}),
+    )
+    .await;
+    assert!(ok, "{result}");
+    assert_eq!(result, json!({"prompt": "sweep", "every_minutes": 7}));
+    let below = client(Arc::new(Capable(Caps::default())), 1).await;
+    let (ok, result) = call(
+        &below,
+        "routine_set",
+        json!({"prompt": "sweep", "every_minutes": 7}),
+    )
+    .await;
+    assert!(
+        !ok && result.as_str().unwrap().contains("lead run only"),
+        "{result}"
+    );
 }
 
 #[tokio::test]
@@ -929,6 +977,8 @@ async fn each_run_lists_only_the_tools_it_can_use() {
     // (ticket 85): and `query_user_brain` where the host has the person's imported history (brain_tool.rs).
     let mut want: Vec<&str> = LEAD_TOOLS.into();
     want.extend(["find_tools", "use_tool"]);
+    // `routine_set` defers behind the pair too: a Pilot finds it there, it is no turn's listed tool.
+    want.retain(|n| *n != "routine_set");
     want.extend(["chats", "computer", "corpus", "query_user_brain"]);
     want.sort();
     assert_eq!(names(&client(Arc::new(Capable(app)), 0).await).await, want);
@@ -978,7 +1028,7 @@ async fn each_run_lists_only_the_tools_it_can_use() {
         path: dir.join("missing.sock"),
     };
     let mut lean: Vec<&str> = LEAD_TOOLS.into();
-    lean.retain(|n| !["bot_create", "handoff"].contains(n));
+    lean.retain(|n| !["bot_create", "handoff", "routine_set"].contains(n));
     assert_eq!(names(&client(Arc::new(dead), 0).await).await, lean);
     // The count Settings shows is the most a run lists.
     assert_eq!(want.len() as u32, TOOL_COUNT);
@@ -1186,6 +1236,8 @@ async fn browser_and_computer_are_listed_only_once_switched_on() {
     // Lane C1: the browser's tools defer behind the toolsearch pair once its switch is on.
     let mut want: Vec<&str> = LEAD_TOOLS.into();
     want.extend(["find_tools", "use_tool"]);
+    // `routine_set` defers behind the pair too: a Pilot finds it there, it is no turn's listed tool.
+    want.retain(|n| *n != "routine_set");
     want.push("computer");
     want.sort();
     let got = names(&c).await;
