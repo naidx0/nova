@@ -1127,27 +1127,25 @@ impl Api {
             .filter(|t| coding_row(t))
             .map(|t| t.id)
             .collect();
-        let (started, side_devices, agents, pins, owners) = self
-            .reads(move |s| {
-                let agents: HashMap<i64, String> = top_ids
-                    .iter()
-                    .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
-                    .collect();
-                let pins: HashMap<i64, String> = top_ids
-                    .into_iter()
-                    .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
-                    .collect();
-                let started: HashMap<i64, i64> = live_ids
-                    .into_iter()
-                    .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
-                    .collect();
-                let devices: HashMap<i64, String> = side_ids
-                    .into_iter()
-                    .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
-                    .collect();
-                Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
-            })
-            .unwrap_or_default();
+        let (started, side_devices, agents, pins, owners) = self.reads(move |s| {
+            let agents: HashMap<i64, String> = top_ids
+                .iter()
+                .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
+                .collect();
+            let pins: HashMap<i64, String> = top_ids
+                .into_iter()
+                .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
+                .collect();
+            let started: HashMap<i64, i64> = live_ids
+                .into_iter()
+                .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
+                .collect();
+            let devices: HashMap<i64, String> = side_ids
+                .into_iter()
+                .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
+                .collect();
+            Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
+        })?;
         // Each folder here by its repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = snap
             .threads
@@ -1193,7 +1191,7 @@ impl Api {
             } else {
                 0
             };
-            // The room's host, else the computer the thread is pinned to run on: either way its turns run there.
+            // A synced copy runs on its owner, even before the circle has supplied its key.
             let host = summary
                 .and_then(|r| r.host_device_id.as_deref())
                 .filter(|k| !k.is_empty());
@@ -1201,14 +1199,20 @@ impl Api {
                 .get(&t.id)
                 .map(String::as_str)
                 .filter(|k| !k.is_empty());
-            let target = host.or(pin);
+            let owner = owners.get(&t.id);
+            let target = match owner {
+                Some(o) => o.key.as_deref(),
+                None => host.or(pin),
+            };
             let (machine_name, machine_transport) =
                 match target.and_then(|k| device_by_key.get(k).copied()) {
-                    Some(dev) => (dev.name.clone(), device_transport(dev)),
-                    None if target.is_some() && target != local_key => {
+                    Some(dev) if owner.is_none() || !dev.this => {
+                        (dev.name.clone(), device_transport(dev))
+                    }
+                    _ if owner.is_some() || (target.is_some() && target != local_key) => {
                         ("Another computer".to_string(), "relay".to_string())
                     }
-                    None => (local_name.clone(), "local".to_string()),
+                    _ => (local_name.clone(), "local".to_string()),
                 };
             let branch = t
                 .worktree
@@ -1231,7 +1235,7 @@ impl Api {
             } else {
                 t.title.clone()
             };
-            let (repo, folder) = match owners.get(&t.id) {
+            let (repo, folder) = match owner {
                 Some(o) => (o.project.as_deref().map(project_repo), None),
                 None => (
                     t.project
