@@ -336,6 +336,8 @@ test("flat confirmation, aligned empty states and disabled switches follow the p
   assert.doesNotMatch(rule(".prEmpty"), /margin: auto/);
   assert.match(rule(".prSwitch > button:disabled"), /cursor: not-allowed/);
   assert.match(rule(".prKind"), /var\(--sans\)/);
+  assert.match(rule(".prMeta .prBase"), /white-space: nowrap/);
+  assert.match(rule(".prMeta .prBase"), /flex-shrink: 0/);
   assert.match(rule(".prMergeOptions .menu"), /grid-area: 2 \/ 1/);
   assert.match(rule(".prLog"), /inset 0 0 0 .*var\(--line\)/);
 });

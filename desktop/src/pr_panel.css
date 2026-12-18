@@ -74,6 +74,11 @@
   min-width: 0;
   white-space: normal;
 }
+.prMeta .prBase {
+  flex-shrink: 0;
+  white-space: nowrap;
+  max-width: 40%;
+}
 .prState {
   display: flex;
   flex-direction: column;

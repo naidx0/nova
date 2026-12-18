@@ -380,7 +380,7 @@ export function PrView({ data, thread, refresh, note }: {
         <div className="prMeta">
           <span className="mono truncate">{s.head}</span>
           <ChevronRight />
-          <span className="mono truncate">{s.base}</span>
+          <span className="mono truncate prBase" title={s.base}>{s.base}</span>
           {s.additions != null && (
             <span className="stats">
               <span className="green">+{s.additions}</span> <span className="red">−{s.deletions ?? 0}</span>
