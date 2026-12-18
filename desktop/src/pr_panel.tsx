@@ -323,6 +323,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   const id = Number(thread);
   const generation = useRef(0);
   const [data, setData] = useState<PrPanelData>();
+  const active = useRef(false);
   const wait = useRef(POLL_MIN);
   const last = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -353,6 +354,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
     timer.current = setTimeout(() => void read(), next);
   }, [id, hidden]);
   useEffect(() => {
+    active.current = !hidden;
     const cancel = () => {
       generation.current++;
       reading.current = "no";
@@ -372,6 +374,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
         void read();
     });
     return () => {
+      active.current = false;
       cancel();
       document.removeEventListener("visibilitychange", shown);
       off();
@@ -381,6 +384,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   return (
     <div className="scroll prPanel">
       <PrView data={data} thread={id} refresh={() => {
+        if (!active.current) return;
         wait.current = POLL_MIN;
         void read();
       }} />
