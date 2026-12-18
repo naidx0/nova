@@ -345,10 +345,24 @@ export type PrStatus = {
   mergeability: Mergeability;
 };
 export type PrComment = { id: string; author: string; body: string; url: string; state?: string; association: string };
+export type MergeMethod = "merge" | "squash" | "rebase";
 export type PrDetail = {
   threads: { path: string; line: number | null; outdated: boolean; comments: PrComment[] }[];
   reviews: PrComment[];
   participants: string[];
+};
+/** The engine's merge of the shown head (`crate::pr_merge`): the panel only draws it. */
+export type PrMerge = {
+  state: "idle" | "merging" | "queued" | "merged" | "refused" | "unknown";
+  reason?: string;
+  url: string;
+  head: string;
+  can_merge: boolean;
+  method: MergeMethod;
+  /** The repository deletes merged branches itself. */
+  delete_branch: boolean;
+  /** The base requires a merge queue: gh is never asked to delete the branch. */
+  merge_queue: boolean;
 };
 export type PrWatch = {
   watching: boolean;
@@ -363,6 +377,8 @@ export type PrPanelData = {
   status: PrStatus | { state: "none" } | { state: "unknown"; why: string };
   detail: PrDetail | { error: string } | null;
   watch: PrWatch;
+  /** Absent from a read made before the engine held merges. */
+  merge?: PrMerge | null;
 };
 
 export type ProjectScope = { thread?: string; project?: string };
@@ -1637,6 +1653,13 @@ export interface DesktopRpc {
   thread_namer: [NoArgs, string | null];
   thread_namers: [NoArgs, Array<string>];
   thread_pr_panel: [{ thread_id: number }, PrPanelData];
+  pr_merge: [
+    {
+      thread_id: number; url: string; head: string; base: string; method: MergeMethod; delete_branch: boolean;
+      delete_branch_default: boolean;
+    },
+    PrMerge,
+  ];
   pr_check_log: [{ thread_id: number; url: string }, { log: string }];
   thread_pr_watch: [{ thread_id: number; on: boolean }, PrWatch];
   thread_pr_watch_state: [{ thread_id: number }, PrWatch];
