@@ -436,7 +436,12 @@ pub fn validate(
         url: d.url.trim().into(),
         rev: String::new(),
     };
-    if spec.text().len() > MAX_LAUNCH {
+    // Measured as kept: with a revision of the length its save will give it.
+    let kept = Spec {
+        rev: crate::ids::new_id().compact_hex(),
+        ..spec.clone()
+    };
+    if kept.text().len() > MAX_LAUNCH {
         return Err(format!(
             "The command and its arguments are too long to keep in the credential store (at most {MAX_LAUNCH} characters)."
         ));
@@ -1303,6 +1308,18 @@ impl Store {
         read_spec(&*self.spec_store(), id, rev)
     }
 
+    /// Connector `id`'s current save (`launch_rev`) as the row names it, without reading its launch spec. `None`: no row.
+    pub fn connector_launch_rev(&self, id: &str) -> rusqlite::Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT COALESCE(json_extract(profile, '$.launch_rev'), '') FROM connectors WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn connectors(&self) -> rusqlite::Result<Vec<Connector>> {
         let mut st = self
             .conn
@@ -1493,7 +1510,13 @@ pub fn add(
             return Err(format!("The credential store did not keep {}: {e}", s.key));
         }
     }
-    store.put_connector(&c).map_err(|e| e.to_string())?;
+    if let Err(e) = store.put_connector(&c) {
+        // The spec or the row was not kept: nothing this add wrote stays behind.
+        for s in secrets {
+            let _ = vault.delete(&c.id, &s.key);
+        }
+        return Err(e.to_string());
+    }
     // The row as kept: with the revision of its launch spec.
     Ok(store
         .connector(&c.id)

@@ -853,6 +853,11 @@ impl Harness for AppHarness {
             .await
     }
 
+    fn connector_current(&self, connector: &str, rev: &str) -> bool {
+        let row = self.0.store.guard().connector_launch_rev(connector);
+        !rev.is_empty() && row.ok().flatten().as_deref() == Some(rev)
+    }
+
     async fn connector_run_authorize(
         &self,
         caller: &Caller,

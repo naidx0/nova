@@ -3182,7 +3182,10 @@ row's `launch_rev` (another save wrote it), leaves the row with no command or ad
 specs from this process's credential store (`connectors::use_keychain`, set by the app and by `seqd` at start). The
 wrapper's command line names the save, `seqd connector-run --id <id> --rev <launch_rev>`: the app authorizes it only
 while the row still has that `launch_rev`, and the wrapper starts only a spec with that `rev`, so a run launched before a
-connector was removed and added again (or changed) starts nothing. A row an older build wrote moves its command line or
+connector was removed and added again (or changed) starts nothing. The wrapper's socket token is minted for that save
+too (`seq_mcp::TokenScope::Connector { rev }`), and every request it makes is refused once the row names another
+(`Harness::connector_current`), so a wrapper still running from the old save gets no further answer. An add whose spec
+or row the store refuses deletes the secrets it wrote; the 2,560-byte limit is measured on the spec with its revision. A row an older build wrote moves its command line or
 address into the credential store at start (`connectors::move_launch_specs`), the row rewritten without it and without
 its `last_error` in the same statement; one the store does not keep stays as it was, reads `keychain`, and moves at a
 later start. Remove deletes the item with the row's secrets. Each secret stays its own item beside it (one item cannot
