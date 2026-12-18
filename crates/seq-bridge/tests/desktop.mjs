@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -1231,4 +1231,21 @@ test("project history detail keeps the saved folder of an archived import", asyn
   assert.equal(home.workbench.threads.length, 0);
   assert.equal((await call("archived_threads"))[0].id, thread);
   assert.equal((await call("detail", { thread })).imported.folder, folder);
+});
+
+test("project history requires a fresh selection when a CLI home moves onto a project", async t => {
+  const { call, env, project } = await session(t);
+  logs(env)("codex", project, "ordinary", 1);
+  const { items } = await call("history.list");
+  assert.equal(items[0].sensitive, false);
+  const home = join(env.HOME, ".claude");
+  renameSync(home, join(env.HOME, "previous-claude"));
+  symlinkSync(project, home, "junction");
+  const result = await call("history.import", { items });
+  assert.deepEqual([result.added, result.failed], [0, 1]);
+  assert.equal((await call("home")).workbench.threads.length, 0);
+  const fresh = await call("history.list");
+  assert.equal(fresh.items[0].resolved, items[0].resolved);
+  assert.equal(fresh.items[0].sensitive, true);
+  assert.equal((await call("history.import", { items: fresh.items })).added, 1);
 });

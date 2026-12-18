@@ -5967,7 +5967,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   Discovery omits previous imports, Nova sessions and Nova worktrees. It returns no message content.
   All `history.*` calls are local to the desktop, unavailable through Connect or shared sessions.
 - `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
-  session, original path and resolved target, and stores only the canonical project folder. A changed target requires a fresh selection. It emits `history://progress {done, total}` and returns
+  session, original path and resolved target, and stores only the canonical project folder. A changed target or a
+  folder that became sensitive since discovery requires a fresh selection. It emits `history://progress {done, total}` and returns
   `{added, skipped, failed, thread: string | null, batch: string | null}` with the newest new thread and an undo
   handle when any were added. Duplicate selections count once. An imported thread's `detail`
   includes `imported: {provider, model, folder: string | null, truncated?: true}`. The saved canonical folder stays

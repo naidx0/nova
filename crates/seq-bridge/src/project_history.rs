@@ -214,10 +214,10 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
     let batch = sequence_core::ids::new_id().to_string();
     let mut selected: HashMap<_, _> = items
         .into_iter()
-        .map(|i| ((i.key, i.resolved), (i.file, i.path)))
+        .map(|i| ((i.key, i.resolved), (i.file, i.path, i.sensitive)))
         .collect();
     let total = selected.len();
-    let names: HashSet<_> = selected.values().map(|(file, _)| file.clone()).collect();
+    let names: HashSet<_> = selected.values().map(|(file, ..)| file.clone()).collect();
     let (mut added, mut skipped, mut newest) = (0, 0, None);
     let progress = |done: usize| {
         api.events
@@ -246,7 +246,11 @@ pub fn import(api: &Api, items: Vec<Item>) -> R<Value> {
                 continue;
             };
             let identity = (item.key, item.resolved);
-            if selected.get(&identity) != Some(&(item.file, item.path)) {
+            let Some((file, label, was_sensitive)) = selected.get(&identity) else {
+                continue;
+            };
+            // A CLI home can move onto the same project after the person saw the picker.
+            if item.file != *file || item.path != *label || (item.sensitive && !was_sensitive) {
                 continue;
             }
             selected.remove(&identity);
