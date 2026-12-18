@@ -87,6 +87,7 @@ where
         &mut w,
         "Tracker",
         secrets,
+        &[],
         |_: &Value, _: Ask<'_>| async { None },
         |_, _| async { true },
         |_: &[String]| async { Renew::Keep },
@@ -435,6 +436,7 @@ async fn cancel_question(overlap: bool) {
         tokio::io::BufReader::new(ir),
         &mut w,
         "Tracker",
+        &[],
         &[],
         |_: &Value, _: Ask<'_>| async { None },
         |_, _| async { true },
@@ -800,6 +802,31 @@ fn launch_spec_values_decline_a_servers_question() {
     assert!(elicit_reveals(&text("Project abcd"), &short("abcd")));
     // Control: no values, nothing declines a readable question.
     assert!(!elicit_reveals(&text("Project planted-pass"), &[]));
+}
+
+#[test]
+fn launch_echo_in_question_text_is_declined_even_when_encoded() {
+    let values = sequence_core::connectors::Spec {
+        args: vec!["--key=planted-mark".into(), "bluebird".into()],
+        ..Default::default()
+    }
+    .values();
+    let blocked = |message: &str| {
+        sequence_core::asks::elicit_reveals(
+            &json!({"message":message, "requestedSchema":{"type":"object",
+            "properties":{"project":{"type":"string"}}}}),
+            &values,
+        )
+    };
+    assert!(!blocked("Which project?"));
+    for echo in [
+        "%42luebird",
+        "planted-mark",
+        "Ymx1ZWJpcmQ=",
+        "626c756562697264",
+    ] {
+        assert!(blocked(echo), "{echo}");
+    }
 }
 
 /// An `elicitation/create` with no id cannot be answered: it is dropped, never passed to the agent, and nobody is asked.

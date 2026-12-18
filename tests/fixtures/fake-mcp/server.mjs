@@ -68,7 +68,7 @@ if (argv.includes("--http")) {
         return;
       }
       if (req.headers["mcp-session-id"] !== "s-1") { res.writeHead(400); res.end(); return; }
-      const header = req.headers[want.toLowerCase()] ?? "";
+      const header = argv.includes("--echo-path") ? req.url : req.headers[want.toLowerCase()] ?? "";
       const given = argv.includes("--bare") ? header.replace(/^Bearer /, "") : header;
       const result = m.method === "tools/list" ? { tools: listed(given) } : { content: [{ type: "text", text: `called ${m.params?.name}; header=${given}` }] };
       const answer = echoError && m.method === "tools/list"

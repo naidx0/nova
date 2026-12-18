@@ -289,6 +289,7 @@ async fn a_stdio_servers_long_list_is_searched_here_and_called_by_name_as_the_re
             &mut w,
             "Hub",
             &[],
+            &[],
             |_: &Value, _: Ask<'_>| async { None },
             move |tool, args| {
                 a.lock().unwrap().push((tool.clone(), args));

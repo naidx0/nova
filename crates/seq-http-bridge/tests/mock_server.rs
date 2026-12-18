@@ -181,6 +181,27 @@ async fn list_tools_over_json_and_event_streams_keeps_the_session_and_headers() 
 }
 
 #[tokio::test]
+async fn launch_echo_is_scrubbed_even_for_direct_bridge_callers() {
+    let (url, _) = mock(true).await;
+    let b = Bridge::new(
+        &format!("{url}/tools?x=content"),
+        &key(),
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let tools = b.tools().await.unwrap();
+    assert_eq!(tools.len(), 3);
+    let got = b
+        .send(&json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"a"}}))
+        .await
+        .unwrap();
+    assert_eq!(
+        got[0]["result"]["content"][0]["text"],
+        "key is [secret removed]"
+    );
+}
+
+#[tokio::test]
 async fn send_returns_every_message_of_a_stream_and_202_is_empty() {
     let (url, _) = mock(true).await;
     let b = Bridge::new(&url, &key(), Duration::from_secs(10)).unwrap();

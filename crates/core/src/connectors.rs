@@ -140,7 +140,7 @@ impl Spec {
     pub fn same(&self, other: &Spec) -> bool {
         (&self.command, &self.args, &self.url) == (&other.command, &other.args, &other.url)
     }
-    /// Every value of how it starts that a server's question must not show ([`crate::asks::elicit_reveals`]): the
+    /// Values to keep out of server output and questions: the
     /// command, each argument, and the address's user, password, path and query (whole and each segment or value), as
     /// written and percent-decoded. The host is not one: the row shows it.
     pub fn values(&self) -> Vec<String> {
@@ -148,12 +148,20 @@ impl Spec {
             .chain(&self.args)
             .cloned()
             .collect();
+        // A flag, DSN or shell command can be a single argument. Servers also echo just its value.
+        for arg in &self.args {
+            for part in arg.split(|c: char| c.is_whitespace() || c == ';') {
+                let value = part.split_once('=').map_or(part, |(_, v)| v);
+                out.push(value.trim_matches(['\'', '"']).to_owned());
+            }
+        }
         if let Ok(u) = url::Url::parse(self.url.trim()) {
             out.push(u.username().to_owned());
             out.extend(u.password().map(String::from));
             out.push(u.path().to_owned());
             out.extend(u.path_segments().into_iter().flatten().map(String::from));
             if let Some(q) = u.query() {
+                out.extend(u.query_pairs().map(|(_, v)| v.into_owned()));
                 out.push(q.to_owned());
                 out.extend(
                     q.split('&')
@@ -1956,7 +1964,7 @@ pub fn claude_config(base: &str, extra: &[Launch]) -> String {
 }
 
 // A connector already has these values. Keep common echoes out of the transcript, including JSON-escaped text.
-fn secret_forms(secrets: &[String]) -> Vec<String> {
+pub(crate) fn secret_forms(secrets: &[String]) -> Vec<String> {
     use base64::{
         engine::general_purpose::{STANDARD, URL_SAFE},
         Engine,
@@ -2000,6 +2008,9 @@ fn secret_forms(secrets: &[String]) -> Vec<String> {
             }
         }
     }
+    for form in &mut forms {
+        *form = form.to_lowercase();
+    }
     // A padded string must win over its unpadded prefix, likewise overlapping credentials.
     forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     forms.dedup();
@@ -2012,13 +2023,134 @@ pub fn scrub(text: &str, secrets: &[String]) -> String {
 }
 
 fn redact(text: &str, forms: &[String]) -> String {
-    let mut out = text.to_owned();
-    for s in forms {
-        if out.contains(s.as_str()) {
-            out = out.replace(s.as_str(), SCRUBBED);
+    if forms.is_empty() || text.len() < 4 {
+        return text.to_owned();
+    }
+    let out = redact_plain(text, forms);
+    // Catch partial percent escapes, including escaped letters. Do not decode clean text.
+    if out.contains('%') {
+        let decoded = match percent_decode(&out) {
+            Ok(Some(t)) => t,
+            Ok(None) => return out,
+            Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+        };
+        let clean = redact_plain(&decoded, forms);
+        if clean != decoded {
+            return clean;
         }
     }
     out
+}
+
+fn redact_plain(text: &str, forms: &[String]) -> String {
+    let mut out = text.to_owned();
+    let mut folded = text.to_lowercase();
+    for s in forms {
+        if !folded.contains(s) {
+            continue;
+        }
+        // Case folding can change UTF-8 offsets. Never index the original with those offsets.
+        if !out.is_ascii()
+            && out
+                .chars()
+                .any(|c| c.to_lowercase().map(char::len_utf8).sum::<usize>() != c.len_utf8())
+        {
+            return SCRUBBED.into();
+        }
+        let mut clean = String::new();
+        let mut start = 0;
+        for (at, _) in folded.match_indices(s) {
+            clean.push_str(&out[start..at]);
+            clean.push_str(SCRUBBED);
+            start = at + s.len();
+        }
+        clean.push_str(&out[start..]);
+        out = clean;
+        folded = out.to_lowercase();
+    }
+    out
+}
+
+/// Scrub decoded fields before fencing, truncation, or storage. Reuse the forms across the whole reply.
+pub fn scrub_output(messages: &mut [Value], secrets: &[String]) {
+    let forms = secret_forms(secrets);
+    for v in messages {
+        redact_value(v, &forms, false);
+    }
+}
+
+fn protocol_key(key: &str) -> bool {
+    matches!(
+        key,
+        "jsonrpc" | "id" | "method" | "params" | "result" | "error" | "code" | "message"
+    ) || matches!(
+        key,
+        "tools" | "name" | "description" | "title" | "annotations" | "readOnlyHint"
+    ) || matches!(
+        key,
+        "inputSchema"
+            | "outputSchema"
+            | "type"
+            | "properties"
+            | "required"
+            | "items"
+            | "additionalProperties"
+            | "enum"
+    ) || matches!(
+        key,
+        "content"
+            | "structuredContent"
+            | "isError"
+            | "text"
+            | "resource"
+            | "uri"
+            | "mimeType"
+            | "blob"
+            | "data"
+            | "_meta"
+    ) || matches!(
+        key,
+        "nextCursor" | "protocolVersion" | "capabilities" | "serverInfo" | "version"
+    )
+}
+
+fn protocol_type(t: &str) -> bool {
+    matches!(t, "text" | "image" | "audio" | "resource" | "resource_link")
+        || matches!(
+            t,
+            "object" | "string" | "number" | "integer" | "boolean" | "array" | "null"
+        )
+}
+
+fn redact_value(v: &mut Value, forms: &[String], data: bool) {
+    if forms.is_empty() {
+        return;
+    }
+    match v {
+        Value::String(s) => *s = redact(s, forms),
+        Value::Array(a) => a.iter_mut().for_each(|x| redact_value(x, forms, data)),
+        Value::Object(o) => {
+            for (key, mut value) in std::mem::take(o) {
+                // Protocol keys and type tags can themselves be ordinary launch words (/tools, text).
+                // Inside a tool's own data, keys are server output too.
+                let fixed = !data && protocol_key(&key);
+                let tag = !data && key == "type" && value.as_str().is_some_and(protocol_type);
+                if !tag {
+                    redact_value(
+                        &mut value,
+                        forms,
+                        data || matches!(
+                            key.as_str(),
+                            "structuredContent" | "data" | "_meta" | "toolResult"
+                        ),
+                    );
+                }
+                let key = if fixed { key } else { redact(&key, forms) };
+                o.insert(key, value);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A message from the agent to the server, as the wrapper sees it.
@@ -2733,22 +2865,22 @@ pub fn server_line_in(
     allow: Option<&[(&str, Scope)]>,
 ) -> String {
     let forms = secret_forms(secrets);
-    let read = read_server_line(line, &forms);
+    let read = read_server_line(line);
     forward_server_line(read, name, calls, &forms, allow)
 }
 
 // Keep interception and forwarding on the same object: the one the server sent, so a wrapper value that reads like a
-// method never changes what a message is. Only what goes on is redacted ([`forward_server_line`]), and an unreadable
-// line only ever as redacted text. The wire size is checked before redaction can shrink it, and after it.
-fn read_server_line(line: &str, forms: &[String]) -> Result<Value, String> {
-    if line.len() <= MAX_SERVER_LINE && redact(line, forms).len() <= MAX_SERVER_LINE {
+// method never changes what a message is. Only what goes on is redacted ([`forward_server_line`]).
+// An unreadable line is used solely to recover a pending request id.
+fn read_server_line(line: &str) -> Result<Value, String> {
+    if line.len() <= MAX_SERVER_LINE {
         if let Ok(v) = crate::json_from_str::<Value>(&lone_surrogates_replaced(line)) {
             if v.as_object().is_some_and(|o| !ambiguous(o)) {
                 return Ok(v);
             }
         }
     }
-    Err(redact(line, forms))
+    Err(line.to_owned())
 }
 
 fn forward_server_line(
@@ -2795,12 +2927,20 @@ fn forward_server_line(
     let tool_like = ["content", "structuredContent", "toolResult"]
         .iter()
         .any(|k| v["result"].get(k).is_some());
+    redact_value(&mut v, forms, false);
+    if !forms.is_empty() && v.to_string().len() > MAX_SERVER_LINE {
+        return error_line(
+            &v["id"],
+            -32700,
+            "The connector's reply was too large and was withheld",
+        );
+    }
     match tool {
         Some(tool) => fence_reply(&mut v, name, &tool),
         None if is_reply && tool_like => fence_reply(&mut v, name, "a tool call"),
         None => {}
     }
-    redact(&v.to_string(), forms)
+    v.to_string()
 }
 
 pub use process_wrap::tokio::ChildWrapper as ServerChild;
@@ -2965,6 +3105,7 @@ where
         output,
         name,
         secrets,
+        &[],
         refuse,
         approve,
         keep,
@@ -3019,7 +3160,7 @@ async fn handshake(
         w.flush().await?;
         let answered = async {
             while let Some(l) = r.next_line().await? {
-                let Ok(v) = read_server_line(&l, &[]) else {
+                let Ok(v) = read_server_line(&l) else {
                     continue;
                 };
                 if v.get("method").is_none() && v.get("id") == init.get("id") {
@@ -3083,6 +3224,7 @@ pub async fn relay_renewing<R, W, X, Xut, F, Fut, N, Nut, E, Eut>(
     mut output: W,
     name: &str,
     secrets: &[String],
+    launch: &[String],
     refuse: X,
     approve: F,
     renew: N,
@@ -3102,7 +3244,8 @@ where
     Eut: std::future::Future<Output = Value>,
 {
     let (mut to_server, mut server) = pipes(child.as_mut())?;
-    let mut forms = secret_forms(secrets);
+    // Short launch words such as npx must not disable questions or take part in token renewal.
+    let mut forms = secret_forms(&[secrets, launch].concat());
     let mut short = secrets.iter().any(|s| s.len() < 8);
     let mut started = secrets.to_vec();
     let mut agent = input.lines();
@@ -3238,7 +3381,7 @@ where
                 }
                 l = server.next_line(), if stopped.is_none() => {
                     let Some(l) = l? else { break };
-                    let read = read_server_line(&l, &forms);
+                    let read = read_server_line(&l);
                     if let Some(elicit) = &elicit {
                         let asked = read.as_ref().ok().filter(|m| m["method"] == "elicitation/create");
                         if let Some(m) = asked {
@@ -3251,7 +3394,7 @@ where
                             // Judged on what the server sent: a card that would show a secret is declined, and
                             // nothing on it is rewritten.
                             let params = Some(m["params"].clone()).filter(|p| {
-                                !short && !calls.is_empty() && asking.is_none() && !crate::asks::elicit_reveals(p, &forms)
+                                !short && !calls.is_empty() && asking.is_none() && !crate::asks::elicit_reveals_forms(p, &forms)
                             });
                             if let Some(params) = params {
                                 asking = Some(OpenQuestion { id, during: calls.keys().cloned().collect(), answer: Box::pin(elicit(params)) });
@@ -4741,6 +4884,38 @@ mod tests {
         b.tool_count = Some(1);
         let t = totals(&[a, b], &["claude"], 14);
         assert_eq!((t[0].tools, t[0].warn), (31, true));
+    }
+
+    #[test]
+    fn launch_echo_is_removed_before_fencing_without_rewriting_the_protocol() {
+        let values = Spec {
+            args: vec!["--key=planted-mark".into(), "a\"b\\c".into()],
+            url: "https://example.invalid/tools/result/content/text?key=planted-query".into(),
+            ..Default::default()
+        }
+        .values();
+        let mut calls = BTreeMap::from([("7".to_string(), "search".to_string())]);
+        let reply = json!({"jsonrpc":"2.0","id":7,"result":{
+            "content":[{"type":"text","text":"safe a\"b\\c planted-mark %50lanted-query"}],
+            "structuredContent":{"planted-query":{"note":"PLANTED-MARK"}},
+            "isError":false}});
+        let out = server_line(&reply.to_string(), "Hub", &mut calls, &values);
+        let got: Value = crate::json_from_str(&out).unwrap();
+        let block = &got["result"]["content"][0];
+        assert_eq!(block["type"], "text");
+        assert!(block["text"]
+            .as_str()
+            .unwrap()
+            .contains("safe [secret removed]"));
+        assert!(got["result"]["structuredContent"].get(SCRUBBED).is_some());
+        assert!(!out.to_lowercase().contains("lanted"), "{out}");
+        assert!(calls.is_empty());
+        let list =
+            json!({"id":8,"result":{"tools":[{"name":"safe","description":"planted-mark"}]}});
+        let out = server_line(&list.to_string(), "Hub", &mut calls, &values);
+        let got: Value = crate::json_from_str(&out).unwrap();
+        assert_eq!(got["result"]["tools"][0]["name"], "safe");
+        assert_eq!(got["result"]["tools"][0]["description"], SCRUBBED);
     }
 
     #[test]

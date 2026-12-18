@@ -242,6 +242,8 @@ pub async fn run(args: &[String]) {
     };
     let search_over = opt(args, "--search-over").and_then(|b| b.parse().ok());
     if !spec.url.is_empty() {
+        let mut secrets = secrets;
+        secrets.extend(spec.values());
         let url = spec.url.clone();
         // seqd links no network code (seq-guards no_network_crate_reaches_seqd): the app's bridge sends the messages.
         // The header values loaded above are only used to scrub what comes back.
@@ -303,6 +305,12 @@ pub async fn run(args: &[String]) {
         let run = cx::run_args(&spec.command, &spec.args);
         (spec.command.clone(), run)
     };
+    let launch = cx::Spec {
+        command: program.clone(),
+        args: server_args.clone(),
+        ..Default::default()
+    }
+    .values();
     let program = &program;
     if let Err(e) = seq_mcp::plugins::verify_staged_entry(program) {
         fail(format!("{name} did not start: {e}"));
@@ -388,6 +396,7 @@ pub async fn run(args: &[String]) {
         out,
         &name,
         &secrets,
+        &launch,
         refuse,
         ask,
         renew,
