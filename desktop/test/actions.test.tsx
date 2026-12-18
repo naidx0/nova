@@ -159,7 +159,7 @@ test("a new worktree's setup notice: Open only shows the Approve dialog with wha
   let open: (() => void) | undefined;
   notice.needsYou = (_id, _text, o) => void (open = o);
   // While the notice was up the project changed its setup, to a command already trusted: Open must still only ask.
-  const now = action("setup", { command: "npm ci", kind: "setup", source: ".nova/actions.json", trusted: true, runOnWorktreeCreate: true });
+  const now = action("setup", { command: "npm ci", kind: "setup", trusted: true, runOnWorktreeCreate: true });
   const calls: string[] = [];
   answer = async (method) => {
     calls.push(method);
