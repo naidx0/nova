@@ -13,7 +13,7 @@ import {
   type PrStatus,
   type PrWatch,
 } from "./api";
-import { AlertCircle, Check, CheckCircle, ChevronRight, Clock, ExternalLink, GitPullRequest, RefreshCw, X } from "./icons";
+import { AlertCircle, Check, CheckCircle, ChevronRight, Avatar, ExternalLink, GitPullRequest, RefreshCw, Ring, Shimmer, Warning, X } from "./icons";
 import { SelectPill } from "./select_pill";
 import "./pr_panel.css";
 
@@ -66,7 +66,7 @@ export function stateWord(s: PrStatus): [string, "ok" | "bad" | "wait" | "done"]
 export function stateNote(s: PrStatus) {
   switch (s.mergeability) {
     case "ready":
-      return s.checks[0] ? `All ${plural(s.checks[0], "check")} passed` : "No checks ran";
+      return s.checks[0] ? "" : "No checks ran";
     case "conflicts":
       return `${s.head} conflicts with ${s.base}`;
     case "checks_failing":
@@ -85,9 +85,18 @@ export function stateNote(s: PrStatus) {
 }
 
 const checkOrder = { fail: 0, pending: 1, pass: 2 };
-const checkIcon = { fail: X, pending: Clock, pass: Check };
+const checkIcon = { fail: X, pending: Ring, pass: Check };
 const isJob = (url: string) => /\/actions\/runs\/\d+\/job\/\d+/.test(url);
 const open = (url: string) => void window.nova.openExternal(url);
+
+function Log({ text }: { text: string }) {
+  return <pre className="prLog" ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>
+    {text.split(/(?<=\n)/).map((line, i) => {
+      const kind = /^\s*- Expected/.test(line) ? "prDel" : /^\s*\+ Received/.test(line) ? "prAdd" : "";
+      return kind ? <span key={i} className={kind}>{line}</span> : line;
+    })}
+  </pre>;
+}
 
 function Checks({ status, thread }: { status: PrStatus; thread: number }) {
   const [logs, setLogs] = useState<Record<string, string | { error: string } | null>>({});
@@ -128,7 +137,7 @@ function Checks({ status, thread }: { status: PrStatus; thread: number }) {
             {c.url in logs && (
               log === null ? <p className="prQuiet">Reading the log...</p>
               : typeof log === "object" ? <p className="prQuiet">{log.error}</p>
-              : <pre className="prLog" ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>{log}</pre>
+              : <Log text={log} />
             )}
           </div>
         );
@@ -179,18 +188,18 @@ function Reviews({ status, detail }: { status: PrStatus; detail: PrDetail | { er
   );
 }
 
-function Merge({ status, detail, thread, done }: {
+function Merge({ status, detail, thread, done, setError }: {
   status: PrStatus;
   detail?: PrDetail;
   thread: number;
   done: (note: string) => void;
+  setError: (message?: string) => void;
 }) {
   const methods = detail?.methods.length ? detail.methods : (["merge"] as MergeMethod[]);
   const [method, pick] = useState<MergeMethod>(detail?.default_method ?? methods[0]);
   const [drop, setDrop] = useState(detail?.delete_branch ?? false);
   const [asking, ask] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
   // What the question was asked about is gone once the head or its readiness changes: it is asked again.
   useEffect(() => ask(false), [status.head_sha, status.mergeability]);
   useEffect(() => {
@@ -209,6 +218,7 @@ function Merge({ status, detail, thread, done }: {
       const wt = r.worktree as Data | undefined;
       done(wt ? (wt.removed ? "Merged. Its worktree was removed." : `Merged. Its worktree stays: ${wt.left}`) : "Merged.");
     } catch (e) {
+      ask(false);
       setError(reason(e));
       done("");
     } finally {
@@ -220,13 +230,13 @@ function Merge({ status, detail, thread, done }: {
       <h4><span>Merge</span></h4>
       <div className="prMergeOptions">
         {methods.length > 1 ? (
-          <SelectPill label="Merge method" value={method} disabled={busy}
+          <SelectPill inline label="Merge method" value={method} disabled={busy || !ready}
             options={methods.map((m) => ({ value: m, label: methodNames[m] }))} onChange={(v) => pick(v as MergeMethod)} />
         ) : (
           <span className="prQuiet">{methodNames[methods[0]]}</span>
         )}
         <label className="prSwitch">
-          <button type="button" role="switch" aria-checked={drop} aria-label="Delete the branch on GitHub" disabled={busy}
+          <button type="button" role="switch" aria-checked={drop} aria-label="Delete the branch on GitHub" disabled={busy || !ready}
             onClick={() => setDrop(!drop)}>
             <i />
           </button>
@@ -240,22 +250,21 @@ function Merge({ status, detail, thread, done }: {
             <span className="mono">{short(status.head_sha)}</span>?
           </p>
           <div className="prButtons">
-            <button type="button" className="sq row solid" disabled={busy || !ready} onClick={() => void merge()}>
+            <button type="button" className="sq solid" disabled={busy || !ready} onClick={() => void merge()}>
               {busy ? "Merging..." : "Merge"}
             </button>
-            <button type="button" className="sq row" disabled={busy} onClick={() => ask(false)}>Cancel</button>
+            <button type="button" className="sq" disabled={busy} onClick={() => ask(false)}>Cancel</button>
           </div>
         </div>
       ) : (
         <div className="prButtons">
-          <button type="button" className="sq row solid" disabled={!ready}
-            title={ready ? undefined : `${stateWord(status)[0]}: ${stateNote(status)}`} onClick={() => ask(true)}>
+          <button type="button" className="sq solid" disabled={!ready}
+            title={ready ? undefined : `${stateWord(status)[0]}: ${stateNote(status)}`} onClick={() => { setError(); ask(true); }}>
             <GitPullRequest />
             Merge pull request
           </button>
         </div>
       )}
-      {error && <p className="prError" role="alert">{error}</p>}
     </section>
   );
 }
@@ -290,8 +299,9 @@ function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; 
       {watch.watching && (
         <div className="prWatching">
           <div className="prRow">
-            <span className="prName">Watching PR...</span>
-            {watch.head && <span className="prQuiet">{watch.tries} of {watch.limit} on {short(watch.head)}</span>}
+            <Ring />
+            <span className="prName"><Shimmer text="Watching PR" /></span>
+            {watch.head && <span className="prQuiet">{watch.tries} of {watch.limit} on <span className="mono">{short(watch.head)}</span></span>}
           </div>
           {[...watch.log].reverse().map((d) => (
             <div key={d.at + d.text} className="prDid">
@@ -312,7 +322,11 @@ export function PrView({ data, thread, refresh, note }: {
   refresh: (note?: string) => void;
   note?: string;
 }) {
-  if (!data) return <p className="prQuiet prEmpty">Reading the pull request...</p>;
+  const [error, setError] = useState<string>();
+  const status = data?.status;
+  useEffect(() => setError(undefined), [thread, status?.state, status && "head_sha" in status && status.head_sha,
+    status && "mergeability" in status && status.mergeability]);
+  if (!data) return <div className="prEmpty"><Ring /><b>Reading the pull request...</b></div>;
   const s = data.status;
   if (s.state === "none")
     return (
@@ -326,10 +340,10 @@ export function PrView({ data, thread, refresh, note }: {
     return (
       <>
         <div className="prEmpty">
-          <AlertCircle />
+          <Warning />
           <b>GitHub could not be read</b>
-          <p>{s.why.replace(/\.+$/, "")}. Nothing merges and the watch sends nothing until it can.</p>
-          <button type="button" className="sq row" onClick={() => refresh()}>
+          <p>{s.why.startsWith("gh is not signed in") ? "GitHub CLI isn't signed in" : s.why.replace(/\.+$/, "")}. Nothing merges and the watch sends nothing until it can.</p>
+          <button type="button" className="sq" onClick={() => refresh()}>
             <RefreshCw />
             Try again
           </button>
@@ -341,6 +355,11 @@ export function PrView({ data, thread, refresh, note }: {
   const detail = data.detail && "threads" in data.detail ? data.detail : undefined;
   const live = s.state === "open" || s.state === "draft";
   const queued = live && detail?.queued;
+  const refused = live && !queued && error;
+  const message = refused || (queued ? "Waiting for GitHub to merge this request."
+    : s.mergeability === "conflicts" ? <><span className="mono">{s.head}</span> conflicts with <span className="mono">{s.base}</span></>
+    : s.mergeability === "merged" ? <>Merged into <span className="mono">{s.base}</span></>
+    : stateNote(s));
   return (
     <>
       <div className="prHead">
@@ -359,19 +378,19 @@ export function PrView({ data, thread, refresh, note }: {
           )}
         </div>
       </div>
-      <div className="prState" data-tone={queued ? "wait" : tone}>
-        <b>{queued ? "Queued" : word}</b>
-        <span>{queued ? "Waiting for GitHub to merge this request." : stateNote(s)}</span>
+      <div className="prState" data-tone={refused ? "bad" : queued ? "wait" : tone}>
+        <b>{refused ? "Merge refused" : queued ? "Queued" : word}</b>
+        {message && <span role={refused ? "alert" : undefined}>{message}</span>}
       </div>
       {note && note !== "Queued" && <p className="prQuiet" role="status">{note}</p>}
-      {live && !queued && <Merge key={`${s.url}:${detail?.delete_branch}`} status={s} detail={detail} thread={thread} done={refresh} />}
+      {live && !queued && <Merge key={`${s.url}:${detail?.delete_branch}`} status={s} detail={detail} thread={thread} done={refresh} setError={setError} />}
       <Checks key={s.head_sha} status={s} thread={thread} />
       <Reviews status={s} detail={data.detail} />
       {!!detail?.participants.length && (
         <section className="prSection" aria-label="Participants">
           <h4><span>Participants</span><span className="prCount">{detail.participants.length}</span></h4>
           <div className="prPeople">
-            {detail.participants.map((p) => <span key={p}>{p}</span>)}
+            {detail.participants.map((p) => <span key={p}><Avatar profile={{ name: p }} />{p}</span>)}
           </div>
         </section>
       )}

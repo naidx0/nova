@@ -103,6 +103,9 @@ test("no request, an unreachable GitHub and a landed request say so and offer no
 async function mount(first: PrPanelData, refresh: (note?: string) => void = () => {}) {
   const { JSDOM } = createRequire(import.meta.url)("jsdom");
   const dom = new JSDOM("<main></main>", { pretendToBeVisual: true, url: "https://example.test" });
+  // JSDOM has no Web Animations or scrolling for the Ring and inline listbox.
+  dom.window.Element.prototype.animate = () => ({ startTime: 0, cancel() {} });
+  dom.window.Element.prototype.scrollIntoView = () => {};
   const host = dom.window.document.querySelector("main")!;
   const previous = { window: g.window, document: g.document };
   g.window = Object.assign(dom.window, { nova: g.nova });
@@ -262,4 +265,83 @@ test("a failed settings refresh clears an earlier delete-branch default", async 
   } finally {
     await view.done();
   }
+});
+
+test("merge refusal replaces readiness and closes the question until retry", async () => {
+  const view = await mount({ status: status(), detail, watch });
+  g.novaCall = async () => { throw Error("Write access required"); };
+  try {
+    await view.click("Merge pull request");
+    await view.click("Merge");
+    assert.ok(!view.host.querySelector(".prConfirm"));
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Merge refused");
+    assert.match(view.host.textContent, /Write access required/);
+    await view.show({ status: status({ head_sha: "changed" }), detail, watch });
+    assert.equal(view.host.querySelector(".prState b")?.textContent, "Ready to merge");
+  } finally {
+    await view.done();
+  }
+});
+
+test("standalone actions use full size and the method list pushes actions down", async () => {
+  const view = await mount({ status: status(), detail, watch });
+  try {
+    assert.ok(view.button("Merge pull request")?.matches(".sq.solid:not(.row)"));
+    await React.act(async () => view.host.querySelector('[role="combobox"]').click());
+    assert.ok(view.host.querySelector('.prMergeOptions [role="listbox"]'));
+    await view.click("Squash and merge");
+    await view.click("Merge pull request");
+    assert.ok(view.button("Merge")?.matches(".sq.solid:not(.row)"));
+    await view.show({ status: { state: "unknown", why: "offline" }, detail: null, watch });
+    assert.ok(view.button("Try again")?.matches(".sq:not(.row)"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("pending jobs and active watches have motion and blocked controls are muted", () => {
+  const pending = draw({ status: status({ mergeability: "waiting", check_rows: [{ name: "build", state: "pending", url: "" }] }),
+    detail, watch: { ...watch, watching: true } });
+  assert.equal(pending.match(/spn-ring/g)?.length, 2);
+  assert.match(pending, /class="shimmer">Watching PR/);
+  assert.match(pending, /aria-label="Merge method"[^>]*disabled/);
+  assert.match(pending, /aria-label="Delete the branch on GitHub"[^>]*disabled/);
+  const ready = draw({ status: status(), detail, watch });
+  assert.doesNotMatch(ready, /All 2 checks passed|spn-ring/);
+  assert.match(ready, /avatar initial/);
+});
+
+test("log highlights preserve the exact diff", async () => {
+  const text = "diff\n - Expected 92\n + Received 84.5\n";
+  const view = await mount({ status: status({ check_rows: [
+    { name: "unit", state: "fail", url: "https://github.com/acme/shop/actions/runs/7/job/1" },
+  ] }), detail, watch });
+  g.novaCall = async () => ({ log: text });
+  try {
+    await view.click("Log");
+    assert.equal(view.host.querySelector(".prLog")?.textContent, text);
+    assert.equal(view.host.querySelector(".prLog .prDel")?.textContent.trim(), "- Expected 92");
+    assert.equal(view.host.querySelector(".prLog .prAdd")?.textContent.trim(), "+ Received 84.5");
+  } finally {
+    await view.done();
+  }
+});
+
+test("flat confirmation, aligned empty states and disabled switches follow the panel tokens", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/pr_panel.css", import.meta.url), "utf8");
+  const rule = (name: string) => css.split(name + " {")[1]?.split("}")[0] ?? "";
+  assert.match(rule(".prConfirm"), /margin: var\(--space-8\)/);
+  assert.doesNotMatch(rule(".prConfirm"), /background|border-radius/);
+  assert.doesNotMatch(rule(".prEmpty"), /margin: auto/);
+  assert.match(rule(".prSwitch > button:disabled"), /cursor: not-allowed/);
+  assert.match(rule(".prKind"), /var\(--sans\)/);
+  assert.match(rule(".prMergeOptions .menu"), /grid-area: 2 \/ 1/);
+  assert.match(rule(".prLog"), /inset 0 0 0 .*var\(--line\)/);
+});
+
+test("the PR tool uses a joining branch, distinct from the opposing Changes arrows", async () => {
+  const { toolIcons, Worktree } = await import("../src/icons");
+  assert.equal(toolIcons["Pull request"], Worktree);
+  assert.notEqual(toolIcons.Changes, Worktree);
 });

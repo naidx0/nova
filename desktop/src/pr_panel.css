@@ -16,7 +16,7 @@
   font-family: var(--mono);
   font-size: var(--f12);
 }
-.prPanel svg {
+.prPanel svg:not(.reel svg) {
   flex: none;
   width: var(--pr-glyph);
   height: var(--pr-glyph);
@@ -31,6 +31,10 @@
   align-items: flex-start;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-4) 0;
+}
+.prTitle, .prMeta, .prState, .prWhere, .prSaid, .prDid, .prPeople > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .prTitle {
   display: block;
@@ -68,6 +72,7 @@
 }
 .prMeta .truncate {
   min-width: 0;
+  white-space: normal;
 }
 .prState {
   display: flex;
@@ -182,10 +187,17 @@
   padding: var(--space-8) var(--space-10);
   overflow: auto;
   border-radius: var(--r-xs);
-  background: var(--bg);
+  background: var(--s1);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
   color: var(--t2);
   font-size: var(--f11);
   line-height: 1.5;
+}
+.prDel {
+  color: var(--del-text);
+}
+.prAdd {
+  color: var(--add-text);
 }
 .prCheck > .prQuiet {
   padding: 0 var(--space-8) var(--space-6) calc(var(--space-8) * 2 + var(--pr-glyph));
@@ -210,6 +222,10 @@
   gap: var(--space-6);
   font: var(--f11) var(--mono);
   color: var(--t2);
+}
+.prKind {
+  font: var(--f11) var(--sans);
+  color: var(--t3);
 }
 .prTag {
   padding: 0 var(--space-4);
@@ -239,6 +255,39 @@
   font-size: var(--f12);
   color: var(--t1);
 }
+.prPeople > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.prPeople .avatar.initial {
+  color: var(--t2);
+  background: var(--s2);
+  width: var(--space-16);
+  height: var(--space-16);
+  font-size: var(--f11);
+  border-radius: 50%;
+}
+.prMergeOptions:has(.menu) {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+}
+.prMergeOptions .menu {
+  grid-area: 2 / 1 / auto / -1;
+  position: static;
+  margin-right: auto;
+  transform-origin: left top;
+  max-width: calc(var(--space-16) * 15);
+}
+.prMergeOptions:has(button:disabled), .prSwitch:has(button:disabled) {
+  cursor: not-allowed;
+  color: var(--quiet);
+}
+.prMergeOptions button:disabled, .prSwitch > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+  color: var(--quiet);
+}
 .prMergeOptions {
   display: flex;
   flex-wrap: wrap;
@@ -267,10 +316,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  margin: var(--space-4) var(--space-8) 0;
-  padding: var(--space-10) var(--space-12) var(--space-12);
-  border-radius: var(--r-xs);
-  background: var(--s1);
+  margin: var(--space-8) var(--space-8) 0;
 }
 .prConfirm p {
   margin: 0;
@@ -326,7 +372,7 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-8);
-  margin: auto;
+  margin: calc(var(--space-16) * 4) auto 0;
   max-width: 40ch;
   padding: var(--space-16);
   text-align: center;
@@ -344,9 +390,4 @@
   margin: 0;
   font-size: var(--f12);
   line-height: 1.5;
-}
-.prEmpty .prSection {
-  align-self: stretch;
-  margin-top: var(--space-12);
-  text-align: left;
 }

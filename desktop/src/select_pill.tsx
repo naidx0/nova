@@ -9,6 +9,7 @@ export function SelectPill({
   value,
   onChange,
   disabled,
+  inline,
   name,
 }: {
   label: string;
@@ -16,6 +17,7 @@ export function SelectPill({
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  inline?: boolean;
   name?: string;
 }) {
   const id = useId();
@@ -55,18 +57,20 @@ export function SelectPill({
       )
         point(null);
     }
-    place();
+    if (!inline) {
+      place();
+      window.addEventListener("resize", place);
+      window.addEventListener("scroll", place, true);
+    }
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside, true);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, items.length]);
+  }, [open, items.length, inline]);
   useLayoutEffect(() => {
     if (open)
       list.current?.children[cursor]?.scrollIntoView({ block: "nearest" });
@@ -75,6 +79,7 @@ export function SelectPill({
     point(null);
     if (items[i] && i !== selected) onChange(items[i].value);
   }
+  const show = (menu: React.ReactElement) => inline ? menu : createPortal(menu, document.body);
   return (
     <>
       {name && <input type="hidden" name={name} value={value} />}
@@ -128,14 +133,14 @@ export function SelectPill({
         <ChevronDown className="ml-auto muted size-3!" />
       </button>
       {open &&
-        createPortal(
+        show(
           <div
             ref={list}
             id={id}
             role="listbox"
             aria-label={label}
             className="menu enter"
-            style={{
+            style={inline ? undefined : {
               position: "fixed",
               bottom: "auto",
               maxWidth: "calc(100vw - 1rem)",
@@ -159,7 +164,6 @@ export function SelectPill({
               </button>
             ))}
           </div>,
-          document.body,
         )}
     </>
   );
