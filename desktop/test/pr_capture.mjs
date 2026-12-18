@@ -61,7 +61,7 @@ const thread = (id, path, line, who, body, more = {}) => ({
 });
 const graphql = (threads = [], reviews = []) => ({ data: { repository: {
   mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false,
-  viewerDefaultMergeMethod: "SQUASH", deleteBranchOnMerge: true,
+  viewerDefaultMergeMethod: "SQUASH", deleteBranchOnMerge: false,
   pullRequest: {
     participants: { nodes: [{ login: "mara-lind" }, { login: "tomas-ek" }, { login: "priya-raman" }] },
     reviews: { nodes: reviews }, reviewThreads: { nodes: threads },
@@ -262,12 +262,11 @@ try {
     assert.ok(await panel.getByRole("button", { name: "Merge", exact: true }).isDisabled());
     await shot(`details-error-${theme}`);
 
+    // A required merge queue: gh would refuse --delete-branch, so the question offers no switch.
     setWorld({ view: view({ headRefOid: sha(20 + i) }), merge_queue: true, merge_wait: 4 });
     await showing("Ready to merge");
     await confirm();
-    assert.equal(await panel.getByRole("switch", { name: "Delete the branch on GitHub" }).getAttribute("aria-checked"), "true");
-    await page.waitForTimeout(250);
-    await shot(`confirming-${theme}`);
+    assert.equal(await panel.getByRole("switch", { name: "Delete the branch on GitHub" }).count(), 0);
     await merge();
     await word("Merging");
     await page.waitForTimeout(300);
@@ -276,9 +275,15 @@ try {
     await page.waitForTimeout(300);
     await shot(`queued-${theme}`);
 
+    // The repository leaves the branch to the person: the switch starts off, and this one turns it on.
     setWorld({ view: view({ headRefOid: sha(30 + i) }), merge: 'GraphQL: Required status check "e2e" is expected. (mergePullRequest)' });
     await showing("Ready to merge");
     await confirm();
+    const drop = panel.getByRole("switch", { name: "Delete the branch on GitHub" });
+    assert.equal(await drop.getAttribute("aria-checked"), "false");
+    await drop.click();
+    await page.waitForTimeout(250);
+    await shot(`confirming-${theme}`);
     await merge();
     await word("Merge refused");
     await page.waitForTimeout(300);
@@ -326,8 +331,9 @@ try {
   const { readFileSync } = await import("node:fs");
   const calls = readFileSync(ghWorld + ".log", "utf8").split(/\r?\n/);
   const merges = calls.filter((l) => l.startsWith("pr merge"));
-  const branch = "--delete-branch --repo github.com/acme/shop";
-  assert.deepEqual(merges, [20, 30, 21, 31, 40].map((n) => `pr merge ${URL} --squash --match-head-commit ${sha(n)} ${branch}`));
+  const branch = " --delete-branch --repo github.com/acme/shop";
+  assert.deepEqual(merges, [[20, ""], [30, branch], [21, ""], [31, branch], [40, ""]]
+    .map(([n, more]) => `pr merge ${URL} --squash --match-head-commit ${sha(n)}${more}`));
   writeFileSync(join(evidence, "gh-calls.txt"), calls.join("\n"));
   console.log("Verified the Pull request tool in", evidence);
 } catch (err) {

@@ -749,10 +749,12 @@ test("PR panel, job log and one engine-held merge round trip through desktop IPC
   assert.equal(panel.status.mergeability, "ready");
   assert.deepEqual(panel.status.check_rows, [{ name: "build", state: "pass", url: job }]);
   assert.deepEqual(panel.detail, {
-    threads: [], reviews: [], participants: [], method: "squash", delete_branch: false, queued: false,
+    threads: [], reviews: [], participants: [], method: "squash", delete_branch: false, queued: false, merge_queue: false,
   });
   assert.equal(panel.watch.watching, false);
-  assert.deepEqual(panel.merge, { state: "idle", head, can_merge: true, method: "squash", delete_branch: false });
+  assert.deepEqual(panel.merge, {
+    state: "idle", url, head, can_merge: true, method: "squash", delete_branch: false, merge_queue: false,
+  });
   assert.deepEqual(await call("pr_check_log", { thread_id, url: job }), { log: "build complete" });
   const merges = () => readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge"));
   // An older client's merge, with no branch choice made against the repository default, never reaches GitHub.

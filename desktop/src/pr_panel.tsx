@@ -43,7 +43,8 @@ export function print(d: PrPanelData) {
 export function withMerge(data: PrPanelData | undefined, url: string, merge: PrMerge): PrPanelData | undefined {
   if (!data) return data;
   const s = data.status;
-  const shown = "head_sha" in s ? s.url === url && s.head_sha === merge.head : s.state === "unknown" && data.merge?.head === merge.head;
+  const shown = "head_sha" in s ? s.url === url && s.head_sha === merge.head
+    : s.state === "unknown" && data.merge?.url === url && data.merge.head === merge.head;
   return shown ? { ...data, merge } : data;
 }
 
@@ -256,8 +257,8 @@ function Watch({ watch, thread, done, fork }: { fork?: boolean; watch: PrWatch; 
 }
 
 /** The request's word and its actions: the engine's merge state for the shown head when it is not idle, else
- * whether GitHub says it can merge. Merge opens a confirmation seeded from the repository's branch default each time;
- * a read that changes the default, the head or whether it can merge closes it. */
+ * whether GitHub says it can merge. Merge opens a confirmation bound to the request, head, base, method and branch
+ * default it opened on: a read that changes any of them, or whether it can merge, closes it. */
 function MergeBlock({ s, m, thread, refresh, onMerge }: {
   s: PrStatus;
   m: PrMerge | null;
@@ -265,14 +266,17 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   refresh: () => void;
   onMerge: (m: PrMerge) => void;
 }) {
-  const [ask, setAsk] = useState<{ head: string; seed: boolean; drop: boolean }>();
+  const [ask, setAsk] = useState<{ url: string; head: string; base: string; method: MergeMethod; seed: boolean; drop: boolean }>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const live = s.state === "open" || s.state === "draft";
   const mine = m?.head === s.head_sha ? m : null;
   const phase = live ? mine?.state ?? "idle" : "idle";
   const can = phase === "idle" && !!mine?.can_merge && !sending;
-  const confirming = !!(ask && mine && can && ask.head === mine.head && ask.seed === mine.delete_branch);
+  const confirming = !!(ask && mine && can && ask.url === s.url && ask.head === mine.head && ask.base === s.base
+    && ask.method === mine.method && ask.seed === mine.delete_branch);
+  // Only a repository that leaves its branches alone, with no required queue, lets the person choose.
+  const choose = !!mine && !mine.delete_branch && !mine.merge_queue;
   useEffect(() => {
     if (ask && !confirming) setAsk(undefined);
   }, [ask, confirming]);
@@ -284,7 +288,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
     setError(undefined);
     try {
       onMerge(await rpc("pr_merge", {
-        thread_id: thread, url: s.url, head: mine.head, base: s.base, delete_branch: drop,
+        thread_id: thread, url: s.url, head: mine.head, base: s.base, delete_branch: choose && drop,
         delete_branch_default: mine.delete_branch,
       }));
     } catch (e) {
@@ -295,13 +299,15 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
   }
   const [statusWord, statusTone] = stateWord(s);
   const [word, tone]: [string, string] =
-    phase === "merging" ? ["Merging", "wait"]
+    phase === "merged" ? ["Merged", "done"]
+    : phase === "merging" ? ["Merging", "wait"]
     : phase === "queued" ? ["Queued", "wait"]
     : phase === "refused" ? ["Merge refused", "bad"]
     : phase === "unknown" ? ["Merge status unknown", "wait"]
     : [statusWord, statusTone];
   const message =
-    phase === "merging" ? "Waiting for GitHub to answer"
+    phase === "merged" ? <>Merged into <span className="mono">{s.base}</span></>
+    : phase === "merging" ? "Waiting for GitHub to answer"
     : phase === "queued" ? <>Merges into <span className="mono">{s.base}</span> when GitHub's queue reaches it</>
     : phase === "refused" ? mine?.reason?.replace(/\.+$/, "")
     : phase === "unknown" ? "GitHub did not answer. Refresh to check."
@@ -324,7 +330,9 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
         {live && !confirming && (phase === "idle" ? (
           <div className="prButtons">
             <button type="button" className="sq solid" disabled={!can}
-              onClick={() => mine && setAsk({ head: mine.head, seed: mine.delete_branch, drop: mine.delete_branch })}>
+              onClick={() => mine && setAsk({
+                url: s.url, head: mine.head, base: s.base, method: mine.method, seed: mine.delete_branch, drop: false,
+              })}>
               <GitPullRequest />
               {sending ? "Merging" : "Merge"}
             </button>
@@ -346,13 +354,16 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
             Merge #{s.number} into <span className="mono">{s.base}</span> {methodSays[mine.method]}, at{" "}
             <span className="mono">{short(mine.head)}</span>?
           </p>
-          <label className="prSwitch">
-            <span>Delete the branch on GitHub</span>
-            <button type="button" role="switch" aria-checked={ask.drop} aria-label="Delete the branch on GitHub"
-              onClick={() => setAsk({ ...ask, drop: !ask.drop })}>
-              <i />
-            </button>
-          </label>
+          {mine.delete_branch ? <p className="prQuiet">This repository deletes the branch after merge.</p>
+            : choose && (
+              <label className="prSwitch">
+                <span>Delete the branch on GitHub</span>
+                <button type="button" role="switch" aria-checked={ask.drop} aria-label="Delete the branch on GitHub"
+                  onClick={() => setAsk({ ...ask, drop: !ask.drop })}>
+                  <i />
+                </button>
+              </label>
+            )}
           <div className="prButtons">
             <button type="button" className="sq solid" onClick={() => void send(ask.drop)}>
               <GitPullRequest />
@@ -466,6 +477,7 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   const last = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const reading = useRef<"no" | "yes" | "again">("no");
+  const overtaken = useRef(0);
   const away = () => hidden || document.hidden;
   const read = useCallback(async () => {
     clearTimeout(timer.current);
@@ -479,6 +491,12 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
       watch: { watching: false, verdict: null, fixes: 0, head: "", tries: 0, limit: 3, log: [] },
     }));
     if (started !== generation.current || away()) return;
+    // A newer read of the thread overtook this one in the engine: it changed nothing, so it shows nothing.
+    if (got.superseded && overtaken.current++ < 3) {
+      reading.current = "no";
+      return void read();
+    }
+    overtaken.current = 0;
     // Set by a read asked for while this one was out.
     const again = (reading.current as string) === "again";
     reading.current = "no";

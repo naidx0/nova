@@ -39,12 +39,13 @@ const watch = { watching: false, verdict: null, fixes: 0, head: "", tries: 0, li
 const detail: PrDetail = {
   threads: [{ path: "src/form.ts", line: 12, outdated: false, comments: [
     { id: "comment:1", author: "rui", body: "Off by one here.", url: "", association: "MEMBER" }] }],
-  reviews: [], participants: ["ana", "rui"], method: "squash", delete_branch: false, queued: false,
+  reviews: [], participants: ["ana", "rui"], method: "squash", delete_branch: false, queued: false, merge_queue: false,
 };
 const HEAD = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
 const HEAD_B = "b".repeat(40);
 const merge = (more: Partial<PrMerge> = {}): PrMerge =>
-  ({ state: "idle", head: HEAD, can_merge: true, method: "squash", delete_branch: false, ...more });
+  ({ state: "idle", url: "https://github.com/acme/shop/pull/9", head: HEAD, can_merge: true, method: "squash",
+    delete_branch: false, merge_queue: false, ...more });
 const draw = (data: PrPanelData) =>
   renderToStaticMarkup(<PrView data={data} thread={4} refresh={() => {}} />);
 
@@ -398,6 +399,7 @@ test("a reopened panel draws the engine's running merge and sends no merge of it
   }
 });
 
+// The switch shows only where the person decides; a repository that deletes merged branches states its policy.
 test("Merge confirms against the repository default, closes when it changes, and sends that choice once", async () => {
   const view = await mount({ status: status(), detail, watch, merge: merge() });
   const sent: any[] = [];
@@ -413,12 +415,13 @@ test("Merge confirms against the repository default, closes when it changes, and
     assert.equal(toggle()?.getAttribute("aria-checked"), "false", "seeded from the repository default");
     await React.act(async () => toggle().click());
     assert.equal(toggle()?.getAttribute("aria-checked"), "true");
-    // A refresh says the repository now deletes merged branches: the old question closes.
+    // A refresh says the repository now deletes merged branches: the old question closes, and the new one states that
+    // policy instead of offering a switch that could not stop it.
     await view.show({ status: status(), detail: { ...detail, delete_branch: true }, watch, merge: merge({ delete_branch: true }) });
     assert.ok(!view.host.querySelector(".prConfirm"));
     await view.click("Merge");
-    assert.equal(toggle()?.getAttribute("aria-checked"), "true", "seeded again from the new default");
-    await React.act(async () => toggle().click());
+    assert.ok(!toggle(), "no switch under the repository's own deletion");
+    assert.ok(view.host.querySelector(".prConfirm")?.textContent.includes("This repository deletes the branch after merge."));
     const confirm = [...view.host.querySelectorAll(".prConfirm button")].find((b) => b.textContent === "Merge")!;
     await React.act(async () => confirm.click());
     assert.deepEqual(sent, [["pr_merge", {
@@ -534,4 +537,94 @@ test("a late answer for an old head never overwrites the head the panel shows", 
   } finally {
     await view.done();
   }
+});
+
+test("the confirmation belongs to one request, head, base and method: the same commit elsewhere closes it", async () => {
+  const other = "https://github.com/acme/shop/pull/22";
+  const view = await mount({ status: status(), detail, watch, merge: merge() });
+  const sent: any[] = [];
+  g.novaCall = async (method: string, args: any) => (sent.push([method, args]), merge({ state: "merging", can_merge: false }));
+  const toggle = () => view.host.querySelector('[aria-label="Delete the branch on GitHub"]');
+  try {
+    await view.click("Merge");
+    await React.act(async () => toggle().click());
+    assert.equal(toggle()?.getAttribute("aria-checked"), "true");
+    // The same SHA, shown as #22 into release: #9's question must not carry over.
+    await view.show({ status: status({ url: other, number: 22, base: "release" }), detail, watch, merge: merge({ url: other }) });
+    assert.ok(!view.host.querySelector(".prConfirm"), "another request");
+    await view.show({ status: status(), detail, watch, merge: merge() });
+    await view.click("Merge");
+    await view.show({ status: status({ base: "release" }), detail, watch, merge: merge() });
+    assert.ok(!view.host.querySelector(".prConfirm"), "another base");
+    await view.show({ status: status(), detail, watch, merge: merge() });
+    await view.click("Merge");
+    await view.show({ status: status(), detail, watch, merge: merge({ method: "rebase" }) });
+    assert.ok(!view.host.querySelector(".prConfirm"), "another method");
+    assert.deepEqual(sent, []);
+  } finally {
+    await view.done();
+  }
+});
+
+test("a repository that deletes merged branches says so, and a required queue offers no switch", () => {
+  const ask = async (m: PrMerge) => {
+    const view = await mount({ status: status(), detail, watch, merge: m });
+    try {
+      await view.click("Merge");
+      return view.host.querySelector(".prConfirm")?.innerHTML ?? "";
+    } finally {
+      await view.done();
+    }
+  };
+  return (async () => {
+    const auto = await ask(merge({ delete_branch: true }));
+    assert.ok(auto.includes("This repository deletes the branch after merge"));
+    assert.ok(!auto.includes('role="switch"'));
+    const queue = await ask(merge({ merge_queue: true }));
+    assert.ok(!queue.includes('role="switch"') && !queue.includes("deletes the branch"));
+    const both = await ask(merge({ merge_queue: true, delete_branch: true }));
+    assert.ok(both.includes("This repository deletes the branch after merge") && !both.includes('role="switch"'));
+    const own = await ask(merge());
+    assert.ok(own.includes('aria-label="Delete the branch on GitHub"'));
+  })();
+});
+
+test("a superseded read is dropped and read again", async () => {
+  const view = await mount({ status: status(), detail, watch, merge: merge() });
+  const answers: PrPanelData[] = [
+    { status: status({ title: "Overtaken" }), detail, watch, merge: merge(), superseded: true },
+    { status: status({ title: "Newest" }), detail, watch, merge: merge() },
+  ];
+  let reads = 0;
+  g.novaCall = async () => answers[Math.min(reads++, 1)];
+  try {
+    await view.panel("4");
+    assert.ok(!view.host.textContent.includes("Overtaken"));
+    assert.ok(view.host.textContent.includes("Newest"));
+    assert.equal(reads, 2);
+  } finally {
+    await view.done();
+  }
+});
+
+test("during an outage, an event for another request's same head changes nothing", () => {
+  const down: PrPanelData = { status: { state: "unknown", why: "HTTP 502" }, detail: null, watch, merge: merge({ state: "merging", can_merge: false }) };
+  const other = "https://github.com/acme/shop/pull/22";
+  assert.equal(withMerge(down, other, merge({ url: other, state: "refused", reason: "other" })), down);
+  assert.equal(withMerge(down, status().url, merge({ state: "unknown", can_merge: false }))?.merge?.state, "unknown");
+});
+
+test("a merge the engine saw land reads Merged before the next read, never Ready", () => {
+  const html = draw({ status: status(), detail, watch, merge: merge({ state: "merged", can_merge: false }) });
+  assert.ok(html.includes("<b>Merged</b>"));
+  assert.ok(!html.includes("Ready to merge") && !html.includes(">Merge</button>"));
+});
+
+test("the confirmation and the details notice are flat, with no edge", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/pr_panel.css", import.meta.url), "utf8");
+  const rule = css.split(".prConfirm, .prNotice {")[1]?.split("}")[0] ?? "";
+  assert.ok(rule, "one rule for both cards");
+  assert.doesNotMatch(rule, /box-shadow|border:/);
+  assert.match(rule, /background: var\(--s1\)/);
 });

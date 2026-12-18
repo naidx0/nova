@@ -322,15 +322,20 @@ export type PrDetail = {
   method: MergeMethod;
   delete_branch: boolean;
   queued: boolean;
+  merge_queue: boolean;
 };
 /** The engine's merge of the shown head (`crate::pr_merge`): the panel only draws it. */
 export type PrMerge = {
   state: "idle" | "merging" | "queued" | "merged" | "refused" | "unknown";
   reason?: string;
+  url: string;
   head: string;
   can_merge: boolean;
   method: MergeMethod;
+  /** The repository deletes merged branches itself. */
   delete_branch: boolean;
+  /** The base requires a merge queue: gh is never asked to delete the branch. */
+  merge_queue: boolean;
 };
 export type PrWatch = {
   watching: boolean;
@@ -347,6 +352,8 @@ export type PrPanelData = {
   watch: PrWatch;
   /** Absent from a read made before the engine held merges. */
   merge?: PrMerge | null;
+  /** A newer read of the thread overtook this one: it changed nothing and the panel drops it. */
+  superseded?: boolean;
 };
 
 export type ProjectScope = { thread?: string; project?: string };
