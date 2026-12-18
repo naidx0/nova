@@ -93,10 +93,16 @@ try {
   await head.waitFor();
   const sheet = page.getByRole("dialog", { name: "Add MCP server" });
   const field = (name) => sheet.locator(`input[name=${name}]`);
+  // Check the rendered faces: a class name alone need not have a rule in the built app.
+  const font = (element) => element.evaluate((el) => getComputedStyle(el).fontFamily.split(",")[0].replaceAll('"', ""));
 
   // A command with a variable: Test connection lists its tools before anything is saved.
   await head.getByRole("button", { name: "Add server" }).click();
   await sheet.waitFor();
+  assert.deepEqual(
+    [await font(field("name")), await font(field("command")), await head.locator("button.sq.row").allTextContents()],
+    ["Geist", "Geist Mono", ["Import", "Add server"]],
+  );
   await both("add-empty");
   await field("name").fill("Calendar");
   await field("command").fill("calendar-mcp --clientsecret example");
@@ -115,6 +121,7 @@ try {
   await sheet.getByLabel("Variable value").fill("typed-0000");
   await sheet.getByRole("button", { name: "Test connection" }).click();
   await sheet.getByText("Connected, 3 tools").waitFor();
+  assert.equal(await font(sheet.locator(".connTools li").first()), "Geist Mono");
   assert.equal((await call("tools", {})).installed.length, 0, "a test saves nothing");
   await both("add-test-ok");
   // A command that does not start says why, on the sheet.
@@ -129,6 +136,8 @@ try {
   await sheet.getByRole("button", { name: "Test connection" }).click();
   await sheet.getByText("This server needs a header.", { exact: false }).waitFor();
   await sheet.getByLabel("Header name").waitFor();
+  assert.equal(await font(field("url")), "Geist Mono");
+  assert.equal(await font(sheet.getByLabel("Header name")), "Geist Mono");
   await both("add-test-header");
   await field("name").fill("Docs");
   await sheet.getByLabel("Header name").fill("X-Api-Key");
@@ -157,6 +166,7 @@ try {
   await row("Broken").getByText("did not start", { exact: false }).waitFor();
   await row("Locked").getByText("Needs a header").waitFor();
   await row("Docs").getByText("Off for every agent").waitFor();
+  assert.equal(await font(row("Broken").getByText("no-such-server-cmd", { exact: true })), "Geist Mono");
   const states = (await call("tools", {})).states;
   assert.deepEqual(Object.values(states).map((s) => s.answer).sort(), ["broken", "needs_sign_in", "ok"]);
   await both("rows");
@@ -172,6 +182,7 @@ try {
   const headers = page.getByRole("dialog", { name: "Headers for Locked" });
   await headers.getByLabel("Header name").fill("X-Api-Key");
   await headers.getByLabel("Header value").fill("k-0000");
+  assert.equal(await font(headers.getByText(url, { exact: true })), "Geist Mono");
   await both("headers-sheet");
   await headers.getByRole("button", { name: "Save headers" }).click();
   await headers.waitFor({ state: "detached" });
@@ -183,7 +194,10 @@ try {
   const imports = page.getByRole("dialog", { name: "Import MCP servers" });
   await imports.getByRole("region", { name: "Claude Desktop" }).waitFor();
   await imports.getByText("Has a credential in its command: add it by hand").waitFor();
+  assert.equal(await font(imports.getByText("TRACKER_TOKEN", { exact: true })), "Geist Mono");
   assert.equal(await imports.getByRole("checkbox", { name: "calendar" }).isDisabled(), true);
+  const trackerBox = imports.getByRole("checkbox", { name: "tracker" });
+  assert.equal(await trackerBox.evaluate((el) => getComputedStyle(el).accentColor), await imports.evaluate((el) => getComputedStyle(el.querySelector("h2")).color));
   assert.ok(!(await imports.innerText()).includes("clientsecret"));
   assert.match(await imports.getByRole("region", { name: "VS Code" }).innerText(), /Same server as notes in Claude Desktop\./);
   assert.match(await imports.getByRole("region", { name: "Claude Code" }).innerText(), /TRACKER_TOKEN not copied from Claude Code/);
