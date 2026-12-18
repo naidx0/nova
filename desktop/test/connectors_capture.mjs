@@ -2,7 +2,7 @@
 // with a header, Test connection's answer for each), the Import sheet over other apps' config files, and each server's
 // state on its row (connected, off, an error with Retry, a sign-in). An isolated world as capture.mjs makes (fake agent
 // CLIs, a throwaway profile); the MCP servers are the repo's fake (tests/fixtures/fake-mcp/server.mjs) over stdio and
-// over HTTP on loopback. Shots land in target/proof/desktop/connectors/shots/.
+// over HTTP on loopback. Shots land in target/proof/desktop/shots/.
 //
 //   cargo build --locked -p seq-bridge -p sequence-daemon && npm run build --prefix desktop
 //   cd desktop && node test/connectors_capture.mjs
@@ -10,7 +10,7 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { realpathSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, realpathSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,19 +21,23 @@ import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
 
 const world = realpathSync(mkdtempSync(join(tmpdir(), "connectors-"))),
-  evidence = resolve("../target/proof/desktop/connectors");
+  evidence = resolve("../target/proof/desktop");
 mkdirSync(join(evidence, "shots"), { recursive: true });
 const env = makeWorld({ world, evidence }, { env: [] }, fileURLToPath(import.meta.url));
 // The fake servers run on Node.
 env.PATH += delimiter + dirname(process.execPath);
-const fake = resolve("../tests/fixtures/fake-mcp/server.mjs").replaceAll("\\", "/");
+const fake = join(world, "server.mjs").replaceAll("\\", "/");
+copyFileSync(resolve("../tests/fixtures/fake-mcp/server.mjs"), fake);
 const home = env.HOME;
 const appdata = env.APPDATA || join(home, "Library", "Application Support");
 // Other apps' config files: a token written in Claude Code's (never copied), Claude Desktop's servers, and VS Code's
 // copy of a server Claude Desktop already lists.
 const files = [fake, "--tools", "3"];
 const writeTracker = (count) => writeFileSync(join(home, ".claude.json"), JSON.stringify({
-  mcpServers: { tracker: { command: "node", args: [fake, "--tools", count], env: { TRACKER_TOKEN: "tok-planted-0000" } } },
+  mcpServers: {
+    calendar: { command: "calendar-mcp", args: ["--clientsecret", "example"] },
+    tracker: { command: "node", args: [fake, "--tools", count], env: { TRACKER_TOKEN: "tok-planted-0000" } },
+  },
 }));
 writeTracker("4");
 mkdirSync(join(appdata, "Claude"), { recursive: true });
@@ -94,6 +98,16 @@ try {
   await head.getByRole("button", { name: "Add server" }).click();
   await sheet.waitFor();
   await both("add-empty");
+  await field("name").fill("Calendar");
+  await field("command").fill("calendar-mcp --clientsecret example");
+  const refusal = "Its command line holds a credential. Pass it in an environment variable instead.";
+  await sheet.getByRole("button", { name: "Test connection" }).click();
+  await sheet.getByText(refusal, { exact: false }).waitFor();
+  await field("command").fill("calendar-mcp --clientsecret=example");
+  await sheet.getByRole("button", { name: "Add server" }).click();
+  await sheet.getByRole("alert").filter({ hasText: refusal }).waitFor();
+  assert.equal((await call("tools", {})).installed.length, 0, "a refused command saves nothing");
+  await both("add-inline-refused");
   await field("name").fill("Notes");
   await field("command").fill(`node "${fake}" --tools 3`);
   await sheet.getByRole("button", { name: "Add variable" }).click();
@@ -168,6 +182,9 @@ try {
   await head.getByRole("button", { name: "Import" }).click();
   const imports = page.getByRole("dialog", { name: "Import MCP servers" });
   await imports.getByRole("region", { name: "Claude Desktop" }).waitFor();
+  await imports.getByText("Has a credential in its command: add it by hand").waitFor();
+  assert.equal(await imports.getByRole("checkbox", { name: "calendar" }).isDisabled(), true);
+  assert.ok(!(await imports.innerText()).includes("clientsecret"));
   assert.match(await imports.getByRole("region", { name: "VS Code" }).innerText(), /Same server as notes in Claude Desktop\./);
   assert.match(await imports.getByRole("region", { name: "Claude Code" }).innerText(), /TRACKER_TOKEN not copied from Claude Code/);
   await both("import-preview");
