@@ -43,6 +43,9 @@ pub(crate) struct Post {
     pub detail: Option<crate::R<PrDetail>>,
 }
 
+/// A test's hook into a watch step, run with its follow-up written and just before the send is decided.
+pub(crate) type BeforeSend = Box<dyn Fn(&Live, i64) + Send + Sync>;
+
 /// A thread's watch worker: the newest read posted and not yet stepped, whether a worker is stepping, and the newest
 /// generation it took, so an older post that arrives late is never stepped after a newer one.
 #[derive(Default)]
@@ -715,7 +718,6 @@ impl Live {
             st,
             log.as_ref().map(|(n, l)| (n.as_str(), l.as_str())),
         );
-        #[cfg(test)]
         if let Some(hook) = self.pr_watch_before_send.guard().as_ref() {
             hook(self, tid);
         }
