@@ -197,6 +197,7 @@ impl ProofReader {
                 steps_here: false,
                 auto_thread_backfill: false,
                 message_tell: Default::default(),
+                linking_routines: Default::default(),
                 pending_text: Default::default(),
                 workers: Default::default(),
             },

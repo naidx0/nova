@@ -143,6 +143,7 @@ pub const ACCESS_NOTICE: &str =
 pub const ALLOW_OFF: &str = "This routine is off. Decline this request to close it.";
 pub const ALLOW_CHANGED: &str =
     "This routine changed after it asked. Start a new run to review the current request.";
+pub const ALLOW_LINKING: &str = "This routine is still starting. Try again in a moment.";
 pub const ALLOW_UNVERSIONED: &str =
     "This run has no saved version, so Nova cannot verify what you would approve.";
 
@@ -1521,11 +1522,20 @@ impl Store {
         Ok(())
     }
 
+    /// Called under the thread creation lock, before the agent or its delegates can ask.
+    pub fn mark_routine_linking(&self, thread_id: i64) {
+        self.linking_routines.borrow_mut().insert(thread_id);
+    }
+
     pub fn set_routine_thread(&self, run: i64, thread_id: i64) -> Result<()> {
-        self.conn.execute(
+        let linked = self.conn.execute(
             "UPDATE routine_runs SET thread_id=?2 WHERE id=?1",
             params![run, thread_id],
         )?;
+        if linked == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        self.linking_routines.borrow_mut().remove(&thread_id);
         Ok(())
     }
 
@@ -1669,24 +1679,41 @@ impl Store {
         thread: Option<i64>,
         live: bool,
     ) -> Result<Option<&'static str>> {
-        let run = self
-            .conn
-            .query_row(
+        // A delegate can have its own Pilot or none. Its nearest routine ancestor owns the approval.
+        let mut current = thread;
+        let mut seen = std::collections::HashSet::new();
+        let run = loop {
+            let Some(id) = current else { break None };
+            if !seen.insert(id) {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            if live && self.linking_routines.borrow().contains(&id) {
+                return Ok(Some(ALLOW_LINKING));
+            }
+            let found = self.conn.query_row(
                 "SELECT teammate,rev FROM routine_runs WHERE thread_id=?1 ORDER BY id DESC LIMIT 1",
-                [thread],
+                [id],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
-            )
-            .optional()?;
-        if live && run.is_none() {
-            // A fast agent may ask between spawn and set_routine_thread. Wait for the link before allowing.
-            let linking = self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM routine_runs WHERE teammate=?1 AND thread_id IS NULL
-                    AND status='running' AND ended_at IS NULL)",
-                [teammate],
-                |r| r.get::<_, bool>(0),
-            )?;
-            return Ok(linking.then_some(ALLOW_UNVERSIONED));
-        }
+            ).optional()?;
+            if found.is_some() || !live {
+                break found;
+            }
+            current = self
+                .conn
+                .query_row("SELECT parent_id FROM threads WHERE id=?1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+        };
+        let teammate = if live {
+            let Some((owner, _)) = &run else {
+                return Ok(None);
+            };
+            owner.as_str()
+        } else {
+            teammate
+        };
         let Some(t) = self.teammate(teammate)? else {
             return Ok(Some("This Pilot is no longer available."));
         };
@@ -4494,6 +4521,12 @@ mod tests {
             .start_routine_run(&t.id, "every", routine_rev(&t).as_deref())
             .unwrap();
         let thread = s.create_thread("Routine", "claude", None).unwrap();
+        s.mark_routine_linking(thread);
+        let child = s.create_thread("Delegate", "claude", Some(thread)).unwrap();
+        assert_eq!(
+            s.routine_allow_problem("", Some(child), true).unwrap(),
+            Some(ALLOW_LINKING)
+        );
         s.put_held(
             "a1",
             "r",

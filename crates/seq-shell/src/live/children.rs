@@ -554,6 +554,9 @@ impl Live {
             let prompt_id = s
                 .add_run_message(&run_id, tid, "user", "text", &prompt)
                 .map_err(|e| e.to_string())?;
+            if matches!(judge, Judge::Held { .. }) {
+                s.mark_routine_linking(tid);
+            }
             if let Some(t) = &teammate {
                 let _ = s.add_message(tid, "agent", "teammate", &crate::teammates::marker(t));
             }

@@ -716,6 +716,8 @@ pub struct Store {
     pub(crate) hook: Option<crate::changes::ChangeHook>,
     /// Coalesces [`crate::changes::Change::Messages`] over a stream.
     pub(crate) message_tell: crate::changes::MessageTell,
+    /// Local routine threads that can ask before the run record is linked.
+    pub(crate) linking_routines: std::cell::RefCell<std::collections::HashSet<i64>>,
     pub(crate) pending_text:
         std::cell::RefCell<std::collections::HashMap<i64, std::sync::Weak<dyn PendingText>>>,
     /// Automation run ids this process's workers own in this store; shared so a worker token can
@@ -2710,6 +2712,7 @@ impl Store {
             steps_here: false,
             auto_thread_backfill: false,
             message_tell: Default::default(),
+            linking_routines: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
         };
@@ -2745,6 +2748,7 @@ impl Store {
             steps_here: false,
             auto_thread_backfill: false,
             message_tell: Default::default(),
+            linking_routines: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
         })
@@ -2759,6 +2763,7 @@ impl Store {
             steps_here: false,
             auto_thread_backfill: false,
             message_tell: Default::default(),
+            linking_routines: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
         };
