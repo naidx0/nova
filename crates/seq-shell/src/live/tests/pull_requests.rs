@@ -443,12 +443,13 @@ async fn a_request_the_agent_opened_lands_on_its_thread() {
         view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
         graphql(&[]),
     ));
-    live.find_pr_after_turn(bare, "Done, the tests pass.", gh.path.clone())
+    live.find_pr_after_turn(bare, "Done, the tests pass.", 0..=1, gh.path.clone())
         .await;
     assert!(gh.calls().is_empty());
     live.find_pr_after_turn(
         bare,
         "Opened https://github.com/acme/shop/pull/9 for review.",
+        0..=1,
         gh.path.clone(),
     )
     .await;
@@ -944,7 +945,8 @@ async fn only_the_linked_request_on_the_checkouts_origin_is_read() {
         )
         .unwrap();
     gh.set(world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[])));
-    live.find_pr_after_turn(tid, URL, gh.path.clone()).await;
+    live.find_pr_after_turn(tid, URL, 0..=1, gh.path.clone())
+        .await;
     assert!(gh.calls().is_empty(), "no origin");
     wt_git(
         &project,
@@ -958,12 +960,14 @@ async fn only_the_linked_request_on_the_checkouts_origin_is_read() {
         "https://github.com/acme/shop/pull/9abc",
         "https://example.test/?url=https://github.com/acme/shop/pull/9",
     ] {
-        live.find_pr_after_turn(tid, reply, gh.path.clone()).await;
+        live.find_pr_after_turn(tid, reply, 0..=1, gh.path.clone())
+            .await;
         assert!(gh.calls().is_empty(), "{reply}");
     }
     live.find_pr_after_turn(
         tid,
         "[review](https://github.com/acme/shop/pull/99)",
+        0..=1,
         gh.path.clone(),
     )
     .await;
@@ -978,6 +982,7 @@ async fn only_the_linked_request_on_the_checkouts_origin_is_read() {
     live.find_pr_after_turn(
         tid,
         "[review](https://github.com/acme/shop/pull/9#discussion_r1)",
+        0..=1,
         gh.path.clone(),
     )
     .await;
@@ -1080,5 +1085,49 @@ async fn the_watch_reads_all_pages_once_and_deduplicates_node_ids() {
     let panel = live.thread_pr_panel(tid, gh.path.clone()).await;
     assert!(panel["detail"]["error"].is_string());
     assert_eq!(queued(live, tid).len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn another_branch_mentioned_in_a_reply_is_not_linked() {
+    let (dir, app, _, gh) = pr_thread("pr-mention");
+    let project = dir.join("project");
+    wt_git(
+        &project,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/shop.git",
+        ],
+    );
+    let tid = app
+        .live
+        .store
+        .guard()
+        .create_thread_as(
+            "Other",
+            "codex",
+            None,
+            "chat",
+            Some(&project.to_string_lossy()),
+        )
+        .unwrap();
+    gh.set(world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[])));
+    app.live
+        .find_pr_after_turn(tid, URL, 0..=1, gh.path.clone())
+        .await;
+    assert!(app.live.store.guard().session_pr(tid).unwrap().is_none());
+    let at = "2026-12-01T10:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_millisecond();
+    app.live
+        .find_pr_after_turn(tid, URL, at - 1000..=at + 1000, gh.path.clone())
+        .await;
+    assert_eq!(
+        app.live.store.guard().session_pr(tid).unwrap().as_deref(),
+        Some(URL)
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

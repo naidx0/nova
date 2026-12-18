@@ -371,7 +371,7 @@ impl Live {
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
-        reply: Option<String>,
+        reply: Option<(String, std::ops::RangeInclusive<i64>)>,
     ) -> Value {
         let (dir, url) = {
             let s = self.store.guard();
@@ -397,11 +397,19 @@ impl Live {
         let (at, gh_path) = (dir.clone(), path.clone());
         let discovering = reply.is_some();
         let read = crate::rt::spawn_blocking(move || {
-            if let Some(reply) = reply {
+            if let Some((reply, turn)) = reply {
                 let (target, number) =
                     worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
                 let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
-                if st.number != number || !st.url.eq_ignore_ascii_case(&target) {
+                let created = st
+                    .created_at
+                    .parse::<jiff::Timestamp>()
+                    .is_ok_and(|at| turn.contains(&at.as_millisecond()));
+                if st.number != number
+                    || !st.url.eq_ignore_ascii_case(&target)
+                    || (!created
+                        && worktree::current_branch(&dir).as_deref() != Ok(st.head.as_str()))
+                {
                     return Err("no pull request".into());
                 }
                 return Ok(st);
@@ -496,9 +504,16 @@ impl Live {
     }
 
     /// Only discover the named request, and only for this checkout's GitHub origin.
-    pub async fn find_pr_after_turn(&self, tid: i64, reply: &str, path: std::ffi::OsString) {
+    pub async fn find_pr_after_turn(
+        &self,
+        tid: i64,
+        reply: &str,
+        turn: std::ops::RangeInclusive<i64>,
+        path: std::ffi::OsString,
+    ) {
         if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
-            self.read_pr(tid, path, None, Some(reply.into())).await;
+            self.read_pr(tid, path, None, Some((reply.into(), turn)))
+                .await;
         }
     }
 

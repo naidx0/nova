@@ -1028,6 +1028,7 @@ async fn start_checked_turn(
     picked: Option<dm::Picked>,
     mut launch: Option<Continuation>,
 ) -> R<()> {
+    let turn_started = seq_accounts::now_ms();
     let resume = launch.as_ref().map(|c| &c.checkpoint);
     let Turn {
         thread_id,
@@ -2157,10 +2158,11 @@ async fn start_checked_turn(
                     .await;
                 // A request the agent opened itself and named in its reply lands on the thread (the PR panel).
                 if finished && !peer && reply.contains("/pull/") {
+                    let turn = turn_started..=seq_accounts::now_ms();
                     let (lv3, reply) = (lv2.clone(), reply.clone());
                     crate::rt::spawn(async move {
                         let path = std::env::var_os("PATH").unwrap_or_default();
-                        lv3.find_pr_after_turn(thread_id, &reply, path).await;
+                        lv3.find_pr_after_turn(thread_id, &reply, turn, path).await;
                     });
                 }
                 if finished && !peer {

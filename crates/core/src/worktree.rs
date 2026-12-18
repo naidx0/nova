@@ -567,7 +567,7 @@ pub fn subdir(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// The branch checked out in `dir`.
-fn current_branch(dir: &Path) -> Result<String, String> {
+pub fn current_branch(dir: &Path) -> Result<String, String> {
     let out = git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], QUICK)?;
     if !out.success() {
         return Err(format!("{} is not on a branch", dir.display()));

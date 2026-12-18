@@ -1680,7 +1680,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   commit, merge and discard while the thread is still working. No commit command: the lead's tool commits.
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
   sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a GitHub PR link in a thread
-  with no stored request reads that exact number only if the github.com repository matches its origin (`Live::settle_turn`). `thread_pr_status {thread_id}` reads it back through
+  with no stored request reads that exact number only if the github.com repository matches its origin. It links the PR only when
+  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
