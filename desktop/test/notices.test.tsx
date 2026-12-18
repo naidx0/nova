@@ -388,6 +388,9 @@ async function inToaster(run: (w: {
   const root = createRoot(host);
   await loadToasts();
   await React.act(async () => root.render(<Toasts theme="light" />));
+  // Sonner's store outlives a window: each test starts with none of the last one's notices.
+  (await import("sonner")).toast.dismiss();
+  await React.act(() => new Promise<void>((r) => setTimeout(r, 120)));
   try {
     await run({
       host, dom,
@@ -450,7 +453,31 @@ test("a notice withdrawn right after it is raised is never published", () => inT
   notice.background("fail", "Stale error", () => {});
   withdraw("fail");
   // A later notice through the same queue: once it is in, the withdrawn one had its turn.
-  notice.undo("thread-undo", "Archived", () => {});
-  while (!said("Archived")) await settle(0);
+  // Text no earlier test raised, so sonner's history cannot hold it before this one is published.
+  notice.undo("thread-undo", "Withdrawal probe", () => {});
+  while (!said("Withdrawal probe")) await settle(0);
   assert.ok(!said("Stale error"), "sonner never heard of it");
+}));
+
+test("a notice raised in focus but due after the window lost it is never published", () => inToaster(async ({ shown, settle, focus }) => {
+  const { notice } = await import("../src/message_base");
+  const { toast } = await import("sonner");
+  const said = (text: string) => toast.getHistory().some((t: any) => t.title?.props?.title === text);
+  // The raise waits for the toaster in turn; focus goes before its turn comes, with no blur event to say so.
+  notice.background("fail", "Late focus probe", () => {});
+  focus(false);
+  await settle();
+  assert.deepEqual(shown(), []);
+  assert.ok(!said("Late focus probe"), "it was checked again just before it was published");
+}));
+
+test("the window losing focus takes the notice in front away", () => inToaster(async ({ shown, settle, focus, dom }) => {
+  const { notice } = await import("../src/message_base");
+  notice.undo("thread-undo", "Blur probe", () => {});
+  await settle();
+  assert.deepEqual(shown(), ["Blur probeUndo"]);
+  focus(false);
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("blur")));
+  await settle();
+  assert.deepEqual(shown(), [], "nothing stays up while the person is elsewhere");
 }));

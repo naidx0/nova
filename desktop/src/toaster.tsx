@@ -38,3 +38,4 @@ export function show(kind: Kind, key: string, text: string, duration: number, ac
   toast(<span title={text}>{text}</span>, { id: key, className: kind, icon: looks[kind], duration, action, onDismiss: gone, onAutoClose: gone });
 }
 export const hide = (key: string) => toast.dismiss(key);
+export const hideAll = () => void toast.dismiss();

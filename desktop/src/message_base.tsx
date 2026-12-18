@@ -35,6 +35,8 @@ function raise(kind: Kind, id: string, text: string, duration: number, action?: 
   whenUp(() => {
     if (waiting.get(id) !== n) return;
     waiting.delete(id);
+    // Focus may have gone while it waited its turn.
+    if (away()) return;
     const key = id + "/" + n;
     showing.set(id, key);
     sonner!.show(kind, key, text, duration, action, gone);
@@ -61,6 +63,15 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
     if (!ready) void loadToasts().then(() => set(true));
     else up();
   }, [ready]);
+  // The window losing focus takes every notice away, and any still waiting its turn.
+  useEffect(() => {
+    const gone = () => {
+      waiting.clear();
+      sonner?.hideAll();
+    };
+    window.addEventListener("blur", gone);
+    return () => window.removeEventListener("blur", gone);
+  }, []);
   if (!sonner) return null;
   return <sonner.Toaster theme={theme} {...sonner.toaster} />;
 }
