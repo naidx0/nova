@@ -19,7 +19,6 @@ Keeping it true: `node scripts/codemap.mjs` reports what is missing or stale, `n
 | `desktop/` | Electron parent, isolated preload, React screens and the desktop launch tests |
 | `docs/` | plans, the core contract, research, handoffs and the ledger; start at docs/INDEX.md |
 | `scripts/` | verification, benchmark, packaging and installer scripts (Node, PowerShell, sh) |
-| `shots/` | light and dark desktop captures linked from reviews, including the Routines list and editor |
 | `site-nova/` | the Nova site and its /app/ web demo, built from the app UI source |
 | `site/` | the marketing site (trysequence.app), Vite and React |
 | `tests/` | fixtures only: fake agent CLIs, recorded streams, usage logs, HTTP fixtures |
