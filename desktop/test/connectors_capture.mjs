@@ -102,10 +102,10 @@ try {
   await field("command").fill("calendar-mcp --clientsecret example");
   const refusal = "Its command line holds a credential. Pass it in an environment variable instead.";
   await sheet.getByRole("button", { name: "Test connection" }).click();
-  await sheet.getByText(refusal, { exact: false }).waitFor();
+  await sheet.getByText(refusal, { exact: true }).waitFor();
   await field("command").fill("calendar-mcp --clientsecret=example");
   await sheet.getByRole("button", { name: "Add server" }).click();
-  await sheet.getByRole("alert").filter({ hasText: refusal }).waitFor();
+  assert.equal(await sheet.getByRole("alert").innerText(), refusal);
   assert.equal((await call("tools", {})).installed.length, 0, "a refused command saves nothing");
   await both("add-inline-refused");
   await field("name").fill("Notes");

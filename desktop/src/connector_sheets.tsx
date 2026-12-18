@@ -14,7 +14,8 @@ export const mcp = {
   test: (request: ReturnType<typeof toRequest>) => rpc("connector_try", request),
 };
 
-const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const why = (e: unknown) =>
+  (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method 'rpc': (?:Error: )?/, "");
 const MAX_NAME = 40;
 const MAX_VALUES = 16;
 const REFRESH_KEY = "authorization-refresh";

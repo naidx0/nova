@@ -100,6 +100,11 @@ test("Test connection runs the checks first and never reaches the app with a bad
     throw new Error("A connector with that name already exists.");
   });
   assert.deepEqual(await sheets.testDraft(draft(), []), { error: "A connector with that name already exists." });
+  const refusal = "Its command line holds a credential. Pass it in an environment variable instead.";
+  tried.mock.mockImplementation(async () => {
+    throw new Error("Error invoking remote method 'rpc': Error: " + refusal);
+  });
+  assert.deepEqual(await sheets.testDraft(draft(), []), { error: refusal });
 });
 
 test("the import picks: each importable server, and what must be entered before it goes", () => {
