@@ -690,6 +690,36 @@ test("a glyph widened to fit its line closes its sheet on that resize: the overf
   assert.ok(dom.window.document.activeElement === undo, "Undo keeps focus");
 }));
 
+test("a line that fits beside Undo's shape but not beside its word opens its sheet once the word is back", () => inToaster(async ({ host, settle, dom }) => {
+  const { notice } = await import("../src/message_base");
+  const proto = dom.window.HTMLElement.prototype;
+  const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 10, bottom: 38, height: 28, x: left, y: 10 });
+  let dock = 159.5;
+  proto.getBoundingClientRect = function () {
+    if (this.matches("[data-sonner-toaster]")) return rect(481, dock);
+    if (this.matches(".pane.center")) return rect(357, 600);
+    return rect(0, 0);
+  };
+  // As a browser lays it out: 60 px of words, clipped to nothing while the notice is its glyph, with 62 px of room
+  // beside Undo's arrow and 40 px beside its word.
+  const pill = (el: Element) => el.closest("[data-sonner-toast]");
+  const room = (el: Element) => pill(el)?.hasAttribute("data-glyph") ? 1
+    : pill(el)?.querySelector("button[aria-label=Undo]")?.textContent === "Undo" ? 40 : 62;
+  Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return this.classList.contains("toastTitle") ? 60 : 0; } });
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return this.classList.contains("toastTitle") ? room(this) : 0; } });
+  notice.undo("thread-undo", "Archived the long thread", () => {});
+  await settle();
+  const undo = host.querySelector("[data-sonner-toast] button[aria-label=Undo]") as HTMLButtonElement;
+  await React.act(async () => void undo.focus());
+  assert.equal(undo.textContent, "", "a glyph wears Undo's shape");
+  dock = 160;
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+  assert.equal(undo.textContent, "Undo");
+  // Read beside the shape the line still fits; beside the word it is cut, so its whole text opens below the bar.
+  assert.equal(host.querySelector(".toastFull")?.textContent ?? null, "Archived the long thread");
+  assert.ok(dom.window.document.activeElement === undo, "Undo keeps focus");
+}));
+
 test("a notice shown again under its id names its new words", () => inToaster(async ({ host, settle }) => {
   const { show } = await import("../src/toaster");
   show("undo", "thread-undo/probe", "Archived", 6000, { label: "Undo", onClick: () => {} });
