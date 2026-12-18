@@ -867,11 +867,19 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
     // it is rewritten. (Contract change in the #454 redesign: it used to reach the card with the value replaced.)
     let quoting = json!({"message": "Which project? key planted-pass", "requestedSchema": {"type": "object",
         "properties": {"project": {"type": "string", "title": "Project"}}, "required": ["project"]}});
-    assert_eq!(ask(quoting).await.unwrap()["ok"]["action"], "decline");
+    let got = tokio::time::timeout(std::time::Duration::from_secs(5), ask(quoting)).await;
+    assert_eq!(
+        got.expect("declined without a card").unwrap()["ok"]["action"],
+        "decline"
+    );
     // One that keeps it in a field's key cannot be shown without it: declined, no card.
     let keyed = json!({"message": "Which project?", "requestedSchema": {"type": "object",
         "properties": {"planted-pass": {"type": "string", "title": "Project"}}}});
-    assert_eq!(ask(keyed).await.unwrap()["ok"]["action"], "decline");
+    let got = tokio::time::timeout(std::time::Duration::from_secs(5), ask(keyed)).await;
+    assert_eq!(
+        got.expect("declined without a card").unwrap()["ok"]["action"],
+        "decline"
+    );
     // A no.
     let asked = ask(form.clone());
     let (id, _, _) = card(&mut rx).await;
@@ -989,7 +997,8 @@ async fn a_servers_question_ends_with_the_connector_save_that_asked_it() {
         .put_connector(&row(json!(["track", "--verbose"])))
         .unwrap();
     assert!(live.hub.answer_vendor(thread, &id, &json!({"q0": "Atlas"})));
-    assert_eq!(asked.await.unwrap()["ok"]["action"], "decline");
+    let got = tokio::time::timeout(std::time::Duration::from_secs(5), asked).await;
+    assert_eq!(got.expect("answered").unwrap()["ok"]["action"], "decline");
     // Control: the same save answered is the person's answer.
     let asked = ask(live.connector_secret_for(&run, "c-track"));
     let id = opened(&mut rx).await;
