@@ -407,6 +407,25 @@ async fn a_malformed_reply_fails_the_review_and_keeps_what_was_found_before() {
         "nothing kept, nothing lost"
     );
     assert_eq!(v.review.round, 1);
+    // A validation error can quote arbitrary text from a malformed reply.
+    std::fs::write(
+        a.dir.join("reply.txt"),
+        r#"{"findings":[],"resolved":["private-patch-marker"]}"#,
+    )
+    .unwrap();
+    a.api.code_review_start(t, unnamed()).await.unwrap();
+    let failed = a.reviewed(t).await;
+    assert_eq!(failed.review.state, State::Failed);
+    let saved = review::load(&a.store.lock().unwrap(), t).unwrap();
+    assert!(saved
+        .error
+        .as_deref()
+        .unwrap()
+        .starts_with(review::BAD_REPLY));
+    assert!(!serde_json::to_string(&saved)
+        .unwrap()
+        .contains("private-patch-marker"));
+    assert_eq!(saved.findings, kept.findings);
 }
 
 /// Fix selected sends the chosen findings, P1 first, as one message the thread's own agent answers, and marks them; a

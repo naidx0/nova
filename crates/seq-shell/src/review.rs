@@ -348,7 +348,17 @@ impl Live {
                 .await
                 .and_then(|text| {
                     let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
-                    review::parse_reply(&text, &earlier)
+                    // Parser diagnostics may quote a field, value or ID copied from the patch.
+                    review::parse_reply(&text, &earlier).map_err(|why| {
+                        let reason = if why.contains("missing field") {
+                            "the reply has a missing field."
+                        } else if why.starts_with(&format!("{} it resolves ", review::BAD_REPLY)) {
+                            "the resolved finding IDs are invalid."
+                        } else {
+                            "the reply does not match the findings schema."
+                        };
+                        format!("{} {reason}", review::BAD_REPLY)
+                    })
                 });
             live.end_review(thread, run, reply);
         });
@@ -375,7 +385,7 @@ impl Live {
             _ => vec![],
         };
         let id = app.runs.run_id(run, agent);
-        let mut start = app.runs.reserve_start(run)?;
+        let mut start = app.runs.reserve_start(run).map_err(|_| NOT_FINISHED)?;
         let mut stop = start.watch(&id);
         self.hub.set_run_mode(&id, Mode::Ask);
         let guard = self.run_guard(&id);
@@ -424,7 +434,7 @@ impl Live {
                 let now = crate::routines::now_ms();
                 match reply {
                     Ok(reply) => r.finish(reply, now),
-                    Err(why) => r.fail(why.chars().take(300).collect(), now),
+                    Err(why) => r.fail(why, now),
                 }
                 if let Err(err) = s.review_end(thread, run, &r) {
                     eprintln!("Could not finish review: {err}");

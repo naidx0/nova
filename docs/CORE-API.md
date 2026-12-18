@@ -3903,8 +3903,8 @@ reply and each finding a JSON object (an array is never read by position), no un
 of at most 120 characters and why of one line, a path of at most 1024 characters from the repository root
 (no absolute paths, control characters, line breaks or `..`),
 `1 <= start <= end`, at most 50 findings, and `resolved` naming only earlier findings, each once. Anything else fails
-the review whole with `BAD_REPLY` and the reason in the review's `error`: none of its findings is kept, and earlier
-findings stand.
+the review whole. The review's `error` keeps `BAD_REPLY` and a short reason without quoting the reply.
+Earlier findings stand.
 
 When the session ends, one transaction removes the child and its messages and saves the result.
 `run_thread` names the transient child only while the review runs. A thread's review is kept in
