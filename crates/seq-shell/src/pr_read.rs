@@ -2,9 +2,11 @@
 //! watch, a link found after a turn) asks the thread's reader and waits for a read that began after it asked. The
 //! reader alone runs [`Live::read_pr`] for the thread, and applies each answer (the stored state, the watch, its
 //! follow-ups, the events) before it begins the next, so two reads of a thread never overlap and an older answer never
-//! lands over a newer one. Asks made while a read is out join the next read; each caller gets that read's answer.
+//! lands over a newer one. Status and panel asks made while a read is out join the next such read, and each caller gets
+//! that read's answer; a turn's link is always a read of its own, in the order asked.
 use crate::live::{Guard, Live};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -22,7 +24,7 @@ pub(crate) enum Ask {
     Status,
     /// Its status and, when it names a request, the review threads and people too.
     Panel,
-    /// Link the request a turn's reply named, when the thread has none.
+    /// Link the request a turn's reply named: a read of its own, never joined.
     Discover(Candidate),
 }
 
@@ -32,24 +34,25 @@ pub(crate) struct Done {
     pub(crate) detail: Value,
 }
 
-/// A thread's reader: the asks the next read must answer, and whether its task runs.
+/// A thread's reader: the asks not yet read, in the order made, and whether its task runs.
+#[derive(Default)]
 pub(crate) struct Slot {
-    asks: Vec<(Ask, oneshot::Sender<Done>)>,
+    asks: VecDeque<(Ask, oneshot::Sender<Done>)>,
     path: OsString,
     running: bool,
 }
 
-/// Thread `tid`'s reader task and the asks its read is answering. Dropped before it finishes (a panic, a cancel), it
-/// clears the thread's slot first and only then drops the asks, so a caller told unknown that asks again at once starts
-/// a fresh reader and never joins this one.
-struct Reading<'a> {
-    live: &'a Live,
+/// Thread `tid`'s reader task and the asks its read is answering. Built before the task is spawned and dropped with it
+/// before it finishes (a panic, a cancel, a task that never ran), it clears the thread's slot first and only then drops
+/// the asks, so a caller told unknown that asks again at once starts a fresh reader and never joins this one.
+struct Reading {
+    live: Arc<Live>,
     tid: i64,
     batch: Vec<(Ask, oneshot::Sender<Done>)>,
     finished: bool,
 }
 
-impl Drop for Reading<'_> {
+impl Drop for Reading {
     fn drop(&mut self) {
         if !self.finished {
             let slot = self.live.pr_readers.guard().remove(&self.tid);
@@ -61,23 +64,27 @@ impl Drop for Reading<'_> {
 
 impl Live {
     /// A read of thread `tid`'s request that began after this call: the thread's reader starts one when none is out,
-    /// and an ask made while one is out joins the next.
+    /// and an ask made while one is out waits its turn.
     pub(crate) async fn pr_read(&self, tid: i64, ask: Ask, path: OsString) -> Done {
         let (tx, rx) = oneshot::channel();
         let start = {
             let mut readers = self.pr_readers.guard();
-            let slot = readers.entry(tid).or_insert_with(|| Slot {
-                asks: vec![],
-                path: OsString::new(),
-                running: false,
-            });
-            slot.asks.push((ask, tx));
+            let slot = readers.entry(tid).or_default();
+            slot.asks.push_back((ask, tx));
             slot.path = path;
             !std::mem::replace(&mut slot.running, true)
         };
         if start {
             match self.me.upgrade() {
-                Some(live) => drop(crate::rt::spawn(live.pr_reader(tid))),
+                Some(live) => {
+                    let reading = Reading {
+                        live,
+                        tid,
+                        batch: vec![],
+                        finished: false,
+                    };
+                    drop(spawn(Self::pr_reader(reading)));
+                }
                 None => drop(self.pr_readers.guard().remove(&tid)),
             }
         }
@@ -88,70 +95,59 @@ impl Live {
         })
     }
 
-    /// Thread `tid`'s reader: one read at a time until no ask is left. Each read answers the asks waiting when it
-    /// began, reading what any of them needs: the review threads for a panel, every distinct link in the order asked.
-    /// A link is answered with the status when it names the request that linked, else none.
-    async fn pr_reader(self: Arc<Self>, tid: i64) {
-        let mut reading = Reading {
-            live: &self,
-            tid,
-            batch: vec![],
-            finished: false,
-        };
+    /// A thread's reader: one read at a time until no ask is left. A turn's link first in line is read alone; else
+    /// every status and panel ask waiting shares one read, with the review threads when a panel asked.
+    async fn pr_reader(mut reading: Reading) {
+        let (live, tid) = (reading.live.clone(), reading.tid);
         loop {
-            let path = {
-                let mut readers = self.pr_readers.guard();
-                let Some(slot) = readers.get_mut(&tid) else {
-                    reading.finished = true;
-                    return;
-                };
-                if slot.asks.is_empty() {
+            let (path, link) = {
+                let mut readers = live.pr_readers.guard();
+                let Some(slot) = readers.get_mut(&tid).filter(|s| !s.asks.is_empty()) else {
                     readers.remove(&tid);
                     reading.finished = true;
                     return;
+                };
+                let link = match slot.asks.front() {
+                    Some((Ask::Discover(c), _)) => Some(c.clone()),
+                    _ => None,
+                };
+                if link.is_some() {
+                    reading.batch.extend(slot.asks.pop_front());
+                } else {
+                    let (plain, links): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut slot.asks)
+                        .into_iter()
+                        .partition(|(a, _)| !matches!(a, Ask::Discover(_)));
+                    (reading.batch, slot.asks) = (plain.into(), links);
                 }
-                reading.batch = std::mem::take(&mut slot.asks);
-                slot.path.clone()
+                (slot.path.clone(), link)
             };
-            let asks = &reading.batch;
-            let plain = asks.iter().any(|(a, _)| !matches!(a, Ask::Discover(_)));
-            let detail = asks.iter().any(|(a, _)| matches!(a, Ask::Panel));
-            let mut links: Vec<Candidate> = vec![];
-            for (a, _) in asks {
-                if let Ask::Discover(c) = a {
-                    if !links.contains(c) {
-                        links.push(c.clone());
-                    }
-                }
-            }
-            if let Some(hook) = &*self.pr_read_hook.guard() {
+            if let Some(hook) = &*live.pr_read_hook.guard() {
                 hook(tid);
             }
+            let detail = reading.batch.iter().any(|(a, _)| matches!(a, Ask::Panel));
             let mut panel = Value::Null;
-            let (status, names) = self
-                .read_pr(tid, path, detail.then_some(&mut panel), &links, plain)
+            let status = live
+                .read_pr(tid, path, detail.then_some(&mut panel), link)
                 .await;
             for (ask, tx) in std::mem::take(&mut reading.batch) {
-                let linked = match &ask {
-                    Ask::Discover(c) => {
-                        links.iter().position(|l| l == c).and_then(|i| names.get(i)) == Some(&true)
-                    }
-                    _ => true,
+                let (status, detail) = (status.clone(), panel.clone());
+                let detail = if matches!(ask, Ask::Panel) {
+                    detail
+                } else {
+                    Value::Null
                 };
-                let done = Done {
-                    status: if linked {
-                        status.clone()
-                    } else {
-                        json!({ "state": "none" })
-                    },
-                    detail: if matches!(ask, Ask::Panel) {
-                        panel.clone()
-                    } else {
-                        Value::Null
-                    },
-                };
-                let _ = tx.send(done);
+                let _ = tx.send(Done { status, detail });
             }
         }
+    }
+}
+
+/// `f` on the caller's runtime, else the app's.
+fn spawn<F: std::future::Future<Output = ()> + Send + 'static>(
+    f: F,
+) -> tokio::task::JoinHandle<()> {
+    match tokio::runtime::Handle::try_current() {
+        Ok(rt) => rt.spawn(f),
+        Err(_) => crate::rt::spawn(f),
     }
 }

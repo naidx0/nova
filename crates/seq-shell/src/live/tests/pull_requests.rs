@@ -1162,6 +1162,27 @@ async fn until_called(gh: &FakeGh, prefix: &str, n: usize) {
     panic!("gh was never called with {prefix}: {:?}", gh.calls());
 }
 
+/// An open request with green checks and no review threads.
+fn ok_view() -> Value {
+    world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    )
+}
+
+/// The request thread `tid` stores.
+fn stored(live: &Live, tid: i64) -> Option<String> {
+    live.store.lock().unwrap().session_pr(tid).unwrap()
+}
+
+/// The request each `gh pr view` so far named, in order (empty for the branch's).
+fn viewed(gh: &FakeGh) -> Vec<String> {
+    let views = gh.calls().into_iter().filter(|c| c.starts_with("pr view "));
+    views
+        .map(|c| c[8..].split(' ').next().unwrap_or("").into())
+        .collect()
+}
+
 /// A thread's read of its request, on its own task.
 fn read_later(live: &Arc<Live>, tid: i64, gh: &FakeGh) -> tokio::task::JoinHandle<Value> {
     let (live, path) = (live.clone(), gh.path.clone());
@@ -1174,10 +1195,7 @@ fn read_later(live: &Arc<Live>, tid: i64, gh: &FakeGh) -> tokio::task::JoinHandl
 async fn a_merged_read_ends_the_watch_while_an_older_read_waits_on_its_log() {
     let (dir, app, tid, gh) = pr_thread("pr-merged-while-log");
     let live = app.live.clone();
-    gh.set(world(
-        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
-        graphql(&[]),
-    ));
+    gh.set(ok_view());
     live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
     let red = || {
         world(
@@ -1210,10 +1228,7 @@ async fn a_merged_read_ends_the_watch_while_an_older_read_waits_on_its_log() {
 async fn an_older_read_never_lands_over_a_newer_one() {
     let (dir, app, tid, gh) = pr_thread("pr-older-read");
     let live = app.live.clone();
-    let mut slow = world(
-        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
-        graphql(&[]),
-    );
+    let mut slow = ok_view();
     slow["view_wait"] = json!(2);
     gh.set(slow);
     let older = read_later(&live, tid, &gh);
@@ -1231,27 +1246,20 @@ async fn an_older_read_never_lands_over_a_newer_one() {
     let s = live.store.lock().unwrap();
     assert_eq!(s.session_pr_state(tid).unwrap().as_deref(), Some("merged"));
     drop(s);
-    let views = gh
-        .calls()
-        .iter()
-        .filter(|c| c.starts_with("pr view"))
-        .count();
-    assert_eq!(views, 2, "{:?}", gh.calls());
+    assert_eq!(viewed(&gh).len(), 2, "{:?}", gh.calls());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A thread in the [`pr_thread`] project with no stored request, on a checkout whose origin is the request's repository.
 fn unlinked_thread(dir: &std::path::Path, live: &Live) -> i64 {
     let project = dir.join("project");
-    wt_git(
-        &project,
-        &[
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/acme/shop.git",
-        ],
-    );
+    let origin = [
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/acme/shop.git",
+    ];
+    wt_git(&project, &origin);
     let folder = project.to_string_lossy().into_owned();
     let s = live.store.lock().unwrap();
     s.create_thread_as("Unlinked", "codex", None, "chat", Some(&folder))
@@ -1260,10 +1268,7 @@ fn unlinked_thread(dir: &std::path::Path, live: &Live) -> i64 {
 
 /// An open request whose `gh pr view` takes a second, answering the world as it was when the call began.
 fn slow_view() -> Value {
-    let mut w = world(
-        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
-        graphql(&[]),
-    );
+    let mut w = ok_view();
     w["view_wait"] = json!(1);
     w
 }
@@ -1345,7 +1350,7 @@ async fn links_from_two_turns_are_each_tried() {
     tokio::pin!(first);
     ask_now(first.as_mut()).await;
     let again = format!("See {URL}, it is ready.");
-    let second = live.pr_read(bare, Ask::Discover((again, 0..=1)), gh.path.clone());
+    let second = live.pr_read(bare, Ask::Discover((again, 0..=i64::MAX)), gh.path.clone());
     tokio::pin!(second);
     ask_now(second.as_mut()).await;
     let (earlier, other, first, second) = tokio::join!(earlier, other, first, second);
@@ -1353,46 +1358,69 @@ async fn links_from_two_turns_are_each_tried() {
     assert_eq!(other.status["state"], "none", "{}", other.status);
     assert_eq!(first.status["state"], "open", "{}", first.status);
     assert_eq!(second.status["state"], "open", "{}", second.status);
-    let s = live.store.lock().unwrap();
-    assert_eq!(s.session_pr(bare).unwrap().as_deref(), Some(URL));
-    drop(s);
+    assert_eq!(stored(&live, bare).as_deref(), Some(URL));
+    let eight = "https://github.com/acme/shop/pull/8";
+    assert_eq!(viewed(&gh), [URL, eight, URL, URL]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A request shipped while a read checks a turn's link: the link is not linked over it, and the panel that joined that
-/// read gets a read of the shipped request, never none.
+/// A request shipped while a read looks for the branch's request is never written over: that read writes nothing, and
+/// its caller gets a read of the shipped request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_ship_during_a_link_check_leaves_the_panel_the_shipped_request() {
-    use crate::pr_read::Ask;
+async fn a_ship_during_a_branch_read_is_never_written_over() {
     let (dir, app, _, gh) = pr_thread("pr-ship-race");
     let live = app.live.clone();
     let bare = unlinked_thread(&dir, &live);
-    gh.set(slow_view());
-    let opened = format!("Opened {URL} for review.");
-    let earlier = live.pr_read(
-        bare,
-        Ask::Discover((opened.clone(), 0..=1)),
-        gh.path.clone(),
-    );
-    tokio::pin!(earlier);
-    ask_now(earlier.as_mut()).await;
-    until_called(&gh, "pr view", 1).await;
-    let panel = live.thread_pr_panel(bare, gh.path.clone());
-    tokio::pin!(panel);
-    ask_now(panel.as_mut()).await;
-    let found = live.pr_read(bare, Ask::Discover((opened, 0..=i64::MAX)), gh.path.clone());
-    tokio::pin!(found);
-    ask_now(found.as_mut()).await;
-    until_called(&gh, "pr view", 2).await;
+    let shipped = "https://github.com/acme/shop/pull/10";
+    let mut ten = view(HEAD_B, "MERGEABLE", &[("build", "SUCCESS")]);
+    (ten["number"], ten["url"]) = (json!(10), json!(shipped));
+    let mut w = slow_view();
+    w["views"] = Value::Object([(shipped.to_string(), ten)].into_iter().collect());
+    gh.set(w);
+    let read = read_later(&live, bare, &gh);
+    until_called(&gh, "pr view --json", 1).await;
     // What `worktree_ship` stores for the request it opened.
     {
         let s = live.store.lock().unwrap();
-        s.set_session_pr(bare, URL).unwrap();
+        s.set_session_pr(bare, shipped).unwrap();
         s.set_session_pr_state(bare, Some("open")).unwrap();
     }
-    let (_, v, _) = tokio::join!(earlier, panel, found);
-    assert_eq!(v["status"]["state"], "open", "{v}");
-    assert_eq!(v["status"]["url"], URL, "{v}");
+    let v = read.await.unwrap();
+    assert_eq!(v["url"], shipped, "{v}");
+    assert_eq!(stored(&live, bare).as_deref(), Some(shipped));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A reader task dropped before it first ran (its runtime shut down) answers its caller unknown, and the next read
+/// starts a fresh reader instead of waiting on the dead one.
+#[test]
+fn a_reader_dropped_before_it_ran_answers_unknown_and_reads_again() {
+    let (dir, app, tid, gh) = pr_thread("pr-reader-unpolled");
+    let live = app.live.clone();
+    gh.set(ok_view());
+    let doomed = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut first = Box::pin(live.thread_pr_status(tid, gh.path.clone()));
+    let polled = doomed.block_on(async {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        std::future::Future::poll(first.as_mut(), &mut cx)
+    });
+    assert!(polled.is_pending());
+    drop(doomed);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let wait = std::time::Duration::from_secs(20);
+        let v = tokio::time::timeout(wait, first)
+            .await
+            .expect("the first caller is answered");
+        assert_eq!(v["state"], "unknown", "{v}");
+        let next = live.thread_pr_status(tid, gh.path.clone());
+        let v = tokio::time::timeout(wait, next)
+            .await
+            .expect("the next read starts afresh");
+        assert_eq!(v["state"], "open", "{v}");
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1422,14 +1450,18 @@ async fn a_caller_that_retries_after_a_dead_reader_gets_a_real_read() {
     use std::sync::atomic::Ordering::SeqCst;
     let (dir, app, tid, gh) = pr_thread("pr-reader-retry");
     let live = app.live.clone();
-    gh.set(world(
-        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
-        graphql(&[]),
-    ));
+    gh.set(ok_view());
     let once = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let fired = once.clone();
+    // The reader dies only once its first caller waits on it.
+    let (waiting, go) = std::sync::mpsc::channel::<()>();
+    let go = sequence_core::sync::Mutex::new(go);
     *live.pr_read_hook.lock().unwrap() = Some(Box::new(move |_| {
         if !fired.swap(true, SeqCst) {
+            let _ = go
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(20));
             panic!("the reader dies");
         }
     }));
@@ -1445,6 +1477,7 @@ async fn a_caller_that_retries_after_a_dead_reader_gets_a_real_read() {
     let polled =
         std::future::Future::poll(first.as_mut(), &mut std::task::Context::from_waker(&told));
     assert!(polled.is_pending());
+    waiting.send(()).unwrap();
     for _ in 0..800 {
         if waker.woke.load(SeqCst) {
             break;

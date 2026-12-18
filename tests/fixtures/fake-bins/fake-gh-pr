@@ -8,6 +8,7 @@ caller may rewrite between calls:
 
     {"auth": true,                 false: `auth status` fails, as a signed-out or unreachable gh does
      "view": {...},                `gh pr view --json` answer; null: no pull request for this branch
+     "views": {"<url>": {...}},    `gh pr view <url> --json` answers for that request instead of "view"
      "graphql": {...},             `gh api graphql` answer; null: the call fails
      "pages": {"<cursor>": {...}}, the answer to a `gh api graphql` call given `-f after=<cursor>`; null: it fails
      "perms": {"<login>": "write"},`gh api repos/<o>/<r>/collaborators/<login>/permission`: the login's permission;
@@ -41,7 +42,8 @@ def main():
         return 1
     if head == ["pr", "view"]:
         time.sleep(world.get("view_wait") or 0)
-        view = world.get("view")
+        target = args[2] if len(args) > 2 and args[2].startswith("https://") else None
+        view = world.get("views", {}).get(target, world.get("view"))
         if view is None:
             print("no pull requests found for branch \"seq/1\"", file=sys.stderr)
             return 1

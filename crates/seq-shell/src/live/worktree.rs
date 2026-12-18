@@ -366,21 +366,21 @@ impl Live {
     }
 
     /// One read of thread `tid`'s request and everything it changes; only the thread's reader runs it
-    /// (`crate::pr_read`). With `links`, the first a turn's reply named that GitHub confirms is linked when the thread
-    /// has none stored, and which links name the request it linked is returned; `plain` reads the stored or branch's
-    /// request too when none links.
+    /// (`crate::pr_read`). With `link`, it reads the request a turn's reply named instead of the stored or branch's
+    /// one. Writes are checked and set under the store's lock: a link is stored only when no request is (the same
+    /// request answers its status, another answers none), and a read of the stored or branch's request writes only
+    /// while the stored request is still the one it read, else it reads again.
     pub(crate) async fn read_pr(
         &self,
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
-        links: &[crate::pr_read::Candidate],
-        plain: bool,
-    ) -> (Value, Vec<bool>) {
+        link: Option<crate::pr_read::Candidate>,
+    ) -> Value {
         let (dir, url) = {
             let s = self.store.guard();
             let Some(t) = s.thread(tid).ok().flatten() else {
-                return (json!({ "state": "none" }), vec![]);
+                return json!({ "state": "none" });
             };
             let dir = s
                 .thread_worktree(tid)
@@ -390,59 +390,52 @@ impl Live {
                 .filter(|w| std::path::Path::new(w).is_dir())
                 .or(t.project);
             let Some(dir) = dir else {
-                return (json!({ "state": "none" }), vec![]);
+                return json!({ "state": "none" });
             };
             (
                 std::path::PathBuf::from(dir),
                 s.session_pr(tid).ok().flatten(),
             )
         };
-        let links = if url.is_none() {
-            links.to_vec()
-        } else {
-            vec![]
-        };
-        if links.is_empty() && !plain {
-            return (json!({ "state": "none" }), vec![]);
-        }
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
+        let (discovering, read_url) = (link.is_some(), url.clone());
         let read = crate::rt::spawn_blocking(move || {
-            let mut failed = None;
-            for (reply, turn) in &links {
-                match linked_pr(&dir, reply, turn.clone(), &path, &off) {
-                    Ok(st) => {
-                        // Every link naming the request that linked, in whatever words or turn, is answered by it.
-                        let names = links
-                            .iter()
-                            .map(|(r, _)| {
-                                worktree::linked_pr(&dir, r)
-                                    .is_some_and(|(t, _)| t.eq_ignore_ascii_case(&st.url))
-                            })
-                            .collect();
-                        return Ok((st, Some(names)));
-                    }
-                    Err(e) => failed = Some(e),
+            if let Some((reply, turn)) = link {
+                let (target, number) =
+                    worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
+                let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
+                let created = st
+                    .created_at
+                    .parse::<jiff::Timestamp>()
+                    .is_ok_and(|at| turn.contains(&at.as_millisecond()));
+                if st.number != number
+                    || !st.url.eq_ignore_ascii_case(&target)
+                    || (!created
+                        && (st.cross_repo
+                            || worktree::current_branch(&dir).as_deref() != Ok(st.head.as_str())))
+                {
+                    return Err("no pull request".into());
                 }
+                return Ok(st);
             }
-            match failed {
-                Some(e) if !plain => Err(e),
-                _ => worktree::pr_status(&dir, url.as_deref(), &path, &off).map(|st| (st, None)),
-            }
+            worktree::pr_status(&dir, read_url.as_deref(), &path, &off)
         })
         .await;
-        let mut names = vec![];
-        let answer = match read {
-            Ok(Ok((st, found))) => {
-                let discovering = found.is_some();
+        match read {
+            Ok(Ok(st)) => {
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let kept = 'store: {
                     let s = self.store.guard();
-                    if discovering && !matches!(s.session_pr(tid), Ok(None)) {
+                    let now = s.session_pr(tid).ok().flatten();
+                    let ours = match &now {
+                        Some(now) if discovering => same_pr(now, &st.url),
+                        _ => discovering || now == url,
+                    };
+                    if !ours {
                         break 'store None;
                     }
-                    names = found.unwrap_or_default();
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
@@ -458,12 +451,12 @@ impl Live {
                     ))
                 };
                 let Some((changed, was_eligible)) = kept else {
-                    // A request was stored while this read checked a turn's link (`worktree_ship`): the link is not
-                    // linked over it, and the asks that joined this read for the thread's request read it.
-                    if !plain {
-                        return (json!({"state":"none"}), vec![]);
+                    // Another request is stored now (`worktree_ship`): a link is not stored over it, and a read of
+                    // the old one writes nothing and reads the stored one.
+                    if discovering {
+                        return json!({ "state": "none" });
                     }
-                    return Box::pin(self.read_pr(tid, gh_path, panel, &[], true)).await;
+                    return Box::pin(self.read_pr(tid, gh_path, panel, None)).await;
                 };
                 // Wake the poll only when this read made the thread newly eligible for it: this read runs
                 // inside the poll's own pass, so a notify on every open request would spin the loop.
@@ -517,8 +510,7 @@ impl Live {
                 self.pr_watch_unread(tid);
                 json!({ "state": "unknown", "why": e.to_string() })
             }
-        };
-        (answer, names)
+        }
     }
 
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
@@ -1232,27 +1224,8 @@ impl Live {
     }
 }
 
-/// The request a turn's `reply` named, read from `dir`'s GitHub origin: only when GitHub says the turn created it, or
-/// it is this checkout's own branch in the same repository. Else "no pull request".
-fn linked_pr(
-    dir: &std::path::Path,
-    reply: &str,
-    turn: std::ops::RangeInclusive<i64>,
-    path: &std::ffi::OsStr,
-    off: &[String],
-) -> Result<worktree::PrStatus, String> {
-    let (target, number) = worktree::linked_pr(dir, reply).ok_or("no pull request")?;
-    let st = worktree::pr_status(dir, Some(&target), path, off)?;
-    let created = st
-        .created_at
-        .parse::<jiff::Timestamp>()
-        .is_ok_and(|at| turn.contains(&at.as_millisecond()));
-    if st.number != number
-        || !st.url.eq_ignore_ascii_case(&target)
-        || (!created
-            && (st.cross_repo || worktree::current_branch(dir).as_deref() != Ok(st.head.as_str())))
-    {
-        return Err("no pull request".into());
-    }
-    Ok(st)
+/// Whether two request links name the same request: case and a trailing slash aside.
+fn same_pr(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/')
+        .eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
