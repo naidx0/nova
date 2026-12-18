@@ -78,7 +78,7 @@ export class QueryStore {
     return Object.fromEntries(this.authors);
   }
 
-  private get paused() {
+  get paused() {
     return this.offline || this.account === false;
   }
 

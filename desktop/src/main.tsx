@@ -762,8 +762,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   useEffect(() => {
     if (!view) void loadThread().then(() => viewIn(true), () => report("Conversations did not load. Restart Nova."));
   }, []);
-  const [busy, working] = useState(false),
+  const [sendingVisit, working] = useState<number>(),
     [stopping, setStopping] = useState<string>();
+  const busy = sendingVisit !== undefined;
   // A message to a Pilot's DM or a channel is in flight from its send, by when it was sent, until its run shows in the
   // thread's detail, ends, fails or is stopped: the call returns as soon as the run starts, before any of that is read.
   const [asking, ask] = useState<Record<string, number>>({});
@@ -987,6 +988,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // Stop: the button turns to a spinner until the turn has ended. Once Stop is taken the live reply ends here too, so
   // the thread unlocks even if its last event never arrives; a refused Stop is said and the button comes back.
   function stop() {
+    queued.current = undefined;
     const id = thread!;
     setStopping(id);
     const turn = queries.turn(id);
@@ -1379,19 +1381,24 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
-  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
-  const canSend = !detail.data?.imported && (text.trim() || selected.length || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
+  const failed = snapshots.error || models.error || detail.error;
+  const hasDraft = !!(text.trim() || selected.length || pictures.length);
+  const writable = starter && !guest && !detail.data?.imported && !busy && !(thread && queries.paused);
+  const submitting = sendingVisit === place.current.visit;
+  const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
+  const canSend = writable && ready && hasDraft && model && !unoffered &&
+    (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
-    if (snapshots.error || models.error) queued.current = undefined;
+    if (failed || !writable) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
-    if (newThread && queued.current === draftVersion.current && canSend) void send();
+    if (queued.current === draftVersion.current && canSend) void send();
     queued.current = undefined;
-  }, [ready, snapshots.error, models.error]);
+  }, [ready, failed, writable]);
   async function send() {
-    if (!ready && newThread) {
-      if (snapshots.error || models.error) return;
-      if (text.trim() || selected.length || pictures.length || pendingPastes) queued.current = draftVersion.current;
+    if (canQueue) {
+      queued.current = draftVersion.current;
       return;
     }
     if (!canSend || !model) return;
@@ -1406,7 +1413,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
     const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
-    working(true);
+    working(visit);
     try {
       let path: string | undefined = scope.project;
       if (!thread && !path) {
@@ -1487,7 +1494,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       say(reason(err));
     } finally {
       if (draftVersion.current === version) setCaret(undefined);
-      working(false);
+      working(undefined);
     }
   }
   const shelves = ["Pinned", "Active", "Settled"];
@@ -2736,11 +2743,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ) : (
                       <button
                         className="primary send"
-                        disabled={!canSend && !(newThread && !ready && text.trim())}
-                        title="Send"
+                        disabled={!canSend && !canQueue}
+                        aria-busy={submitting}
+                        title={submitting ? "Sending" : "Send"}
                         onClick={send}
                       >
-                        <ArrowUp />
+                        {submitting ? <Ring /> : <ArrowUp />}
                       </button>
                     )}
                   </div>
