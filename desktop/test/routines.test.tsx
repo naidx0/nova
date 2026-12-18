@@ -332,6 +332,8 @@ test("the routine sheet, templates, rows and history use theme measurements", as
   assert.doesNotMatch("border-top: var(--hairline) solid var(--line)", pixels);
   assert.match(css, /\.routineSheet/);
   assert.doesNotMatch(css, pixels);
+  const time = css.match(/\.routineSheet \.chips input\[type="time"\]\s*\{([^}]*)\}/)?.[1] || "";
+  assert.match(time, /min-width: var\(--time-input-min\)/);
 });
 
 test("disabled Run now has a quiet foreground and surface", async () => {
