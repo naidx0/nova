@@ -183,6 +183,7 @@ impl Connect {
         args: &Value,
     ) -> R<Value> {
         self.check(peers, from)?;
+        super::check_remote_method(method)?;
         let attachments = self.state.lock().map_err(e)?.attachments.clone();
         if let Some(read) = super::thread_files::answer(store, attachments.as_deref(), method, args)
         {

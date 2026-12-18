@@ -174,6 +174,7 @@ pub fn send_if_shared(
 }
 
 pub fn dispatch(api: &Arc<Api>, tid: i64, method: &str, mut args: Value) -> R<Value> {
+    super::check_remote_method(method)?;
     let chat = binding(api, tid)?.ok_or(CLOSED)?;
     if method == "session.unshare" && local(api, tid)? {
         if let Ok(peers) = api.peers() {
@@ -423,6 +424,7 @@ fn host_call(
     p: &Value,
     deadline: Option<Instant>,
 ) -> R<Value> {
+    super::check_remote_method(method)?;
     if expired(deadline) {
         return Err(EXPIRED.into());
     }
