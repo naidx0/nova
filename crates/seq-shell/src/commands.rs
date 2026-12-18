@@ -829,6 +829,50 @@ fn discovers_models(kind: &str) -> bool {
 }
 
 #[cfg(test)]
+mod driver_ask_tests {
+    use super::*;
+    use sequence_core::approval::ApprovalHub;
+    use sequence_core::AgentEvent;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn cancelling_driver_ask_retires_the_card_and_decline_entry() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        let run = "cancelled-driver-ask";
+        hub.set_run_mode(run, Mode::Ask);
+        let (tx, mut events) = tokio::sync::mpsc::channel(4);
+        hub.attach(run, tx);
+        let driver_hub = hub.clone();
+        let task = tokio::spawn(async move {
+            ask_as_driver(&driver_hub, run, "Bash", json!({"command": "echo sample"})).await
+        });
+
+        let id = asks.recv().await.unwrap().id;
+        assert!(matches!(
+            events.recv().await,
+            Some(AgentEvent::Approval { .. })
+        ));
+        assert!(DRIVER_ASKS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|ask| ask.run_id == run));
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(!hub.respond(&id, Decision::Allow));
+        assert!(!DRIVER_ASKS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|ask| ask.run_id == run));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(AgentEvent::ApprovalResolved { id: resolved, decision: Decision::Deny }) if resolved == id
+        ));
+    }
+}
+
+#[cfg(test)]
 mod discovery_tests {
     use super::discovers_models;
 
@@ -1105,6 +1149,17 @@ struct DriverAsk {
 static DRIVER_ASKS: std::sync::LazyLock<Mutex<Vec<Arc<DriverAsk>>>> =
     std::sync::LazyLock::new(Default::default);
 
+struct DriverAskRegistration(Arc<DriverAsk>);
+
+impl Drop for DriverAskRegistration {
+    fn drop(&mut self) {
+        DRIVER_ASKS
+            .lock()
+            .unwrap()
+            .retain(|ask| !Arc::ptr_eq(ask, &self.0));
+    }
+}
+
 /// The driver of `run_id` asks the person about `tool` with `input`, and on a Deny is told the text a typed decline of
 /// this question gave (none when the person pressed Deny, allowed, or declined another question).
 pub(crate) async fn ask_as_driver(
@@ -1120,11 +1175,9 @@ pub(crate) async fn ask_as_driver(
         reason: Mutex::new(None),
     });
     DRIVER_ASKS.lock().unwrap().push(ask.clone());
+    let registration = DriverAskRegistration(ask.clone());
     let (d, why) = hub.request_why_text(run_id, tool, input).await;
-    DRIVER_ASKS
-        .lock()
-        .unwrap()
-        .retain(|a| !Arc::ptr_eq(a, &ask));
+    drop(registration);
     let typed = ask.reason.lock().unwrap().take();
     match d {
         // A typed decline's own words go to the agent over the hub's kind message.

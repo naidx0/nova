@@ -959,6 +959,8 @@ async fn turn(
     // reply in the same text, never glued onto the last word of the one before. So does the first answer of an agent
     // that took the turn over.
     let mut new_turn = took_over;
+    let mut queued = VecDeque::new();
+    let mut provider_ended = false;
     loop {
         let ev = tokio::select! {
             biased;
@@ -971,7 +973,13 @@ async fn turn(
                 return End::Finished;
             }
             _ = next_limit(limits) => continue,
-            ev = s.events().recv() => ev,
+            ev = async {
+                match queued.pop_front() {
+                    Some(ev) => Some(ev),
+                    None if provider_ended => None,
+                    None => s.events().recv().await,
+                }
+            } => ev,
         };
         let Some(ev) = ev else {
             *outcome = Outcome::Failed("the agent's session ended".into());
@@ -1076,17 +1084,38 @@ async fn turn(
             AgentEvent::Approval {
                 id, tool, input, ..
             } => {
-                // Stop wins over a question nobody has answered: the tool is denied (never run) and the turn ends.
-                let (d, why) = tokio::select! {
-                    _ = &mut *stop => {
-                        *outcome = Outcome::Stopped;
-                        let _ = tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny)).await;
-                        interrupt(s).await;
-                        return End::Finished;
+                if provider_ended {
+                    continue;
+                }
+                let decision = {
+                    let approval = host.approve_why(&tool, input);
+                    tokio::pin!(approval);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = &mut *stop => break None,
+                            event = s.events().recv() => {
+                                // Replay events through the normal turn handling after dropping the approval.
+                                provider_ended = matches!(event, None | Some(AgentEvent::Exit { .. }));
+                                queued.extend(event);
+                                if provider_ended {
+                                    break None;
+                                }
+                            }
+                            decision = &mut approval => break Some(decision),
+                        }
                     }
-                    d = host.approve_why(&tool, input) => d,
                 };
-                let _ = s.respond_with(&id, d, why.as_deref()).await;
+                if stop_requested(stop) {
+                    *outcome = Outcome::Stopped;
+                    let _ =
+                        tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny)).await;
+                    interrupt(s).await;
+                    return End::Finished;
+                }
+                if let Some((d, why)) = decision {
+                    let _ = s.respond_with(&id, d, why.as_deref()).await;
+                }
             }
             AgentEvent::Done { summary } => {
                 // The agent ended the turn on the error it already reported: the turn failed, nothing continues it,
@@ -1512,6 +1541,131 @@ mod continuation_stop_tests {
         }
         assert_eq!(done_count, 0, "stopped continuation must suppress Done");
         assert_eq!(exits, vec![Some(ExitTermination::Stopped)]);
+    }
+
+    struct ApprovalHost {
+        asked: Notify,
+    }
+
+    #[async_trait]
+    impl Host for ApprovalHost {
+        async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String> {
+            SettlingHost.open(agent, program).await
+        }
+        async fn approve(&self, _tool: &str, _input: Value) -> Decision {
+            self.asked.notify_one();
+            std::future::pending().await
+        }
+        fn account_id(&self, agent: &str) -> String {
+            agent.into()
+        }
+        async fn candidates(&self, _current: &str) -> Vec<Candidate> {
+            vec![]
+        }
+    }
+
+    enum ApprovalEnd {
+        Exit,
+        Disconnect,
+        Stop,
+    }
+
+    async fn ended_during_approval(end: ApprovalEnd) {
+        let (tx, events) = mpsc::channel(4);
+        let session = Box::new(BlockingContinuation {
+            events,
+            continuation_started: Default::default(),
+            prompts: AtomicUsize::new(0),
+            interrupted: Default::default(),
+        });
+        let host = std::sync::Arc::new(ApprovalHost {
+            asked: Notify::new(),
+        });
+        let driver_host = host.clone();
+        let (out, mut rows) = mpsc::channel(16);
+        let (stop_tx, mut stop) = oneshot::channel();
+        let run = tokio::spawn(async move {
+            drive_outcome(
+                &*driver_host,
+                session,
+                "agent",
+                "initial",
+                None,
+                &out,
+                &mut stop,
+            )
+            .await
+        });
+        tx.send(AgentEvent::Approval {
+            id: "test-approval".into(),
+            label: "Test action".into(),
+            tool: "test-action".into(),
+            input: Value::Null,
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), host.asked.notified())
+            .await
+            .unwrap();
+        for delta in ["first", "second"] {
+            tx.send(AgentEvent::Text {
+                delta: delta.into(),
+            })
+            .await
+            .unwrap();
+        }
+        let keep = match end {
+            ApprovalEnd::Exit => {
+                tx.send(AgentEvent::Exit {
+                    code: Some(1),
+                    duration_ms: 0,
+                    stderr_tail: "fake provider exited".into(),
+                    termination: None,
+                })
+                .await
+                .unwrap();
+                Some(tx)
+            }
+            ApprovalEnd::Disconnect => None,
+            ApprovalEnd::Stop => {
+                stop_tx.send(()).unwrap();
+                Some(tx)
+            }
+        };
+
+        let (text, outcome) = tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .expect("provider termination ends the pending approval")
+            .unwrap();
+        drop(keep);
+        if matches!(end, ApprovalEnd::Stop) {
+            assert_eq!(outcome, Outcome::Stopped);
+            return;
+        }
+        assert!(matches!(outcome, Outcome::Failed(_)));
+        assert_eq!(text, "firstsecond");
+        let mut deltas = Vec::new();
+        while let Ok(event) = rows.try_recv() {
+            if let AgentEvent::Text { delta } = event {
+                deltas.push(delta);
+            }
+        }
+        assert_eq!(deltas, ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn provider_exit_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Exit).await;
+    }
+
+    #[tokio::test]
+    async fn provider_disconnect_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Disconnect).await;
+    }
+
+    #[tokio::test]
+    async fn stop_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Stop).await;
     }
 
     /// A CLI that stopped reading its input (stuck in a command): the interrupt is never taken.

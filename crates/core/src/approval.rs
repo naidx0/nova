@@ -1633,7 +1633,7 @@ impl ApprovalHub {
         answer
     }
 
-    /// Dropping a form future (including socket EOF) must retire the id before waking the desktop.
+    /// Dropping an approval future must retire the id before waking the desktop.
     /// An answer or expiry that already claimed it owns the resolution instead.
     fn withdraw(&self, id: &str) {
         let removed = self
@@ -1642,7 +1642,7 @@ impl ApprovalHub {
             .unwrap()
             .remove(&id[2..].parse::<u64>().unwrap());
         let Some(q) = removed else { return };
-        if q.request.tool != "elicitation" || !matches!(q.phase, QuestionPhase::Waiting(_)) {
+        if !matches!(q.phase, QuestionPhase::Waiting(_)) {
             return;
         }
         if q.deadline.is_some() {
