@@ -282,7 +282,9 @@ test("the collapsed row shows a failed launch and what delays the next run", () 
       <r.RoutineItem row={row as any} now={0} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
     );
     const text = html.replace(/<[^>]+>/g, "");
-    assert.ok(text.includes(note));
+    // Failure notes are untrusted even when the start did not create a thread.
+    assert.ok(!html.includes(note));
+    assert.ok(text.includes("This run failed. Open the thread for details."));
     assert.ok(text.includes(words));
     assert.doesNotMatch(text, /Next Now|Waiting for you/);
   }
@@ -366,21 +368,35 @@ test("the routine editor uses the solid square action for both Save and Create",
   }
 });
 
-test("a usage limit reads as a local reset time without raw provider details in the row or history", () => {
-  const show = (note: string, open: boolean) => renderToStaticMarkup(
+function historyRow(note: string, status: string, open: boolean, thread_id: number | null) {
+  return renderToStaticMarkup(
     <r.RoutineItem row={{ id: "atlas", pilot: "Atlas", title: "Checks", routine: routine({ every_minutes: 60 }),
-      next_at: null, runs: [run({ status: "failed", note, thread_id: null })] } as any}
+      next_at: null, runs: [run({ status, note, thread_id })] } as any}
       now={0} open={open} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />,
   );
-  const reset = new Date(1893456000000).toLocaleTimeString("en-US", { hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
-  for (const open of [false, true]) {
-    const html = show("Added, with a test.\n\nIt hit its usage limit and stopped: Claude AI usage limit reached|1893456000", open);
-    assert.doesNotMatch(html, /Added|Claude AI|1893456000|\|/);
-    assert.ok(html.includes("Hit the usage limit."));
-    assert.ok(html.includes(reset));
-    assert.equal(show("The folder is missing.", open).split(">The folder is missing.<").length, 2);
-    assert.doesNotMatch(show("It hit its usage limit and stopped: raw provider data", open), /raw provider data/);
+}
+
+test("failed runs show fixed copy once, without notes or tooltips, even with no thread", () => {
+  // A reset time in a note is provider text, not a structured reset time.
+  for (const note of [
+    "You've hit your usage limit (request ID req_456)",
+    "Added, with a test.\n\nIt hit its usage limit and stopped: Claude AI usage limit reached|1893456000",
+    "It hit its usage limit and stopped: raw provider data",
+    "The folder is missing.",
+    "",
+  ]) {
+    for (const [open, thread] of [[false, null], [true, null], [true, 7]] as const) {
+      const html = historyRow(note, "failed", open, thread);
+      assert.doesNotMatch(html, /req_456|usage limit|Added|Claude AI|1893456000|raw provider data|folder is missing|\|/);
+      assert.equal(html.split("This run failed. Open the thread for details.").length, 2);
+      if (open) assert.match(html, /<span class="routineNote">This run failed. Open the thread for details.<\/span>/);
+    }
   }
+});
+
+test("successful summaries that quote provider messages are preserved verbatim", () => {
+  const summary = "Documented the error: Claude AI usage limit reached|1893456000";
+  assert.ok(historyRow(summary, "done", true, 7).includes(">" + summary + "<"));
 });
 
 test("the instructions own their validation and the trigger covers hours as well as minutes", () => {
