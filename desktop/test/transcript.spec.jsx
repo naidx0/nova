@@ -468,7 +468,7 @@ test("dismissing Open With while handlers load cancels the chooser", async () =>
   await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
   await act(async () => document.querySelector('[aria-label="Open With"]').click());
   expect(document.querySelector('[aria-label="Open With"]').getAttribute("aria-busy")).toBe("true");
-  expect(document.querySelector('[aria-label="Open With"]').textContent).toContain("Loading");
+  expect(document.querySelector('[aria-label="Open With"]').textContent).toBe("Loading apps…");
   await act(async () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
   await act(async () => handlers.resolve([]));
   expect(window.nova.outputAction).toHaveBeenCalledTimes(1);
@@ -488,7 +488,7 @@ test.each([
   await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
   const menu = document.querySelector('[role="menu"]');
   if (message) {
-    expect(menu.querySelector('[aria-label="' + message + '"]').disabled).toBe(true);
+    expect(menu.querySelector(".menu-h").textContent).toBe(message);
     expect(menu.querySelectorAll("button:enabled")).toHaveLength(0);
   } else {
     expect(menu.querySelector('[aria-label="Copy file"]').disabled).toBe(false);

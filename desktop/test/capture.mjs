@@ -272,7 +272,7 @@ try {
       if (theme === "light") await trigger.click();
       else await card.click({ button: "right" });
       if (scene === "missing-file-menu") {
-        await menu.getByRole("menuitem", { name: "File not found", disabled: true }).waitFor();
+        await menu.locator(".menu-h").filter({ hasText: /^File not found$/ }).waitFor();
         assert.equal(await menu.locator("button:enabled").count(), 0);
       } else {
         await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();

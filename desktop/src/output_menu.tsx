@@ -87,13 +87,13 @@ function Actions({ file, at, close, preview, label }: {
         <Item role="menuitem" icon={ArrowLeft} label="Back" onClick={parent}
           onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
       </> : <>
-        {!ready && <Item role="menuitem" disabled label={state === "checking" ? "Checking file..." : state} />}
+        {!ready && <div className="menu-h">{state === "checking" ? "Checking file…" : state}</div>}
         {state !== "reveal" && item("open", "Open")}
         <button type="button" role="menuitem" className="item" aria-label="Open With" aria-haspopup="menu"
           disabled={state !== "document"} aria-busy={loading}
           data-current={back || undefined} onClick={() => !loading && pick("apps")}
           onKeyDown={(e) => { if (e.key === "ArrowRight" && state === "document" && !loading) void pick("apps"); }}>
-          <span className="itemText">{loading ? "Loading apps..." : "Open With"}</span><ChevronRight />
+          <span className="itemText">{loading ? "Loading apps…" : "Open With"}</span><ChevronRight />
         </button>
         {item("look", "Quick Look")}
         {item("show", mac ? "Show in Finder" : "Show in Explorer")}

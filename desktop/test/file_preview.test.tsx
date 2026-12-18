@@ -693,22 +693,53 @@ test("only canonical installed applications may receive an output, including cho
   assert.deepEqual(calls, Array(2).fill(["/usr/bin/open", ["-a", legit.id, "--", path]]));
 });
 
-test("Windows handler checks exclude projects, worktrees, app data and redirected executables", () => {
-  const excluded = ["C:\\Work", "D:\\Other", "D:\\Tree", "C:\\Nova"];
-  const allowed = output.handlerPolicy("win32", excluded, "", (path: string) =>
-    path === "C:\\Alias.exe" ? "D:\\Tree\\Alias.exe" : path);
+test("Windows handlers must be installed, including the target of a Store alias", () => {
+  const env = { ProgramFiles: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)",
+    SystemRoot: "C:\\Windows", LOCALAPPDATA: "C:\\Users\\Test\\AppData\\Local" };
+  const programs = env.LOCALAPPDATA + "\\Programs";
+  const alias = env.LOCALAPPDATA + "\\Microsoft\\WindowsApps\\Reader.exe";
+  const temp = env.LOCALAPPDATA + "\\Temp\\x.exe";
+  const store = env.ProgramFiles + "\\WindowsApps\\Reader\\Reader.exe";
+  const excluded = ["Work", "Other", "Tree", "Nova"].map(dir => programs + "\\" + dir);
+  const policy = (target: string) => output.handlerPolicy("win32", excluded, "", (path: string) =>
+    path === alias || path === programs + "\\Alias.exe" ? target : path, env);
+  const allowed = policy(store);
+  assert.equal(allowed(temp), false);
   for (const dir of excluded) assert.equal(allowed(dir.toLowerCase() + "\\evil.exe"), false);
-  for (const path of ["C:\\Alias.exe", "C:\\Tools\\reader.cmd", "\\\\host\\share\\reader.exe", "NotAnExecutable"])
+  for (const path of ["C:\\Worker\\reader.exe", programs + "\\reader.cmd", "\\\\host\\share\\reader.exe", "NotAnExecutable"])
     assert.equal(allowed(path), false);
-  assert.equal(allowed("C:\\Worker\\reader.exe"), true);
+  for (const dir of [env.ProgramFiles, env["ProgramFiles(x86)"], env.SystemRoot, programs, programs + "\\Worker"])
+    assert.equal(allowed(dir + "\\reader.exe"), true);
+  assert.equal(allowed(alias), true);
+  for (const target of [alias, temp, programs + "\\Reader.exe", env.ProgramFiles + "\\WindowsApps2\\x.exe"])
+    assert.equal(policy(target)(alias), false);
+  assert.equal(policy(temp)(programs + "\\Alias.exe"), false);
 });
 
-if (process.platform === "win32") test("the Windows Shell enumerates actual text handlers without invoking one", async (t) => {
+test("Safari's link and its sealed bundle are both installed locations", () => {
+  const link = "/Applications/Safari.app";
+  const sealed = "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app";
+  const allowed = output.handlerPolicy("darwin", [], "/home", () => sealed);
+  assert.equal(allowed(link), true);
+  assert.equal(allowed(sealed), true);
+  assert.equal(allowed("/tmp/Safari.app"), false);
+  if (process.platform === "darwin") assert.equal(output.native("darwin").policy([])(link), true);
+});
+
+test("the file check is a menu header and loading labels use an ellipsis", () => {
+  const menu = source("src/output_menu.tsx");
+  assert.match(menu, /className="menu-h"[^>]*>\{state === "checking" \? "Checking file…" : state\}/);
+  assert.ok(menu.includes("Loading apps…"));
+});
+
+if (process.platform === "win32") test("the Windows Shell lists an allowed text handler without invoking it", async (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "win-handlers-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const file = join(root, "Notes.txt");
-  writeFileSync(file, "test");
-  const apps = await output.native("win32").apps(file);
+  const path = join(root, "Notes.txt");
+  writeFileSync(path, "test");
+  const file = { root, path, opens: true, size: 4, modified: null, probe: createHash("sha256").update("test").digest("hex") };
+  const apps = await host.outputAction({ thread: "1", artifact_id: 2 }, "apps", undefined, async () => file,
+    { ...output.native("win32"), roots: async () => [] });
   assert.ok(apps.length > 0);
   for (const app of apps) assert.ok(app.id && app.name);
 });

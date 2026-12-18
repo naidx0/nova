@@ -66,28 +66,37 @@ async function windows(path, script) {
 }
 
 // Compare both names and resolved locations. Never probe a UNC handler or a network project.
-function handlerPolicy(platform, excluded, home, real = realpathSync.native) {
+function handlerPolicy(platform, excluded, home, real = realpathSync.native, env = process.env) {
   const mac = platform === "darwin";
   const path = mac ? paths : paths.win32;
-  const installed = ["/Applications", "/System/Applications", path.join(home, "Applications"), "/System/Library/CoreServices"];
   const local = (id) => mac ? path.isAbsolute(id) : /^[a-z]:[\\/]/i.test(id);
+  const installed = mac
+    ? ["/Applications", "/System/Applications", path.join(home, "Applications"), "/System/Library/CoreServices",
+      "/System/Volumes/Preboot/Cryptexes/App/System/Applications"]
+    : [env.ProgramFiles, env["ProgramFiles(x86)"], env.SystemRoot,
+      env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs")].filter(local);
   const inside = (id, dir) => {
     const rel = path.relative(dir, id);
     return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
   };
   const blocked = new Set(excluded.filter(local));
+  const installedAt = (id) => installed.some((dir) => inside(id, dir));
   for (const dir of [...blocked]) {
     try { blocked.add(real(dir)); } catch (e) {
       if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
     }
   }
   return (id) => {
-    if (typeof id !== "string" || !local(id)) return false;
+    if (typeof id !== "string" || !local(id) || (!mac && platform !== "win32")) return false;
+    const alias = !mac && local(env.LOCALAPPDATA) && inside(id, path.join(env.LOCALAPPDATA, "Microsoft", "WindowsApps"));
+    if (!alias && !installedAt(id)) return false;
     let resolved;
     try { resolved = real(id); } catch { return false; }
-    if (!local(resolved) || path.relative(id, resolved) || (mac ? !/\.app$/i.test(resolved) : !/\.exe$/i.test(resolved))) return false;
+    const extension = mac ? /\.app$/i : /\.exe$/i;
+    if (!local(resolved) || !extension.test(id) || !extension.test(resolved)) return false;
     for (const dir of blocked) if (inside(id, dir) || inside(resolved, dir)) return false;
-    return mac ? installed.some((dir) => inside(resolved, dir)) : platform === "win32";
+    if (alias) return local(env.ProgramFiles) && inside(resolved, path.join(env.ProgramFiles, "WindowsApps"));
+    return installedAt(resolved) && (mac || !path.relative(id, resolved));
   };
 }
 

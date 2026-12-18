@@ -5580,7 +5580,9 @@ as `{id,name}[]`, `with` uses a freshly checked handler id or the system chooser
 `show`, `copy` (file), `path` (text), `look` (native on macOS, Nova preview on Windows) and macOS `share` use
 the same check. Windows `look` returns `{path}` for a thread file or `{stored:true}` to preview the stored content.
 Handler paths are checked again at dispatch, including chooser picks. macOS accepts bundles in the system and user
-Applications folders and system CoreServices. Windows accepts local executables. Project and Nova folders are excluded.
+Applications folders, sealed system Applications and system CoreServices. Both a link and its target must qualify.
+Windows accepts executables under Program Files, Program Files (x86), the Windows directory or the user's local
+Programs folder. WindowsApps aliases must resolve under Program Files\WindowsApps. Project and Nova folders are excluded.
 No action accepts a project or a path from the view.
 
 `file_locate` allows reveal even for files that cannot open. Opening requires an allowed extension and matching
