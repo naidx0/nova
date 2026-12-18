@@ -421,18 +421,20 @@ mod tests {
         );
     }
 
-    /// A panel kept an old engine's higher revision and ignored a restarted engine's views: a new book starts above
-    /// every revision an earlier one gave.
+    /// A restarted engine can have a lower clock. Only revisions within the same boot are comparable.
     #[test]
-    fn a_new_book_starts_above_an_earlier_books_revisions() {
+    fn a_new_book_has_a_fresh_boot_id_and_restarts_its_counter() {
         let mut old = Book::default();
-        for _ in 0..3 {
-            read(&mut old, Some(seen(A)));
-        }
-        let before = old.view(URL, Some(A))["rev"].as_u64().unwrap();
-        std::thread::sleep(Duration::from_millis(2));
-        let new = Book::default().view(URL, Some(A))["rev"].as_u64().unwrap();
-        assert!(new > before, "{new} > {before}");
+        let initial = old.view(URL, Some(A));
+        read(&mut old, Some(seen(A)));
+        old.start(URL, &ask(A)).unwrap();
+        let merging = old.view(URL, Some(A));
+        let new = Book::default().view(URL, Some(A));
+        assert!(!initial["boot_id"].as_str().unwrap().is_empty());
+        assert_eq!(initial["boot_id"], merging["boot_id"]);
+        assert_ne!(new["boot_id"], merging["boot_id"]);
+        assert_eq!(new["rev"], 0);
+        assert!(merging["rev"].as_u64().unwrap() > 0);
     }
 
     /// The confirmation offered only the repository default: any method the repository allows merges, and the view
