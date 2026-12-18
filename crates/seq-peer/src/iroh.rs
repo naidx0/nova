@@ -356,6 +356,20 @@ struct Dialing {
     backoff: Duration,
 }
 
+/// Owned from before spawn through registration, even if the dial task is cancelled or unwinds.
+struct DialGuard {
+    shared: Arc<Shared>,
+    peer: KeyId,
+}
+
+impl Drop for DialGuard {
+    fn drop(&mut self) {
+        if let Some(d) = lock(&self.shared.dialing).get_mut(&self.peer) {
+            d.busy = false;
+        }
+    }
+}
+
 /// A step a joiner sent to one of this machine's codes. Answer it with the code book's reply.
 pub struct RedeemCall {
     /// The rendezvous key of the code (`CodeBook::code_at`).
@@ -602,13 +616,6 @@ impl Shared {
 
     fn connected(&self, k: &KeyId) -> bool {
         lock(&self.conns).get(k).is_some_and(|v| !v.is_empty())
-    }
-
-    /// This machine's dial to `k` has registered its connection or given up on its setup: a redial may run again.
-    fn dial_settled(&self, k: &KeyId) {
-        if let Some(d) = lock(&self.dialing).get_mut(k) {
-            d.busy = false;
-        }
     }
 
     /// The connection both ends send on: the one the lower key dialed, else the newest.
@@ -1518,7 +1525,8 @@ async fn bind_rendezvous(
 }
 
 /// One connection on the main protocol, after the handshake: the stream setup, then frames both ways.
-async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
+async fn run_conn(conn: Connection, dial: Option<DialGuard>, shared: Arc<Shared>) {
+    let dialed_by_me = dial.is_some();
     let k = key_of(conn.remote_id());
     let setup = async {
         if dialed_by_me {
@@ -1547,9 +1555,6 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             shared.fail(close_reason(&e));
         }
         conn.close(VarInt::from_u32(0), b"setup");
-        if dialed_by_me {
-            shared.dial_settled(&k);
-        }
         return;
     };
     #[cfg(test)]
@@ -1573,9 +1578,8 @@ async fn run_conn(conn: Connection, dialed_by_me: bool, shared: Arc<Shared>) {
             dialer,
         },
     );
-    if dialed_by_me {
-        shared.dial_settled(&k);
-    }
+    // A later dial can own the flag by the time this connection ends.
+    drop(dial);
     let (ack_in_tx, mut ack_in_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
     let (ack_out_tx, mut ack_out_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, u64)>();
     let sh_w = shared.clone();
@@ -1768,6 +1772,10 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
         }
         e.busy = true;
     }
+    let guard = DialGuard {
+        shared: shared.clone(),
+        peer: k,
+    };
     lock(&shared.stats).dials += 1;
     let addr = endpoint_addr(&k, lock(&shared.addrs).get(&k));
     let (ep, sh) = (ep.clone(), shared.clone());
@@ -1785,7 +1793,7 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
             // The dial stays busy until `run_conn` registers the connection (or gives up on its setup): a redial tick
             // during the handshake would dial again, and the second connection would supersede this one at the other
             // end, losing a frame that end had just sent on it.
-            Ok(conn) => run_conn(conn, true, sh.clone()).await,
+            Ok(conn) => run_conn(conn, Some(guard), sh.clone()).await,
             Err(e) => {
                 sh.fail(e);
                 lock(&sh.stats).dial_failures += 1;
@@ -1800,7 +1808,6 @@ fn start_dial(ep: &Endpoint, shared: &Arc<Shared>, k: KeyId) {
         let mut d = lock(&sh.dialing);
         if let Some(e) = d.get_mut(&k) {
             if !ok {
-                e.busy = false;
                 e.next = Instant::now() + e.backoff;
                 e.backoff = next_redial_backoff(e.backoff).min(sh.opts.redial_max);
             } else {
@@ -2132,7 +2139,7 @@ async fn run(
                 let sh = shared.clone();
                 tokio::spawn(async move {
                     if let Ok(conn) = inc.await {
-                        run_conn(conn, false, sh).await;
+                        run_conn(conn, None, sh).await;
                     }
                 });
             }
