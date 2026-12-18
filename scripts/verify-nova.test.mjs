@@ -194,7 +194,7 @@ test("the desktop scene count includes both the file menus and the PR panel in b
   assert.deepEqual(desktopScenes(src, pr), [
     ...desktopScenes(src),
     // The engine holds each merge: confirming, merging, queued and refused are drawn from it.
-    "blocked", "confirming", "conflicts", "details-error", "failing", "fork", "long-checks", "long-reviews-bottom",
+    "blocked", "confirming", "confirming-policy", "conflicts", "details-error", "failing", "fork", "long-checks", "long-reviews-bottom",
     "merged", "merging", "none", "queued", "ready", "refused", "unreachable", "waiting", "watching",
   ].sort());
   assert.throws(() => desktopScenes(src, pr.replace('["light", "dark"]', '["light"]')), /both themes/);

@@ -425,7 +425,8 @@ test("Merge confirms against the repository default, closes when it changes, and
     const confirm = [...view.host.querySelectorAll(".prConfirm button")].find((b) => b.textContent === "Merge")!;
     await React.act(async () => confirm.click());
     assert.deepEqual(sent, [["pr_merge", {
-      thread_id: 4, url: status().url, head: HEAD, base: "main", delete_branch: false, delete_branch_default: true,
+      thread_id: 4, url: status().url, head: HEAD, base: "main", method: "squash", delete_branch: false,
+      delete_branch_default: true,
     }]]);
     assert.ok(!view.host.querySelector(".prConfirm"));
     // A head that moves or a read that no longer offers Merge closes an open question too.
@@ -627,4 +628,38 @@ test("the confirmation and the details notice are flat, with no edge", async () 
   assert.ok(rule, "one rule for both cards");
   assert.doesNotMatch(rule, /box-shadow|border:/);
   assert.match(rule, /background: var\(--s1\)/);
+});
+
+test("reads that keep coming back superseded are retried a few times, then at the poll interval, and never drawn", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const view = await mount({ status: status(), detail, watch, merge: merge() });
+  let reads = 0;
+  g.novaCall = async () => (reads++, { status: status({ title: "Overtaken" }), detail, watch, merge: merge(), superseded: true });
+  try {
+    await view.panel("4");
+    assert.equal(reads, 4, "the first read and three at once");
+    assert.ok(!view.host.textContent.includes("Overtaken"));
+    await React.act(async () => t.mock.timers.tick(POLL_MIN));
+    assert.equal(reads, 5, "then one more at the poll interval");
+    await React.act(async () => t.mock.timers.tick(POLL_MIN));
+    assert.equal(reads, 6, "and polling never stops");
+    assert.ok(!view.host.textContent.includes("Overtaken"));
+  } finally {
+    await view.done();
+  }
+});
+
+test("the merge request carries the method its confirmation named", async () => {
+  const view = await mount({ status: status(), detail, watch, merge: merge({ method: "rebase" }) });
+  const sent: any[] = [];
+  g.novaCall = async (_: string, args: any) => (sent.push(args), merge({ state: "merging", can_merge: false }));
+  try {
+    await view.click("Merge");
+    assert.ok(view.host.textContent.includes("rebased onto it"));
+    const confirm = [...view.host.querySelectorAll(".prConfirm button")].find((b) => b.textContent === "Merge")!;
+    await React.act(async () => confirm.click());
+    assert.equal(sent[0]?.method, "rebase");
+  } finally {
+    await view.done();
+  }
 });

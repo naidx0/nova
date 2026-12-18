@@ -1597,7 +1597,10 @@ export interface DesktopRpc {
   thread_namers: [NoArgs, Array<string>];
   thread_pr_panel: [{ thread_id: number }, PrPanelData];
   pr_merge: [
-    { thread_id: number; url: string; head: string; base: string; delete_branch: boolean; delete_branch_default: boolean },
+    {
+      thread_id: number; url: string; head: string; base: string; method: MergeMethod; delete_branch: boolean;
+      delete_branch_default: boolean;
+    },
     PrMerge,
   ];
   pr_check_log: [{ thread_id: number; url: string }, { log: string }];

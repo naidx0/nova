@@ -281,14 +281,15 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
     if (ask && !confirming) setAsk(undefined);
   }, [ask, confirming]);
   useEffect(() => setError(undefined), [s.head_sha, phase]);
-  async function send(drop: boolean) {
+  async function send(confirmed: { method: MergeMethod; drop: boolean }) {
+    const drop = confirmed.drop;
     if (!mine) return;
     setAsk(undefined);
     setSending(true);
     setError(undefined);
     try {
       onMerge(await rpc("pr_merge", {
-        thread_id: thread, url: s.url, head: mine.head, base: s.base, delete_branch: choose && drop,
+        thread_id: thread, url: s.url, head: mine.head, base: s.base, method: confirmed.method, delete_branch: choose && drop,
         delete_branch_default: mine.delete_branch,
       }));
     } catch (e) {
@@ -365,7 +366,7 @@ function MergeBlock({ s, m, thread, refresh, onMerge }: {
               </label>
             )}
           <div className="prButtons">
-            <button type="button" className="sq solid" onClick={() => void send(ask.drop)}>
+            <button type="button" className="sq solid" onClick={() => void send(ask)}>
               <GitPullRequest />
               Merge
             </button>
@@ -491,10 +492,13 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
       watch: { watching: false, verdict: null, fixes: 0, head: "", tries: 0, limit: 3, log: [] },
     }));
     if (started !== generation.current || away()) return;
-    // A newer read of the thread overtook this one in the engine: it changed nothing, so it shows nothing.
-    if (got.superseded && overtaken.current++ < 3) {
+    // A newer read of the thread overtook this one in the engine: it is never drawn. Read again at once a few times,
+    // then at the poll interval, keeping what the panel shows.
+    if (got.superseded) {
       reading.current = "no";
-      return void read();
+      if (overtaken.current++ < 3) return void read();
+      if (!away()) timer.current = setTimeout(() => void read(), wait.current);
+      return;
     }
     overtaken.current = 0;
     // Set by a read asked for while this one was out.

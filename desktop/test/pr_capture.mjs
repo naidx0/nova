@@ -262,6 +262,17 @@ try {
     assert.ok(await panel.getByRole("button", { name: "Merge", exact: true }).isDisabled());
     await shot(`details-error-${theme}`);
 
+    // A repository that deletes merged branches: the question states that policy, with no switch.
+    setWorld({ view: view({ headRefOid: sha(50 + i) }), graphql: { data: { repository: {
+      ...graphql().data.repository, deleteBranchOnMerge: true } } } });
+    await showing("Ready to merge");
+    await confirm();
+    await panel.getByText("This repository deletes the branch after merge.").waitFor();
+    assert.equal(await panel.getByRole("switch", { name: "Delete the branch on GitHub" }).count(), 0);
+    await page.waitForTimeout(250);
+    await shot(`confirming-policy-${theme}`);
+    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+
     // A required merge queue: gh would refuse --delete-branch, so the question offers no switch.
     setWorld({ view: view({ headRefOid: sha(20 + i) }), merge_queue: true, merge_wait: 4 });
     await showing("Ready to merge");
@@ -281,9 +292,9 @@ try {
     await confirm();
     const drop = panel.getByRole("switch", { name: "Delete the branch on GitHub" });
     assert.equal(await drop.getAttribute("aria-checked"), "false");
-    await drop.click();
     await page.waitForTimeout(250);
     await shot(`confirming-${theme}`);
+    await drop.click();
     await merge();
     await word("Merge refused");
     await page.waitForTimeout(300);
