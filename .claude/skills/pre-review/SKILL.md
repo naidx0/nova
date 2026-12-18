@@ -96,7 +96,8 @@ commit of an old pull request.
 
 - A function reaching 8 parameters (`too_many_arguments`): a struct, or `#[allow(clippy::too_many_arguments)]`
   directly above, as the file's neighbours do. #302, #304.
-- `&[x.clone()]` for a one-item slice (`cloned_ref_to_slice_refs`): `std::slice::from_ref(&x)`. #302.
+- `&[x.clone()]` for a one-item slice (`cloned_ref_to_slice_refs`). Use `std::slice::from_ref(&x)`.
+  Equality assertions borrow their operands too, so `assert_eq!(ids, [x.clone()])` has the same fix. #302, #454.
 - A closure that only forwards, `|a, b| f(a, b)` (`redundant_closure`): pass `f`. #307.
 - A `MutexGuard` in scope at an `.await` (`await_holding_lock`): copy the value out or close a `{ }` block around the
   guard. `drop(guard)` before the await does not satisfy clippy. #298.
@@ -124,6 +125,11 @@ ones your diff touches.
 
 - **Run the lint scan first.** `node scripts/lint-traps.mjs --strict` before every push, not after CI. #455 met
   `await_holding_lock` in CI after section 7 already named it.
+- **Store migration.** Bump `SCHEMA_VERSION` in `crates/core/src/store.rs` and the single version pin and history
+  in `crates/core/tests/store_migrate.rs` together. Run `node scripts/verify.mjs test sequence-core store_migrate`.
+- **Removing an export.** Fetch and merge current main into the branch before removing it. Search the merged tree
+  for new callers and build the consumer before pushing (`npm run build --prefix desktop` for desktop exports,
+  `cargo build --workspace --locked` for Rust).
 - **A new capture scene needs the scene list.** `desktop/test/capture.mjs` is counted by
   `scripts/verify-nova.test.mjs` (the number of light and dark loops and the sorted scene list). Add the scene there in
   the same commit and run `node --test scripts/verify-nova.test.mjs`. #460.

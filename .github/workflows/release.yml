@@ -42,12 +42,13 @@ jobs:
       # Shipped binaries carry the build paths of panics and locations: the runner's checkout, its cargo registry and its
       # toolchain. Remap them to nova, cargo and rust (smaller binaries, no build-machine user name). Set here and not in
       # .cargo/config.toml so test builds and their caches stay as they were. RUSTFLAGS replaces the config's
-      # target rustflags, so the Windows linker flavor is repeated.
+      # target rustflags, so repeat the Windows linker and Apple Silicon size flags here.
       - name: strip build paths
         shell: bash
         run: |
           flags="--remap-path-prefix=$GITHUB_WORKSPACE=nova --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$(rustc --print sysroot)=rust"
           if [ "$RUNNER_OS" = Windows ]; then flags="-Clinker-flavor=lld-link $flags"; fi
+          if [ "${{ matrix.triple }}" = aarch64-apple-darwin ]; then flags="-Cllvm-args=--homogeneous-prolog-epilog $flags"; fi
           echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
       - name: build the renderer
         run: npm ci --prefix desktop && npm run build --prefix desktop

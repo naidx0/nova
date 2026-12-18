@@ -11,8 +11,8 @@
 //   touched  only what the changed paths need (git diff against --base plus uncommitted): the rules are in scripts/touched.mjs and
 //         every skipped check names the rule that skipped it. Lanes run this; `all` runs once per integration and before a release.
 //         On macOS clippy is left out (CI runs it); --clippy puts it back.
-//         --checks small|big runs only the small checks or only the big ones (the BIG_CHECKS list, empty while the Tauri
-//         shell is retired); --defer-big [--ticket N] runs the small ones and queues the big ones for the next batch
+//         --checks small|big runs only the small checks or only the big ones (BIG_CHECKS in batch.mjs, currently Rust and
+//         desktop tests); --defer-big [--ticket N] runs the small ones and queues the big ones for the next batch
 //         (docs/WORKFLOW.md "Batched big checks")
 //         Two tiers: tier 1 (guards, script tests, rustfmt, clippy) runs first; any red there skips tier 2 (cargo test)
 //         and the report says so. --no-tiers runs everything whatever tier 1 says.
@@ -865,6 +865,7 @@ export function treeKey(root, base, head = "HEAD", node = process.version) {
 function inputGateKey(root, base, env = process.env) {
   try {
     const p = repoPlan(root, base, { env });
+    if (p.run.tools) return null; // The optional anatomy kit is outside the tracked inputs.
     return { key: gateInputKey(root, p, { tools: toolVersions(env) }) };
   } catch { return null; }
 }
@@ -1653,6 +1654,18 @@ async function targeted(r) {
   return cargo(r, `cargo test ${[...pk].join(" ")}`, ["nextest", "run", "-j", "1", "--no-fail-fast", ...[...pk].flatMap((p) => ["-p", p])], { timeout: 90 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo" });
 }
 
+/** The anatomy generator imports an optional kit outside the checkout. A direct edit still has to pass its tests. */
+export function toolTestFiles(root, changed, env, notProved) {
+  const files = [...walkFiles(path.join(root, "tools"), root)].filter((f) => f.endsWith(".test.mjs")).sort();
+  const anatomy = "tools/anatomy/anatomy-figures.test.mjs";
+  if (files.includes(anatomy) && !changed.some((f) => f.startsWith("tools/anatomy/")) &&
+      !env.ANATOMY_KIT && !fs.existsSync(path.join(root, ".agents/skills/anatomy/kit/iso-kit.mjs"))) {
+    notProved.push(`${anatomy} needs the optional figure kit (set ANATOMY_KIT to iso-kit.mjs)`);
+    return files.filter((f) => f !== anatomy);
+  }
+  return files;
+}
+
 async function touched(r) {
   let p;
   try { p = repoPlan(ROOT, r.baseSha, { env: r.env }); }
@@ -1696,7 +1709,7 @@ async function touched(r) {
       })),
     },
     run.siteTests && want("site tests") && { check: "site tests", run: async () => void mark("site tests", await siteTests(r, inp("site"))) },
-    run.tools && want("tools tests") && { check: "tools tests", run: async () => { const files = [...walkFiles(path.join(ROOT, "tools"), ROOT)].filter((f) => f.endsWith(".test.mjs")); void mark("tools tests", files.length ? await r.step("tools tests", process.execPath, ["--test", ...files], { facts: nodeFacts, rerun: { kind: "node", cwd: "." } }) : await r.inline("tools tests", async () => ({ ok: true, facts: ["no node tests under tools/ (tools/verify is retired)"] }))); } },
+    run.tools && want("tools tests") && { check: "tools tests", run: async () => { const files = toolTestFiles(ROOT, p.changed, r.env, r.notProved); void mark("tools tests", files.length ? await r.step("tools tests", process.execPath, ["--test", ...files], { facts: nodeFacts, rerun: { kind: "node", cwd: "." } }) : await r.inline("tools tests", async () => ({ ok: true, facts: ["no runnable node tests under tools/"] }))); } },
   ].filter(Boolean);
   const tier2 = [
     p.selected["rust tests"] && want("rust tests") && { check: "rust tests", run: async () => void mark("rust tests", await r.cachedStep("rust tests", `cargo test ${run.workspace ? "workspace" : [...run.test].join(" ")}`, "cargo", ["nextest", "run", "-j", jobs, "--no-fail-fast", ...(run.workspace ? ["--workspace"] : pk(run.test))], { timeout: 120 * MIN, facts: cargoTestFacts, check: cargoTestCheck, retry: "cargo", rerun: { kind: "cargo" } }, inp("rust"))) },
