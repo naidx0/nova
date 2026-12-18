@@ -2078,6 +2078,124 @@ fn remote_preparation_only_checks_out_the_requested_commit() {
     main_clean(&work);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_patch_cannot_be_reviewed_as_a_partial_diff() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if let Some(work) = std::env::var_os("SEQ_PATCH_TEST_DIR") {
+        let dir = Path::new(&work);
+        let stats = worktree::folder_diff(dir, 0).unwrap();
+        assert_eq!(stats.files[0].path, "README.md");
+        for limit in [4096, 40] {
+            let why = worktree::folder_diff(dir, limit).unwrap_err();
+            assert!(why.contains("patch refused"), "{why}");
+        }
+        return;
+    }
+
+    // Only this child process sees the fake git. All commands except the patch still use git.
+    let t = Tmp::new("bad-patch");
+    let work = repo(&t);
+    std::fs::write(work.join("README.md"), "changed").unwrap();
+    let fake = t.0.join("git");
+    std::fs::write(
+        &fake,
+        r#"#!/bin/sh
+case " $* " in
+  *" diff -M "*)
+    echo "partial patch"
+    echo "more output after the display limit"
+    sleep 0.2
+    echo "patch refused" >&2
+    exit 17 ;;
+esac
+PATH="$SEQ_REAL_PATH" exec git "$@"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    hide_console(&mut command);
+    let child = command
+        .arg("a_failed_patch_cannot_be_reviewed_as_a_partial_diff")
+        .env("SEQ_PATCH_TEST_DIR", work)
+        .env("SEQ_REAL_PATH", std::env::var_os("PATH").unwrap())
+        .env("PATH", path_with(&t.0))
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && log.contains("1 passed"),
+        "{log} {}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// A thread that works in its project folder, with no worktree: what it changed against `HEAD`, the edited file and a
+/// new one alike, and the patch cut at the size asked for. The folder's index and files are left as they were.
+#[test]
+fn a_folder_diff_is_its_uncommitted_and_new_files_against_head() {
+    let t = Tmp::new("folder-diff");
+    let work = repo(&t);
+    std::fs::write(work.join("README.md"), "hello\nthere\n").unwrap();
+    std::fs::write(work.join("notes.txt"), "new\n").unwrap();
+    let d = worktree::folder_diff(&work, 64 * 1024).unwrap();
+    let mut files: Vec<(&str, &str, bool)> = d
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status.as_str(), f.uncommitted))
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            ("README.md", "modified", true),
+            ("notes.txt", "added", true)
+        ]
+    );
+    assert_eq!((d.branch.as_str(), d.commits), ("main", 0));
+    assert_eq!(d.base, out(&work, &["rev-parse", "HEAD"]));
+    assert!(
+        d.patch.contains("+there") && d.patch.contains("+new"),
+        "{}",
+        d.patch
+    );
+    assert!(!d.patch_truncated);
+    assert_eq!(d.stat, "2 files changed, +2 -1, 2 uncommitted");
+    assert_eq!(
+        out(&work, &["status", "--porcelain"]),
+        "M README.md\n?? notes.txt",
+        "nothing was staged"
+    );
+    let cut = worktree::folder_diff(&work, 40).unwrap();
+    assert!(
+        cut.patch_truncated && cut.patch.len() <= 40,
+        "{}",
+        cut.patch
+    );
+    std::fs::write(work.join("README.md"), "hello\nworld\n").unwrap();
+    std::fs::remove_file(work.join("notes.txt")).unwrap();
+    assert!(worktree::folder_diff(&work, 1024).unwrap().files.is_empty());
+}
+
+#[test]
+fn a_nested_folder_diff_counts_only_its_files_with_repository_paths() {
+    let t = Tmp::new("nested-diff");
+    let work = repo(&t);
+    let dir = work.join("pkg");
+    out(&work, &["config", "diff.relative", "true"]);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("inside.rs"), "inside\n").unwrap();
+    std::fs::write(work.join("README.md"), "outside\n").unwrap();
+    std::fs::write(work.join(".env"), "outside\n").unwrap();
+    let d = worktree::folder_diff(&dir, 64 * 1024).unwrap();
+    assert_eq!(d.stat, "1 file changed, +1 -0, 1 uncommitted");
+    assert_eq!(d.files[0].path, "pkg/inside.rs");
+    assert!(d.files[0].uncommitted);
+    assert!(d.patch.contains("+inside") && !d.patch.contains("outside"));
+}
+
 /// A pull request with `state`, `mergeable`, checks as (all, failed, pending), its review decision and merge state.
 fn pr_in(
     state: &str,

@@ -163,6 +163,37 @@ export type Home = {
   pilots: Pilot[];
 };
 export type Change = { name: string; add: number | null; del: number | null };
+// A thread's code review (docs/CORE-API.md "Code review"): findings kept with the thread, P1 first.
+export type Severity = "P1" | "P2" | "P3";
+export type FindingStatus = "open" | "fixing" | "fixed" | "dismissed";
+export type ReviewFinding = {
+  id: string;
+  severity: Severity;
+  title: string;
+  why: string;
+  file: string;
+  start: number;
+  end: number;
+  fix?: string;
+  status: FindingStatus;
+  round: number;
+};
+export type Reviewer = { provider: string; model: string | null; effort?: string };
+export type CodeReview = {
+  state: "idle" | "running" | "done" | "failed" | "cancelled";
+  error?: string;
+  reviewer: Reviewer | null;
+  scope: string | null;
+  round: number;
+  next: number;
+  findings: ReviewFinding[];
+  at_ms: number;
+  // Where the thread's folder sits in its repository ("packages/app"); absent at its top.
+  within?: string;
+  reviewers: string[];
+  // The reviewer a new review starts on unless one is picked; null when no agent here can review.
+  suggested: Reviewer | null;
+};
 export type OutputRef = { thread: string } & ({ artifact_id: number } | { message_id: number });
 export type OutputAction = "apps" | "open" | "with" | "look" | "show" | "copy" | "path" | "share";
 export type OutputApp = { name: string; id: string };
@@ -286,7 +317,7 @@ const names: Record<string, string> = {
   monitor: "Desktop",
 };
 export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.slice(1);
-export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces", "Pull request"];
+export const tools = ["Files", "Changes", "Review", "Terminal", "Browser", "Traces", "Pull request"];
 
 // A thread's pull request as the PR panel reads it (`thread_pr_panel`, docs/CORE-API.md, "The PR panel").
 export type Mergeability = "ready" | "conflicts" | "checks_failing" | "waiting" | "blocked" | "draft" | "merged" | "closed";
@@ -1077,6 +1108,11 @@ export interface DesktopRpc {
   remote_jobs: [NoArgs, { available: boolean; jobs: RemoteJob[] }];
   machine_capabilities: [{ device: string }, CapabilityCard];
   job_review: [{ id: string }, JobReview];
+  code_review: [{ thread: string }, CodeReview];
+  "code_review.start": [{ thread: string; provider?: string; model?: string; effort?: string }, CodeReview];
+  "code_review.cancel": [{ thread: string }, CodeReview];
+  "code_review.fix": [{ thread: string; ids: string[] }, CodeReview];
+  "code_review.dismiss": [{ thread: string; ids: string[] }, CodeReview];
   job_events: [{ id: string; after?: number }, JobState[]];
   audit: [{ limit?: number }, AuditRow[]];
   skills: [{ project?: string }, Skill[]];

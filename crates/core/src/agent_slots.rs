@@ -298,6 +298,11 @@ impl AgentSlots {
             Slot(self.clone(), inner)
         })
     }
+    /// A standalone session has no chat to mark queued and never waits for a child.
+    pub async fn acquire_unthreaded(self: &Arc<Self>) -> Slot {
+        self.acquire(0, MAX_DEPTH as u32).await
+    }
+
     /// Wait for a slot for a CLI of `thread` at `depth`; the thread reads as waiting meanwhile. Finding none free, it
     /// closes the least recently used idle CLI ([`AgentSlots::on_wait`]) and waits for that one to exit before it
     /// closes another, up to [`RECLAIM_GRACE`].

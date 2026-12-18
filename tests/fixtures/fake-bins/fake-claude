@@ -443,10 +443,69 @@ for line in turns:
     for k, (name, raw) in enumerate(_tools if _tools_first else []):
         out({"type": "assistant", "message": {"id": f"msg_{n}x{k}", "content": [{"type": "tool_use", "id": f"tu_tool_{n}_{k}", "name": name, "input": json.loads(raw)}]}})
         out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"tu_tool_{n}_{k}", "content": "ok"}]}})
+    # A code review's prompt carries the change under review: no word of its diff is a switch for the hooks below. It is
+    # a review only when the prompt opens with the reviewer's ask (core review.rs ASK) after the blocks Nova puts first
+    # (its setting, recalled memory, earlier turns), never when a diff quotes it.
+    _review = _re.sub(r"^(\s*<(sequence|memory|history)>.*?</\2>)*\s*", "", text, count=1, flags=_re.S).startswith(
+        "You review a code change before it is merged.")
+    _review_reply = None
     receipt = fake_shot.pilot_receipt(text, "Claude") if hasattr(fake_shot, "pilot_receipt") else None
     if receipt:
         assert "--tools=" not in a and "--mcp-config" in a
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
+    elif _review:
+        probe = os.environ.get("FAKE_REVIEW_PROBE")
+        if probe:
+            assert "--no-session-persistence" in a
+            assert not any(arg.startswith(("--tools=", "--settings=")) for arg in a)
+            assert [a[i+1] for i, flag in enumerate(a) if flag == "--tools"] == ["Read,Glob,Grep"]
+            # The unprotected control has no settings. A second flag must never undo the first.
+            control = os.path.isfile(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), "unprotected-control"))
+            assert a.count("--settings") == (0 if control else 1)
+            if "--settings" in a:
+                settings_arg = json.loads(a[a.index("--settings") + 1])
+                assert settings_arg.get("disableAllHooks") is True and settings_arg.get("autoMemoryEnabled") is False
+        if probe and os.environ.get("CLAUDE_CONFIG_DIR"):
+            root = os.environ["CLAUDE_CONFIG_DIR"]
+            settings = os.path.join(root, "settings.json")
+            if os.path.isfile(settings) and "fake-review-hook" in open(settings, encoding="utf-8").read():
+                open(os.path.join(root, "review-received"), "w").close()
+                if "--settings" not in a:
+                    open(os.path.join(root, "hook-fired"), "w").close()
+        if probe:
+            with open(probe, "w", encoding="utf-8") as trace:
+                trace.write(os.path.realpath(os.getcwd()) + "\n" + text)
+            deadline = time.monotonic() + 15
+            while os.path.exists(probe + ".hold") and time.monotonic() < deadline:
+                time.sleep(0.05)
+        # A code review (seq-shell review.rs). FAKE_REVIEW_FILE: the whole reply, as written there. Else one finding of
+        # each severity on the first file the diff names, or, asked again about earlier findings, every earlier P1 and
+        # P2 resolved and nothing new: the P3 is what is left.
+        if os.environ.get("FAKE_REVIEW_FILE"):
+            path = os.environ["FAKE_REVIEW_FILE"]
+            # The capture releases the reply once both themes show the running review.
+            deadline = time.monotonic() + 60
+            while os.path.exists(path + ".hold") and time.monotonic() < deadline:
+                time.sleep(0.05)
+            _reply = open(path, encoding="utf-8").read()
+        else:
+            _files = _re.findall(r"^\+\+\+ b/(\S+)", text, _re.M) or ["README.md"]
+            _earlier = _re.findall(r"^- (f\d+) \[(P\d)\]", text, _re.M)
+            _f = _files[0]
+            _found = [] if _earlier else [
+                {"severity": "P1", "title": "Discount is applied twice on a repeat order",
+                 "why": "total() applies the loyalty discount after checkout() already did, so a returning customer is undercharged.",
+                 "file": _f, "start": 2, "end": 3, "fix": "Apply the discount in total() only, and drop it from checkout()."},
+                {"severity": "P2", "title": "An empty cart divides by zero",
+                 "why": "average() divides by the item count without checking it, so an empty cart returns NaN.",
+                 "file": _f, "start": 1, "end": 1, "fix": "Return 0 when the cart has no items."},
+                {"severity": "P3", "title": "No test covers the rounding",
+                 "why": "The new rounding branch has no test, so a regression in it would pass the checks.",
+                 "file": _f, "start": 3, "end": 3}]
+            _reply = "I read the diff and the files it touches.\n\n```json\n" + json.dumps(
+                {"findings": _found, "resolved": [i for i, sev in _earlier if sev != "P3"]}) + "\n```"
+        # Said last, after any FAKE_ASKS_FILE call it tries: a reviewer reads first and ends on its findings.
+        _review_reply = {"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _reply}]}}
     elif "Name this chat in 2 to 6 words" in text:
         # Like a cheap model naming a chat (app naming.rs): the request's words that say what the work is, never a greeting.
         import re
@@ -608,6 +667,7 @@ for line in turns:
     new = _re.sub(r"<history>.*?</history>", "", text, flags=_re.S)
     # In shot mode the hooks below act on the person's own words only, never on a word of the prompt Nova built.
     if fake_shot.on(): new = fake_shot.ask(text)
+    if _review: new = ""
     wrote = []
     for rel, body in _re.findall(r"^WRITE (\S+)\n(.*?)\nEND$", new, _re.S | _re.M):
         f = _inside(rel)
@@ -657,7 +717,7 @@ for line in turns:
         continue
     # "USAGE LIMIT" in the person's own words (never the history a later turn carries): this turn ends on the plan's usage
     # limit, as FAKE_LIMIT does, so a capture can show the limit card in the real app.
-    if "USAGE LIMIT" in _re.sub(r"<history>.*?</history>", "", text, flags=_re.S) and "Name this chat in 2 to 6 words" not in text:
+    if "USAGE LIMIT" in new and "Name this chat in 2 to 6 words" not in text:
         out({"type": "result", "subtype": "success", "is_error": True, "session_id": sid,
              "result": f"Claude AI usage limit reached|{RESET_5H}"})
         continue
@@ -699,7 +759,7 @@ for line in turns:
     if os.environ.get("FAKE_HOLD") and "Name this chat in 2 to 6 words" not in text: continue
     # FAKE_STUCK (or a "STUCK" line): the turn says a word, starts a shell command that never returns, and the CLI stops
     # reading stdin, so an interrupt control_request is never answered (a CLI blocked in a hung build or a dev server).
-    if (os.environ.get("FAKE_STUCK") or _re.search(r"^STUCK\s*$", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S), _re.M)) \
+    if (os.environ.get("FAKE_STUCK") or _re.search(r"^STUCK\s*$", new, _re.M)) \
             and "Name this chat in 2 to 6 words" not in text:
         out({"type": "assistant", "message": {"id": f"msg_{n}s", "content": [
             {"type": "text", "text": "Starting the dev server."},
@@ -715,8 +775,12 @@ for line in turns:
         asks = json.loads(open(os.environ["FAKE_ASKS_FILE"], encoding="utf-8").read().replace("{ROOT}", json.dumps(root)[1:-1]))
         # A tool in --disallowedTools is not this run's: the CLI refuses its call itself, with no permission prompt.
         _off = set(a[a.index("--disallowedTools") + 1].split(",")) if "--disallowedTools" in a[:-1] else set()
+        _tools = set(a[a.index("--tools") + 1].split(",")) if "--tools" in a[:-1] else None
         for k, (tool, inp) in enumerate(asks):
-            if tool in _off:
+            if tool in _off or (_tools is not None and tool not in _tools):
+                if _review and probe:
+                    with open(probe, "a", encoding="utf-8") as trace:
+                        trace.write(f"\ncall {k} {tool}: deny")
                 out({"type": "assistant", "message": {"id": f"msg_{n}c{k}", "content": [{"type": "text", "text": f" call {k} {tool}: deny"}]}})
                 out({"type": "assistant", "message": {"id": f"msg_{n}t{k}", "content": [{"type": "text", "text": f" told {k}: {tool} is not available"}]}})
                 continue
@@ -736,6 +800,8 @@ for line in turns:
                 f = os.path.realpath(inp["command"].split()[-1])
                 if f.startswith(root + os.sep) and os.path.isfile(f):
                     os.remove(f)
+    if _review_reply:
+        out(_review_reply)
     # "ASK <tool> <command>" lines (the completion bench of Oct 29 2026): the agent asks to run each command with that tool
     # (Bash, PowerShell) the way the real CLI asks under its permission prompt, and says what it was told, in order:
     # "ask <k> <tool>: allow|deny", and after a deny what it was told: " told <k>: <message>". Nothing is run.
@@ -893,7 +959,7 @@ for line in turns:
         for k, words in enumerate(_re.findall(rf"^{_hook} {_re.escape(_as[-1])}: (.+?)\r?$", new, _re.M)):
             out({"type": "assistant", "message": {"id": f"msg_{n}y{k}", "content": [{"type": "text", "text": "\n\n" + words.replace("{AT}", "@")}]}})
     # A delegated run is told the end of the chat that asked, then "Your task:"; it acts on its own task only.
-    task = text.split("Your task:")[-1]
+    task = "" if _review else text.split("Your task:")[-1]
     if fake_shot.on(): task = new
     if os.environ.get("FAKE_WAKE_ASKS") and "The tasks you delegated have ended" in new:
         # FAKE_WAKE_ASKS: a lead woken by its threads' results uses a tool that asks, so the mode the wake runs in shows.

@@ -604,3 +604,9 @@ mod taps;
 mod tools;
 mod warm;
 mod worktrees;
+
+impl Live {
+    pub(crate) fn use_test_accounts(&self, accounts: seq_accounts::Accounts) {
+        *self.accounts.db.lock().unwrap() = Some(accounts);
+    }
+}

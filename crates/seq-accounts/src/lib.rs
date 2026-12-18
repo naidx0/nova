@@ -1446,7 +1446,15 @@ impl Accounts {
     /// (`model_provider`, `model_providers.<id>.base_url`, `wire_api`, `env_key`), named after the provider the
     /// person added, with the model its server listed when the account has one. A Claude endpoint takes `--model`.
     pub fn cli_args(&self, id: &str) -> Result<Vec<String>> {
-        let a = self.get(id)?;
+        self.cli_args_for_model(id, false)
+    }
+
+    /// A model selected for this run replaces the account default, keeping its provider and endpoint.
+    pub fn cli_args_for_model(&self, id: &str, model_selected: bool) -> Result<Vec<String>> {
+        let mut a = self.get(id)?;
+        if model_selected {
+            a.model = None;
+        }
         if a.kind == AccountKind::Cli {
             let model = a
                 .model

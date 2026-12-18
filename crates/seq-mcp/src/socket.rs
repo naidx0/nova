@@ -1047,6 +1047,9 @@ mod lifecycle_tests {
             ("worktree", "commit"),
             ("worktree", "merge"),
             ("worktree", "discard"),
+            ("worktree", "diff"),
+            ("worktree", "review"),
+            ("worktree", "review_read"),
             ("team", "add"),
             ("team", "claim"),
             ("team", "handoff"),
@@ -1070,7 +1073,6 @@ mod lifecycle_tests {
             );
         }
         for (op, action) in [
-            ("worktree", "diff"),
             ("team", "who"),
             ("team", "board"),
             ("teammate_memory", "list"),
