@@ -253,14 +253,7 @@ function StateTag({ state, go }: { state: State; go: (page: string, id?: string)
   );
 }
 
-// Older runs may include partial output and the provider's wire message after a usage limit.
-function routineNote(note: string) {
-  if (!/hit its usage limit and stopped|usage limit reached\|/i.test(note)) return note;
-  const reset = note.match(/usage limit reached\|(\d{10})\b/i);
-  return reset
-    ? "Hit the usage limit. Resets at " + clock(new Date(Number(reset[1]) * 1000)) + "."
-    : "Hit the usage limit.";
-}
+const FAILED_RUN = "This run failed. Open the thread for details.";
 
 function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: string) => void }) {
   if (!runs.length) return <p className="routineHistory muted">No runs yet.</p>;
@@ -269,7 +262,6 @@ function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: str
       {runs.map((run) => {
         const state = stateOf({ runs: [run], needs_you: null });
         const at = new Date(run.started_at);
-        const note = routineNote(run.note);
         return (
           <li key={run.id}>
             <time dateTime={at.toISOString()} title={at.toLocaleString()}>
@@ -280,9 +272,7 @@ function History({ runs, go }: { runs: RoutineRun[]; go: (page: string, id?: str
               <b>{run.status === "skipped" ? "Skipped" : state.words}</b>
             </span>
             <span className="muted tabular-nums">{took(run)}</span>
-            <span className="routineNote" title={note}>
-              {note}
-            </span>
+            <span className="routineNote">{run.status === "failed" ? FAILED_RUN : run.note}</span>
             {run.thread_id ? (
               <button type="button" className="sq row" onClick={() => go("Thread", String(run.thread_id))}>
                 Open
@@ -318,13 +308,13 @@ export function RoutineItem({
   const act = (p: Promise<unknown>) =>
     p.then(
       () => (fail(""), refresh()),
-      (e) => fail(routineNote(reason(e))),
+      (e) => fail(reason(e)),
     );
   const r = row.routine;
   const state = stateOf(row);
   const last = row.runs.find((x) => x.status !== "skipped");
   const running = last?.status === "running";
-  const failedStart = last?.status === "failed" && !last.thread_id && routineNote(last.note);
+  const failedStart = last?.status === "failed" && !last.thread_id;
   const waiting = row.waiting_for && {
     answer: "After your reply",
     run: "After this run",
@@ -393,7 +383,7 @@ export function RoutineItem({
         </span>
       </div>
       {r.notice && <p className="muted routineNotice">{r.notice}</p>}
-      {failedStart && !error && !open && <p className="routineError">{failedStart}</p>}
+      {failedStart && !error && !open && <p className="routineError">{FAILED_RUN}</p>}
       {ask && (
         <div className="routineAsk" role="group" aria-label="Waits for you">
           <span>
