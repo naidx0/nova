@@ -240,12 +240,19 @@ fn turn_said(msgs: &[Message], said: &str) -> bool {
         .iter()
         .filter(|m| m.role == "agent" && m.kind == "text")
     {
+        // A streamed reply is stored as one JSON text event per delta, and the delta is what it says, as
+        // `sequence_core::context`'s prompt_text reads it.
+        let text = serde_json::from_str::<serde_json::Value>(&m.body)
+            .ok()
+            .filter(|v| v["type"] == "text")
+            .and_then(|v| v["delta"].as_str().map(String::from))
+            .unwrap_or_else(|| m.body.clone());
         match turns
             .iter_mut()
             .find(|(run, _)| *run == m.run_id.as_deref())
         {
-            Some((_, text)) => text.push_str(&m.body),
-            None => turns.push((m.run_id.as_deref(), m.body.clone())),
+            Some((_, kept)) => kept.push_str(&text),
+            None => turns.push((m.run_id.as_deref(), text)),
         }
     }
     turns.iter().any(|(_, text)| text.contains(said))
@@ -291,6 +298,33 @@ fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
     ];
     assert!(!turn_said(&persons, "wake tool deny"));
     let other = [row("agent", "text", "wake tool allow", "r1")];
+    assert!(!turn_said(&other, "wake tool deny"));
+}
+
+#[test]
+fn a_streamed_phrase_split_by_a_card_is_read_from_its_deltas() {
+    // As the pump stores a streamed reply: one JSON text event per delta, with the harness's question card between two.
+    let row = |role: &str, kind: &str, body: String| Message {
+        id: 0,
+        thread_id: 1,
+        role: role.into(),
+        kind: kind.into(),
+        body,
+        created_at: 0,
+        run_id: Some("r1".into()),
+    };
+    let delta = |d: &str| json!({"type": "text", "delta": d}).to_string();
+    let split = [
+        row("agent", "text", delta("\n\nwake ")),
+        row("assistant", "card", "{\"card\":\"question\"}".into()),
+        row(
+            "agent",
+            "text",
+            delta("tool deny\n\n Starting a Codex thread."),
+        ),
+    ];
+    assert!(turn_said(&split, "wake tool deny"));
+    let other = [row("agent", "text", delta("wake tool allow"))];
     assert!(!turn_said(&other, "wake tool deny"));
 }
 
