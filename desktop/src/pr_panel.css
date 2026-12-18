@@ -58,26 +58,29 @@
   text-decoration-color: var(--line2);
   text-underline-offset: 0.2em;
 }
-.prMeta {
+.prMeta, .prBase {
   display: flex;
   align-items: center;
   gap: var(--space-6);
   min-width: 0;
   color: var(--t2);
 }
-.prMeta > svg {
+.prMeta {
+  flex-wrap: wrap;
+}
+.prMeta > .truncate {
+  flex: 1 1 0;
+  min-width: min(20%, 10ch);
+}
+.prBase > svg {
   width: var(--f12);
   height: var(--f12);
   color: var(--t3);
 }
-.prMeta .truncate {
-  min-width: 0;
-  white-space: normal;
-}
 .prMeta .prBase {
   flex-shrink: 0;
   white-space: nowrap;
-  max-width: 40%;
+  max-width: 100%;
 }
 .prState {
   display: flex;

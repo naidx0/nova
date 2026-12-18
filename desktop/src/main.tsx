@@ -200,6 +200,7 @@ const empty: Home = {
   channels: [],
   pending: [],
 };
+const PullRequestIcon = toolIcons["Pull request"];
 const starters = [
   {
     icon: ScanSearch,
@@ -1562,7 +1563,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               )}
               {t.pr_number && (
                 <>
-                  <GitPullRequest />#{t.pr_number}
+                  <PullRequestIcon />#{t.pr_number}
                 </>
               )}
               <Glyph id={t.agent} />

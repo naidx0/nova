@@ -378,14 +378,16 @@ export function PrView({ data, thread, refresh, note }: {
           <span className="prQuiet">#{s.number}</span>
         </button>
         <div className="prMeta">
-          <span className="mono truncate">{s.head}</span>
-          <ChevronRight />
-          <span className="mono truncate prBase" title={s.base}>{s.base}</span>
-          {s.additions != null && (
-            <span className="stats">
-              <span className="green">+{s.additions}</span> <span className="red">−{s.deletions ?? 0}</span>
-            </span>
-          )}
+          <span className="mono truncate" title={s.head}>{s.head}</span>
+          <span className="prBase">
+            <ChevronRight />
+            <span className="mono truncate" title={s.base}>{s.base}</span>
+            {s.additions != null && (
+              <span className="stats">
+                <span className="green">+{s.additions}</span> <span className="red">−{s.deletions ?? 0}</span>
+              </span>
+            )}
+          </span>
         </div>
       </div>
       <div className="prState" data-tone={refused ? "bad" : queued ? "wait" : tone}>

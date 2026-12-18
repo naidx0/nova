@@ -18,7 +18,6 @@ import {
   Monitor,
   MachineBadge,
   GitBranch,
-  GitPullRequest,
   PanelRight,
   Search,
   Artifact,
@@ -1187,7 +1186,7 @@ export function Overview({
           <Row icon={Monitor} label={machine} />
           {thread.pr_number && (
             <Row
-              icon={GitPullRequest}
+              icon={toolIcons["Pull request"]}
               label={`#${thread.pr_number}`}
               value={thread.pr_state || "Open"}
               onClick={() => open({ tool: "Pull request" })}

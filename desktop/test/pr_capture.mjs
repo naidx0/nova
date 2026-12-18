@@ -153,7 +153,9 @@ try {
   await click("Refresh");
   await page.locator(".threadRow .threadLink").first().click();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
-  await page.locator(".launchRow", { hasText: "Pull request" }).click();
+  const entry = page.locator(".launchRow", { hasText: "Pull request" });
+  const glyph = await entry.locator("svg path").first().getAttribute("d");
+  await entry.click();
   await panel.getByText("No pull request yet").waitFor();
 
   for (const theme of ["light", "dark"]) {
@@ -208,6 +210,40 @@ try {
     await shot(`confirm-${theme}`);
     await panel.getByRole("group", { name: "Confirm merge" }).getByRole("button", { name: "Cancel" }).click();
   }
+
+  const reviewers = ["core-shop", "tests-shop", "tax-shop", "web-shop"];
+  const notes = ["Handle expiry at midnight.", "Check the total before rounding.", "Preserve the tax calculation.", "Test the empty cart."];
+  const discussion = graphql(reviewers.map((who, i) => thread(300 + i, "src/cart/total.ts", 10 + i * 4, who, notes[i])));
+  discussion.data.repository.pullRequest.participants.nodes = [view().author, ...reviewers.map((login) => ({ login }))];
+  const checks = ["Types", "Unit tests", "Integration", "Lint", "Formatting", "Desktop build", "End-to-end tests",
+    "Package audit", "Documentation", "Accessibility", "Database migration", "Performance"];
+  const headRefName = "seq/checkout/preserve-original-cart-total-when-the-discount-expires-during-address-and-delivery-changes";
+  setWorld({
+    view: view({ headRefName, reviewDecision: "CHANGES_REQUESTED", mergeStateStatus: "BLOCKED",
+      statusCheckRollup: checks.map((name, i) => run(name, i < 3 ? "PENDING" : "SUCCESS", i + 1)) }),
+    graphql: discussion,
+  });
+  await showing("9 of 12 passed");
+  const row = page.locator(".threadRow .rowMeta").filter({ hasText: "#42" }).first();
+  await row.waitFor();
+  assert.ok(await row.locator("svg path").evaluateAll((paths, d) => paths.some((p) => p.getAttribute("d") === d), glyph));
+  const people = await panel.locator(".prPeople").innerText();
+  for (const reviewer of reviewers) assert.ok(people.includes(reviewer));
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    await panel.evaluate((el) => el.scrollTop = 0);
+    assert.ok(await panel.locator(".prMeta").evaluate((meta) => {
+      const head = meta.querySelector(".truncate");
+      const base = meta.querySelector(".prBase .mono");
+      const counts = meta.querySelector(".stats");
+      return head.scrollWidth > head.clientWidth && getComputedStyle(head).textOverflow === "ellipsis" &&
+        base.scrollWidth <= base.clientWidth && base.offsetTop === counts.offsetTop && meta.scrollWidth <= meta.clientWidth;
+    }));
+    await shot(`long-checks-${theme}`);
+    await panel.evaluate((el) => el.scrollTop = el.scrollHeight);
+    await shot(`long-reviews-bottom-${theme}`);
+  }
+  await panel.evaluate((el) => el.scrollTop = 0);
 
   // Watched: a failing check and a review comment go to the agent in one follow-up, and the panel says so.
   setWorld({

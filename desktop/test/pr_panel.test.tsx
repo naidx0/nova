@@ -388,3 +388,26 @@ test("a details error retains queue membership only for the same request, head a
     await view.done();
   }
 });
+
+test("the head can shrink while the base and both counts stay together", async () => {
+  const head = "seq/" + "checkout-".repeat(20);
+  const view = await mount({ status: status({ head }), detail, watch });
+  try {
+    const source = view.host.querySelector(".prMeta > .truncate");
+    assert.equal(source?.title, head);
+    const destination = view.host.querySelector(".prBase");
+    assert.ok(destination?.textContent.includes("main"));
+    assert.equal(destination.querySelector(".green")?.textContent, "+40");
+    assert.equal(destination.querySelector(".red")?.textContent, "−3");
+  } finally {
+    await view.done();
+  }
+});
+
+test("expanded auto-fix instructions have a visible boundary before the reply", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const prompt = css.split(".autoFix pre {")[1]?.split("}")[0] ?? "";
+  assert.match(prompt, /background: var\(--s1\)/);
+  assert.match(prompt, /box-shadow: inset 0 0 0 var\(--hairline\) var\(--line\)/);
+});
