@@ -420,3 +420,23 @@ test("an expanded prompt stays expanded when the next turn begins", async () => 
   expect(host.querySelector(".prompt")).toBe(prompt);
   expect(prompt.dataset.fold).toBe("open");
 });
+
+test("only a PR watch turn folds its full instructions behind an auto-fix chip", async () => {
+  const body = "These checks failed, each with its page:\n```text\nunit tests\nhttps://example.test/job\n```\n" +
+    "\nAddress these review comments:\n```text\nat: cart.ts:3\nfrom: reviewer\n\nFix the total\n```\n";
+  const draw = author => act(async () => root.render(<Transcript
+    messages={[{ id: 1, role: "user", author, kind: "text", body, created_at: 1 }]}
+    thread="7" working={false} live="" changes={[]} artifacts={[]} open={vi.fn()} />));
+  await draw(undefined);
+  expect(host.querySelector(".promptText").textContent).toBe(body);
+  await draw("PR watch");
+  expect(host.querySelector(".prompt")).toBeNull();
+  expect(host.textContent).toContain("Auto-fix sent");
+  expect(host.textContent).toContain("unit tests + 1 comment");
+  expect(host.textContent).not.toContain("Fix the total");
+  const toggle = [...host.querySelectorAll("button")].find(b => b.textContent.includes("Show more"));
+  await act(async () => toggle.click());
+  expect(host.querySelector("pre").textContent).toBe(body);
+  await act(async () => toggle.click());
+  expect(host.textContent).not.toContain("Fix the total");
+});

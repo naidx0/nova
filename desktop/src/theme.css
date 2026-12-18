@@ -1721,6 +1721,33 @@ footer[inert] {
   height: 20px;
   flex: none;
 }
+.autoFix {
+  margin: var(--space-12) 0 var(--space-16);
+}
+.autoFix button {
+  display: flex;
+  max-width: 100%;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-10);
+  background: var(--s1);
+  border-radius: var(--r-sm);
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.autoFix button:hover {
+  background: var(--hov);
+}
+.autoFix button > span:not(.truncate) {
+  flex: none;
+  color: var(--t1);
+}
+.autoFix pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--space-8) 0;
+  color: var(--t2);
+  font: var(--f12) var(--mono);
+}
 .prompt {
   background: var(--s1);
   padding: 10px 14px;
