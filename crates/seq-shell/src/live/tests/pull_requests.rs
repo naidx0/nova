@@ -80,6 +80,7 @@ fn view(head: &str, mergeable: &str, checks: &[(&str, &str)]) -> Value {
         "mergeable": mergeable, "mergeStateStatus": "CLEAN", "additions": 40, "deletions": 3,
         "createdAt": "2026-12-01T10:00:00Z", "author": { "login": "ana" }, "headRefName": "seq/4",
         "headRefOid": head, "baseRefName": "main", "reviewDecision": "", "latestReviews": [], "body": "",
+        "isCrossRepository": false, "headRepositoryOwner": { "login": "acme" }, "headRepository": { "name": "shop" },
         "statusCheckRollup": rollup,
     })
 }
@@ -660,6 +661,34 @@ async fn github_text_reaches_the_agent_only_inside_fences_it_cannot_close() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn an_unverified_head_repository_never_enables_the_watch() {
+    let (dir, app, tid, gh) = pr_thread("pr-unknown-head");
+    let mut same = view(HEAD_A, "MERGEABLE", &[]);
+    same["headRepositoryOwner"]["login"] = json!("ACME");
+    gh.set(world(same.clone(), graphql(&[])));
+    let panel = app.live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(panel["status"]["cross_repo"], false);
+    let mut missing = same.clone();
+    missing.as_object_mut().unwrap().remove("isCrossRepository");
+    let mut no_owner = same.clone();
+    no_owner["headRepositoryOwner"] = Value::Null;
+    let mut outside = same;
+    outside["headRepositoryOwner"]["login"] = json!("outside");
+    for invalid in [missing, no_owner, outside] {
+        gh.set(world(invalid, graphql(&[])));
+        let panel = app.live.thread_pr_panel(tid, gh.path.clone()).await;
+        assert_eq!(panel["status"]["cross_repo"], true, "{panel}");
+        assert!(app
+            .live
+            .pr_watch_set(tid, true, gh.path.clone())
+            .await
+            .is_err());
+        assert_eq!(app.live.pr_watch_state(tid)["watching"], false);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A request from a fork shows in the panel with its review, but is never watched: its checks and branch are someone
 /// else's, so turning the watch on is refused and a watch left on sends nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1135,6 +1164,14 @@ async fn another_branch_mentioned_in_a_reply_is_not_linked() {
     fork["headRepositoryOwner"] = json!({ "login": "outside" });
     fork["headRepository"] = json!({ "name": "shop" });
     gh.set(world(fork, graphql(&[])));
+    app.live
+        .find_pr_after_turn(tid, URL, 0..=1, gh.path.clone())
+        .await;
+    assert!(app.live.store.guard().session_pr(tid).unwrap().is_none());
+    let mut outside = view(HEAD_A, "MERGEABLE", &[]);
+    outside["headRefName"] = json!(worktree::current_branch(&project).unwrap());
+    outside["headRepositoryOwner"]["login"] = json!("outside");
+    gh.set(world(outside, graphql(&[])));
     app.live
         .find_pr_after_turn(tid, URL, 0..=1, gh.path.clone())
         .await;
