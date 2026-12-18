@@ -99,7 +99,9 @@ A routine is work a Pilot does on its own, such as triaging your inbox every mor
 them. A row shows the routine's name, the Pilot that runs it, when it runs in plain words, its next run, and how the
 last run ended: Done, Failed, Missed or **Needs you**. Click that state to open the run's thread. Each row has **Run
 now**, **Edit** and a switch that turns it on or off. Click the row to see its last 20 runs, each with when it started,
-what started it, how long it took and how it ended. Nova keeps the last 50 runs of each routine.
+what started it, how long it took and how it ended. Nova keeps the last 50 runs of each routine. While a run is
+open, a question needs an answer or routines are paused for inactivity, the row shows what it is waiting for
+in place of the next time.
 
 **New routine** starts from a template or from a blank routine. The templates are Triage my inbox, Summarise
 yesterday's pull requests, Fix failing checks on my pull requests, Update dependencies and Write standup notes. Choose

@@ -658,6 +658,7 @@ impl Api {
                 None => break,
             }
         }
+        let braked = tm::braked(s.seen_at(), now_ms, s.brake_hours());
         let mut rows = Vec::new();
         for t in s.teammates_in_workspace(workspace.as_deref()).map_err(e)? {
             let looks = t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r));
@@ -668,12 +669,30 @@ impl Api {
                 .at
                 .as_ref()
                 .map_or_else(|| machine.clone(), |a| tm::zone_of(a, machine));
+            let needs_you = asks.iter().find(|a| a.teammate == t.id).cloned();
+            let waiting_for = if !routine.enabled {
+                None
+            } else if needs_you.is_some() {
+                Some("answer")
+            } else if s.routine_running(&t.id) {
+                Some("run")
+            } else if braked {
+                Some("activity")
+            } else {
+                None
+            };
+            let next_at = if waiting_for.is_none() {
+                tm::next_run(&routine, s.last_routine_start(&t.id), now_ms, machine)
+            } else {
+                None
+            };
             rows.push(RoutineRow {
                 title: tm::routine_title(&routine),
                 tz: zone.iana_name().unwrap_or_default().to_string(),
-                next_at: tm::next_run(&routine, s.last_routine_start(&t.id), now_ms, machine),
+                next_at,
+                waiting_for,
                 runs: s.routine_runs(Some(&t.id), RUNS_SHOWN).map_err(e)?,
-                needs_you: asks.iter().find(|a| a.teammate == t.id).cloned(),
+                needs_you,
                 looks,
                 pilot_reads_only,
                 id: t.id,
@@ -706,8 +725,10 @@ pub struct RoutineRow {
     pub routine: Routine,
     /// The IANA zone its time of day is read in (this computer's when it names none); empty when unnamed.
     pub tz: String,
-    /// When it next runs on its own ([`tm::next_run`]); `null` when it is off or only wakes on an event.
+    /// When the clock can start it next. Off, event-only and blocked routines have no next time.
     pub next_at: Option<i64>,
+    /// What has to finish or resume before the clock can start it.
+    pub waiting_for: Option<&'static str>,
     /// Its newest runs, newest first.
     pub runs: Vec<RoutineRun>,
     /// The oldest question one of its runs waits on ("needs you").
@@ -1692,7 +1713,19 @@ mod overview_tests {
         let started = row.runs[0].started_at;
         assert!(started > 0);
         let expect = tm::next_run(&row.routine, Some(started), now, &jiff::tz::TimeZone::UTC);
-        assert_eq!(row.next_at, expect);
+        // The pending question now takes precedence. The same next slot returns once the question is settled.
+        assert_eq!(row.next_at, None);
+        assert_eq!(row.waiting_for, Some("answer"));
+        api.store
+            .lock()
+            .unwrap()
+            .settle_live_held("a1", tm::HeldState::Denied)
+            .unwrap();
+        let ready = api
+            .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
+            .unwrap();
+        assert_eq!(ready[0].waiting_for, None);
+        assert_eq!(ready[0].next_at, expect);
         assert_eq!(
             [row.runs[0].status.as_str(), row.runs[0].trigger.as_str()],
             ["failed", "late"]
@@ -1806,6 +1839,39 @@ mod overview_tests {
         assert!(!api.respond_approval(id.clone(), Decision::Allow));
         assert!(api.respond_approval(id, Decision::Deny));
         assert_eq!(question.await.unwrap(), Decision::Deny);
+    }
+
+    #[test]
+    fn a_busy_or_braked_routine_has_no_next_time() {
+        let api = api();
+        pilot(
+            &api.store.lock().unwrap(),
+            "atlas",
+            "Atlas",
+            Some(Routine {
+                enabled: true,
+                prompt: "Check CI".into(),
+                every_minutes: Some(30),
+                since: Some(0),
+                ..Default::default()
+            }),
+        );
+        let next = || {
+            api.routines_overview_at(None, 86_400_000, &jiff::tz::TimeZone::UTC)
+                .unwrap()
+                .remove(0)
+        };
+        assert!(next().next_at.is_some());
+        api.store.lock().unwrap().mark_seen(1).unwrap();
+        assert_eq!(next().next_at, None, "paused for inactivity");
+        assert_eq!(next().waiting_for, Some("activity"));
+        {
+            let s = api.store.lock().unwrap();
+            s.set_brake_hours(0).unwrap();
+            s.start_routine_run("atlas", "every", None).unwrap();
+        }
+        assert_eq!(next().next_at, None, "still running");
+        assert_eq!(next().waiting_for, Some("run"));
     }
     /// A Pilot on another computer cannot take a routine that only looks: the wire to it cannot carry a read-only seat,
     /// so the save fails closed rather than running it with the Pilot's full access there.
