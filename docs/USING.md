@@ -117,8 +117,8 @@ a Pilot set to **Read only**: it reads and reports and changes nothing. **Can ma
 own access. If the Pilot is **Read only**, the row says **Only looks** and the editor disables **Can make changes**.
 A routine saved before this choice existed now only looks, and its row says so until you save it: choose
 **Can make changes** to give it its Pilot's access again. A routine that only looks runs on this computer, so a Pilot
-that works on another computer takes only one that can make changes. Nova also blocks automatic routing to another
-computer when it cannot enforce the Pilot's restrictions there.
+that works on another computer takes only one that can make changes. Nova blocks direct and automatic sends when
+the other computer cannot enforce the Pilot's approval words.
 
 When a run asks a question, its row shows **Needs you**. You can **Decline** or open the thread. Choose **Allow**
 for a yes-or-no question or **Answer** to pick or type a response in the thread. By default, unanswered questions

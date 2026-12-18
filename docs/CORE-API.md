@@ -2024,7 +2024,8 @@ and role at the top of its prompt.
   hash and last start (`last_routine_start`) under that lock. If either changed, it creates no run record.
   A routine that only looks runs as a Read only Pilot's run does
   (`routines::run_mate`), and fails closed with `routines::READ_ONLY_HERE` rather than leave this computer.
-  Automatic routing uses the same Pilot restrictions as chat delegation (`ask_pilot_on`) and refuses a send that cannot preserve them. A slot owed 10
+  Direct and automatically routed sends share the chat delegation check in `ask_target`. It refuses a Read only
+  Pilot or custom approval words that apply outside Full autonomy before opening the remote thread. A slot owed 10
   minutes or more after it passed runs with trigger `late`, or, with `missed: "skip"`, is recorded once with status
   `missed` and the note `routines::MISSED_NOTE`; the brake and a run still going win over both.
   `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI; `status` is `running`, `failed`,

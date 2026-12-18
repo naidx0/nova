@@ -3197,4 +3197,25 @@ mod tests {
             ("late", "missed")
         );
     }
+    #[test]
+    fn a_pilot_assigned_to_a_device_keeps_its_approval_words() {
+        let (live, store, _dir, _asks) = live_on();
+        let mut t = hourly(tm::Access::Work);
+        t.device = Some(tm::Device {
+            key: "b".repeat(64),
+            name: String::new(),
+        });
+        t.pilot.permission = Some(sequence_core::pilots::Permission::AskFirst);
+        t.pilot.ask_before = vec!["push".into()];
+        store.lock().unwrap().put_teammate(&t).unwrap();
+        let error = run_with(&live, &t, "manual", Ask::Now).unwrap_err();
+        assert!(
+            error.contains("restrictions require a local run"),
+            "{error}"
+        );
+        let runs = store.lock().unwrap().routine_runs(Some(&t.id), 1).unwrap();
+        assert_eq!(runs[0].status, "failed");
+        assert_eq!(runs[0].note, error);
+        assert_eq!(runs[0].thread_id, None);
+    }
 }
