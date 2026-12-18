@@ -416,6 +416,9 @@ impl Live {
         path: std::ffi::OsString,
     ) -> crate::R<Value> {
         if on {
+            if self.watch_row(tid).is_some() {
+                return Ok(self.pr_watch_state(tid));
+            }
             let st = self.thread_pr_status(tid, path.clone()).await;
             if st["state"] == "none" {
                 return Err(format!("Thread {tid} has no pull request to watch."));
@@ -431,6 +434,18 @@ impl Live {
         {
             let s = self.store.guard();
             s.queue_transaction(|| {
+                if on {
+                    if s.pr_watch(tid).map_err(crate::e)?.is_some_and(|w| !w.stopped) {
+                        return Ok(());
+                    }
+                    let url = s.session_pr(tid).map_err(crate::e)?.ok_or("No pull request to watch.")?;
+                    for other in s.pr_threads_open().map_err(crate::e)? {
+                        if other != tid && s.session_pr(other).map_err(crate::e)?.is_some_and(|u| u.eq_ignore_ascii_case(&url))
+                            && s.pr_watch(other).map_err(crate::e)?.is_some_and(|w| !w.stopped) {
+                            return Err("This pull request is already watched in another thread. Turn that watch off first.".into());
+                        }
+                    }
+                }
                 self.save_watch(&s, tid, on.then(Watch::default).as_ref())?;
                 if !on {
                     cancel_fixes(&s, tid)?;

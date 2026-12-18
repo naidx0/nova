@@ -1726,7 +1726,8 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   its branch only when clean and merged into the branch it was made from, else left with the reason). Local
   `worktree_merge` stays separate.
 - **Watching a pull request** (`crate::pr_watch`, the panel's "Watch this PR and fix"): `thread_pr_watch {thread_id,
-  on}` -> `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}` starts or stops; starting reads the
+  on}` -> `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}` starts or stops. Starting again leaves an active watch
+  unchanged. Only one thread can watch a given PR URL at a time. Starting reads the
   request at once (a thread with no request, or a request from a fork, is an error and is not left watching: a fork's
   checks and branch are someone else's, so a watch never sends anything for one). `thread_pr_watch_state {thread_id}`
   -> the same. Each read of a watched request (the minute poll above, the panel, or any `thread_pr_status`) reduces it

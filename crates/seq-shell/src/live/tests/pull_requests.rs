@@ -1191,3 +1191,45 @@ async fn a_red_streak_stops_in_the_panel_and_chat() {
     drop(s);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_watch_cannot_be_reset_or_duplicated() {
+    let (dir, app, tid, gh) = pr_thread("pr-exclusive");
+    let live = &app.live;
+    let other = {
+        let s = live.store.guard();
+        s.set_status(tid, "running").unwrap();
+        let other = s
+            .create_thread_as(
+                "Other",
+                "codex",
+                None,
+                "chat",
+                Some(&dir.join("project").to_string_lossy()),
+            )
+            .unwrap();
+        s.set_session_pr(other, URL).unwrap();
+        s.set_status(other, "running").unwrap();
+        other
+    };
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    ));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    let sends = live.store.guard().queue_list(tid).unwrap().len();
+    let err = live
+        .pr_watch_set(other, true, gh.path.clone())
+        .await
+        .unwrap_err();
+    assert!(err.contains("another thread"), "{err}");
+    assert_eq!(sends, 1);
+    live.pr_watch_set(tid, false, gh.path.clone())
+        .await
+        .unwrap();
+    live.pr_watch_set(other, true, gh.path.clone())
+        .await
+        .unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
