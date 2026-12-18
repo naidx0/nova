@@ -347,6 +347,8 @@ pub struct Live {
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
     pub(crate) switch_checked: Mutex<HashMap<i64, SwitchBinding>>,
     pub(crate) pr_wake: Arc<Notify>,
+    /// The threads whose PR watch step is running: one at a time per thread (`crate::pr_watch`).
+    pub(crate) pr_steps: Mutex<std::collections::HashSet<i64>>,
     pub(crate) events_wake: Arc<Notify>,
     pub(crate) automations_wake: Arc<Notify>,
     pub(crate) teammates_wake: Arc<Notify>,
@@ -894,6 +896,7 @@ impl Live {
             tails_done: Notify::new(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
+            pr_steps: Mutex::default(),
             events_wake: Arc::new(Notify::new()),
             automations_wake: Arc::new(Notify::new()),
             teammates_wake: Arc::new(Notify::new()),

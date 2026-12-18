@@ -18,7 +18,6 @@ import {
   Monitor,
   MachineBadge,
   GitBranch,
-  GitPullRequest,
   PanelRight,
   Search,
   Artifact,
@@ -70,6 +69,7 @@ const FileCard = lazy(() => filePreview().then((m) => ({ default: m.FileCard }))
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
 // The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
 const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ default: m.ArtifactActions })));
+const PrPanel = lazy(() => import("./pr_panel"));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
   return (
     <Suspense fallback={<small>Opening file...</small>}>
@@ -937,6 +937,12 @@ export function Workbench({
           : <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} teachProject={teachProject} />;
       case "Traces":
         return <Traces rows={traces} />;
+      case "Pull request":
+        return (
+          <Suspense fallback={<small>Opening pull request...</small>}>
+            <PrPanel thread={scope.thread} hidden={hidden || !front} />
+          </Suspense>
+        );
     }
   }
   return (
@@ -1196,9 +1202,10 @@ export function Overview({
           <Row icon={Monitor} label={machine} />
           {thread.pr_number && (
             <Row
-              icon={GitPullRequest}
+              icon={toolIcons["Pull request"]}
               label={`#${thread.pr_number}`}
               value={thread.pr_state || "Open"}
+              onClick={() => open({ tool: "Pull request" })}
             />
           )}
         </Section>

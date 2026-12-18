@@ -714,6 +714,48 @@ test("research catalog, install, toggle and verification cross the desktop bridg
   await assert.rejects(call("witness_verify", brief.probe));
 });
 
+test("PR panel and job log round trip through desktop IPC without a hosted merge command", async (t) => {
+  const { call, env, project } = await session(t);
+  const root = env.SEQUENCE_DEBUG_PROFILE;
+  const world = join(root, "pr.json");
+  const fake = resolve("tests/fixtures/fake-bins/fake-gh-pr");
+  const url = "https://github.com/acme/shop/pull/9";
+  const head = "a".repeat(40);
+  const job = "https://github.com/acme/shop/actions/runs/7/job/100";
+  writeFileSync(world, JSON.stringify({
+    view: { number: 9, url, state: "OPEN", headRefOid: head, headRefName: "cart", baseRefName: "main",
+      mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", isCrossRepository: false,
+      headRepositoryOwner: { login: "acme" }, headRepository: { name: "shop" },
+      statusCheckRollup: [{ name: "build", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: job }] },
+    graphql: { data: { repository: {
+      pullRequest: { reviews: { nodes: [] }, reviewThreads: { nodes: [] }, participants: { nodes: [] } } } } },
+    logs: { 100: "build complete" },
+  }));
+  if (process.platform === "win32") {
+    writeFileSync(join(root, "bin", "gh.cmd"), `@echo off\r\npython "${fake}" "${world}" %*\r\n`);
+  } else {
+    writeFileSync(join(root, "bin", "gh"), `#!/bin/sh\nexec python3 "${fake}" "${world}" "$@"\n`, { mode: 0o755 });
+  }
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const thread_id = Number(await call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || model.efforts[0] || "",
+    text: "Review the cart.", worktree: false,
+  }));
+  await assert.rejects(call("thread_pr_panel", { thread: thread_id }));
+  const panel = await call("thread_pr_panel", { thread_id });
+  assert.equal(panel.status.url, url);
+  assert.equal(panel.status.head_sha, head);
+  assert.equal(panel.status.cross_repo, false);
+  assert.equal(panel.status.mergeability, "ready");
+  assert.deepEqual(panel.status.check_rows, [{ name: "build", state: "pass", url: job }]);
+  assert.deepEqual(panel.detail, { threads: [], reviews: [], participants: [] });
+  assert.equal(panel.watch.watching, false);
+  assert.deepEqual(await call("pr_check_log", { thread_id, url: job }), { log: "build complete" });
+  // Even an older client with a complete request cannot merge through the bridge.
+  await assert.rejects(call("pr_merge", { thread_id, url, head, base: "main", method: "squash" }), /Unknown method/i);
+  assert.deepEqual(readFileSync(world + ".log", "utf8").split(/\r?\n/).filter((l) => l.startsWith("pr merge")), []);
+});
+
 test("every desktop IPC method has a TypeScript contract and a Rust handler", () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
   const handlers = (code) =>

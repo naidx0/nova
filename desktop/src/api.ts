@@ -286,7 +286,53 @@ const names: Record<string, string> = {
   monitor: "Desktop",
 };
 export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.slice(1);
-export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
+export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces", "Pull request"];
+
+// A thread's pull request as the PR panel reads it (`thread_pr_panel`, docs/CORE-API.md, "The PR panel").
+export type Mergeability = "ready" | "conflicts" | "checks_failing" | "waiting" | "blocked" | "draft" | "merged" | "closed";
+export type PrCheck = { name: string; state: "pass" | "fail" | "pending"; url: string };
+export type PrStatus = {
+  state: "open" | "draft" | "merged" | "closed";
+  number: number;
+  title: string;
+  url: string;
+  author?: string;
+  cross_repo: boolean;
+  head_repo?: string;
+  head: string;
+  head_sha: string;
+  base: string;
+  additions: number | null;
+  deletions: number | null;
+  /** All, failed and pending; the rest passed. */
+  checks: [number, number, number];
+  check_rows: PrCheck[];
+  mergeable: string;
+  merge_state: string;
+  review: string;
+  reviews: { author: string; state: string; body: string }[];
+  mergeability: Mergeability;
+};
+export type PrComment = { id: string; author: string; body: string; url: string; state?: string; association: string };
+export type PrDetail = {
+  threads: { path: string; line: number | null; outdated: boolean; comments: PrComment[] }[];
+  reviews: PrComment[];
+  participants: string[];
+};
+export type PrWatch = {
+  watching: boolean;
+  verdict: string | null;
+  fixes: number;
+  head: string;
+  tries: number;
+  limit: number;
+  log: { at: number; text: string }[];
+};
+export type PrPanelData = {
+  status: PrStatus | { state: "none" } | { state: "unknown"; why: string };
+  detail: PrDetail | { error: string } | null;
+  watch: PrWatch;
+};
 
 export type ProjectScope = { thread?: string; project?: string };
 // A project's one-click action and a run of one (`actions.*`, docs/CORE-API.md).
@@ -1527,8 +1573,10 @@ export interface DesktopRpc {
   thread_handoff: [{ thread_id: number; to: string }, string];
   thread_namer: [NoArgs, string | null];
   thread_namers: [NoArgs, Array<string>];
-  thread_pr_watch: [{ thread_id: number; on: boolean }, unknown];
-  thread_pr_watch_state: [{ thread_id: number }, unknown];
+  thread_pr_panel: [{ thread_id: number }, PrPanelData];
+  pr_check_log: [{ thread_id: number; url: string }, { log: string }];
+  thread_pr_watch: [{ thread_id: number; on: boolean }, PrWatch];
+  thread_pr_watch_state: [{ thread_id: number }, PrWatch];
   thread_rename: [{ thread_id: number; title: string }, boolean];
   thread_sessions: [{ thread_id: number }, Array<Data>];
   thread_set_archived: [{ thread_id: number; archived: boolean }, boolean];
