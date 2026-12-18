@@ -472,7 +472,7 @@ test("an offline review keeps the findings visible and stops offering actions", 
   await act(async () => listen.mock.calls.forEach(([notify]) => notify({ topic: "offline" })));
   expect(host.querySelector(".finding").textContent).toContain("Wrong total");
   expect(host.querySelectorAll(".review button:enabled, .review input:enabled")).toHaveLength(0);
-  expect(host.querySelector('[role="alert"]').textContent).toContain("Restart Nova");
+  expect(host.querySelector('[role="alert"]').textContent).toMatch(/^Engine disconnected\. Restart \S+ to review changes\.$/);
 });
 
 test.each(["darwin", "win32"])("output menu on %s uses the card identity and keyboard kit", async platform => {
