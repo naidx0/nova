@@ -3244,11 +3244,14 @@ mod peer_run_tests {
                 .any(|(k, b)| k == "approval" && b.contains(&q.id)),
             "stored on the member thread: {stored:?}"
         );
-        assert!(glue
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|e| matches!(e, AgentEvent::Approval { id, .. } if *id == q.id)));
+        // peer_emit publishes to the page before calling the chat glue.
+        until("the same approval reaches the chat glue", || {
+            glue.lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Approval { id, .. } if *id == q.id))
+        })
+        .await;
         // Nothing answers for this person.
         hub.set_mode(Mode::Skip);
         assert_eq!(hub.run_mode(&q.run_id), Mode::Ask);
