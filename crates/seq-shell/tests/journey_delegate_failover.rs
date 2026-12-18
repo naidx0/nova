@@ -292,10 +292,32 @@ fn wake_said(api: &Api, thread: i64, said: &str) -> bool {
     wakes.first().is_some_and(|run| turn_said(&msgs, run, said))
 }
 
-/// Whether any of `thread`'s wake turns said `said`, each read on its own.
-fn a_wake_said(api: &Api, thread: i64, said: &str) -> bool {
-    let msgs = messages(api, thread);
-    (wake_runs(&msgs).iter()).any(|run| turn_said(&msgs, run, said))
+/// main's thread-wide reading, kept for the friend tests' negatives, where reading every row is the strict form.
+/// Whether one turn's agent text says `said`: its text rows joined in order. A row another task writes while the turn
+/// streams (a card from the harness) splits the turn's text into rows, so no single row need hold the phrase. Two
+/// turns' text, or the person's words, never make it up.
+fn any_turn_said(msgs: &[Message], said: &str) -> bool {
+    let mut turns: Vec<(Option<&str>, String)> = vec![];
+    for m in msgs
+        .iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+    {
+        // A streamed reply is stored as one JSON text event per delta, and the delta is what it says, as
+        // `sequence_core::context`'s prompt_text reads it.
+        let text = serde_json::from_str::<serde_json::Value>(&m.body)
+            .ok()
+            .filter(|v| v["type"] == "text")
+            .and_then(|v| v["delta"].as_str().map(String::from))
+            .unwrap_or_else(|| m.body.clone());
+        match turns
+            .iter_mut()
+            .find(|(run, _)| *run == m.run_id.as_deref())
+        {
+            Some((_, kept)) => kept.push_str(&text),
+            None => turns.push((m.run_id.as_deref(), text)),
+        }
+    }
+    turns.iter().any(|(_, text)| text.contains(said))
 }
 
 fn row(role: &str, kind: &str, body: String, run: Option<&str>) -> Message {
@@ -1967,7 +1989,7 @@ async fn a_friends_wake_turn_still_asks_the_owner() {
         "the friend's wake turn to ask the owner",
         || {
             assert!(
-                !a_wake_said(&api, chat, "wake tool allow"),
+                !any_turn_said(&messages(&api, chat), "wake tool allow"),
                 "a friend's wake turn ran its tool without asking the owner"
             );
             asked = api
@@ -1984,6 +2006,11 @@ async fn a_friends_wake_turn_still_asks_the_owner() {
     )
     .await;
     let q = asked.unwrap();
+    assert_eq!(
+        wake_runs(&messages(&api, chat)),
+        [q.run_id.as_str()],
+        "one wake turn, the one asking the owner"
+    );
     assert_eq!(
         api.hub.whose_run(&q.run_id),
         Some(sequence_core::approval::Whose::Friend),
@@ -2101,7 +2128,7 @@ async fn a_friends_queued_wake_turn_still_asks_the_owner() {
         "the friend's queued wake turn to ask the owner",
         || {
             assert!(
-                !a_wake_said(&api, chat, "wake tool allow"),
+                !any_turn_said(&messages(&api, chat), "wake tool allow"),
                 "a friend's queued wake turn ran its tool without asking the owner"
             );
             asked = api
@@ -2115,6 +2142,11 @@ async fn a_friends_queued_wake_turn_still_asks_the_owner() {
     )
     .await;
     let q = asked.unwrap();
+    assert_eq!(
+        wake_runs(&messages(&api, chat)),
+        [q.run_id.as_str()],
+        "one queued wake turn, the one asking the owner"
+    );
     assert_eq!(
         api.hub.whose_run(&q.run_id),
         Some(sequence_core::approval::Whose::Friend)
