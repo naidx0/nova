@@ -166,29 +166,21 @@ try {
   });
   const row = (name) => page.locator("section.group").filter({ has: page.locator("b", { hasText: new RegExp("^" + name + "$") }) });
   await row("Broken").getByText("Could not start.", { exact: false }).waitFor();
-  await row("Locked").getByText("Needs a header").waitFor();
+  await row("Locked").getByText("Needs a header", { exact: false }).waitFor();
   await row("Docs").getByText("Off for every agent").waitFor();
   assert.equal(await font(row("Broken").getByText("no-such-server-cmd", { exact: true })), "Geist Mono");
   const states = (await call("tools", {})).states;
   assert.deepEqual(Object.values(states).map((s) => s.answer).sort(), ["broken", "needs_sign_in", "ok"]);
   await both("rows");
-  // Turn on opens who has access; Retry asks again and says so on the row; a server on plain http that wants a sign-in
-  // takes the header it wants on its row (sign-in needs https).
+  // Turn on opens who has access; Retry asks again and says so on the row.
   await row("Docs").getByRole("button", { name: "Turn on" }).click();
   await row("Docs").locator(".accessBody").waitFor();
   await row("Docs").locator(".accessBody").getByRole("switch").first().click();
   await row("Docs").getByText("Connected, 2 tools").waitFor();
   await row("Broken").getByRole("button", { name: "Retry" }).click();
   await row("Broken").getByText("Could not start.", { exact: false }).waitFor();
-  await row("Locked").getByRole("button", { name: "Add header" }).click();
-  const headers = page.getByRole("dialog", { name: "Headers for Locked" });
-  await headers.getByLabel("Header name").fill("X-Api-Key");
-  await headers.getByLabel("Header value").fill("k-0000");
-  assert.equal(await font(headers.getByText("http://127.0.0.1", { exact: true })), "Geist Mono");
-  await both("headers-sheet");
-  await headers.getByRole("button", { name: "Save headers" }).click();
-  await headers.waitFor({ state: "detached" });
-  await row("Locked").getByText("Off for every agent").waitFor({ timeout: 30000 });
+  // Changed contract (#453 review): no header editing on a saved row; Locked says to add it again with the header.
+  assert.equal(await row("Locked").getByRole("button", { name: "Add header" }).count(), 0);
   await both("rows-acted");
 
   // A row shows its address's host only; Show command reads the whole address from the credential store when asked.

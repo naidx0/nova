@@ -164,12 +164,13 @@ test("each installed server says what its server last answered, with the one thi
   assert.deepEqual(pages.serverStatus(row(on), undefined), { tone: "idle", text: "Not checked yet", act: "retry" });
 });
 
-test("a server on plain http that wants a sign-in is offered a header, which it can take, not a sign-in it cannot", () => {
+// Changed contract (#453 review): a saved row's headers are not edited in place any more (that comes back with the
+// credentials keyed by save), so a server on plain http that wants one is removed and added again with it.
+test("a server on plain http that wants a sign-in is told to add it again with a header, not offered a sign-in", () => {
   const row = (host: string) => ({ kind: "http", host, providers: {}, teammates: {} });
   assert.deepEqual(pages.serverStatus(row("http://127.0.0.1"), { answer: "needs_sign_in" }), {
     tone: "ask",
-    text: "Needs a header",
-    act: "headers",
+    text: "Needs a header. Remove it and add it again with the header it wants.",
   });
   assert.deepEqual(pages.serverStatus(row("https://mcp.example.test"), { answer: "needs_sign_in" }), {
     tone: "ask",

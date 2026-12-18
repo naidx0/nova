@@ -3979,48 +3979,6 @@ mod tests {
         assert_eq!(host_of("https://exa mple.test/mcp"), "");
     }
 
-    #[test]
-    fn stale_header_setup_cannot_write_to_a_changed_or_recreated_row() {
-        let s = Store::memory_db().unwrap();
-        let v = MemSecrets::default();
-        let d = Draft {
-            name: "Notes".into(),
-            kind: Kind::Http,
-            url: "http://localhost/mcp".into(),
-            ..Default::default()
-        };
-        let opened = add(&s, &v, &d, &[]).unwrap();
-        let typed = [SecretValue {
-            place: Place::Header,
-            ..secret("X-Key", "entered")
-        }];
-        let save = || {
-            set_headers(
-                &s,
-                &v,
-                &opened.id,
-                &opened.launch_rev,
-                opened.extra["instance"].as_str(),
-                &typed,
-            )
-        };
-        let mut changed = opened.clone();
-        changed.url.push_str("/other");
-        s.put_connector(&changed).unwrap();
-        assert!(save().is_err());
-        assert_eq!(v.get(&opened.id, "X-Key").unwrap(), None);
-        remove(&s, &v, &opened.id).unwrap();
-        assert!(save().is_err());
-        let mut fresh = add(&s, &v, &d, &[]).unwrap();
-        assert_eq!(fresh.id, opened.id);
-        // Even a replacement in the same millisecond, at the very same URL, is a different row.
-        fresh.created_at = opened.created_at;
-        s.put_connector(&fresh).unwrap();
-        assert!(save().is_err());
-        assert_eq!(v.get(&fresh.id, "X-Key").unwrap(), None);
-        assert_eq!(s.connector(&fresh.id).unwrap(), Some(fresh));
-    }
-
     /// Tools' switch is for every agent: each one the registry knows (the ones a person can pick, not three by name),
     /// one added later, and off again for every agent the row names, an imported row's included.
     #[test]

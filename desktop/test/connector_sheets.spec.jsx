@@ -3,7 +3,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AddServer, ImportServers, SetHeaders } from "../src/connector_sheets";
+import { AddServer, ImportServers } from "../src/connector_sheets";
 
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
 
@@ -131,20 +131,6 @@ test("a changed destination needs a fresh selection and fresh credentials", asyn
   await act(async () => button("Import 1").click());
   expect(sent[1].digests).toEqual({ docs: "new" });
   expect(sent[1].values).toEqual({ docs: { TOKEN: "second", KEY: "second" } });
-});
-
-test("a header save carries the launch revision and instance shown when the sheet opened", async () => {
-  const c = { id: "c-docs", name: "Docs", host: "http://localhost", launch_rev: "rev-1", instance: "original" };
-  const render = (row) => root.render(<SetHeaders c={row} saved={() => {}} close={() => {}} />);
-  window.nova.call.mockResolvedValue({});
-  await act(async () => render(c));
-  await act(async () => typeInto(host.querySelector('[aria-label="Header name"]'), "X-Key"));
-  await act(async () => typeInto(host.querySelector('[aria-label="Header value"]'), "entered"));
-  await act(async () => render({ ...c, launch_rev: "rev-2", instance: "replacement" }));
-  await act(async () => button("Save headers").click());
-  expect(window.nova.call).toHaveBeenCalledWith("connector_headers", {
-    id: c.id, launch_rev: c.launch_rev, instance: c.instance, secrets: [{ key: "X-Key", place: "header", value: "entered" }],
-  });
 });
 
 test("Show command asks for the whole line only when pressed, and shows it", async () => {
