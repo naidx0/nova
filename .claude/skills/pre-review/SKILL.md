@@ -130,13 +130,14 @@ ones your diff touches.
 - **A merge of main into your branch.** When another pull request lands, files that hold lists (the scene list above,
   tool lists, CORE-API tables) conflict. Keep the union of both sides, keep every negative control, and rerun that
   file's test. Merge, never rebase. #451 after #460.
-- **Capture in CI's window.** CI shoots at 1024 by 680. A menu or popover opened on a partly visible element can scroll
-  the transcript and close itself. Open without scrolling (`focus({ preventScroll: true })`), close only on scrolling
-  the person does, and shoot once at that size before pushing. A capture that passes here and times out in CI is
-  usually this. #460.
+- **Capture in a small window.** The host asks for 1440 by 940, but a smaller window (1024 by 680) reproduced the
+  #460 CI timeout here. A menu or popover opened on a partly visible element can scroll the transcript and
+  close itself. Open without scrolling (`focus({ preventScroll: true })`), close only on scrolling the person does,
+  and shoot once at 1024 by 680 before pushing. A capture that passes here and times out in CI is usually this. #460.
 - **Windows paths.** CI's Windows job is the first real Windows run. Compare paths in canonical form: strip `\\?\`,
   compare drive letters without case, and treat an 8.3 short name (`RUNNER~1`) as the same folder only when it is the
-  same file. Refuse drive and network (`\\host\share`) paths before resolving them. Test both branches with the
+  same file. Where a path must be relative (an artifact name), refuse drive and network (`\\host\share`) paths before
+  resolving them; where it must be absolute (an output file), require the drive. Test both branches with the
   platform as a parameter, on the Mac. #460.
 - **Secret scanners read history.** gitleaks scans every commit of the pull request, and a later commit cannot remove
   a finding without a force-push, which we never do. GitGuardian flags password-shaped literals even in tests.
