@@ -844,14 +844,21 @@ mod driver_ask_tests {
         hub.attach(run, tx);
         let driver_hub = hub.clone();
         let task = tokio::spawn(async move {
-            ask_as_driver(&driver_hub, run, "Bash", json!({"command": "echo sample"})).await
+            ask_as_driver(
+                &driver_hub,
+                run,
+                "AskUserQuestion",
+                json!({"questions": [{"question": "Choose a sample"}]}),
+            )
+            .await
         });
 
-        let id = asks.recv().await.unwrap().id;
-        assert!(matches!(
-            events.recv().await,
-            Some(AgentEvent::Approval { .. })
-        ));
+        let id = tokio::time::timeout(std::time::Duration::from_secs(2), asks.recv())
+            .await
+            .expect("driver displayed an approval card")
+            .unwrap()
+            .id;
+        assert!(matches!(events.try_recv(), Ok(AgentEvent::Approval { .. })));
         assert!(DRIVER_ASKS
             .lock()
             .unwrap()
