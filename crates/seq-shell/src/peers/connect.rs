@@ -506,6 +506,7 @@ pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
     peers.connect.check(&peers, key)?;
     let data = {
         let db = api.store.lock().map_err(e)?;
+        super::check_shareable(&db, thread)?;
         let t = db.thread(thread).map_err(e)?.ok_or("Unknown thread")?;
         let hide = super::sanitize::Hide::for_thread(
             &db,

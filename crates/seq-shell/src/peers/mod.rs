@@ -48,6 +48,14 @@ pub use seq_peer::consent::RISK_NOTICE;
 pub use seq_peer::id::KeyId;
 pub use seq_peer::read::{ReadReply, ReadScope, ReadWant};
 
+// Check under the same store lock that reads the handoff or binds the room.
+fn check_shareable(store: &sequence_core::Store, thread: i64) -> crate::R<()> {
+    if store.imported_key(thread).map_err(crate::e)?.is_some() {
+        return Err("Imported threads stay on this computer".into());
+    }
+    Ok(())
+}
+
 // Project imports belong to the authenticated desktop and cannot be forwarded by any peer.
 fn check_remote_method(method: &str) -> crate::R<()> {
     if method.starts_with("history.") {
