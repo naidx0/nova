@@ -1631,26 +1631,26 @@ impl LogRoot {
         }
     }
     /// Active logs, newest write first. Only discovery: the transcript reader validates the layout and opens the file.
-    pub fn transcripts(&self) -> Vec<PathBuf> {
-        Self::newest(std::iter::once(&self.dir).filter(|dir| !dir.is_symlink()))
-            .into_iter()
-            .map(|(_, p)| p)
-            .collect()
+    pub fn transcripts(&self) -> impl Iterator<Item = PathBuf> {
+        Self::newest(std::iter::once(self.dir.clone()).filter(|dir| !dir.is_symlink()))
     }
 
-    fn newest<'a>(
-        dirs: impl Iterator<Item = &'a PathBuf>,
-    ) -> Vec<(Option<std::time::SystemTime>, PathBuf)> {
+    fn newest(dirs: impl Iterator<Item = PathBuf>) -> impl Iterator<Item = PathBuf> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
         let mut files = vec![];
         for dir in dirs {
-            jsonl_files(dir, &mut files);
+            jsonl_files(&dir, &mut files);
         }
-        let mut files: Vec<_> = files
+        // A page or a budgeted usage scan usually consumes only a small part of this walk.
+        let mut heap: BinaryHeap<_> = files
             .into_iter()
-            .map(|p| (p.symlink_metadata().and_then(|m| m.modified()).ok(), p))
+            .map(|p| {
+                let at = p.symlink_metadata().and_then(|m| m.modified()).ok();
+                (at, Reverse(p))
+            })
             .collect();
-        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        files
+        std::iter::from_fn(move || heap.pop().map(|(_, Reverse(path))| path))
     }
 
     /// The folders its logs sit in: for Codex also the flat `archived_sessions` beside `sessions`, where the app moves
@@ -2470,15 +2470,15 @@ impl Usage {
 
     /// Like [`Usage::scan_budget`], also returning `true` once every file under `root` has been visited.
     pub fn scan_slice(&self, root: &LogRoot, budget: Option<Duration>) -> Result<(usize, bool)> {
-        let files = LogRoot::newest(root.dirs().iter());
+        let files = LogRoot::newest(root.dirs().into_iter());
         let start = std::time::Instant::now();
         let mut n = 0;
-        for (i, (_, f)) in files.iter().enumerate() {
+        for (i, f) in files.enumerate() {
             if i > 0 && budget.is_some_and(|b| start.elapsed() >= b) {
                 return Ok((n, false));
             }
             // One file that cannot be read (removed, locked, no permission) must not stop the others.
-            n += self.ingest_file(root, f).unwrap_or(0);
+            n += self.ingest_file(root, &f).unwrap_or(0);
         }
         Ok((n, true))
     }

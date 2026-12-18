@@ -151,7 +151,7 @@ fn project_history_uses_log_roots_and_the_usage_metadata() {
         std::fs::write(folder.join("other.json"), "{}").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&path, folder.join("alias.jsonl")).unwrap();
-        assert_eq!(root.transcripts(), [path]);
+        assert_eq!(root.transcripts().collect::<Vec<_>>(), [path]);
         let mut meta = sources::SessionMeta::default();
         for line in raw.lines() {
             meta.observe(&root.provider, &serde_json::from_str(line).unwrap());
@@ -185,5 +185,24 @@ fn project_history_recognizes_runs_from_before_import_was_available() {
     w.insert_run(row(T0, 5)).unwrap();
     assert_eq!(w.nova_sessions().unwrap(), [format!("claude:s-{T0}")]);
     drop(w);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn project_history_can_stop_after_the_newest_files_and_resume_in_stable_order() {
+    let d = scratch("history-order");
+    let root = LogRoot::codex("fixture", &d);
+    std::fs::create_dir_all(&root.dir).unwrap();
+    let paths = ["a.jsonl", "b.jsonl", "c.jsonl"].map(|name| root.dir.join(name));
+    for (n, path) in paths.iter().enumerate() {
+        let f = std::fs::File::create(path).unwrap();
+        f.set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(if n == 2 { 10 } else { 5 }),
+        )
+        .unwrap();
+    }
+    let mut logs = root.transcripts();
+    assert_eq!(logs.next().as_ref(), Some(&paths[2]));
+    assert_eq!(logs.collect::<Vec<_>>(), paths[..2]);
     std::fs::remove_dir_all(d).unwrap();
 }
