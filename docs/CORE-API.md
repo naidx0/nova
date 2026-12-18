@@ -5970,7 +5970,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
   session, original path and resolved target, and stores only the canonical project folder. A changed target requires a fresh selection. It emits `history://progress {done, total}` and returns
   `{added, skipped, failed, thread: string | null, batch: string | null}` with the newest new thread and an undo
   handle when any were added. Duplicate selections count once. An imported thread's `detail`
-  includes `imported: {provider, model, truncated?: true}`. The flag means earlier messages precede the newest 2,000.
+  includes `imported: {provider, model, folder: string | null, truncated?: true}`. The saved canonical folder stays
+  available after archiving. Older imports without a project have a null folder. The flag means earlier messages
+  precede the newest 2,000.
   Workbench rows carry `imported: boolean`. Imported threads cannot be shared or handed off. Their messages are inert text. External sessions lack Nova's account and
   configuration fingerprint, so continuing quotes the last reply with its preceding question in an unsent draft, or starts empty when no pair is available.
 - `history.batches()` lists undoable imports newest first as `{batch: string, count: number, at: number}[]` (epoch ms).

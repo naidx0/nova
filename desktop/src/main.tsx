@@ -2343,7 +2343,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               {detail.data?.imported ? (
                 <Suspense fallback={null}>
                   <ImportedThread source={detail.data.imported} messages={messages} start={draft => {
-                    repo(current?.folder);
+                    repo(detail.data?.imported?.folder ?? current?.folder);
                     computer("local");
                     branch(false);
                     multiplayer(false);

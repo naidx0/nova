@@ -935,7 +935,7 @@ test("project history pages by vendor, seals selected messages and ignores stale
   assert.equal(row.folder, other);
   assert.equal(row.title, "Check the preview markup");
   const detail = await call("detail", { thread: row.id });
-  assert.deepEqual(detail.imported, {provider:"codex",model:"gpt-5.4"});
+  assert.deepEqual(detail.imported, {provider:"codex",model:"gpt-5.4",folder:other});
   assert.equal(detail.messages.length, 2);
   assert.match(detail.messages[1].body, /<img/);
   await assert.rejects(call("send", {thread_id:row.id,text:"no", model:"", effort:""}), /read-only/);
@@ -949,7 +949,7 @@ test("project history pages by vendor, seals selected messages and ignores stale
   assert.equal(again.workbench.threads.length, 2);
   assert.equal(again.projects.filter(p => p.path === project).length, 1);
   const second = again.workbench.threads.find(r => r.title === "Search empty states");
-  assert.deepEqual((await call("detail", { thread:second.id })).imported, {provider:"claude",model:"claude-sonnet-4-5"});
+  assert.deepEqual((await call("detail", { thread:second.id })).imported, {provider:"claude",model:"claude-sonnet-4-5",folder:project});
 });
 
 function logs(env) {
@@ -1214,4 +1214,21 @@ test("project history stores one canonical project even if an alias moves after 
   const home = await call("home");
   assert.deepEqual(home.projects.map(p => p.path), [project]);
   assert.deepEqual(home.workbench.threads.map(r => r.folder), [project, project]);
+});
+
+test("project history detail keeps the saved folder of an archived import", async t => {
+  const { call, env } = await session(t);
+  const folder = join(env.HOME, "Library");
+  mkdirSync(folder);
+  const alias = join(env.HOME, "library-link");
+  symlinkSync(folder, alias, "junction");
+  logs(env)("claude", alias, "archived", 1);
+  const { items } = await call("history.list");
+  const { thread } = await call("history.import", { items });
+  await call("action", { thread, action: "Archive" });
+  const home = await call("home");
+  assert.equal(home.projects.length, 2);
+  assert.equal(home.workbench.threads.length, 0);
+  assert.equal((await call("archived_threads"))[0].id, thread);
+  assert.equal((await call("detail", { thread })).imported.folder, folder);
 });

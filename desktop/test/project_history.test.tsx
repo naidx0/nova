@@ -37,7 +37,7 @@ test("imported messages stay escaped, with a bounded draft and no active content
   assert.match(draft,/Where is the search box/);
   assert.match(draft,/example.invalid/);
   assert.ok(draft.length < 1100);
-  const html = renderToStaticMarkup(<ImportedThread source={{provider:"claude",model:"sonnet"}} messages={messages} start={()=>{}} />);
+  const html = renderToStaticMarkup(<ImportedThread source={{provider:"claude",model:"sonnet",folder:"/studio"}} messages={messages} start={()=>{}} />);
   assert.match(html, /Imported from Claude Code/);
   assert.match(html, /sonnet/);
   assert.doesNotMatch(html,/Read-only \/ /);
@@ -64,7 +64,7 @@ test("continuation pairs the last reply with its question and skips unanswered f
 
 test("only omitted messages need a history limit notice", () => {
   const render = (truncated:boolean) => renderToStaticMarkup(
-    <ImportedThread source={{provider:"codex",model:"test",truncated}} messages={[]} start={()=>{}} />
+    <ImportedThread source={{provider:"codex",model:"test",folder:null,truncated}} messages={[]} start={()=>{}} />
   );
   assert.match(render(true),/2,000 most recent messages/);
   assert.match(render(true), /class="historyLimit"/);

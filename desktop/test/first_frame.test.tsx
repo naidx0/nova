@@ -52,8 +52,10 @@ before(async () => {
         global.picked = args.items;
         return {added:args.items.length,failed:0,thread:null,batch:"picked"};
       }
+      if (op === "archived_threads" && global.archivedImport) return [{id:"8",title:"Review notes"}];
+      if (op === "restore_thread" && global.archivedImport) return true;
       if (op === "detail" && global.importedMessages) return {
-        detail:{thread_id:args.thread}, messages:global.importedMessages, imported:{provider:"claude",model:"test"}
+        detail:{thread_id:args.thread}, messages:global.importedMessages, imported:{provider:"claude",model:"test",folder:global.archivedImport?.path || "/studio"}
       };
       if (op === "history.import" && global.failImport) return new Promise((_, reject) => {
         global.completeImport = () => reject(Error("Cannot read transcript"));
@@ -73,7 +75,7 @@ before(async () => {
       if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
         ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
-      if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
+      if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
@@ -678,5 +680,27 @@ test("Continue in a new thread quotes the last completed exchange and sends noth
   await box.waitFor();
   assert.match(await box.inputValue(), /Which branch\?[\s\S]*Use the preview branch/);
   assert.doesNotMatch(await box.inputValue(), /Unanswered/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("an archived import continues in its saved folder before the workbench row returns", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.archivedImport = { path: "/library", name: "Library" };
+    engine.importedMessages = [{id:1, role:"user", body:"Question"}, {id:2, role:"agent", body:"Reply"}];
+    engine.startEngine([]);
+  });
+  const destination = page.getByRole("group", {name:"Where it runs"}).locator("button").first();
+  await destination.getByText("Studio", {exact:true}).waitFor();
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Archived threads", {exact:true}).click();
+  await page.getByText("Review notes", {exact:true}).waitFor();
+  await page.getByRole("button", {name:"Restore", exact:true}).click();
+  await page.getByRole("button", {name:"Continue in a new thread"}).click();
+  await box.waitFor();
+  assert.equal(await destination.innerText(), "Library");
+  assert.match(await box.inputValue(), /Question[\s\S]*Reply/);
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });

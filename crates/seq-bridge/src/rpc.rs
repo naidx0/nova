@@ -311,13 +311,21 @@ pub fn dispatch(
                 })?,
             };
             let mut imported = api.reads(move |db| -> R<_> {
-                Ok(db.imported_key(tid).map_err(e)?.map(|key| {
-                    let model = db
-                        .last_turn_identity(tid)
-                        .map(|(_, m)| m)
-                        .unwrap_or_default();
-                    json!({"provider": key.split(':').next(), "model": model})
-                }))
+                let Some(key) = db.imported_key(tid).map_err(e)? else {
+                    return Ok(None);
+                };
+                let folder = db
+                    .thread(tid)
+                    .map_err(e)?
+                    .ok_or("Thread not found")?
+                    .project;
+                let model = db
+                    .last_turn_identity(tid)
+                    .map(|(_, m)| m)
+                    .unwrap_or_default();
+                Ok(Some(
+                    json!({"provider": key.split(':').next(), "model": model, "folder": folder}),
+                ))
             })?;
             const VISIBLE: i64 = 2000;
             let mut rows =

@@ -14,7 +14,7 @@ export type LimitHold = {
 };
 // Group, select and save by resolved. Keep the original path for the engine to verify.
 export type HistoryItem = { key: string; file: string; path: string; resolved: string; at: number; sensitive?: boolean };
-export type Imported = { provider: string; model: string; truncated?: boolean };
+export type Imported = { provider: string; model: string; folder: string | null; truncated?: boolean };
 export type ThreadMention = { thread_uid: string };
 export type Thread = {
   thread_uid?: string;
