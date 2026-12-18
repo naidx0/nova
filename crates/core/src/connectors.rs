@@ -3934,6 +3934,53 @@ mod tests {
         assert!(long.contains("too long"), "{long}");
     }
 
+    /// The host a row keeps is the one the HTTP client reads (WHATWG URL parsing): a backslash, a user, a
+    /// percent-encoded host and an IPv6 address leave nothing of the path or the user in the row. An address that does
+    /// not parse is refused.
+    #[test]
+    fn the_kept_host_is_the_one_the_http_client_reads() {
+        let s = Store::memory_db().unwrap();
+        let v = MemSecrets::default();
+        for (i, (url, host)) in [
+            (
+                r"https://example.test\planted-path?x=y",
+                "https://example.test",
+            ),
+            (
+                "https://planted-user:planted-value@MCP.example.test:8443/p",
+                "https://mcp.example.test",
+            ),
+            (
+                "https://ex%61mple.test/planted-path",
+                "https://example.test",
+            ),
+            ("http://[::1]:8080/planted-path", "http://[::1]"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(host_of(url), host, "{url}");
+            let d = Draft {
+                name: format!("Hosted {i}"),
+                kind: Kind::Http,
+                url: url.into(),
+                ..Default::default()
+            };
+            let c = add(&s, &v, &d, &[]).unwrap();
+            assert_eq!(c.host, host);
+            let row = crate::json_to_string(&s.connector(&c.id).unwrap()).unwrap();
+            assert!(!row.contains("planted"), "{row}");
+        }
+        let bad = Draft {
+            name: "Bad".into(),
+            kind: Kind::Http,
+            url: "https://exa mple.test/mcp".into(),
+            ..Default::default()
+        };
+        assert!(validate(&bad, &[], &[]).is_err());
+        assert_eq!(host_of("https://exa mple.test/mcp"), "");
+    }
+
     #[test]
     fn stale_header_setup_cannot_write_to_a_changed_or_recreated_row() {
         let s = Store::memory_db().unwrap();

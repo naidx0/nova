@@ -1154,6 +1154,52 @@ mod tests {
         );
     }
 
+    /// An import's preview names an address by the host the HTTP client reads, so a backslash, a user, a
+    /// percent-encoded host or an IPv6 address shows nothing of the path or the user.
+    #[test]
+    fn the_preview_host_is_the_one_the_http_client_reads() {
+        let cases = [
+            (
+                r"https://example.test\planted-path?x=y",
+                "https://example.test",
+            ),
+            (
+                "https://planted-user:planted-value@MCP.example.test:8443/p",
+                "https://mcp.example.test",
+            ),
+            (
+                "https://ex%61mple.test/planted-path",
+                "https://example.test",
+            ),
+            ("http://[::1]:8080/planted-path", "http://[::1]"),
+        ];
+        let mut servers = serde_json::Map::new();
+        for (i, (url, _)) in cases.iter().enumerate() {
+            servers.insert(
+                format!("s{i}"),
+                serde_json::json!({"type": "http", "url": url}),
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".claude.json");
+        std::fs::write(
+            &path,
+            serde_json::json!({"mcpServers": servers}).to_string(),
+        )
+        .unwrap();
+        let s = scan(Source::Claude, &path, &env_of(&[]), &[]);
+        let text = crate::json_to_string(&s).unwrap();
+        assert!(!text.contains("planted"), "{text}");
+        for (i, (_, host)) in cases.iter().enumerate() {
+            let f = s
+                .servers
+                .iter()
+                .find(|f| f.name == format!("s{i}"))
+                .unwrap();
+            assert_eq!(f.host, *host);
+        }
+    }
+
     /// A credential in a command line or an address is not looked for: the scan shows each server by its command's file
     /// name or its address's host only, Show command reveals the whole line from the file on request, and an import
     /// puts the whole launch spec into the credential store. The rows keep none of it.
