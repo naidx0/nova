@@ -225,6 +225,16 @@ try {
     await shot("narrow-" + theme);
     // The pointer on the glyph holds the notice (sonner pauses its time under the pointer) for the steps below.
     await archived.hover();
+    // One Undo, in reach, at every width: in the sheet as a glyph, in the line with room, in the sheet again.
+    const undos = () => page.evaluate(() => [...document.querySelectorAll("[data-sonner-toast] button")]
+      .filter((b) => b.textContent === "Undo" && b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== "hidden")
+      .map((b) => (b.closest(".toastFull") ? "sheet" : "line")));
+    for (const [size, want] of [[narrow, "sheet"], [wide, "line"], [narrow, "sheet"]]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(350);
+      const got = await undos();
+      if (got.join() !== want) throw Error("Undo at " + size.width + " px is " + JSON.stringify(got) + ", not one in the " + want);
+    }
     // Esc from inside the sheet gives focus back to the glyph.
     await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).focus();
     await page.keyboard.press("Escape");
