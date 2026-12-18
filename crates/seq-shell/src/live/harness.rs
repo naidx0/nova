@@ -1703,6 +1703,11 @@ impl Harness for AppHarness {
         // The check above is repeated with the claim, in one call under the store lock: of two calls that race, one
         // runs the turn and the other is told the thread is working (security review of ux-w17, M1).
         let (noted, prompt_id) = {
+            // A review holds this reservation until its snapshot is complete. The claim then marks the turn queued.
+            let _start = live
+                .run_ids
+                .reserve_start(thread_id)
+                .map_err(|why| HarnessError::NoTeam(why.into()))?;
             let s = live.store.guard();
             let (_, prompt_id) =
                 sequence_core::team::claim_turn_for_run(&s, parent, thread_id, prompt, &run_id)
