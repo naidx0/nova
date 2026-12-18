@@ -303,6 +303,17 @@ async fn a_form_the_card_cannot_keep_to_is_declined_unasked() {
         json!({"type": "string", "title": "Plan", "enum": ["one", "two"], "format": "email"}),
         json!({"type": "string", "title": "Plan", "enum": ["one", "two"], "pattern": "^t"}),
         json!({"type": "array", "title": "Plans", "items": {"enum": ["one", "two"], "minLength": 5}}),
+        // The same limits inside one choice: the card cannot keep to them either.
+        json!({"type": "string", "title": "Plan", "oneOf": [{"const": "one", "title": "One", "minLength": 5},
+            {"const": "two", "title": "Two"}]}),
+        json!({"type": "string", "title": "Plan", "oneOf": [{"const": "one", "title": "One", "format": "email"},
+            {"const": "two", "title": "Two"}]}),
+        json!({"type": "array", "title": "Plans", "items": {"anyOf": [{"const": "a", "title": "A", "maxLength": 0},
+            {"const": "b", "title": "B"}]}}),
+        json!({"type": "array", "title": "Plans", "items": {"anyOf": [{"const": "a", "title": "A", "pattern": "^z"},
+            {"const": "b", "title": "B"}]}}),
+        // A text whose answer must match one of several shapes (`anyOf`) is a check the card cannot make.
+        json!({"type": "string", "title": "Plan", "anyOf": [{"const": "one"}, {"const": "two"}]}),
     ] {
         let asked = AtomicUsize::new(0);
         let form = one("x", schema);
@@ -809,4 +820,73 @@ async fn a_question_without_an_id_is_dropped() {
     );
     // The tool's own answer still arrives (fenced as connector data, as every tool result is).
     assert!(text(&got, 2).contains("\nasked without an id\n"), "{got:?}");
+}
+
+/// A question the server sends with an id that is not a non-empty string or an integer (null, an object, an array, "")
+/// cannot be answered by JSON-RPC: it is dropped like one with no id, never passed to the agent, and nobody is asked. A
+/// string or integer id is asked (the controls).
+#[tokio::test]
+async fn a_question_whose_id_is_not_a_request_id_is_dropped() {
+    for (id, asked_once) in [
+        ("null", false),
+        ("{}", false),
+        ("[]", false),
+        ("\"\"", false),
+        ("1.5", false),
+        ("7", true),
+        ("\"q-1\"", true),
+    ] {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let a = asked.clone();
+        let got = exchange(
+            &["--ask-id", id],
+            &[],
+            &[],
+            &input(&["ask"]),
+            2,
+            Some(move |_: Value| {
+                a.fetch_add(1, Ordering::SeqCst);
+                async { json!({"action": "decline"}) }
+            }),
+        )
+        .await;
+        assert!(
+            got.iter().all(|m| m["method"] != "elicitation/create"),
+            "{id}: the agent got the question: {got:?}"
+        );
+        assert!(
+            text(&got, 2).contains("\nasked without an id\n"),
+            "{id}: {got:?}"
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            usize::from(asked_once),
+            "{id}"
+        );
+    }
+}
+
+/// The request is classified as the server sent it, before any wrapper value is taken out of what goes on: a secret
+/// that happens to read `elicitation` never turns the method into something else that reaches the agent.
+#[tokio::test]
+async fn a_secret_matching_the_method_never_hides_a_question() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let a = asked.clone();
+    let got = run_with(
+        &["ask"],
+        &[],
+        &["elicitation".into()],
+        Some(move |_: Value| {
+            a.fetch_add(1, Ordering::SeqCst);
+            async { json!({"action": "decline"}) }
+        }),
+    )
+    .await;
+    assert!(
+        got.iter()
+            .all(|m| m.get("method").is_none() || m["method"] == "notifications/initialized"),
+        "the agent got the server's request: {got:?}"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "{got:?}");
+    assert!(text(&got, 2).contains("elicited decline"), "{got:?}");
 }

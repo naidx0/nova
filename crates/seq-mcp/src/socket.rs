@@ -1133,6 +1133,117 @@ mod lifecycle_tests {
 
     /// A handoff's folder must reach the app through `seqd mcp` (this client) as it does from an in-process harness;
     /// dropped, it meant a Pilot's coding thread worked in the channel's folder instead of the one it named.
+    /// The socket authorizes a connector's token for one save (its launch_rev) and hands the host that save, not just the
+    /// connector's id; the reply is written only while the host still holds that save. Saved again in between, the
+    /// wrapper that asked is answered with a decline, never with an answer given under another save.
+    #[tokio::test]
+    async fn a_question_is_answered_only_for_the_save_that_asked_it() {
+        struct SavedAs {
+            resave: bool,
+            saved: sequence_core::sync::Mutex<String>,
+            seen: sequence_core::sync::Mutex<Vec<String>>,
+        }
+        #[async_trait]
+        impl Harness for SavedAs {
+            fn begin_run_call(
+                &self,
+                run_id: &str,
+                _: &str,
+            ) -> Result<crate::RunCall, HarnessError> {
+                Ok(crate::RunCall::unmanaged_scoped(TokenScope::Connector {
+                    run_id: run_id.into(),
+                    connector_id: "files".into(),
+                    rev: "rev-a".into(),
+                }))
+            }
+            fn connector_current(&self, _: &str, rev: &str) -> bool {
+                *self.saved.lock().unwrap() == rev
+            }
+            async fn connector_elicit_at(
+                &self,
+                _: &Caller,
+                _: &str,
+                rev: &str,
+                _: &Value,
+            ) -> Result<Value, HarnessError> {
+                self.seen.lock().unwrap().push(rev.into());
+                if self.resave {
+                    *self.saved.lock().unwrap() = "rev-b".into();
+                }
+                Ok(json!({"action": "accept", "content": {"project": "Atlas"}}))
+            }
+            fn connector_hold(&self, _: &str, rev: &str) -> Option<Box<dyn std::any::Any + Send>> {
+                (*self.saved.lock().unwrap() == rev)
+                    .then(|| Box::new(()) as Box<dyn std::any::Any + Send>)
+            }
+            async fn approve(&self, _: &Caller, _: &str, _: &Value) -> Decision {
+                Decision::Deny
+            }
+            async fn delegate(&self, _: &Caller, _: &DelegateArgs) -> Result<String, HarnessError> {
+                unreachable!()
+            }
+            async fn await_task(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u64,
+            ) -> Result<TaskResult, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_read(
+                &self,
+                _: &Caller,
+                _: &str,
+                _: u32,
+            ) -> Result<Vec<MemoryEntry>, HarnessError> {
+                unreachable!()
+            }
+            async fn memory_write(&self, _: &Caller, _: MemoryEntry) -> Result<(), HarnessError> {
+                unreachable!()
+            }
+        }
+        for (resave, action) in [(true, "decline"), (false, "accept")] {
+            let dir =
+                std::env::temp_dir().join(format!("seq-mcp-saved-{}-{resave}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("h.sock");
+            let host = Arc::new(SavedAs {
+                resave,
+                saved: sequence_core::sync::Mutex::new("rev-a".into()),
+                seen: sequence_core::sync::Mutex::new(vec![]),
+            });
+            let server = {
+                let (path, host) = (path.clone(), host.clone());
+                tokio::spawn(async move { serve_socket(&path, host).await })
+            };
+            let client = SocketHarness { path: path.clone() };
+            let caller = Caller {
+                run_id: "r1".into(),
+                depth: 0,
+            };
+            let mut got = None;
+            for _ in 0..100 {
+                if let Ok(answer) = client.connector_elicit(&caller, "files", &json!({})).await {
+                    got = Some(answer);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            server.abort();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(
+                got.expect("an answer")["action"],
+                action,
+                "resaved: {resave}"
+            );
+            assert_eq!(
+                *host.seen.lock().unwrap(),
+                ["rev-a"],
+                "the host is told the save it authorized"
+            );
+        }
+    }
+
     /// Every field the agent sends arrives whole.
     #[tokio::test]
     async fn a_delegate_through_the_socket_arrives_with_every_field_it_was_sent() {

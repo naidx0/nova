@@ -16,6 +16,7 @@
 //   --ask-first  tools/list first asks the client that question (outside any tool call), then lists a tool named
 //                elicited_<the action it was answered with>
 //   --no-id      `ask` sends its question without an id (a notification), then answers "asked without an id"
+//   --ask-id J   `ask` sends its question with id J (JSON, any type), then answers "asked without an id" at once
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -120,9 +121,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     if (argv.includes("--oversized")) params.message = "x".repeat(16 << 20);
     if (argv.includes("--surrogate")) params.message += "\ud800";
     const capture = opt("--capture", "");
-    if (argv.includes("--no-id")) {
+    if (argv.includes("--no-id") || argv.includes("--ask-id")) {
       asking.delete(id);
-      send({ jsonrpc: "2.0", method: "elicitation/create", params });
+      const question = { jsonrpc: "2.0", method: "elicitation/create", params };
+      if (argv.includes("--ask-id")) question.id = JSON.parse(opt("--ask-id", "null"));
+      send(question);
       send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "asked without an id" }] } });
       return;
     }
