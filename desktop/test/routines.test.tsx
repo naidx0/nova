@@ -322,3 +322,13 @@ test("a failed routines query offers a retry without exposing storage details", 
     stop();
   }
 });
+
+test("the routine sheet, templates, rows and history use theme measurements", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../src/routines.css", import.meta.url), "utf8");
+  const pixels = /\b\d+(?:\.\d+)?px\b/;
+  assert.match("border-top: 1px solid var(--line)", pixels);
+  assert.doesNotMatch("border-top: var(--hairline) solid var(--line)", pixels);
+  assert.match(css, /\.routineSheet/);
+  assert.doesNotMatch(css, pixels);
+});

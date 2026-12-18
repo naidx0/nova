@@ -7,7 +7,7 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ import executablePath from "electron";
 import { makeWorld } from "../../.claude/skills/verify-nova/verify-nova.mjs";
 // product-copy: end
 
-const world = mkdtempSync(join(tmpdir(), "routines-")),
+const world = realpathSync(mkdtempSync(join(tmpdir(), "routines-"))),
   evidence = resolve("../target/proof/desktop/routines");
 const env = makeWorld({ world, evidence }, { env: [] }, fileURLToPath(import.meta.url));
 env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
@@ -139,6 +139,11 @@ try {
   const history = row("Nightly build check").locator(".routineHistory li");
   await history.first().waitFor();
   assert.match(await history.first().innerText(), /Run now[\s\S]*Failed[\s\S]*usage limit/);
+  // A failed run's explanation must stay readable at the minimum window width.
+  await page.setViewportSize({ width: 940, height: 860 });
+  const note = history.first().locator(".routineNote");
+  assert.ok(await note.evaluate((el) => el.scrollWidth <= el.clientWidth), "the full failure reason fits");
+  await page.setViewportSize({ width: 1280, height: 860 });
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     await shot("list-" + theme);

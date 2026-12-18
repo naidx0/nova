@@ -18,14 +18,14 @@
   --routine-indent: calc(var(--icon-sm) + var(--space-10));
 }
 .routineItem + .routineItem {
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
 }
 .routineRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: var(--space-16);
-  min-height: 64px;
+  min-height: calc(var(--control-lg) + 2 * var(--space-12));
 }
 :root .routineOpen {
   display: flex;
@@ -41,17 +41,22 @@
   flex: none;
   color: var(--t3);
 }
+.routineMain,
+.routineAsk,
+.routineNote,
+.routineNotice,
+.routineError {
+  overflow-wrap: anywhere;
+}
 .routineMain {
   display: grid;
   gap: var(--space-4);
   min-width: 0;
 }
 .routineMain > b {
-  overflow: hidden;
-  font-weight: 500;
+  font-weight: 450;
   color: var(--t1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
 }
 .routineMeta {
   display: flex;
@@ -74,7 +79,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-6);
-  min-width: 112px;
+  min-width: 15ch;
   padding: 0;
   font-size: var(--f12);
   background: transparent;
@@ -128,7 +133,6 @@
 }
 .routineAsk b {
   font-weight: 500;
-  color: var(--plan);
 }
 .routineError,
 .routineNotice {
@@ -145,23 +149,21 @@
 }
 .routineHistory > li {
   display: grid;
-  grid-template-columns: 112px 120px 96px 48px minmax(0, 1fr) auto;
+  grid-template-columns: 15ch 17ch 12ch 7ch minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-12);
-  min-height: 36px;
+  padding-block: var(--space-4);
+  min-height: var(--control-lg);
 }
 .routineHistory > li + li {
-  border-top: 1px solid var(--line);
+  border-top: var(--hairline) solid var(--line);
 }
 .routineHistory time {
   font-variant-numeric: tabular-nums;
   color: var(--t2);
 }
 .routineNote {
-  overflow: hidden;
   color: var(--t2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .routineStart h3 {
   margin: var(--space-8) 0 var(--space-12);
@@ -170,14 +172,13 @@
 }
 .templateGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr));
   gap: var(--space-8);
 }
 :root .templateCard {
   display: grid;
   align-content: start;
   gap: var(--space-4);
-  min-height: 96px;
   padding: var(--space-12);
   border-radius: var(--r-xs);
   background: var(--s1);
@@ -200,13 +201,13 @@
   color: var(--t3);
 }
 :root .dialog.routineSheet {
-  width: min(640px, 94vw);
+  width: min(var(--sheet-wide), 94vw);
 }
 .routineSheet select {
   max-width: 100%;
 }
 .routineSheet .zonePick {
-  min-height: 30px;
+  min-height: var(--control-sm);
   border-radius: var(--pill);
 }
 :root .routineRemove {
