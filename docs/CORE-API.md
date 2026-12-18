@@ -1700,7 +1700,12 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
   sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a GitHub PR link in a thread
   with no stored request reads that exact number only if the github.com repository matches its origin. It links the PR only when
-  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. `thread_pr_status {thread_id}` reads it back through
+  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. Each thread has
+  one reader (`crate::pr_read`) for its request: every read (the poll, the panel, the watch, `pr_watch_set`, that link
+  after a turn) asks it and waits for a read that began after the ask, and the reader applies each answer (the stored
+  state, the watch and its follow-ups, the events) before it begins the next, so reads of one thread never overlap and
+  an older answer never lands over a newer one. Asks made while a read is out share the next read. A reader that stops
+  before it answers (a panic) answers its callers `{state:"unknown"}`, and the next ask starts a fresh one. `thread_pr_status {thread_id}` reads it back through
   `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
   deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
   or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
@@ -1773,8 +1778,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. Everything a
   follow-up needs is read before it is sent, the review threads, who can push and the failing check's log: when any of
   them cannot be read, that read sends nothing, records nothing and uses none of the head's follow-ups, and the log says
-  which could not be read. The queue insert and follow-up count commit together. An idle turn starts only after a successful write; one watch step
-  runs per thread at a time. `log` keeps the
+  which could not be read. The queue insert and follow-up count commit together. An idle turn starts only after a successful write; the watch
+  steps inside its thread's reader, one read at a time. A `merged` or `closed` read ends the watch and retracts its
+  queued follow-ups in that step, and an `open` read after it does not start it again. `log` keeps the
   last ten things the watch did, newest last (`at` in ms). Watch rows live in `kv` (`thread.pr_watch.<id>`).
 
 ## Browser for every agent

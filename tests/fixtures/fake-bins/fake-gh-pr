@@ -12,12 +12,15 @@ caller may rewrite between calls:
      "pages": {"<cursor>": {...}}, the answer to a `gh api graphql` call given `-f after=<cursor>`; null: it fails
      "perms": {"<login>": "write"},`gh api repos/<o>/<r>/collaborators/<login>/permission`: the login's permission;
                                    a login not listed is not a collaborator (HTTP 404); null: every call fails
-     "logs": {"<job id>": "..."}}  `gh run view --job <id> --log-failed` answers; null: the call fails
+     "logs": {"<job id>": "..."},  `gh run view --job <id> --log-failed` answers; null: the call fails
+     "view_wait": 0,               seconds `gh pr view` takes, on the world as it was when the call began
+     "log_wait": 0}                seconds `gh run view --log-failed` takes, the same way
 
 Every call appends its arguments, space separated, as one line to `<world.json>.log`. No network, no token.
 """
 import json
 import sys
+import time
 
 
 def main():
@@ -36,6 +39,7 @@ def main():
         print("error connecting to api.github.com", file=sys.stderr)
         return 1
     if head == ["pr", "view"]:
+        time.sleep(world.get("view_wait") or 0)
         view = world.get("view")
         if view is None:
             print("no pull requests found for branch \"seq/1\"", file=sys.stderr)
@@ -63,6 +67,7 @@ def main():
         print(json.dumps(value if isinstance(value, dict) else {"permission": value, "role_name": value, "user": {"login": login}}))
         return 0
     if head == ["run", "view"] and "--job" in args:
+        time.sleep(world.get("log_wait") or 0)
         job = args[args.index("--job") + 1]
         logs = world.get("logs", {})
         if job in logs and logs[job] is None:

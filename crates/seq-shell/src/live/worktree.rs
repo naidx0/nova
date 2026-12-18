@@ -360,15 +360,21 @@ impl Live {
     /// good read lands in `threads.pr_state` (and back-fills `pr` when gh names a URL we had not stored) so the
     /// session row stays truthful between reads.
     pub async fn thread_pr_status(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        self.read_pr(tid, path, None, None).await
+        self.pr_read(tid, crate::pr_read::Ask::Status, path)
+            .await
+            .status
     }
 
-    async fn read_pr(
+    /// One read of thread `tid`'s request and everything it changes; only the thread's reader runs it
+    /// (`crate::pr_read`). With `reply`, a request that reply named is linked when the thread has none stored; `plain`
+    /// reads the stored or branch's request too when that finds none.
+    pub(crate) async fn read_pr(
         &self,
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
         reply: Option<(String, std::ops::RangeInclusive<i64>)>,
+        plain: bool,
     ) -> Value {
         let (dir, url) = {
             let s = self.store.guard();
@@ -390,33 +396,25 @@ impl Live {
                 s.session_pr(tid).ok().flatten(),
             )
         };
+        let reply = reply.filter(|_| url.is_none());
+        if reply.is_none() && !plain {
+            return json!({ "state": "none" });
+        }
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
-        let discovering = reply.is_some();
         let read = crate::rt::spawn_blocking(move || {
             if let Some((reply, turn)) = reply {
-                let (target, number) =
-                    worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
-                let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
-                let created = st
-                    .created_at
-                    .parse::<jiff::Timestamp>()
-                    .is_ok_and(|at| turn.contains(&at.as_millisecond()));
-                if st.number != number
-                    || !st.url.eq_ignore_ascii_case(&target)
-                    || (!created
-                        && (st.cross_repo
-                            || worktree::current_branch(&dir).as_deref() != Ok(st.head.as_str())))
-                {
-                    return Err("no pull request".into());
+                match linked_pr(&dir, &reply, turn, &path, &off) {
+                    Ok(st) => return Ok((st, true)),
+                    Err(e) if !plain => return Err(e),
+                    Err(_) => {}
                 }
-                return Ok(st);
             }
-            worktree::pr_status(&dir, url.as_deref(), &path, &off)
+            worktree::pr_status(&dir, url.as_deref(), &path, &off).map(|st| (st, false))
         })
         .await;
         match read {
-            Ok(Ok(st)) => {
+            Ok(Ok((st, discovering))) => {
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let (changed, was_eligible) = {
@@ -496,9 +494,8 @@ impl Live {
     /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
     /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
     pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        let mut detail = Value::Null;
-        let status = self.read_pr(tid, path, Some(&mut detail), None).await;
-        json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid) })
+        let read = self.pr_read(tid, crate::pr_read::Ask::Panel, path).await;
+        json!({ "status": read.status, "detail": read.detail, "watch": self.pr_watch_state(tid) })
     }
 
     /// Only discover the named request, and only for this checkout's GitHub origin.
@@ -510,7 +507,7 @@ impl Live {
         path: std::ffi::OsString,
     ) {
         if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
-            self.read_pr(tid, path, None, Some((reply.into(), turn)))
+            self.pr_read(tid, crate::pr_read::Ask::Discover(reply.into(), turn), path)
                 .await;
         }
     }
@@ -1199,4 +1196,29 @@ impl Live {
         .map_err(|e| e.to_string())?;
         Ok(out)
     }
+}
+
+/// The request a turn's `reply` named, read from `dir`'s GitHub origin: only when GitHub says the turn created it, or
+/// it is this checkout's own branch in the same repository. Else "no pull request".
+fn linked_pr(
+    dir: &std::path::Path,
+    reply: &str,
+    turn: std::ops::RangeInclusive<i64>,
+    path: &std::ffi::OsStr,
+    off: &[String],
+) -> Result<worktree::PrStatus, String> {
+    let (target, number) = worktree::linked_pr(dir, reply).ok_or("no pull request")?;
+    let st = worktree::pr_status(dir, Some(&target), path, off)?;
+    let created = st
+        .created_at
+        .parse::<jiff::Timestamp>()
+        .is_ok_and(|at| turn.contains(&at.as_millisecond()));
+    if st.number != number
+        || !st.url.eq_ignore_ascii_case(&target)
+        || (!created
+            && (st.cross_repo || worktree::current_branch(dir).as_deref() != Ok(st.head.as_str())))
+    {
+        return Err("no pull request".into());
+    }
+    Ok(st)
 }

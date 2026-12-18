@@ -1150,3 +1150,119 @@ async fn a_watch_never_dispatches_without_a_head_commit() {
     assert_eq!(live.pr_watch_state(tid)["head"], HEAD_B);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Wait, at most 20 s, until the fake gh has been called `n` times with arguments starting `prefix`.
+async fn until_called(gh: &FakeGh, prefix: &str, n: usize) {
+    for _ in 0..800 {
+        if gh.calls().iter().filter(|c| c.starts_with(prefix)).count() >= n {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("gh was never called with {prefix}: {:?}", gh.calls());
+}
+
+/// A thread's read of its request, on its own task.
+fn read_later(live: &Arc<Live>, tid: i64, gh: &FakeGh) -> tokio::task::JoinHandle<Value> {
+    let (live, path) = (live.clone(), gh.path.clone());
+    tokio::spawn(async move { live.thread_pr_status(tid, path).await })
+}
+
+/// A read that lands merged while an older read of the same thread waits on a failing check's log ends the watch and
+/// takes back the follow-up the older read sent; an open answer after it (GitHub lagging) starts nothing again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merged_read_ends_the_watch_while_an_older_read_waits_on_its_log() {
+    let (dir, app, tid, gh) = pr_thread("pr-merged-while-log");
+    let live = app.live.clone();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    let red = || {
+        world(
+            view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+            graphql(&[]),
+        )
+    };
+    let mut slow = red();
+    slow["log_wait"] = json!(2);
+    gh.set(slow);
+    let older = read_later(&live, tid, &gh);
+    until_called(&gh, "run view", 1).await;
+    let mut merged = view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]);
+    merged["state"] = json!("MERGED");
+    gh.set(world(merged, graphql(&[])));
+    let v = live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(v["state"], "merged", "{v}");
+    gh.set(red());
+    let v = live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(v["state"], "open", "{v}");
+    older.await.unwrap();
+    assert_eq!(live.pr_watch_state(tid)["watching"], false);
+    assert!(queued(&live, tid).is_empty(), "{:?}", queued(&live, tid));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Reads of one thread never overlap: a read asked while an older one is still out waits for a read that starts after
+/// it, so the older answer can never land over the newer one, and the reads asked meanwhile share one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_read_never_lands_over_a_newer_one() {
+    let (dir, app, tid, gh) = pr_thread("pr-older-read");
+    let live = app.live.clone();
+    let mut slow = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    );
+    slow["view_wait"] = json!(2);
+    gh.set(slow);
+    let older = read_later(&live, tid, &gh);
+    until_called(&gh, "pr view", 1).await;
+    let mut merged = view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]);
+    merged["state"] = json!("MERGED");
+    gh.set(world(merged, graphql(&[])));
+    let (a, b) = (read_later(&live, tid, &gh), read_later(&live, tid, &gh));
+    let (a, b) = (a.await.unwrap(), b.await.unwrap());
+    assert_eq!(older.await.unwrap()["state"], "open");
+    assert_eq!(
+        (a["state"].as_str(), b["state"].as_str()),
+        (Some("merged"), Some("merged"))
+    );
+    let s = live.store.lock().unwrap();
+    assert_eq!(s.session_pr_state(tid).unwrap().as_deref(), Some("merged"));
+    drop(s);
+    let views = gh
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("pr view"))
+        .count();
+    assert_eq!(views, 2, "{:?}", gh.calls());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A reader that dies mid-read answers its callers unknown, and the next read starts a fresh reader.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reader_that_dies_answers_unknown_and_the_next_read_starts_again() {
+    let (dir, app, tid, gh) = pr_thread("pr-reader-dies");
+    let live = app.live.clone();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    let once = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fired = once.clone();
+    *live.pr_read_hook.lock().unwrap() = Some(Box::new(move |_| {
+        if !fired.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            panic!("the reader dies");
+        }
+    }));
+    let first = live.thread_pr_status(tid, gh.path.clone());
+    let v = tokio::time::timeout(std::time::Duration::from_secs(20), first)
+        .await
+        .expect("a dead reader's caller is answered");
+    assert_eq!(v["state"], "unknown", "{v}");
+    assert!(once.load(std::sync::atomic::Ordering::SeqCst));
+    let v = live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(v["state"], "open", "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
