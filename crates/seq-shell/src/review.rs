@@ -400,8 +400,18 @@ impl Live {
             spec.settings =
                 Some(json!({"disableAllHooks":true, "autoMemoryEnabled":false}).to_string());
         } else if agent == "codex" {
-            spec.args
-                .extend(["-c", "features.hooks=false", "-c", "notify=[]"].map(String::from));
+            // Older CLIs only recognize codex_hooks and warn but continue on unknown keys.
+            spec.args.extend(
+                [
+                    "-c",
+                    "features.hooks=false",
+                    "-c",
+                    "features.codex_hooks=false",
+                    "-c",
+                    "notify=[]",
+                ]
+                .map(String::from),
+            );
         }
         spec.keepalive.push(Arc::new(slot));
         let mut session = seq_providers::open(spec).await.map_err(|_| NOT_FINISHED)?;

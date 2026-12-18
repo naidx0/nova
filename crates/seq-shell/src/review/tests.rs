@@ -1422,6 +1422,8 @@ async fn hook_check(agent: &str) {
         .unwrap();
     }
     // Without the review overrides the same fake home must trigger each configured callback.
+    let control = home.join("unprotected-control");
+    std::fs::write(&control, "").unwrap();
     let mut spec = seq_providers::SessionSpec::new(
         a.live.program_for(agent).unwrap(),
         a.live.try_account_for(t, agent).unwrap(),
@@ -1448,6 +1450,7 @@ async fn hook_check(agent: &str) {
     .await
     .unwrap();
     session.close().await;
+    std::fs::remove_file(control).unwrap();
     std::fs::remove_file(home.join("review-received")).unwrap();
     std::fs::remove_file(home.join("hook-fired")).unwrap();
     if agent == "codex" {

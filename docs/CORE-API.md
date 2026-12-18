@@ -3917,7 +3917,8 @@ A second pair of eyes on a coding thread's changes before they are merged. A rev
 person picks (by default another agent than the writer, else another of its models). Only the owner's desktop can
 start or cancel a review. Claude and Codex run read-only in a direct ephemeral session without harness tools.
 Claude receives only `Read,Glob,Grep` through `--tools` with user hooks and auto-memory disabled. Codex uses its
-read-only sandbox with `features.hooks=false` and `notify=[]`. These per-run settings leave the CLI config files alone.
+read-only sandbox with `features.hooks=false`, `features.codex_hooks=false` for older versions and `notify=[]`.
+These per-run settings leave the CLI config files alone.
 An explicit reviewer model replaces the account default while retaining the account's endpoint and routing.
 If the vault cannot supply a required key, the session fails before launch.
 The session takes an agent slot, resolves the parent's account and checks that the parent still exists and runs

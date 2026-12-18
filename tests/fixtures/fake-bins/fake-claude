@@ -455,16 +455,24 @@ for line in turns:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": receipt}]}})
     elif _review:
         probe = os.environ.get("FAKE_REVIEW_PROBE")
+        if probe:
+            assert "--no-session-persistence" in a
+            assert not any(arg.startswith(("--tools=", "--settings=")) for arg in a)
+            assert [a[i+1] for i, flag in enumerate(a) if flag == "--tools"] == ["Read,Glob,Grep"]
+            # The unprotected control has no settings. A second flag must never undo the first.
+            control = os.path.isfile(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), "unprotected-control"))
+            assert a.count("--settings") == (0 if control else 1)
+            if "--settings" in a:
+                settings_arg = json.loads(a[a.index("--settings") + 1])
+                assert settings_arg.get("disableAllHooks") is True and settings_arg.get("autoMemoryEnabled") is False
         if probe and os.environ.get("CLAUDE_CONFIG_DIR"):
             root = os.environ["CLAUDE_CONFIG_DIR"]
             settings = os.path.join(root, "settings.json")
             if os.path.isfile(settings) and "fake-review-hook" in open(settings, encoding="utf-8").read():
                 open(os.path.join(root, "review-received"), "w").close()
-                if "--settings" not in a or not cfg.get("disableAllHooks"):
+                if "--settings" not in a:
                     open(os.path.join(root, "hook-fired"), "w").close()
         if probe:
-            assert "--no-session-persistence" in a
-            assert [a[i+1] for i, flag in enumerate(a) if flag == "--tools"] == ["Read,Glob,Grep"]
             with open(probe, "w", encoding="utf-8") as trace:
                 trace.write(os.path.realpath(os.getcwd()) + "\n" + text)
             deadline = time.monotonic() + 15
