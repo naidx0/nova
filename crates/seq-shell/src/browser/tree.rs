@@ -2,7 +2,8 @@
 //! was started (Chrome can do the same), so the launcher's handle neither says whether the browser runs nor ends it. On
 //! Windows the launcher starts suspended and runs only once it is in a job object, which everything it starts joins;
 //! elsewhere it leads a new process group. The browser runs while anything in that tree does, and ending the tree ends
-//! it, whichever process the launcher handed it to. Nothing outside the tree is touched: not a browser the person
+//! it, whichever process the launcher handed it to. The tree ends with this app too, a crash included: on Windows the job
+//! closes with the app's last handle, elsewhere a watcher ends the group when the app's end of its pipe closes. Nothing outside the tree is touched: not a browser the person
 //! started, even on the same profile (a launch that hands its window to it leaves the tree empty), nor any other.
 use std::io;
 use std::time::{Duration, Instant};
@@ -17,6 +18,9 @@ pub struct Tree {
     /// Unix: the group was seen empty, so its id may be someone else's now and is never signalled again.
     #[cfg(unix)]
     ended: bool,
+    /// Unix: ends the group if this app dies first ([`watcher`]); stopped once the group has ended.
+    #[cfg(unix)]
+    watch: Option<std::process::Child>,
 }
 
 impl Tree {
@@ -45,6 +49,7 @@ impl Tree {
                 child,
                 pgid,
                 ended: pgid <= 0,
+                watch: (pgid > 0).then(|| watcher(pgid)).flatten(),
             })
         }
     }
@@ -64,6 +69,9 @@ impl Tree {
                 let r = unsafe { libc::kill(-self.pgid, 0) };
                 self.ended =
                     r == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+            }
+            if self.ended {
+                self.unwatch();
             }
             !self.ended
         }
@@ -109,11 +117,40 @@ impl Tree {
 }
 
 #[cfg(unix)]
+impl Tree {
+    /// End the watcher before its pipe closes, so it never signals a group id that may be someone else's by then.
+    fn unwatch(&mut self) {
+        if let Some(mut w) = self.watch.take() {
+            let _ = w.kill();
+            let _ = w.wait();
+        }
+    }
+}
+
+/// Unix: a shell that waits on a pipe only this app writes to and, at its end, sends SIGTERM to group `pgid`. The kernel
+/// closes the pipe however the app exits, a crash included, so the browser cannot outlive it. The shell leads its own group,
+/// outside the tree, so it never counts as the browser running.
+#[cfg(unix)]
+fn watcher(pgid: i32) -> Option<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let mut sh = std::process::Command::new("/bin/sh");
+    sh.args(["-c", r#"read x; kill -TERM -"$1""#, "sh", &pgid.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    sequence_core::process::hide_console(&mut sh);
+    sh.spawn().ok()
+}
+
+#[cfg(unix)]
 impl Drop for Tree {
     fn drop(&mut self) {
         if self.alive() {
             unsafe { libc::killpg(self.pgid, libc::SIGKILL) };
         }
+        self.unwatch();
     }
 }
 
@@ -288,4 +325,43 @@ async fn a_test_app_reaps_a_child_even_before_its_job_is_assigned() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(!tree.alive(), "a suspended child survived the test app");
+}
+
+/// An app that dies without ending its browser (a crash runs no destructor) still takes the browser with it.
+#[cfg(all(test, unix))]
+#[test]
+fn a_tree_ends_when_the_app_that_started_it_dies() {
+    const NAME: &str = "browser::tree::a_tree_ends_when_the_app_that_started_it_dies";
+    const OUT: &str = "NOVA_TEST_TREE_PGID";
+    if let Some(out) = std::env::var_os(OUT) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30");
+            sequence_core::process::hide_console_tokio(&mut cmd);
+            let tree = Tree::spawn(&mut cmd).unwrap();
+            std::fs::write(out, tree.pgid.to_string()).unwrap();
+            std::process::exit(0);
+        });
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("pgid");
+    let mut app = std::process::Command::new(std::env::current_exe().unwrap());
+    app.args([NAME, "--exact"]).env(OUT, &out);
+    sequence_core::process::hide_console(&mut app);
+    assert!(app.status().unwrap().success());
+    let pgid: i32 = std::fs::read_to_string(&out).unwrap().parse().unwrap();
+    let gone = || unsafe { libc::killpg(pgid, 0) } == -1;
+    let until = Instant::now() + Duration::from_secs(5);
+    while !gone() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let survived = !gone();
+    if survived {
+        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    }
+    assert!(!survived, "the browser outlived the app that started it");
 }
