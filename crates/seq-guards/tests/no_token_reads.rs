@@ -321,56 +321,131 @@ fn the_sign_ins_read_back_only_the_refresh_token_they_kept() {
     }
 }
 
-#[test]
-fn project_history_opens_only_checked_transcripts() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../seq-bridge/src");
-    let forbidden = |src: &str| {
-        let flat: String = without_comments(src).split_whitespace().collect();
-        [
-            "auth.json",
-            ".credentials",
-            "config.toml",
-            "settings.json",
-            ".claude.json",
-            "keychain",
-            "seq_vault",
-            "fs::",
-            "File::",
-            "OpenOptions",
-            "include_bytes!",
-            "include_str!",
-        ]
-        .iter()
-        .any(|bad| flat.contains(bad))
-    };
-    assert!(forbidden(r#"std::fs::read(home.join("auth.json"))"#));
-    assert!(forbidden("File :: open(path)"));
-    assert!(!forbidden(
-        "history_import::read_project_session(source,root,path,false,observe)"
-    ));
-    let mut files = vec![root.join("project_history.rs")];
-    let mut dirs = vec![root.join("project_history")];
-    while let Some(dir) = dirs.pop() {
-        if !dir.exists() {
+fn history_violations(src: &str) -> Vec<String> {
+    let src = without_comments(src);
+    let mut pieces = Vec::new();
+    if src.contains(".read_project_session(") {
+        pieces.push(src.as_str());
+    }
+    for (start, line) in src
+        .match_indices("fn read_project_session(")
+        .chain(src.match_indices("\"history."))
+    {
+        let rest = &src[start..];
+        if line.starts_with('"') && !rest.lines().next().unwrap().contains("=>") {
             continue;
         }
+        let prefix = src[..start].rsplit('\n').next().unwrap();
+        let indent = &prefix[..prefix.len() - prefix.trim_start().len()];
+        let end = rest
+            .find(&format!("\n{indent}\""))
+            .filter(|_| line.starts_with('"'))
+            .or_else(|| rest.find(&format!("\n{indent}}}")))
+            .unwrap_or(rest.len());
+        pieces.push(&rest[..end]);
+    }
+    pieces.into_iter().flat_map(history_reads).collect()
+}
+
+fn history_reads(piece: &str) -> Vec<String> {
+    let mut bad = vec![];
+    let flat: String = piece.split_whitespace().collect();
+    for token in [
+        "auth.json",
+        ".credentials",
+        "config.toml",
+        "settings.json",
+        ".claude.json",
+        "keychain",
+        "seq_vault",
+        "fs::",
+        "File::",
+        "OpenOptions",
+        "include_bytes!",
+        "include_str!",
+        "read_to_string(",
+        "credential_ids_in(",
+        "read_to_end(",
+    ] {
+        if flat.contains(token) {
+            bad.push(token.to_owned());
+        }
+    }
+    if flat.contains("fnread_project_session(") && !flat.contains("open_listed(") {
+        bad.push("missing checked open".into());
+    }
+    bad
+}
+
+#[test]
+fn project_history_opens_only_checked_transcripts() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut dirs = vec![root.join("seq-bridge/src"), root.join("core/src")];
+    let (mut reader, mut call, mut rpc) = (false, false, false);
+    while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 dirs.push(path);
             } else if path.extension().is_some_and(|x| x == "rs") {
-                files.push(path);
+                let src = std::fs::read_to_string(&path).unwrap();
+                if path
+                    .components()
+                    .any(|part| part.as_os_str() == "project_history")
+                {
+                    assert!(
+                        history_reads(&without_comments(&src)).is_empty(),
+                        "{path:?}"
+                    );
+                }
+                if !src.contains("read_project_session") && !src.contains("\"history.") {
+                    continue;
+                }
+                reader |= src.contains("fn read_project_session(");
+                call |= src.contains(".read_project_session(");
+                rpc |= src.contains("\"history.list\" =>");
+                assert_eq!(history_violations(&src), Vec::<String>::new(), "{path:?}");
+                for marker in [
+                    "fn read_project_session(",
+                    ".read_project_session(",
+                    "\"history.list\" =>",
+                ] {
+                    if src.contains(marker) {
+                        let planted = src.replacen(
+                            marker,
+                            &format!(r#"{marker} std::fs::read(root.join(".credentials.json"))?;"#),
+                            1,
+                        );
+                        assert!(
+                            !history_violations(&planted).is_empty(),
+                            "missed planted read at {marker} in {path:?}"
+                        );
+                    }
+                }
             }
         }
     }
-    let mut checked = false;
-    for file in files {
-        let src = std::fs::read_to_string(&file).unwrap();
-        checked |= src.contains("history_import::read_project_session(");
-        assert!(
-            !forbidden(&src),
-            "direct file or credential access in {file:?}"
-        );
+    assert!(reader && call && rpc);
+}
+
+#[test]
+fn project_history_scan_finds_a_planted_read_at_each_boundary() {
+    for src in [
+        "pub fn read_project_session() { BODY open_listed(root, file, never, max) }",
+        r#"        "history.import" => { BODY import() },"#,
+        "fn scan() { BODY never.read_project_session() }",
+    ] {
+        assert!(history_violations(&src.replace("BODY", "")).is_empty());
+        let planted = src.replace("BODY", r#"std::fs::read(root.join(".credentials.json"))?;"#);
+        assert!(!history_violations(&planted).is_empty(), "{src}");
+        for read in [
+            r#"std::fs::read(home.join("auth.json"))"#,
+            "File :: open(path)",
+        ] {
+            assert!(
+                !history_violations(&src.replace("BODY", read)).is_empty(),
+                "{src}"
+            );
+        }
     }
-    assert!(checked);
 }
