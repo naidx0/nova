@@ -115,7 +115,9 @@ try {
     // A thread the window has already read stops to ask: news only says what moved since the last read.
     await call("send", { thread_id: planning, worktree: false, provider: "claude", model, effort: "medium",
       text: "Which database should it target? " + theme });
-    await toasts.filter({ hasText: /needs? you/i }).first().waitFor();
+    // The row says Needs you from the same read of home that raises its notice (if the build raises one).
+    await click("Refresh");
+    await rows.filter({ hasText: "database migration " + theme }).getByText("Needs you").waitFor();
     await page.waitForTimeout(450);
     await shot("needs-you-" + theme);
     writeFileSync(asks, "[]");
