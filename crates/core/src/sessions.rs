@@ -25,6 +25,12 @@ pub struct PrWatch {
     pub verdict: Option<String>,
     /// Follow-ups sent in this watch.
     pub fixes: u32,
+    pub stopped: bool,
+    pub failing_heads: u32,
+    pub last_failure: String,
+    pub last_sent_at: i64,
+    pub last_sent_head: String,
+    pub deferred: bool,
     /// The head commit `tries` counts for.
     #[serde(default)]
     pub head: String,
@@ -92,7 +98,8 @@ impl Store {
     }
 
     pub fn pr_fix_wanted(&self, tid: i64) -> bool {
-        self.pr_watch(tid).is_ok_and(|watch| watch.is_some())
+        self.pr_watch(tid)
+            .is_ok_and(|watch| watch.is_some_and(|w| !w.stopped))
             && self
                 .session_pr_state(tid)
                 .is_ok_and(|state| !matches!(state.as_deref(), Some("merged" | "closed")))

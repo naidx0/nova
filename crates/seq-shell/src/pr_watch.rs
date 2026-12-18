@@ -13,6 +13,8 @@ use serde_json::{json, Value};
 
 /// Follow-up turns one watch sends for one head commit before it only reports; a new push starts the count again.
 pub const FIX_TURNS: u32 = 3;
+const FAILING_HEADS: u32 = 6;
+const HISTORY_MAX: usize = 256;
 /// The most bytes of a failing check's log a follow-up quotes: its end, where the failure is.
 const LOG_TAIL: usize = 4 * 1024;
 /// Why a request from a fork is never fixed by the watch: its checks and branch are someone else's.
@@ -27,6 +29,7 @@ fn watch_in(s: &sequence_core::Store, tid: i64) -> Option<Watch> {
         .inspect_err(|e| eprintln!("PR watch {tid} read failed: {e}"))
         .ok()
         .flatten()
+        .filter(|w| !w.stopped)
 }
 
 /// Thread `.1`'s watch step is running; dropping it lets the next one run.
@@ -104,6 +107,7 @@ struct Plan {
     note: Option<String>,
     ask: Option<Ask>,
     landed: bool,
+    stopped: bool,
 }
 
 /// The comments in `detail` the watch has not sent whose author GitHub said can push to the repository, asked for this
@@ -143,12 +147,30 @@ fn candidates(w: &Watch, st: &PrStatus, detail: &PrDetail) -> Vec<Said> {
 /// could not go is decided again by the next read and uses none of the head's follow-ups.
 fn plan(w: &Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> (Plan, Watch) {
     let mut next = w.clone();
+    if w.stopped {
+        return (Plan::default(), next);
+    }
     let v = verdict(st);
     let pushed = w.head != st.head_sha;
     let changed = w.verdict.as_deref() != Some(v) || (pushed && v == "red");
+    let mut stop = None;
+    if v == "green" {
+        next.failing_heads = 0;
+        next.last_failure.clear();
+    } else if matches!(v, "red" | "conflict") && w.last_failure != st.head_sha {
+        next.last_failure = st.head_sha.clone();
+        next.failing_heads += 1;
+        if next.failing_heads > FAILING_HEADS {
+            stop = Some("too many consecutive failing commits");
+        }
+    }
     if pushed {
         if w.tries > 0 {
-            next.previous.insert(w.head.clone(), w.tries);
+            if next.previous.len() >= HISTORY_MAX {
+                stop = Some("the commit history limit was reached");
+            } else {
+                next.previous.insert(w.head.clone(), w.tries);
+            }
         }
         next.head = st.head_sha.clone();
         next.tries = next.previous.remove(&next.head).unwrap_or_default();
@@ -156,6 +178,7 @@ fn plan(w: &Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> (Plan,
     let mut out = Plan {
         changed,
         note: changed.then(|| note(st, v)).flatten(),
+        stopped: false,
         landed: matches!(v, "merged" | "closed"),
         ask: None,
     };
@@ -170,15 +193,30 @@ fn plan(w: &Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> (Plan,
         next.did(now, FORK.into());
         return (out, next);
     }
+    let retry = w.deferred && !pushed && w.verdict.as_deref() == Some(v);
+    next.deferred = false;
     let ask = Ask {
-        checks: if changed && v == "red" {
+        checks: if (changed || retry) && v == "red" {
             failed(st).into_iter().cloned().collect()
         } else {
             vec![]
         },
-        conflict: changed && v == "conflict",
+        conflict: (changed || retry) && v == "conflict",
         said: detail.map(|d| unsent(w, st, d)).unwrap_or_default(),
     };
+    // Never evict IDs and allow old comments or exhausted commits to be replayed.
+    if w.sent.len() + ask.said.len() > HISTORY_MAX {
+        stop = Some("the review history limit was reached");
+    }
+    if let Some(reason) = stop {
+        let text = format!("Stopped watching PR #{} because {reason}.", st.number);
+        next.stopped = true;
+        out.stopped = true;
+        next.did(now, text.clone());
+        out.changed = true;
+        out.note = Some(text);
+        return (out, next);
+    }
     if ask == Ask::default() {
         return (out, next);
     }
@@ -192,12 +230,22 @@ fn plan(w: &Watch, st: &PrStatus, detail: Option<&PrDetail>, now: i64) -> (Plan,
         );
         return (out, next);
     }
+    let delay = 60_000_i64 << next.failing_heads.saturating_sub(2).min(4);
+    if !w.last_sent_head.is_empty()
+        && w.last_sent_head != st.head_sha
+        && now.saturating_sub(w.last_sent_at) < delay
+    {
+        next.deferred = true;
+        return (out, next);
+    }
     out.ask = Some(ask);
     (out, next)
 }
 
 /// The follow-up `ask` went: it counts for the head, and its comments are not sent again.
 fn sent(w: &mut Watch, ask: &Ask, st: &PrStatus, now: i64) {
+    w.last_sent_at = now;
+    w.last_sent_head = st.head_sha.clone();
     w.tries += 1;
     w.fixes += 1;
     w.sent.extend(ask.said.iter().map(|s| s.comment.id.clone()));
@@ -328,6 +376,15 @@ fn tail(log: &str) -> &str {
     &log[from..]
 }
 
+fn cancel_fixes(s: &sequence_core::Store, tid: i64) -> crate::R<()> {
+    for item in s.queue_list(tid).map_err(crate::e)? {
+        if item.who.as_deref() == Some(WHO) {
+            s.queue_remove(item.id).map_err(crate::e)?;
+        }
+    }
+    Ok(())
+}
+
 impl Live {
     fn watch_row(&self, tid: i64) -> Option<Watch> {
         watch_in(&self.store.guard(), tid)
@@ -342,8 +399,8 @@ impl Live {
 
     /// Whether thread `tid`'s request is watched: `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}`.
     pub fn pr_watch_state(&self, tid: i64) -> Value {
-        let w = self.watch_row(tid);
-        let watching = w.is_some();
+        let w = self.store.guard().pr_watch(tid).ok().flatten();
+        let watching = w.as_ref().is_some_and(|w| !w.stopped);
         let w = w.unwrap_or_default();
         json!({ "watching": watching, "verdict": w.verdict, "fixes": w.fixes, "head": w.head, "tries": w.tries,
                 "limit": FIX_TURNS, "log": w.log })
@@ -376,11 +433,7 @@ impl Live {
             s.queue_transaction(|| {
                 self.save_watch(&s, tid, on.then(Watch::default).as_ref())?;
                 if !on {
-                    for item in s.queue_list(tid).map_err(crate::e)? {
-                        if item.who.as_deref() == Some(WHO) {
-                            s.queue_remove(item.id).map_err(crate::e)?;
-                        }
-                    }
+                    cancel_fixes(&s, tid)?;
                 }
                 Ok(())
             })
@@ -502,9 +555,15 @@ impl Live {
                 Some(ask) => (decided, ask),
                 // Nothing to send: this read is recorded now.
                 None => {
-                    if self
-                        .save_watch(&s, tid, (!decided.landed).then_some(&next))
-                        .is_err()
+                    if s.queue_transaction(|| {
+                        self.save_watch(&s, tid, (!decided.landed).then_some(&next))?;
+                        if next.stopped || decided.landed {
+                            cancel_fixes(&s, tid)?;
+                        }
+                        Ok(())
+                    })
+                    .inspect_err(|e| eprintln!("PR watch {tid} update failed: {e}"))
+                    .is_err()
                     {
                         return;
                     }
@@ -601,7 +660,7 @@ impl Live {
         let _ = self.events.send(
             "thread://pr_watch",
             json!({ "thread_id": tid, "verdict": verdict(st), "number": st.number, "url": st.url, "note": plan.note,
-                    "fix": fix, "fixes": fixes, "tries": tries, "watching": !plan.landed }),
+                    "fix": fix, "fixes": fixes, "tries": tries, "watching": !plan.landed && !plan.stopped }),
         );
     }
 
@@ -793,6 +852,70 @@ mod tests {
             delete_branch: false,
             queued: false,
         }
+    }
+
+    #[test]
+    fn ten_red_heads_stop_the_watch() {
+        let mut w = Watch::default();
+        for i in 0..12 {
+            let red = pr(&i.to_string(), "MERGEABLE", &[("ci", "fail")]);
+            let p = step(&mut w, &red, None, i * 4_000_000);
+            if i >= 6 {
+                assert!(p.ask.is_none());
+                if i == 6 {
+                    assert!(p.note.unwrap().contains("Stopped"));
+                    assert!(w.log.last().unwrap().text.contains("Stopped"));
+                }
+            }
+        }
+        assert_eq!(w.fixes, 6);
+    }
+
+    #[test]
+    fn pending_keeps_the_streak_but_green_resets_it() {
+        let mut w = Watch::default();
+        for i in 0..12 {
+            let h = i.to_string();
+            let now = i * 4_000_000;
+            if i == 6 {
+                step(&mut w, &pr(&h, "MERGEABLE", &[("ci", "pass")]), None, now);
+            }
+            step(
+                &mut w,
+                &pr(&h, "MERGEABLE", &[("ci", "pending")]),
+                None,
+                now,
+            );
+            assert!(
+                step(&mut w, &pr(&h, "MERGEABLE", &[("ci", "fail")]), None, now)
+                    .ask
+                    .is_some()
+            );
+            assert_eq!(i % 6 + 1, i64::from(w.failing_heads));
+        }
+    }
+
+    #[test]
+    fn red_heads_wait_longer_and_retry_after_backoff() {
+        let mut w = Watch::default();
+        let red = |h| pr(h, "MERGEABLE", &[("ci", "fail")]);
+        assert!(step(&mut w, &red("a"), None, 0).ask.is_some());
+        assert!(step(&mut w, &red("b"), None, 59_999).ask.is_none());
+        assert!(step(&mut w, &red("b"), None, 60_000).ask.is_some());
+        assert!(step(&mut w, &red("c"), None, 179_999).ask.is_none());
+        assert!(step(&mut w, &red("c"), None, 180_000).ask.is_some());
+    }
+
+    #[test]
+    fn watch_history_is_bounded() {
+        let mut w = Watch::default();
+        for i in 0..300 {
+            let st = pr(&i.to_string(), "MERGEABLE", &[]);
+            w.knew(&st.head_sha, &[("rui".into(), true)]);
+            let d = detail(vec![(None, false, vec![said(i, "rui", "MEMBER", "fix")])]);
+            step(&mut w, &st, Some(&d), i as i64 * 4_000_000);
+        }
+        assert!(w.previous.len() <= 256 && w.sent.len() <= 256);
     }
 
     #[test]

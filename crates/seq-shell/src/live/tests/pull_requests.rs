@@ -1155,3 +1155,39 @@ async fn the_panel_reads_queue_membership_and_ejection() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_red_streak_stops_in_the_panel_and_chat() {
+    let (dir, app, tid, gh) = pr_thread("pr-stop");
+    let live = &app.live;
+    live.store.guard().set_status(tid, "running").unwrap();
+    for n in 0..12 {
+        gh.set(world(
+            view(&format!("{n:040x}"), "MERGEABLE", &[("build", "FAILURE")]),
+            graphql(&[]),
+        ));
+        if n == 0 {
+            live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+        } else {
+            live.thread_pr_status(tid, gh.path.clone()).await;
+        }
+    }
+    let w = live.pr_watch_state(tid);
+    assert_eq!(w["watching"], false);
+    assert!(w["log"].as_array().unwrap().last().unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .contains("Stopped"));
+    let s = live.store.guard();
+    assert_eq!(
+        s.messages(tid, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.body.contains("Stopped"))
+            .count(),
+        1
+    );
+    assert!(s.queue_list(tid).unwrap().is_empty());
+    drop(s);
+    let _ = std::fs::remove_dir_all(dir);
+}
