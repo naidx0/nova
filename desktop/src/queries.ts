@@ -47,6 +47,18 @@ function persisted(stream: Stream, messages: Data[] = []) {
   return (stream.finished || stream.author != null) && parts.length > 0 && parts.reverse().join("").endsWith(stream.text);
 }
 
+// A turn that is running and has said nothing since the last prompt cannot own a finished stream: it is the reply of
+// the turn before, which a steer stopped (steering starts the next turn at once, so the thread is never idle).
+function staleAfterSteer(stream: Stream, running: boolean, messages: Data[] = []) {
+  if (!stream.finished || !running) return false;
+  for (let i = messages.length - 1; i >= 0; --i) {
+    const row = messages[i];
+    if (row.role === "user") return true;
+    if (!row.kind || row.kind === "text") return false;
+  }
+  return false;
+}
+
 // A renderer has one bridge. Handles are cheap to make during render. Only subscribing creates a read or
 // promotes a cached detail, so an abandoned React render cannot hold a thread or change eviction order.
 export class QueryStore {
@@ -170,6 +182,10 @@ export class QueryStore {
         && persisted(stream, result.data.messages)) {
         this.pending.delete(id);
         this.turns.delete(id);
+        this.publish(id);
+      } else if (detail?.thread_id === id && stream
+        && staleAfterSteer(stream, detail.turn_started_at_ms != null, result.data.messages)) {
+        this.pending.delete(id);
         this.publish(id);
       }
     }
