@@ -152,3 +152,31 @@ test("the actions load with the first coding thread and the runs with the Termin
   assert.doesNotMatch(bench, /from "\.\/action_runs"/);
   assert.match(bench, /<TerminalTool scope=\{scope\} theme=\{prefs\.theme\} run=\{p\.run\} open=\{open\} \/>/);
 });
+
+test("a new worktree's setup notice: Open only shows the Approve dialog with what the project runs now, never runs it", async () => {
+  const { notice } = await import("../src/message_base");
+  const raise = notice.needsYou;
+  let open: (() => void) | undefined;
+  notice.needsYou = (_id, _text, o) => void (open = o);
+  // While the notice was up the project changed its setup, to a command already trusted: Open must still only ask.
+  const now = action("setup", { command: "npm ci", kind: "setup", source: ".nova/actions.json", trusted: true, runOnWorktreeCreate: true });
+  const calls: string[] = [];
+  answer = async (method) => {
+    calls.push(method);
+    if (method === "actions.list") return { folder: "/w", actions: [action("npm run dev"), now], primary: null, error: null, runs: [] };
+    throw Error(method + " must not be called");
+  };
+  const asked: unknown[] = [];
+  const off = actions.askWith((a) => asked.push(a));
+  try {
+    actions.askSetup({ thread: "7", folder: "/w", name: "setup", command: "npm install" });
+    assert.ok(open, "the notice has an Open");
+    open!();
+    for (let i = 0; i < 20 && !asked.length; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(calls, ["actions.list"], "a read, never a run");
+    assert.deepEqual(asked, [{ scope: { thread: "7" }, folder: "/w", action: now }], "the dialog shows the command the project runs now");
+  } finally {
+    off();
+    notice.needsYou = raise;
+  }
+});

@@ -295,13 +295,18 @@ export function Approve({ action, run, close }: { action: ProjectAction; run: ()
 }
 
 // A new worktree's project asks for its setup and the person has not said yes to that command yet: a notice that
-// needs them, whose Open asks the engine again and shows its answer in the Approve dialog, the command in full.
+// needs them. Its Open only reads what the action runs now (`actions.list`) and shows it in the Approve dialog, the
+// command in full; nothing runs until the dialog's Run, even a command trusted since.
 export function askSetup(p: { thread?: string; folder?: string; name?: string; command?: string }) {
   if (!p.thread || !p.folder || !p.name || !p.command) return;
   const { thread, folder, name } = p;
   notice.needsYou("needs-you", "Set up the new worktree?", () =>
-    void rpc("actions.run", { thread, name }).then(
-      (answer) => ("approve" in answer ? asked({ scope: { thread }, folder, action: answer.approve }) : seen([answer])),
-      (err) => failed("Could not run " + name, err),
+    void rpc("actions.list", { thread }).then(
+      (list) => {
+        const action = list.actions.find((a) => a.name === name);
+        if (action) asked({ scope: { thread }, folder, action });
+        else failed("Could not find " + name, "The project no longer offers it.");
+      },
+      (err) => failed("Could not read " + name, err),
     ));
 }
