@@ -18,7 +18,6 @@ import {
   Monitor,
   MachineBadge,
   GitBranch,
-  GitPullRequest,
   PanelRight,
   Search,
   Artifact,
@@ -74,6 +73,7 @@ const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ d
 // The Review tool and its stylesheet load the first time it opens.
 const ReviewPanel = lazy(() =>
   Promise.all([import("./review_panel"), import("./review_panel.css")]).then(([m]) => ({ default: m.ReviewPanel })));
+const PrPanel = lazy(() => import("./pr_panel"));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
   return (
     <Suspense fallback={<small>Opening file...</small>}>
@@ -961,6 +961,12 @@ export function Workbench({
           : <Browser start={(p as Data).url} hidden={hidden || !front} scope={scope} teachProject={teachProject} />;
       case "Traces":
         return <Traces rows={traces} />;
+      case "Pull request":
+        return (
+          <Suspense fallback={<small>Opening pull request...</small>}>
+            <PrPanel thread={scope.thread} hidden={hidden || !front} />
+          </Suspense>
+        );
     }
   }
   return (
@@ -1222,9 +1228,10 @@ export function Overview({
           <Row icon={Monitor} label={machine} />
           {thread.pr_number && (
             <Row
-              icon={GitPullRequest}
+              icon={toolIcons["Pull request"]}
               label={`#${thread.pr_number}`}
               value={thread.pr_state || "Open"}
+              onClick={() => open({ tool: "Pull request" })}
             />
           )}
         </Section>

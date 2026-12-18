@@ -1902,7 +1902,8 @@ impl Api {
     }
 
     /// A thread's pull request as `gh pr view` reads it now: `{state: open|draft|merged|closed, number, title, url,
-    /// head, head_sha, base, checks:[all,failed,pending], check_rows:[{name,state,url}], mergeable, review, reviews:[{author,state,body}], created_at, body}`,
+    /// author, head, head_sha, base, additions, deletions, checks:[all,failed,pending], check_rows:[{name,state,url}],
+    /// mergeable, merge_state, review, reviews:[{author,state,body}], created_at, body, mergeability}`,
     /// `{state:"none"}` when the session has none, `{state:"unknown", why}` when gh cannot answer. A read lands on
     /// the session row too.
     pub async fn thread_pr_status(&self, thread_id: i64) -> R<serde_json::Value> {
@@ -1911,18 +1912,11 @@ impl Api {
         Ok(lv.thread_pr_status(thread_id, path).await)
     }
 
-    /// Merge the hosted request at the reviewed head, then return its current status.
-    pub async fn pr_merge(
-        &self,
-        thread_id: i64,
-        url: String,
-        head: String,
-        base: String,
-    ) -> R<serde_json::Value> {
+    /// Everything thread `thread_id`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel").
+    pub async fn thread_pr_panel(&self, thread_id: i64) -> R<serde_json::Value> {
+        let lv = live_of(self)?;
         let path = std::env::var_os("PATH").unwrap_or_default();
-        live_of(self)?
-            .pr_merge(thread_id, url, head, base, path)
-            .await
+        Ok(lv.thread_pr_panel(thread_id, path).await)
     }
 
     /// Mark thread `thread_id`'s draft pull request ready for review, then answer as `thread_pr_status` does.
@@ -1949,16 +1943,17 @@ impl Api {
         live_of(self)?.thread_restore(thread_id, id).await
     }
 
-    /// Watch (`on`) thread `thread_id`'s pull request until it is green or merged, or stop: `{watching, verdict,
-    /// fixes}`. Each verdict change is told in the chat (a `system` row) and as `thread://pr_watch`; a failed
-    /// check or a conflict sends the thread's agent a fix turn, at most three per watch (`crate::pr_watch`).
+    /// Watch (`on`) thread `thread_id`'s pull request and fix it, or stop: `{watching, verdict, fixes, head, tries,
+    /// limit, log}`. Each verdict change is told in the chat (a `system` row) and as `thread://pr_watch`; a failed
+    /// check, a conflict or a new review comment sends the thread's agent one follow-up, at most three per head
+    /// commit (`crate::pr_watch`).
     pub async fn thread_pr_watch(&self, thread_id: i64, on: bool) -> R<serde_json::Value> {
         let lv = live_of(self)?;
         let path = std::env::var_os("PATH").unwrap_or_default();
         lv.pr_watch_set(thread_id, on, path).await
     }
 
-    /// Whether thread `thread_id`'s pull request is watched: `{watching, verdict, fixes}`.
+    /// Whether thread `thread_id`'s pull request is watched: `{watching, verdict, fixes, head, tries, limit, log}`.
     pub fn thread_pr_watch_state(&self, thread_id: i64) -> R<serde_json::Value> {
         Ok(live_of(self)?.pr_watch_state(thread_id))
     }

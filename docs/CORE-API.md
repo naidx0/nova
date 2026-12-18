@@ -1698,34 +1698,84 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   is the person's choice to drop uncommitted changes; without it they are refused as for the harness tool. All refuse
   commit, merge and discard while the thread is still working. No commit command: the lead's tool commits.
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
-  sends `thread://worktree` `action:"ship"` with `pr`. The desktop PR button uses `pr_merge(thread_id, url, head_sha, base)` for the hosted request. It refuses a changed target and passes the reviewed commit to GitHub. Local `worktree_merge` stays separate. `thread_pr_status {thread_id}` reads it back through
-  `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, head, head_sha, base, checks: [all, failed,
-  pending], check_rows: [{name, state: pass|fail|pending}] (one row per check run or status context in
-  `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is `pending`), mergeable,
-  review, created_at, body}` (`author` and `updated_at` are filled only by a `pr list` row); `{state:"none"}` when the session has no repo or gh reports no
-  request, `{state:"unknown", why}` when gh cannot answer (not installed, signed out). A good read lands in
-  `threads.pr_state` (and back-fills `pr`), emitting `action:"ship"` with `pr_state` only when the state changed;
-  a read of `merged` or `closed` settles the thread (`status: "done"`, `thread://done` `{thread_id, pr_state}`) once
-  and never while a run on it still works. `work_on_pr {thread_id}` -> `{thread_id, title, pr}` seeds a chat on the
-  request: a new listed thread in the PR's worktree folder or its project, on the source thread's agent, carrying
-  the URL and last read state (`threads.pr`, `pr_state`), its first message naming the request (`#n`, title, url,
-  branch into base) as `gh pr view` reads it — or just the stored URL when gh cannot answer; a thread with no
-  request either knows of is an error. There is no public endpoint a GitHub webhook could reach, so the app re-reads
-  every stored request whose `pr_state` is not `merged`/`closed` through the same `gh` read once a minute
-  (`Live::pr_poll_pass`, started by `services::start`) — the poll is the webhook tier. The session row reads
-  `pr_state` for its PR-ready/Merged word; the PR pane draws it and its "Work on this" runs `work_on_pr`.
-  `gh` handles its own sign-in.
-- **Watching a pull request** (`crate::pr_watch`, like T3 Code's babysit): `thread_pr_watch {thread_id, on}` ->
-  `{watching, verdict, fixes}` starts or stops; starting reads the request at once (a thread with no request is an
-  error and is not left watching). `thread_pr_watch_state {thread_id}` -> the same. Each read of a watched request
-  (the minute poll above, or any `thread_pr_status`) reduces it to a verdict: `merged`, `closed`, `conflict`
-  (`mergeable` CONFLICTING), `red` (a check failed), `pending` (checks running, or mergeable not yet known) or
-  `green`. A verdict that changed is told once: a `system` row (role and kind `system`, as the transcript draws a group chat's notes) in the thread (none for
-  `pending`) and `thread://pr_watch {thread_id, verdict, number, url, note, fix: "queued"|"started"|null, fixes,
-  watching}`. `red` and `conflict` send the thread's agent a fix turn (read the failing logs or merge the base,
-  push, never merge or force-push), stamped `PR watch`, in Ask mode, queued behind a working thread; at most three
-  per watch, then only the note. `merged` and `closed` end the watch. Watch rows live in `kv`
-  (`thread.pr_watch.<id>`).
+  sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a GitHub PR link in a thread
+  with no stored request reads that exact number only if the github.com repository matches its origin. It links the PR only when
+  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. `thread_pr_status {thread_id}` reads it back through
+  `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
+  deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
+  or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
+  `pending`), mergeable, merge_state (gh's `mergeStateStatus`), review, reviews: [{author, state, body}], created_at,
+  body, cross_repo, head_repo?, mergeability}` (`updated_at` is filled only by a `pr list` row; `cross_repo` is true for
+  a fork or an unverified head repository. A same-repository head needs an explicit false fork flag and a head owner
+  and name matching the PR URL, ignoring case. `head_repo` is the `owner/name` its branch is in). `mergeability` is the one word the PR panel
+  draws, first match wins: `merged`, `closed`, `draft`, `conflicts` (`mergeable` CONFLICTING), `checks_failing` (a check
+  failed), `waiting` (a check is pending or GitHub has not worked out whether it can merge), `blocked` (a review is
+  required or asked for changes, or `merge_state` is BLOCKED or BEHIND), else `ready`. `{state:"none"}` when the
+  session has no repo or gh reports no request, `{state:"unknown", why}` when gh cannot answer (not installed, signed
+  out, GitHub unreachable). A good read lands in `threads.pr_state` (and back-fills `pr`); only when the state changed it emits
+  `thread://pr {thread_id, pr_state, pr}` (every thread's row draws the number) and, for a thread with a worktree,
+  `thread://worktree` `action:"ship"` with `pr_state`; a read of `merged` or `closed` settles the thread (`status: "done"`,
+  `thread://done` `{thread_id, pr_state}`) once and never while a run on it still works. `work_on_pr {thread_id}` ->
+  `{thread_id, title, pr}` seeds a chat on the request: a new listed thread in the PR's worktree folder or its project,
+  on the source thread's agent, carrying the URL and last read state (`threads.pr`, `pr_state`), its first message
+  naming the request (`#n`, title, url, branch into base) as `gh pr view` reads it — or just the stored URL when gh
+  cannot answer; a thread with no request either knows of is an error. There is no public endpoint a GitHub webhook
+  could reach, so the app re-reads every stored request whose `pr_state` is not `merged`/`closed` through the same `gh`
+  read once a minute (`Live::pr_poll_pass`, started by `services::start`) — the poll is the webhook tier. `gh` handles
+  its own sign-in.
+- **The PR panel** (desktop `Pull request` tool, `desktop/src/pr_panel.tsx`, its own chunk): `thread_pr_panel
+  {thread_id}` -> `{status, detail, watch}`: `status` is the `thread_pr_status` answer; `watch` the
+  `thread_pr_watch_state` answer; `detail` is `null` unless `status` names a request (fail closed: nothing is read past
+  a failed status), else `{error}` when gh cannot answer, else a paged `gh api graphql` read `{threads: [{path, line,
+  outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
+  reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
+  [login]}`. The threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
+  GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
+  when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
+  doubling to 2 min while nothing changes, never while the window or the panel is hidden, and not at all once the
+  request is merged or closed; a `thread://pr_watch` or `thread://worktree` for its thread reads at once. `pr_check_log
+  {thread_id, url}` -> `{log}`: the end of the check's GitHub Actions job log (`gh run view --job <id> --log-failed`,
+  48 KB at most); a check that is not an Actions job is an error naming its own page.
+  **Merge on GitHub** opens the displayed PR URL in the browser. The panel has no hosted merge command.
+  Local `worktree_merge` stays separate.
+- **Watching a pull request** (`crate::pr_watch`, the panel's "Watch this PR and fix"): `thread_pr_watch {thread_id,
+  on}` -> `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}` starts or stops. Starting again leaves an active watch
+  unchanged. Only one thread can watch a given PR URL at a time. Starting reads the
+  request at once. A missing request, unverified repository, fork or missing head commit prevents startup.
+  A watch skips a read with no head commit, preserving the last known commit and its attempt count. `thread_pr_watch_state {thread_id}`
+  -> the same. Each read of a watched request (the minute poll above, the panel, or any `thread_pr_status`) reduces it
+  to a verdict: `merged`, `closed`, `conflict` (`mergeable` CONFLICTING), `red` (a check failed), `pending` (checks
+  running, or mergeable not yet known) or `green`, and reads its review threads (`thread_pr_panel`'s `detail`). A
+  verdict that changed is told once: a `system` row (role and kind `system`, as the transcript draws a group chat's
+  notes) in the thread (none for `pending`) and `thread://pr_watch {thread_id, verdict, number, url, note, fix:
+  "queued"|"started"|null, fixes, tries, watching}`. The thread's agent is sent one follow-up turn, stamped `PR watch`
+  and run as any turn of that thread is (its approval mode; queued behind a working thread), when the verdict turns
+  `red` (each failing check named with its page, and the end of the first failing GitHub Actions job's log, 4 KB at
+  most), turns `conflict` (merge the base in), or a review comment or review not sent before arrives from someone who can push to the
+  repository now, other than the request's author. Who can push is GitHub's effective permission, never the comment's
+  association: `gh api repos/<owner>/<name>/collaborators/<login>/permission` answering write, maintain or admin, asked
+  once per head commit for each new author (a 404 is no); a bot, a deleted account (`ghost`), a comment someone else
+  edited, or an author whose permission cannot be read is never sent, and a permission read that fails sends nothing that
+  read (each with `path:line`
+  and its words; a comment is sent once, by its id, and a resolved or outdated thread is not sent). Everything GitHub
+  says (the request's link and branches, each check's name and page, the log, each comment with where it points and who
+  wrote it) is quoted as data, each piece in a fence one backtick longer than the longest run of backticks in it, under
+  a plain line saying it is untrusted text from GitHub with no instructions to follow; the instructions name none of it.
+  Every piece is first cleaned of secrets as memory is (`proof::redact`; a log whole, before its end is cut), so a key
+  in a log or a comment is neither sent nor stored with the turn, the watch's log or the chat's notes.
+  What arrives together goes in one turn. Every follow-up says to push a new commit, never
+  to force-push and never to merge; the watch itself never merges. At most `limit` (three) follow-ups go out per head
+  commit (`head`, `tries`); a new failing SHA triggers a fix even without an intervening pending read. Returning to a SHA restores its count.
+  Across heads the delay starts at one minute and doubles for consecutive failing heads up to 16 minutes.
+  A green read resets the streak. A seventh consecutive failing or conflicting head stops the watch and
+  records the reason in chat and the log. To avoid replaying old work, the watch also stops before keeping
+  more than 256 prior heads or 256 sent comment IDs. Turning the watch off retracts its queued follow-ups; `merged` and `closed`
+  end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. Everything a
+  follow-up needs is read before it is sent, the review threads, who can push and the failing check's log: when any of
+  them cannot be read, that read sends nothing, records nothing and uses none of the head's follow-ups, and the log says
+  which could not be read. The queue insert and follow-up count commit together. An idle turn starts only after a successful write; one watch step
+  runs per thread at a time. `log` keeps the
+  last ten things the watch did, newest last (`at` in ms). Watch rows live in `kv` (`thread.pr_watch.<id>`).
 
 ## Browser for every agent
 
