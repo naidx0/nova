@@ -155,3 +155,19 @@ test("the command scans the diff against the base, names file:line with a hint, 
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /src\/new\.rs:1: cloned_ref_to_slice_refs/);
 });
+
+test("cloned_ref_to_slice_refs: equality macros borrow each operand (#454)", () => {
+  assert.deepEqual(rules(`assert_eq!(live.hub.pending_ids(), [old.clone()]);
+    assert_ne!([self.id.clone()], ids, "stale");
+    assert_eq!(
+        lookup(a, b),
+        [id.clone(),],
+    );`), Array(3).fill("cloned_ref_to_slice_refs"));
+  assert.deepEqual(rules(`consume([id.clone()]);
+    assert_eq!(consume([id.clone()]), vec![id.clone()]);
+    assert_eq!(ids, [id.clone(), other]);
+    assert_eq!(ids, std::slice::from_ref(&id));
+    // assert_eq!(ids, [id.clone()]);
+    #[allow(clippy::cloned_ref_to_slice_refs)]
+    fn f() { assert_eq!(ids, [id.clone()]); }`), []);
+});

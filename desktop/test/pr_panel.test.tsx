@@ -645,6 +645,49 @@ test("the confirmation offers every method the repository allows, starting at it
   }
 });
 
+test("the merge methods are one radio group: arrows move the choice and focus, wrapping, and Tab stops once", async () => {
+  const three = { ...detail, methods: ["merge", "squash", "rebase"] as PrDetail["methods"] };
+  const view = await mount({ status: status(), detail: three, watch, merge: merge({ methods: ["merge", "squash", "rebase"] }) });
+  try {
+    await view.click("Merge");
+    const radios = () => [...view.host.querySelectorAll('[aria-label="Merge method"] [role="radio"]')] as HTMLButtonElement[];
+    const state = () => radios().map((b) => [b.textContent, b.getAttribute("aria-checked"), b.tabIndex]);
+    assert.deepEqual(state(), [["Merge commit", "false", -1], ["Squash", "true", 0], ["Rebase", "false", -1]],
+      "only the chosen method is a Tab stop");
+    const press = (key: string) => React.act(async () => {
+      const at = view.host.ownerDocument.activeElement as HTMLElement;
+      at.dispatchEvent(new (view.host.ownerDocument.defaultView as any).KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+    await React.act(async () => radios()[1].focus());
+    const steps: [string, string][] = [["ArrowRight", "Rebase"], ["ArrowDown", "Merge commit"], ["ArrowLeft", "Rebase"],
+      ["ArrowUp", "Squash"], ["Home", "Merge commit"], ["End", "Rebase"]];
+    for (const [key, want] of steps) {
+      await press(key);
+      const chosen = radios().find((b) => b.getAttribute("aria-checked") === "true")!;
+      assert.equal(chosen.textContent, want, key);
+      assert.ok(view.host.ownerDocument.activeElement === chosen, key + " moves focus with the choice");
+      assert.equal(chosen.tabIndex, 0, key);
+    }
+    assert.ok(view.host.textContent.includes("rebased onto it"), "the question names the method the keys chose");
+    await press("a");
+    assert.equal(radios().find((b) => b.getAttribute("aria-checked") === "true")!.textContent, "Rebase", "other keys change nothing");
+  } finally {
+    await view.done();
+  }
+});
+
+test("a merge the panel cannot confirm offers one Refresh, even when the details read failed too", () => {
+  for (const state of ["unknown", "refused"] as const) {
+    const html = draw({ status: status(), detail: { error: "HTTP 502: Bad Gateway." }, watch,
+      merge: merge({ state, can_merge: false, reason: "GitHub refused the merge." }) });
+    assert.ok(html.includes("Details could not be read"), state);
+    assert.equal(html.match(/Refresh<\/button>/g)?.length, 1, state);
+  }
+  // Positive control: with the merge row quiet, the details notice keeps its own Refresh.
+  const idle = draw({ status: status(), detail: { error: "HTTP 502: Bad Gateway." }, watch, merge: merge({ can_merge: false }) });
+  assert.match(idle, /prNotice.*Refresh<\/button>/);
+});
+
 test("a repository whose merge method GitHub did not report offers no Merge and says why", () => {
   const unknown: PrDetail = { ...detail, method: null, methods: [] };
   // The engine refuses with no method known; even a stale can_merge never enables Merge here.

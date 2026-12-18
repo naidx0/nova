@@ -66,7 +66,6 @@
   --space-6: 6px;
   --icon-sm: 14px;
   --pill: 999px;
-  --space-6: 6px;
   --space-8: 8px;
   --space-10: 10px;
   --space-12: 12px;
@@ -80,7 +79,6 @@
   --notice-control: 22px;
   --notice-glyph: 14px;
   --notice-text-min: 24ch;
-  --icon-sm: 16px;
   --inline-body-height: min(45vh, 400px);
   --inline-preview-height: min(40vh, 360px);
   --inline-image-height: min(30vh, 260px);
