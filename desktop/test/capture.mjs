@@ -585,7 +585,8 @@ try {
       return {
         glass: card.backgroundColor === glass && card.backdropFilter.includes("blur(40px)"),
         line: !!title && getComputedStyle(title).whiteSpace === "nowrap" && box.height <= 30,
-        icon: !!el.querySelector(".toastIcon svg"),
+        // Undo's glyph is there for when the notice has no room for its line; with room it is not shown.
+        icon: [...el.querySelectorAll(".toastIcon")].some((n) => getComputedStyle(n).display !== "none"),
         // The close button is the kit's ghost action: no fill at rest, in either theme.
         close: getComputedStyle(el.querySelector(".toastClose")).backgroundColor,
         // In the title's box, where the title starts, level with the bar's middle; the title's text alone hidden.

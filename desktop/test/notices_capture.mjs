@@ -117,13 +117,29 @@ try {
     await pill.focus();
     const full = pill.locator(".toastFull");
     await full.waitFor();
-    const look = await full.evaluate((el) => ({ text: el.textContent, top: el.getBoundingClientRect().top,
-      bar: el.closest("header").getBoundingClientRect().bottom }));
-    if (look.text !== text || look.top < look.bar) throw Error("the whole line does not open below the bar (" + where + "): " + JSON.stringify(look));
+    const look = await full.evaluate((el) => {
+      const r = el.getBoundingClientRect(), pane = document.querySelector(".pane.center").getBoundingClientRect();
+      return { text: el.querySelector("span").textContent, top: r.top, right: r.right,
+        bar: el.closest("header").getBoundingClientRect().bottom, pane: pane.right };
+    });
+    if (look.text !== text || look.top < look.bar || look.right > look.pane)
+      throw Error("the whole line does not open below the bar, in the chat pane (" + where + "): " + JSON.stringify(look));
     return async () => {
       await page.keyboard.press("Escape");
       await full.waitFor({ state: "detached" });
     };
+  };
+  // With no room for its line, the notice is its glyph: in the title's box, 28 px at most, its line still read whole
+  // by the live region, and focus opens the whole text (with the action, if it has one) below the bar.
+  const glyphOf = async (pill, text, where) => {
+    await pill.waitFor();
+    await clear(pill, where);
+    const look = await pill.evaluate((el) => ({
+      width: el.getBoundingClientRect().width, line: el.querySelector(".toastTitle")?.textContent,
+      icon: getComputedStyle(el.querySelector(".toastIcon")).display,
+    }));
+    if (look.width > 28.5 || look.line !== text || look.icon === "none") throw Error("not a glyph (" + where + "): " + JSON.stringify(look));
+    await disclose(pill, text, where);
   };
   // Where the composer and the sidebar's list are, to the hundredth of a pixel: a notice must move neither.
   const layout = () => page.evaluate(() => Object.fromEntries([
@@ -200,14 +216,16 @@ try {
     await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
     await page.waitForTimeout(450);
     await shot("archive-" + theme);
-    // The narrow window, with the same notice: the title's box has no room, so it is drawn nowhere until the window
-    // widens again.
+    // The narrow window, with the same notice: no room for its line in the title's box, so it is its glyph, and focus
+    // opens its whole text with Undo below the bar.
     await page.setViewportSize(narrow);
     await page.waitForTimeout(450);
+    const archived = toasts.filter({ hasText: "Archived" }).first();
+    await glyphOf(archived, "Archived", "narrow, 760 px, sidebar open");
     await shot("narrow-" + theme);
-    await page.setViewportSize(wide);
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await archived.locator(".toastFull").getByRole("button", { name: "Undo", exact: true }).click();
     await row.waitFor();
+    await page.setViewportSize(wide);
     await clearToasts();
     // An error in the composer: a picture it cannot send.
     await page.locator(".composer").evaluate((el) => {
@@ -267,15 +285,14 @@ try {
           const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
           const name = "slot-" + width + "-" + (open ? "open" : "folded") + "-" + lines + "-" + theme;
           if (room < 160) {
-            // No room in the title's box: the notice is drawn nowhere, and nothing moves or hides for it.
-            await pill.waitFor({ state: "attached" });
+            // No room for the line in the title's box: the notice is its glyph, and nothing moves or hides for it.
             await page.waitForTimeout(450);
-            const seen = await pill.evaluate((el) => getComputedStyle(el).visibility);
-            if (seen !== "hidden") throw Error("a notice with no room shows (" + where + ", " + room + " px)");
+            await glyphOf(pill, text, where);
             same(before, await layout(), where);
             same(controls, await reach(), where + ", controls");
-            console.log(where, "no room:", Math.round(room), "px");
+            console.log(where, "glyph in", Math.round(room), "px");
             if (lines === "two") await shot(name);
+            await page.keyboard.press("Escape");
             await clearToasts();
             continue;
           }
@@ -300,6 +317,66 @@ try {
         }
       }
     }
+    // The narrowest window beside the widest sidebar: 940 px and 440 px. The notice is its glyph there too.
+    await page.setViewportSize({ width: 940, height: 700 });
+    await showSidebar(true);
+    const edge = page.locator('[role=separator][aria-label="Sidebar width"]');
+    const dragEdge = async (by) => {
+      const b = await edge.boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + 240);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2 + by, b.y + 240, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(700);
+    };
+    const sideWidth = () => page.locator(".sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    const was = await sideWidth();
+    await dragEdge(440 - was);
+    if (await sideWidth() !== 440) throw Error("the sidebar is not 440 px: " + await sideWidth());
+    {
+      const text = "The engine stopped answering.", where = "940 by 700 beside a 440 px sidebar";
+      const before = await layout(), controls = await reach();
+      await page.evaluate((t) => void Promise.reject(new Error(t)), text);
+      await page.waitForTimeout(450);
+      await glyphOf(toasts.filter({ hasText: text }).first(), text, where);
+      same(before, await layout(), where);
+      same(controls, await reach(), where + ", controls");
+      await shot("glyph-940-" + theme);
+      await page.keyboard.press("Escape");
+      await clearToasts();
+    }
+    await dragEdge(was - 440);
+    // With Tools open, the sheet stays in the chat pane: "Open a tool" keeps its place and its pointer. Esc closes a
+    // sheet the pointer opened while the composer has focus.
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await click("Tools");
+    const add = page.getByTitle("Open a tool", { exact: true });
+    await add.waitFor();
+    {
+      const text = "Could not open the page: the preview server on port 4321 refused the connection twice.";
+      const where = "1100 by 800, Tools open";
+      await page.evaluate((t) => void Promise.reject(new Error(t)), text);
+      const pill = toasts.filter({ hasText: text.slice(0, 16) }).first();
+      await pill.waitFor();
+      await page.waitForTimeout(450);
+      await clear(pill, where);
+      const closeFull = await disclose(pill, text, where);
+      const hit = await add.evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      });
+      if (!hit) throw Error("the sheet takes Open a tool's pointer (" + where + ")");
+      await shot("sheet-tools-" + theme);
+      await closeFull();
+      await pill.hover();
+      await pill.locator(".toastFull").waitFor();
+      await page.locator("textarea").focus();
+      await page.keyboard.press("Escape");
+      await pill.locator(".toastFull").waitFor({ state: "detached" });
+      await page.mouse.move(640, 300);
+      await clearToasts();
+    }
+    await click("Tools");
     await page.setViewportSize(wide);
     await showSidebar(true);
   }
