@@ -1920,8 +1920,8 @@ impl Api {
         Ok(lv.thread_pr_panel(thread_id, path).await)
     }
 
-    /// Merge thread `thread_id`'s pull request at the `head` and `base` the panel showed, deleting its branch on GitHub
-    /// with `delete_branch`, a choice made against the repository default `delete_branch_default`: the merge book's
+    /// Merge thread `thread_id`'s pull request at the `head` and `base` the panel showed, by the `method` its
+    /// confirmation named, deleting its branch on GitHub with `delete_branch`, a choice made against the repository default `delete_branch_default`: the merge book's
     /// `{state, reason?, head, can_merge, method, delete_branch}` (docs/CORE-API.md, "The PR panel").
     #[allow(clippy::too_many_arguments)]
     pub async fn pr_merge(
@@ -1930,6 +1930,7 @@ impl Api {
         url: String,
         head: String,
         base: String,
+        method: sequence_core::worktree::MergeMethod,
         delete_branch: bool,
         delete_branch_default: bool,
     ) -> R<serde_json::Value> {
@@ -1937,6 +1938,7 @@ impl Api {
         let ask = crate::pr_merge::Ask {
             head,
             base,
+            method,
             delete_branch,
             delete_branch_default,
         };

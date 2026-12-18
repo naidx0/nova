@@ -2016,7 +2016,7 @@ impl PrStatus {
 }
 
 /// How a hosted pull request is merged: `gh pr merge --merge`, `--squash` or `--rebase`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MergeMethod {
     #[default]

@@ -510,13 +510,22 @@ impl Live {
                     });
                     self.pr_merge_read(tid, &st.url, *ticket, seen);
                 }
-                self.pr_watch_step(tid, &st, &at, &gh_path, detail).await;
+                self.pr_watch_step(tid, &st, &at, &gh_path, detail, &current)
+                    .await;
+                // The watch waited on GitHub: a read overtaken meanwhile wakes no routine and settles nothing.
+                if !current() {
+                    v["superseded"] = json!(true);
+                    return v;
+                }
                 // Item 11: checks that went from none failing to some wake the routines on `ci_failed`.
                 crate::routines::note_checks(tid, st.checks.1);
                 if matches!(st.state.as_str(), "merged" | "closed") {
                     self.pr_settle(tid, &st.state);
                 }
                 v
+            }
+            Ok(Err(e)) if e == "no pull request" && !current() => {
+                json!({ "state": "none", "superseded": true })
             }
             Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
             Ok(Err(e)) if !current() => json!({ "state": "unknown", "why": e, "superseded": true }),

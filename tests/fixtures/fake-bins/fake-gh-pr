@@ -18,7 +18,8 @@ caller may rewrite between calls:
                                    answer); `gh pr merge` succeeds and the request stays open, queued, and
                                    `--delete-branch` is refused, as gh refuses it with a required queue
      "merge_wait": 0,              seconds `gh pr merge` takes before it answers (a GitHub that does not answer)
-     "view_wait": 0}               seconds `gh pr view` takes, on the world as it was when the call began
+     "view_wait": 0,               seconds `gh pr view` takes, on the world as it was when the call began
+     "log_wait": 0}                seconds `gh run view --log-failed` takes, the same way
 
 `gh pr merge --match-head-commit <sha>` refuses as GitHub does when the view's `headRefOid` is another commit.
 
@@ -75,6 +76,7 @@ def main():
         print(json.dumps(value if isinstance(value, dict) else {"permission": value, "role_name": value, "user": {"login": login}}))
         return 0
     if head == ["run", "view"] and "--job" in args:
+        time.sleep(world.get("log_wait") or 0)
         job = args[args.index("--job") + 1]
         logs = world.get("logs", {})
         if job in logs and logs[job] is None:

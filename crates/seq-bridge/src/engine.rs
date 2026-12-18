@@ -713,6 +713,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             get(p, "url")?,
             get(p, "head")?,
             get(p, "base")?,
+            get(p, "method")?,
             get(p, "delete_branch")?,
             get(p, "delete_branch_default")?,
         ))?),

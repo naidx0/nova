@@ -760,7 +760,7 @@ test("PR panel, job log and one engine-held merge round trip through desktop IPC
   // An older client's merge, with no branch choice made against the repository default, never reaches GitHub.
   await assert.rejects(call("pr_merge", { thread_id, url, head, base: "main", method: "squash" }));
   assert.deepEqual(merges(), []);
-  const ask = { thread_id, url, head, base: "main", delete_branch: false, delete_branch_default: false };
+  const ask = { thread_id, url, head, base: "main", method: "squash", delete_branch: false, delete_branch_default: false };
   assert.equal((await call("pr_merge", ask)).state, "merging");
   let merge;
   for (let i = 0; i < 100 && merge?.state !== "merged"; i++) {

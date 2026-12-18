@@ -1188,6 +1188,7 @@ fn ask(head: &str, delete_branch: bool, delete_branch_default: bool) -> crate::p
     crate::pr_merge::Ask {
         head: head.into(),
         base: "main".into(),
+        method: worktree::MergeMethod::Squash,
         delete_branch,
         delete_branch_default,
     }
@@ -1592,5 +1593,117 @@ async fn an_older_read_landing_after_a_newer_one_changes_nothing() {
         .cloned()
         .collect();
     assert!(named_a.is_empty(), "{named_a:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A watched read for head A waits on its failing check's log while a newer read finds head B green: A's read is
+/// overtaken, so it sends no follow-up when its log arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overtaken_watch_read_sends_no_fix() {
+    let (dir, app, tid, gh) = pr_thread("pr-watch-overtaken");
+    let live = app.live.clone();
+    live.store.guard().set_status(tid, "running").unwrap();
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    live.pr_watch_set(tid, true, gh.path.clone()).await.unwrap();
+    assert!(queued(&live, tid).is_empty());
+    let mut w = world(
+        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
+        graphql(&[]),
+    );
+    w["log_wait"] = json!(1);
+    gh.set(w);
+    let (l, p) = (live.clone(), gh.path.clone());
+    let slow = tokio::spawn(async move { l.thread_pr_status(tid, p).await });
+    for _ in 0..200 {
+        if gh.calls().iter().any(|c| c.starts_with("run view")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    gh.set(world(
+        view(HEAD_B, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    let fresh = live.thread_pr_status(tid, gh.path.clone()).await;
+    assert_eq!(fresh["head_sha"], HEAD_B);
+    let old = slow.await.unwrap();
+    assert!(queued(&live, tid).is_empty(), "{:?}", queued(&live, tid));
+    assert_eq!(live.pr_watch_state(tid)["fixes"], 0);
+    assert_eq!(old["superseded"], true, "{old}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An older lookup that finds no request, answering after a newer read found one, is overtaken like any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overtaken_read_that_found_no_request_says_so() {
+    let (dir, app, tid, gh) = pr_thread("pr-stale-none");
+    let live = app.live.clone();
+    let mut w = world(Value::Null, graphql(&[]));
+    w["view_wait"] = json!(1);
+    gh.set(w);
+    let (l, p) = (live.clone(), gh.path.clone());
+    let slow = tokio::spawn(async move { l.thread_pr_panel(tid, p).await });
+    for _ in 0..200 {
+        if gh.calls().iter().any(|c| c.starts_with("pr view")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        graphql(&[]),
+    ));
+    let fresh = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(fresh["status"]["state"], "open");
+    let old = slow.await.unwrap();
+    assert_eq!(old["status"]["state"], "none");
+    assert_eq!(old["superseded"], true, "{old}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two threads show one request. One confirmed a squash; the other's newer read finds the repository now rebases:
+/// the first merge is refused before GitHub is asked, and must be confirmed again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_by_a_method_the_repository_no_longer_uses_is_refused() {
+    let (dir, app, tid, gh) = pr_thread("pr-merge-method");
+    let live = app.live.clone();
+    let other = {
+        let s = live.store.guard();
+        let folder = s.thread(tid).unwrap().unwrap().project.unwrap();
+        let t = s
+            .create_thread_as("Order form, again", "codex", None, "chat", Some(&folder))
+            .unwrap();
+        s.set_session_pr(t, URL).unwrap();
+        t
+    };
+    gh.set(world(
+        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
+        keeping(vec![]),
+    ));
+    let shown = live.thread_pr_panel(tid, gh.path.clone()).await;
+    assert_eq!(shown["merge"]["method"], "squash");
+    gh.edit(|w| {
+        let repo = &mut w["graphql"]["data"]["repository"];
+        repo["rebaseMergeAllowed"] = json!(true);
+        repo["viewerDefaultMergeMethod"] = json!("REBASE");
+    });
+    let elsewhere = live.thread_pr_panel(other, gh.path.clone()).await;
+    assert_eq!(elsewhere["merge"]["method"], "rebase");
+    let sent = live
+        .pr_merge(tid, URL.into(), ask(HEAD_A, false, false), gh.path.clone())
+        .await
+        .unwrap();
+    assert_eq!(sent["state"], "refused");
+    assert!(
+        sent["reason"]
+            .as_str()
+            .unwrap()
+            .contains("merge method changed"),
+        "{sent}"
+    );
+    assert!(gh.merges().is_empty(), "{:?}", gh.calls());
     let _ = std::fs::remove_dir_all(&dir);
 }

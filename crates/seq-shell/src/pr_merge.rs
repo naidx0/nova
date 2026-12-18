@@ -63,6 +63,8 @@ pub struct Seen {
 pub struct Ask {
     pub head: String,
     pub base: String,
+    /// The method the person's confirmation named.
+    pub method: MergeMethod,
     pub delete_branch: bool,
     pub delete_branch_default: bool,
 }
@@ -208,6 +210,9 @@ impl Book {
             Some((_, s)) if s.fork => Some("A pull request from a fork merges on GitHub."),
             Some((_, s)) if s.merged || s.queued => Some("GitHub is already merging it."),
             Some((_, s)) if !s.ready => Some("The pull request is not ready to merge."),
+            Some((_, s)) if s.method != ask.method => {
+                Some("The merge method changed. Confirm the merge again.")
+            }
             Some((_, s)) if s.delete_branch != ask.delete_branch_default => {
                 Some("The repository's branch setting changed. Review the merge again.")
             }
@@ -335,6 +340,7 @@ mod tests {
         Ask {
             head: head.into(),
             base: "main".into(),
+            method: MergeMethod::Squash,
             delete_branch: true,
             delete_branch_default: false,
         }

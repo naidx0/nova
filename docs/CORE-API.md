@@ -1744,15 +1744,20 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   the status's head (the last good read's head while GitHub cannot be read). Each panel read takes a ticket before it
   asks GitHub and lands only when no newer read did, so a slow read for an old head changes nothing; a status and
   detail that both came back are a good read, anything else a failed one. Every pull request read of a thread (panel,
-  poll or watch) also takes the thread's read generation: a read that a newer one overtook leaves no trace (no store
-  write, event, watch step, merge book entry or settle) and answers with `superseded: true` (on the status, and on the
-  panel read), which the panel drops. `can_merge` holds only when the state is `idle`, the newest
+  poll or watch) also takes the thread's read generation, and checks it is still the newest before each side effect:
+  after GitHub answers (before any store write, event, merge book entry or watch step), after every wait of the watch
+  step on GitHub (before it notes, records or sends a follow-up), and before the routines' check count and settling. A
+  read a newer one overtook stops at the first such check, from there on writing, emitting, sending and settling
+  nothing, and answers with `superseded: true` (on the status, `none` included, and on the panel read). The panel never
+  draws a superseded read: it reads again at once up to three times, then at its poll interval, keeping what it
+  shows. `can_merge` holds only when the state is `idle`, the newest
   read was good and named this head, and it said the request is ready (`mergeability` `ready`), open, not queued and
-  not from a fork, with a full head commit. `pr_merge {thread_id, url, head, base, delete_branch,
-  delete_branch_default}` -> the same `merge` shape. `url` must be the thread's stored request (else an error). For a
+  not from a fork, with a full head commit. `pr_merge {thread_id, url, head, base, method, delete_branch,
+  delete_branch_default}` -> the same `merge` shape; `method` is the one the person's confirmation named. `url` must be the thread's stored request (else an error). For a
   head that is `merging`, `queued`, `merged`, `unknown`, or `refused` since its last good read, or whose gh process is
   still running, it answers that state again and asks GitHub nothing: a retry after a refusal needs a new good read of
-  that head first. It is `refused` when `can_merge` does not hold for this exact `head` and `base`, or
+  that head first. It is `refused` when `can_merge` does not hold for this exact `head` and `base`, when `method`
+  differs from the newest read's (another thread's read counts: the book is per request; "confirm the merge again"), or
   `delete_branch_default` (the repository default the person's branch choice was seeded from) differs from the newest
   read's `delete_branch`. Else it answers `merging` at once and runs `gh pr merge <url> --<method> --match-head-commit
   <head>` in the background, adding `--delete-branch --repo <host/owner/name>` (gh deletes the branch on GitHub only and

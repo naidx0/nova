@@ -490,7 +490,9 @@ impl Live {
     /// cannot be read nothing is sent and nothing is recorded, so the next read decides again with all its follow-ups
     /// left. [`plan`] decides under the store's lock, and one step per thread runs at a time, so two reads never send
     /// the same follow-up twice. A verdict that changed is told in the chat once and emitted as `thread://pr_watch`; a
-    /// follow-up is recorded once it went; landed ends the watch. An unwatched thread is left alone.
+    /// follow-up is recorded once it went; landed ends the watch. An unwatched thread is left alone. `current` says
+    /// whether the read that called it is still the thread's newest: it is asked after every wait on GitHub, and a
+    /// read a newer one overtook stops there, sending and recording nothing.
     pub(crate) async fn pr_watch_step(
         &self,
         tid: i64,
@@ -498,6 +500,7 @@ impl Live {
         dir: &std::path::Path,
         path: &std::ffi::OsStr,
         panel: Option<crate::R<PrDetail>>,
+        current: &(dyn Fn() -> bool + Sync),
     ) {
         if self.watch_row(tid).is_none() || !self.pr_steps.guard().insert(tid) {
             return;
@@ -517,6 +520,9 @@ impl Live {
                         .await
                 }
             };
+            if !current() {
+                return;
+            }
             match read {
                 Ok(d) => Some(d),
                 Err(_) => {
@@ -550,6 +556,9 @@ impl Live {
                         worktree::pr_can_push(d, &url, &who, p, o)
                     })
                     .await;
+                if !current() {
+                    return;
+                }
                 match read {
                     Ok(can) => answers.push((login, can)),
                     Err(_) => {
@@ -616,7 +625,9 @@ impl Live {
                     .await
                 {
                     // Cleaned whole, then cut: a key that straddles the cut is still found.
+                    Ok(_) if !current() => return,
                     Ok(log) => Some((c.name.clone(), tail(&clean(&log)).to_string())),
+                    Err(_) if !current() => return,
                     Err(_) => {
                         self.pr_watch_note(
                             tid,
