@@ -1,4 +1,4 @@
-//! The PR panel, its merge and its watch, against a fake gh (tests/fixtures/fake-bins/fake-gh-pr) on every platform.
+//! The PR panel and its watch, against a fake gh (tests/fixtures/fake-bins/fake-gh-pr) on every platform.
 use super::*;
 use sequence_core::worktree;
 
@@ -100,8 +100,6 @@ fn thread_at(line: u64, comments: Vec<Value>) -> Value {
 /// `gh api graphql`'s answer with these unresolved `threads`.
 fn graphql_of(threads: Vec<Value>) -> Value {
     json!({ "data": { "repository": {
-        "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": false,
-        "deleteBranchOnMerge": false, "viewerDefaultMergeMethod": "SQUASH",
         "pullRequest": { "participants": { "nodes": [{ "login": "ana" }, { "login": "rui" }] },
                          "reviews": { "nodes": [] }, "reviewThreads": { "nodes": threads } } } } })
 }
@@ -118,7 +116,7 @@ fn graphql(comments: &[(u64, u64, &str, &str)]) -> Value {
 
 fn world(view: Value, graphql: Value) -> Value {
     json!({ "auth": true, "view": view, "graphql": graphql, "perms": { "rui": "write" },
-            "logs": { "100": "== build\nerror: total expected 2, got 3" }, "merge": null })
+            "logs": { "100": "== build\nerror: total expected 2, got 3" } })
 }
 
 /// A live app and a thread in a git project whose stored request is [`URL`].
@@ -148,7 +146,7 @@ fn after_backoff(live: &Live, tid: i64) {
     s.set_kv(&key, &w.to_string()).unwrap();
 }
 
-/// The panel says whether a request can merge in one word, reads its review threads, people and merge methods, and
+/// The panel says whether a request can merge in one word, reads its review threads and people, and
 /// reads nothing past a status GitHub could not give.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_panel_reads_each_state_and_reads_nothing_past_an_unreachable_github() {
@@ -175,8 +173,6 @@ async fn the_panel_reads_each_state_and_reads_nothing_past_an_unreachable_github
         assert_eq!(v["detail"]["threads"][0]["path"], "src/form.ts");
         assert_eq!(v["detail"]["threads"][0]["line"], 12);
         assert_eq!(v["detail"]["participants"], json!(["ana", "rui"]));
-        assert_eq!(v["detail"]["methods"], json!(["merge", "squash"]));
-        assert_eq!(v["detail"]["default_method"], "squash");
         assert_eq!(v["watch"]["watching"], false);
     }
     // The comments cannot be read: the status stands, the detail says why.
@@ -207,91 +203,6 @@ async fn the_panel_reads_each_state_and_reads_nothing_past_an_unreachable_github
     assert_eq!(gh.calls()[before..], ["auth status".to_string()]);
     assert!(live.pr_watch_set(tid, true, gh.path.clone()).await.is_err());
     assert_eq!(live.pr_watch_state(tid)["watching"], false);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Merge refuses a head that moved since the panel showed it and asks GitHub for nothing; the shown head merges by the
-/// chosen method, deletes the branch on GitHub only, settles the thread and wraps its clean, merged worktree up.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_merge_refuses_a_head_that_moved_and_deletes_only_the_hosted_branch() {
-    let (dir, app, tid, gh) = pr_thread("pr-merge");
-    let live = app.live.clone();
-    let project = dir.join("project");
-    let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-    live.store
-        .lock()
-        .unwrap()
-        .set_thread_worktree(
-            tid,
-            Some((&wt.path.to_string_lossy(), &project.to_string_lossy())),
-        )
-        .unwrap();
-    gh.set(world(
-        view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
-        graphql(&[]),
-    ));
-    let shown = live.thread_pr_panel(tid, gh.path.clone()).await;
-    assert_eq!(shown["status"]["mergeability"], "ready");
-    // Someone pushes after the panel drew it.
-    gh.set(world(
-        view(HEAD_B, "MERGEABLE", &[("build", "SUCCESS")]),
-        graphql(&[]),
-    ));
-    let refused = live
-        .pr_merge(
-            tid,
-            URL.into(),
-            HEAD_A.into(),
-            "main".into(),
-            worktree::MergeMethod::Squash,
-            true,
-            gh.path.clone(),
-        )
-        .await;
-    assert!(refused.unwrap_err().contains("changed"));
-    assert!(
-        !gh.calls().iter().any(|c| c.starts_with("pr merge")),
-        "{:?}",
-        gh.calls()
-    );
-    let merged = live
-        .pr_merge(
-            tid,
-            URL.into(),
-            HEAD_B.into(),
-            "main".into(),
-            worktree::MergeMethod::Squash,
-            true,
-            gh.path.clone(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(merged["state"], "merged", "{merged}");
-    assert_eq!(merged["mergeability"], "merged");
-    let merges: Vec<String> = gh
-        .calls()
-        .into_iter()
-        .filter(|c| c.starts_with("pr merge"))
-        .collect();
-    assert_eq!(
-        merges,
-        [format!("pr merge {URL} --squash --match-head-commit {HEAD_B} --delete-branch --repo github.com/acme/shop")]
-    );
-    assert_eq!(
-        live.store
-            .lock()
-            .unwrap()
-            .session_pr_state(tid)
-            .unwrap()
-            .as_deref(),
-        Some("merged")
-    );
-    assert_eq!(
-        merged["worktree"],
-        json!({ "removed": true }),
-        "a clean worktree with nothing unmerged goes"
-    );
-    assert!(!wt.path.exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -871,82 +782,6 @@ async fn turning_a_watch_off_takes_back_its_waiting_follow_ups() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A merge goes only when GitHub's fresh read says the request is ready, though branch protection might let it
-/// through: changes requested or a failing check refuse it, and gh is never asked to merge.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_merge_is_refused_unless_github_says_it_is_ready() {
-    let (dir, app, tid, gh) = pr_thread("pr-not-ready");
-    let live = app.live.clone();
-    let mut asked_for_changes = view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]);
-    asked_for_changes["reviewDecision"] = json!("CHANGES_REQUESTED");
-    asked_for_changes["mergeStateStatus"] = json!("BLOCKED");
-    for v in [
-        asked_for_changes,
-        view(HEAD_A, "MERGEABLE", &[("build", "FAILURE")]),
-    ] {
-        gh.set(world(v, graphql(&[])));
-        let err = live
-            .pr_merge(
-                tid,
-                URL.into(),
-                HEAD_A.into(),
-                "main".into(),
-                worktree::MergeMethod::Squash,
-                false,
-                gh.path.clone(),
-            )
-            .await
-            .unwrap_err();
-        assert!(err.contains("not ready"), "{err}");
-    }
-    assert!(
-        !gh.calls().iter().any(|c| c.starts_with("pr merge")),
-        "{:?}",
-        gh.calls()
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test]
-async fn a_merge_queue_keeps_the_thread_and_worktree_open() {
-    let (dir, app, tid, gh) = pr_thread("pr-queued");
-    let live = app.live.clone();
-    let project = dir.join("project");
-    let wt = worktree::create(&live.data, &project, &tid.to_string(), None).unwrap();
-    live.store
-        .guard()
-        .set_thread_worktree(
-            tid,
-            Some((&wt.path.to_string_lossy(), &project.to_string_lossy())),
-        )
-        .unwrap();
-    let mut data = world(view(HEAD_A, "MERGEABLE", &[]), graphql(&[]));
-    data["merge_queue"] = json!(true);
-    gh.set(data);
-    let result = live
-        .pr_merge(
-            tid,
-            URL.into(),
-            HEAD_A.into(),
-            "main".into(),
-            worktree::MergeMethod::Squash,
-            false,
-            gh.path.clone(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(result["state"], "open");
-    assert!(
-        result.get("worktree").is_none() && wt.path.exists(),
-        "{result}"
-    );
-    assert_eq!(
-        live.store.guard().session_pr_state(tid).unwrap().as_deref(),
-        Some("open")
-    );
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 #[tokio::test]
 async fn a_watched_panel_shares_one_review_read() {
     let (dir, app, tid, gh) = pr_thread("pr-share");
@@ -1190,19 +1025,6 @@ async fn another_branch_mentioned_in_a_reply_is_not_linked() {
         app.live.store.guard().session_pr(tid).unwrap().as_deref(),
         Some(URL)
     );
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[tokio::test]
-async fn the_panel_reads_queue_membership_and_ejection() {
-    let (dir, app, tid, gh) = pr_thread("pr-ejection");
-    for field in ["mergeQueueEntry", "autoMergeRequest", "none"] {
-        let mut g = graphql(&[]);
-        g["data"]["repository"]["pullRequest"][field] = json!({"id":"q"});
-        gh.set(world(view(HEAD_A, "MERGEABLE", &[]), g));
-        let data = app.live.thread_pr_panel(tid, gh.path.clone()).await;
-        assert_eq!(data["detail"]["queued"], field != "none");
-    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

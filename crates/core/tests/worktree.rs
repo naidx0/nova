@@ -1562,58 +1562,6 @@ fn pr_status_reads_the_pr_gh_reports() {
     worktree::discard(&wt, true).unwrap();
 }
 
-#[cfg(unix)]
-#[test]
-fn hosted_merge_checks_the_reviewed_target_and_leaves_local_git_alone() {
-    let t = Tmp::new("hosted-merge");
-    let work = repo(&t);
-    let before = out(&work, &["rev-parse", "HEAD"]);
-    let url = "https://example.test/o/r/pull/9";
-    let sha = "0123456789abcdef0123456789abcdef01234567";
-    let view = serde_json::json!({
-        // The success case needs an explicit ready verdict on the reviewed head.
-        "number":9, "url":url, "state":"OPEN", "baseRefName":"main", "headRefOid":sha,
-        "mergeable":"MERGEABLE", "mergeStateStatus":"CLEAN"
-    });
-    let (bin, log) = fake_gh_pr(&t, 0, Some(&view.to_string()));
-    let path = path_with(&bin);
-    for (target, head, base) in [
-        (url, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "main"),
-        (url, sha, "other"),
-        ("https://example.test/o/r/pull/10", sha, "main"),
-    ] {
-        assert!(worktree::pr_merge(
-            &work,
-            target,
-            head,
-            base,
-            worktree::MergeMethod::Merge,
-            false,
-            &path,
-            &[]
-        )
-        .is_err());
-    }
-    worktree::pr_merge(
-        &work,
-        url,
-        sha,
-        "main",
-        worktree::MergeMethod::Merge,
-        false,
-        &path,
-        &[],
-    )
-    .unwrap();
-    let argv = std::fs::read_to_string(log).unwrap();
-    let merges: Vec<_> = argv.lines().filter(|l| l.starts_with("pr merge")).collect();
-    assert_eq!(
-        merges,
-        [format!("pr merge {url} --merge --match-head-commit {sha}")]
-    );
-    assert_eq!(out(&work, &["rev-parse", "HEAD"]), before);
-}
-
 /// `pr_ready` runs `gh pr ready <url>` once gh is signed in, and says so in plain words when gh is signed out.
 #[cfg(unix)]
 #[test]
@@ -2233,13 +2181,11 @@ fn a_pull_requests_url_names_its_repository() {
 }
 
 /// gh's GraphQL answer reads as the unresolved threads (where each points, outdated ones without a line), reviews
-/// that said something, the people, and what the repository allows.
+/// that said something and the people who took part.
 #[test]
 fn a_pull_requests_detail_keeps_what_is_still_open() {
     // The wire id is the GraphQL node id even when the database id is null.
     let v = serde_json::json!({"data": {"repository": {
-        "mergeCommitAllowed": false, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
-        "deleteBranchOnMerge": true, "viewerDefaultMergeMethod": "REBASE",
         "pullRequest": {
             "participants": {"nodes": [{"login": "ana"}, {"login": "rui"}]},
             "reviews": {"nodes": [
@@ -2311,11 +2257,6 @@ fn a_pull_requests_detail_keeps_what_is_still_open() {
         ("PRR_7", "CHANGES_REQUESTED")
     );
     assert_eq!(d.participants, ["ana", "rui"]);
-    use worktree::MergeMethod::*;
-    assert_eq!(d.methods, [Squash, Rebase]);
-    assert_eq!(d.default_method, Rebase);
-    assert!(d.delete_branch);
     let wire = serde_json::json!(d);
-    assert_eq!(wire["methods"], serde_json::json!(["squash", "rebase"]));
     assert_eq!(wire["threads"][1]["line"], serde_json::Value::Null);
 }

@@ -708,14 +708,6 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "thread_namer" => json!(api.thread_namer()),
         "thread_namers" => json!(api.thread_namers()),
         "thread_pr_panel" => json!(block_on(api.thread_pr_panel(get(p, "thread_id")?))?),
-        "pr_merge" => json!(block_on(api.pr_merge(
-            get(p, "thread_id")?,
-            get(p, "url")?,
-            get(p, "head")?,
-            get(p, "base")?,
-            get(p, "method")?,
-            get::<Option<bool>>(p, "delete_branch")?.unwrap_or(false),
-        ))?),
         "pr_check_log" => json!(block_on(
             api.pr_check_log(get(p, "thread_id")?, get(p, "url")?)
         )?),

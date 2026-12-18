@@ -2015,26 +2015,6 @@ impl PrStatus {
     }
 }
 
-/// How a hosted pull request is merged: `gh pr merge --merge`, `--squash` or `--rebase`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum MergeMethod {
-    #[default]
-    Merge,
-    Squash,
-    Rebase,
-}
-
-impl MergeMethod {
-    fn flag(self) -> &'static str {
-        match self {
-            MergeMethod::Merge => "--merge",
-            MergeMethod::Squash => "--squash",
-            MergeMethod::Rebase => "--rebase",
-        }
-    }
-}
-
 /// The first GitHub pull request link in a reply that belongs to this checkout's origin.
 pub fn linked_pr(repo: &Path, reply: &str) -> Option<(String, u64)> {
     let out = git(repo, &["config", "--get", "remote.origin.url"], QUICK).ok()?;
@@ -2118,23 +2098,17 @@ pub struct PrThread {
     pub comments: Vec<PrComment>,
 }
 
-/// What a pull request's panel reads beyond `gh pr view`: its unresolved review threads, reviews with words, who took
-/// part, and how its repository lets it merge.
+/// What a pull request's panel reads beyond `gh pr view`: its unresolved review threads, reviews with words and
+/// who took part.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PrDetail {
     pub threads: Vec<PrThread>,
     pub reviews: Vec<PrComment>,
     pub participants: Vec<String>,
-    /// The merge methods the repository allows, in GitHub's order.
-    pub methods: Vec<MergeMethod>,
-    pub default_method: MergeMethod,
-    /// The repository deletes a branch once its request merges.
-    pub delete_branch: bool,
-    pub queued: bool,
 }
 
 // One line per query so a Windows gh shim can forward it.
-const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge viewerDefaultMergeMethod pullRequest(number:$number){mergeQueueEntry{id} autoMergeRequest{enabledAt} participants(first:30){nodes{login}} REVIEWS THREADS}}}";
+const DETAIL_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){participants(first:30){nodes{login}} REVIEWS THREADS}}}";
 const THREADS: &str = "reviewThreads(first:50){pageInfo{hasNextPage endCursor} nodes{id isResolved isOutdated path line COMMENTS}}";
 const COMMENTS: &str = "comments(first:20){pageInfo{hasNextPage endCursor} nodes{id body url authorAssociation author{__typename login} editor{login}}}";
 const REVIEWS: &str = "reviews(first:50,states:[CHANGES_REQUESTED,COMMENTED]){pageInfo{hasNextPage endCursor} nodes{id state body url authorAssociation author{__typename login} editor{login}}}";
@@ -2214,33 +2188,14 @@ pub fn pr_detail_of_json(v: &serde_json::Value) -> PrDetail {
         .filter_map(|p| p["login"].as_str().map(String::from))
         .collect();
     participants.dedup();
-    let methods: Vec<MergeMethod> = [
-        ("mergeCommitAllowed", MergeMethod::Merge),
-        ("squashMergeAllowed", MergeMethod::Squash),
-        ("rebaseMergeAllowed", MergeMethod::Rebase),
-    ]
-    .into_iter()
-    .filter(|(k, _)| repo[*k] == true)
-    .map(|(_, m)| m)
-    .collect();
-    let default_method = match repo["viewerDefaultMergeMethod"].as_str() {
-        Some("SQUASH") => MergeMethod::Squash,
-        Some("REBASE") => MergeMethod::Rebase,
-        Some("MERGE") => MergeMethod::Merge,
-        _ => methods.first().copied().unwrap_or_default(),
-    };
     PrDetail {
         threads,
         reviews,
         participants,
-        methods,
-        default_method,
-        delete_branch: repo["deleteBranchOnMerge"] == true,
-        queued: pr["mergeQueueEntry"].is_object() || pr["autoMergeRequest"].is_object(),
     }
 }
 
-/// Read the review threads, reviews, people and merge settings of the pull request at `url` with paged `gh api graphql`
+/// Read the review threads, reviews and people of the pull request at `url` with paged `gh api graphql`
 /// calls in `repo`. Errors in plain words, as `pr_status` says them.
 pub fn pr_detail(
     repo: &Path,
@@ -2374,59 +2329,6 @@ pub fn pr_can_push(
         Some("admin" | "maintain" | "write") => Ok(true),
         Some("read" | "triage" | "none") => Ok(false),
         _ => Err("GitHub did not report an effective permission.".into()),
-    }
-}
-
-/// Merge only the hosted request the person reviewed. The server also checks the SHA,
-/// so a push between the status read and the merge cannot land unreviewed changes.
-///
-/// `delete_branch` deletes the branch on GitHub only: `--repo` keeps gh away from the local checkout.
-#[allow(clippy::too_many_arguments)]
-pub fn pr_merge(
-    repo: &Path,
-    url: &str,
-    head: &str,
-    base: &str,
-    method: MergeMethod,
-    delete_branch: bool,
-    path: &std::ffi::OsStr,
-    gh_off: &[String],
-) -> Result<(), String> {
-    if !url.starts_with("https://")
-        || base.is_empty()
-        || head.len() != 40
-        || !head.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Err("Refresh the pull request before merging.".into());
-    }
-    let pr = pr_status(repo, Some(url), path, gh_off)?;
-    if pr.url != url || pr.state != "open" || pr.head_sha != head || pr.base != base {
-        return Err("The pull request changed. Refresh and review it again.".into());
-    }
-    if pr.mergeability() != Mergeability::Ready {
-        return Err("The pull request is not ready to merge. Refresh it first.".into());
-    }
-    let bin = gh_bin(path).ok_or("gh is not installed")?;
-    let mut args = vec![
-        "pr",
-        "merge",
-        url,
-        method.flag(),
-        "--match-head-commit",
-        head,
-    ];
-    let named;
-    if delete_branch {
-        let (host, owner, name, _) =
-            pr_url_parts(url).ok_or("This pull request's link is not one gh can read.")?;
-        named = format!("{host}/{owner}/{name}");
-        args.extend(["--delete-branch", "--repo", &named]);
-    }
-    let out = gh_at(&bin, repo, path, &args)?;
-    if out.success() {
-        Ok(())
-    } else {
-        Err(format!("GitHub refused the merge: {}", said(&out)))
     }
 }
 

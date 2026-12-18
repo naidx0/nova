@@ -1919,31 +1919,6 @@ impl Api {
         Ok(lv.thread_pr_panel(thread_id, path).await)
     }
 
-    /// Merge the hosted request at the reviewed head by `method` (merge when `None`), deleting its branch on GitHub
-    /// with `delete_branch`, then return its current status and what became of the thread's worktree.
-    pub async fn pr_merge(
-        &self,
-        thread_id: i64,
-        url: String,
-        head: String,
-        base: String,
-        method: Option<sequence_core::worktree::MergeMethod>,
-        delete_branch: bool,
-    ) -> R<serde_json::Value> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        live_of(self)?
-            .pr_merge(
-                thread_id,
-                url,
-                head,
-                base,
-                method.unwrap_or_default(),
-                delete_branch,
-                path,
-            )
-            .await
-    }
-
     /// Mark thread `thread_id`'s draft pull request ready for review, then answer as `thread_pr_status` does.
     pub async fn pr_mark_ready(&self, thread_id: i64) -> R<serde_json::Value> {
         let lv = live_of(self)?;

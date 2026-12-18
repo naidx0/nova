@@ -868,10 +868,6 @@ mod tests {
                 .collect(),
             reviews: vec![],
             participants: vec![],
-            methods: vec![],
-            default_method: Default::default(),
-            delete_branch: false,
-            queued: false,
         }
     }
 

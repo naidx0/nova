@@ -543,52 +543,6 @@ impl Live {
         Ok((dir, url))
     }
 
-    /// Merge thread `tid`'s hosted request at the head the person was shown, by `method`, deleting its branch on
-    /// GitHub with `delete_branch`; then read it back (the merged read settles the thread) and, when the thread has a
-    /// worktree and is not working, wrap the worktree up as a finished writer's is: `worktree: {removed, left?}`.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn pr_merge(
-        self: &Arc<Self>,
-        tid: i64,
-        url: String,
-        head: String,
-        base: String,
-        method: worktree::MergeMethod,
-        delete_branch: bool,
-        path: std::ffi::OsString,
-    ) -> crate::R<Value> {
-        let (dir, stored) = self.pr_target(tid)?;
-        if stored != url {
-            return Err("This thread's pull request changed. Refresh it first.".into());
-        }
-        let off = self.gh_off();
-        let p = path.clone();
-        crate::rt::spawn_blocking(move || {
-            worktree::pr_merge(&dir, &url, &head, &base, method, delete_branch, &p, &off)
-        })
-        .await
-        .map_err(crate::e)??;
-        let mut v = self.thread_pr_status(tid, path).await;
-        if v["state"] != "merged" {
-            return Ok(v);
-        }
-        let working = self
-            .store
-            .guard()
-            .thread(tid)
-            .map_err(crate::e)?
-            .and_then(|t| ThreadStatus::parse(&t.status))
-            .is_some_and(ThreadStatus::is_working);
-        if !working && self.worktree_of(tid).is_ok() {
-            let left = self.worktree_wrap_up(tid).await.map(|view| view.left);
-            v["worktree"] = match left {
-                None => json!({ "removed": true }),
-                Some(left) => json!({ "removed": false, "left": left }),
-            };
-        }
-        Ok(v)
-    }
-
     /// Mark thread `tid`'s draft pull request ready for review (`gh pr ready`), then read it back: the fresh
     /// `thread_pr_status` answer. An error when the thread has no stored request or gh refuses.
     pub async fn pr_mark_ready(&self, tid: i64, path: std::ffi::OsString) -> crate::R<Value> {

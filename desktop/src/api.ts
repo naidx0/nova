@@ -286,7 +286,6 @@ export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces", "Pull
 
 // A thread's pull request as the PR panel reads it (`thread_pr_panel`, docs/CORE-API.md, "The PR panel").
 export type Mergeability = "ready" | "conflicts" | "checks_failing" | "waiting" | "blocked" | "draft" | "merged" | "closed";
-export type MergeMethod = "merge" | "squash" | "rebase";
 export type PrCheck = { name: string; state: "pass" | "fail" | "pending"; url: string };
 export type PrStatus = {
   state: "open" | "draft" | "merged" | "closed";
@@ -315,10 +314,6 @@ export type PrDetail = {
   threads: { path: string; line: number | null; outdated: boolean; comments: PrComment[] }[];
   reviews: PrComment[];
   participants: string[];
-  methods: MergeMethod[];
-  default_method: MergeMethod;
-  queued: boolean;
-  delete_branch: boolean;
 };
 export type PrWatch = {
   watching: boolean;
@@ -1567,10 +1562,6 @@ export interface DesktopRpc {
   thread_namer: [NoArgs, string | null];
   thread_namers: [NoArgs, Array<string>];
   thread_pr_panel: [{ thread_id: number }, PrPanelData];
-  pr_merge: [
-    { thread_id: number; url: string; head: string; base: string; method?: MergeMethod; delete_branch?: boolean },
-    Data,
-  ];
   pr_check_log: [{ thread_id: number; url: string }, { log: string }];
   thread_pr_watch: [{ thread_id: number; on: boolean }, PrWatch];
   thread_pr_watch_state: [{ thread_id: number }, PrWatch];
