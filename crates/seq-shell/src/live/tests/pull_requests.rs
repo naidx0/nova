@@ -1379,27 +1379,51 @@ async fn a_queued_merge_stays_queued_through_failed_reads_and_readiness_flips() 
 async fn a_merge_without_an_answer_reads_unknown_until_github_is_back() {
     let (dir, app, tid, gh) = pr_thread("pr-merge-outage");
     let live = app.live.clone();
+    let heard: Arc<Mutex<Vec<Value>>> = Default::default();
+    let h = heard.clone();
+    app.heard
+        .listen_any("thread://pr_merge", move |v| h.lock().unwrap().push(v));
     live.pr_merges.guard().wait = std::time::Duration::from_millis(200);
     let mut w = world(
         view(HEAD_A, "MERGEABLE", &[("build", "SUCCESS")]),
         squashing(vec![]),
     );
-    w["merge_wait"] = json!(3);
+    w["merge_wait"] = json!(2);
     gh.set(w);
     live.thread_pr_panel(tid, gh.path.clone()).await;
     live.pr_merge(tid, URL.into(), ask(HEAD_A, false, true), gh.path.clone())
         .await
         .unwrap();
     gh.edit(|w| w["auth"] = json!(false));
-    // Well inside the three seconds GitHub takes to answer, the wait has passed.
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-    assert_eq!(merge_at(&live, HEAD_A)["state"], "unknown");
+    merge_reaches(&live, HEAD_A, "unknown").await;
+    let world_now =
+        || -> Value { crate::json_from_str(&std::fs::read_to_string(&gh.world).unwrap()).unwrap() };
+    assert_eq!(
+        world_now()["view"]["state"],
+        "OPEN",
+        "unknown came while GitHub was still working"
+    );
     let down = live.thread_pr_panel(tid, gh.path.clone()).await;
     assert_eq!(down["status"]["state"], "unknown");
     assert_eq!(down["merge"]["state"], "unknown");
     assert_eq!(down["merge"]["can_merge"], false);
-    // GitHub's own answer comes after the wait, while reads still fail: still unknown, never merging again.
-    tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+    // GitHub's own answer comes after the wait, while reads still fail: the merge's last word is unknown again.
+    let unknowns = || {
+        heard
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e["merge"]["state"] == "unknown")
+            .count()
+    };
+    for _ in 0..400 {
+        if unknowns() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(world_now()["view"]["state"], "MERGED");
+    assert!(unknowns() >= 2, "{:?}", heard.lock().unwrap());
     assert_eq!(merge_at(&live, HEAD_A)["state"], "unknown");
     gh.edit(|w| w["auth"] = json!(true));
     let back = live.thread_pr_panel(tid, gh.path.clone()).await;
