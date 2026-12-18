@@ -7,7 +7,7 @@
 //! `item/*/requestApproval` path, and Ask launches it in the read-only sandbox (#1890) so the edit
 //! asks at all. Fake CLIs only; no network, no real account.
 #![cfg(unix)]
-use crate::journey_delegate_failover::{turn_said, turn_texts};
+use crate::journey_delegate_failover::{run_of, run_text, turn_said};
 use seq_mcp::HarnessServer;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit};
@@ -401,12 +401,13 @@ async fn a_read_only_pilot_on_an_acp_agent_is_refused_its_edit_and_delete_with_n
         assert_eq!(project.join("made.txt").exists(), wrote, "{id}: {rows:?}");
         assert_eq!(!project.join("stale.txt").exists(), wrote, "{id}: {rows:?}");
         let answer = if wrote { "allow" } else { "reject" };
+        let turn = run_of(&rows, "perm-edit perm-delete").expect("the turn");
         assert!(
-            turn_said(&rows, &format!(" edit={answer}")),
+            turn_said(&rows, turn, &format!(" edit={answer}")),
             "{id}: {rows:?}"
         );
         assert!(
-            turn_said(&rows, &format!(" delete={answer}")),
+            turn_said(&rows, turn, &format!(" delete={answer}")),
             "{id}: {rows:?}"
         );
         assert!(asks.try_recv().is_err(), "{id}: nobody was asked");
@@ -470,27 +471,25 @@ async fn a_read_only_run_takes_a_seq_ask_only_from_a_bound_name_and_a_read_kind(
         .unwrap();
         wait_idle(&api, t).await;
         let rows = api.store.lock().unwrap().messages(t, 0, 200).unwrap();
+        let turn = run_of(&rows, "perm-seq").expect("the turn");
         let (read, title, del) = if reads == 1 {
             ("allow", "reject", "reject")
         } else {
             ("allow", "allow", "allow")
         };
         assert!(
-            turn_said(&rows, &format!(" seqread={read}")),
+            turn_said(&rows, turn, &format!(" seqread={read}")),
             "{id}: {rows:?}"
         );
         assert!(
-            turn_said(&rows, &format!(" seqtitle={title}")),
+            turn_said(&rows, turn, &format!(" seqtitle={title}")),
             "{id}: {rows:?}"
         );
         assert!(
-            turn_said(&rows, &format!(" seqdel={del}")),
+            turn_said(&rows, turn, &format!(" seqdel={del}")),
             "{id}: {rows:?}"
         );
-        let calls: usize = turn_texts(&rows)
-            .iter()
-            .map(|text| text.matches(" inbox=").count())
-            .sum();
+        let calls = run_text(&rows, turn).matches(" inbox=").count();
         assert_eq!(
             calls, reads,
             "{id}: only the allowed asks may call: {rows:?}"

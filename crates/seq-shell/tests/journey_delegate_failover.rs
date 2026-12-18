@@ -231,61 +231,71 @@ fn messages(api: &Api, thread: i64) -> Vec<Message> {
         .unwrap()
 }
 
-/// Each turn's agent text: its text rows joined in order. A row another task writes while the turn streams (a card from
-/// the harness) splits the turn's text into rows, so no single row need hold a phrase. Two turns' text, or the person's
-/// words, never make one up.
-pub(crate) fn turn_texts(msgs: &[Message]) -> Vec<String> {
-    let mut turns: Vec<(Option<&str>, String)> = vec![];
-    for m in msgs
-        .iter()
-        .filter(|m| m.role == "agent" && m.kind == "text")
-    {
-        // A streamed reply is stored as one JSON text event per delta, and the delta is what it says, as
-        // `sequence_core::context`'s prompt_text reads it.
-        let text = serde_json::from_str::<serde_json::Value>(&m.body)
-            .ok()
-            .filter(|v| v["type"] == "text")
-            .and_then(|v| v["delta"].as_str().map(String::from))
-            .unwrap_or_else(|| m.body.clone());
-        match turns
-            .iter_mut()
-            .find(|(run, _)| *run == m.run_id.as_deref())
-        {
-            Some((_, kept)) => kept.push_str(&text),
-            None => turns.push((m.run_id.as_deref(), text)),
-        }
-    }
-    turns.into_iter().map(|(_, text)| text).collect()
+/// What run `run` said: the deltas of the text events the store tied to that run, joined in order. A row another task
+/// writes while the run streams (a card from the harness) splits the run's text into rows without adding to it. Another
+/// run's words, the person's, a row no run wrote, and a row that is no text event never make up a phrase.
+pub(crate) fn run_text(msgs: &[Message], run: &str) -> String {
+    msgs.iter()
+        .filter(|m| m.role == "agent" && m.kind == "text" && m.run_id.as_deref() == Some(run))
+        .filter_map(|m| serde_json::from_str::<serde_json::Value>(&m.body).ok())
+        .filter(|v| v["type"] == "text")
+        .filter_map(|v| v["delta"].as_str().map(String::from))
+        .collect()
 }
 
-/// Whether one turn's agent text says `said` ([`turn_texts`]).
-pub(crate) fn turn_said(msgs: &[Message], said: &str) -> bool {
-    turn_texts(msgs).iter().any(|text| text.contains(said))
+/// Whether run `run` said `said` ([`run_text`]).
+pub(crate) fn turn_said(msgs: &[Message], run: &str, said: &str) -> bool {
+    run_text(msgs, run).contains(said)
 }
 
-#[test]
-fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
-    let row = |role: &str, kind: &str, body: &str, run: &str| Message {
+/// The run the prompt holding `prompt` started: the run the store tied that prompt's row to. `None` until it starts.
+pub(crate) fn run_of<'a>(msgs: &'a [Message], prompt: &str) -> Option<&'a str> {
+    msgs.iter()
+        .find(|m| m.role == "user" && m.body.contains(prompt))
+        .and_then(|m| m.run_id.as_deref())
+}
+
+/// The prompt the app sends a lead once the threads it started have ended (`sequence_core::runs`): its wake turn's.
+const WAKE: &str = "The tasks you delegated have ended";
+
+/// Whether the wake turn of `thread` ([`WAKE`]) said `said`; false until that turn starts.
+fn wake_said(api: &Api, thread: i64, said: &str) -> bool {
+    let msgs = messages(api, thread);
+    run_of(&msgs, WAKE).is_some_and(|run| turn_said(&msgs, run, said))
+}
+
+fn row(role: &str, kind: &str, body: String, run: Option<&str>) -> Message {
+    Message {
         id: 0,
         thread_id: 1,
         role: role.into(),
         kind: kind.into(),
-        body: body.into(),
+        body,
         created_at: 0,
-        run_id: Some(run.into()),
-    };
-    // As a loaded run stored it: the harness's model card landed between the turn's two text rows.
+        run_id: run.map(String::from),
+    }
+}
+
+/// A streamed piece as the pump stores it, and as a folded reply keeps it (`fold_rows`): one JSON text event.
+fn delta(d: &str) -> String {
+    json!({"type": "text", "delta": d}).to_string()
+}
+
+#[test]
+fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
+    // As a loaded run stored it: the harness's model card landed between the turn's two text events.
+    let r1 = Some("r1");
     let split = [
-        row("agent", "text", "\n\nwake ", "r1"),
-        row("assistant", "card", "{\"card\":\"question\"}", "r1"),
+        row("agent", "text", delta("\n\nwake "), r1),
+        row("assistant", "card", "{\"card\":\"question\"}".into(), r1),
         row(
             "agent",
             "text",
-            "tool deny\n\n Starting a Codex thread.",
-            "r1",
+            delta("tool deny\n\n Starting a Codex thread."),
+            r1,
         ),
     ];
-    assert!(turn_said(&split, "wake tool deny"));
+    assert!(turn_said(&split, "r1", "wake tool deny"));
     assert!(
         !split
             .iter()
@@ -293,17 +303,18 @@ fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
         "a one-row match misses it"
     );
     let two_turns = [
-        row("agent", "text", "wake ", "r1"),
-        row("agent", "text", "tool deny", "r2"),
+        row("agent", "text", delta("wake "), r1),
+        row("agent", "text", delta("tool deny"), Some("r2")),
     ];
-    assert!(!turn_said(&two_turns, "wake tool deny"));
+    assert!(!turn_said(&two_turns, "r1", "wake tool deny"));
+    assert!(!turn_said(&two_turns, "r2", "wake tool deny"));
     let persons = [
-        row("user", "text", "wake ", "r1"),
-        row("agent", "text", "tool deny", "r1"),
+        row("user", "text", "wake ".into(), r1),
+        row("agent", "text", delta("tool deny"), r1),
     ];
-    assert!(!turn_said(&persons, "wake tool deny"));
-    let other = [row("agent", "text", "wake tool allow", "r1")];
-    assert!(!turn_said(&other, "wake tool deny"));
+    assert!(!turn_said(&persons, "r1", "wake tool deny"));
+    let other = [row("agent", "text", delta("wake tool allow"), r1)];
+    assert!(!turn_said(&other, "r1", "wake tool deny"));
 }
 
 #[test]
@@ -311,17 +322,9 @@ fn the_await_reply_streamed_a_word_at_a_time_is_read_whole() {
     // As fake-claude streams " Codex reported back: " + the result with partial messages on: one delta per word.
     let rows: Vec<Message> = [" ", "Codex ", "reported ", "back: ", "done: ", "ok"]
         .iter()
-        .map(|d| Message {
-            id: 0,
-            thread_id: 1,
-            role: "agent".into(),
-            kind: "text".into(),
-            body: json!({"type": "text", "delta": d}).to_string(),
-            created_at: 0,
-            run_id: Some("r1".into()),
-        })
+        .map(|d| row("agent", "text", delta(d), Some("r1")))
         .collect();
-    assert!(turn_said(&rows, "Codex reported back: done:"));
+    assert!(turn_said(&rows, "r1", "Codex reported back: done:"));
     let joined: String = rows.iter().map(|m| m.body.as_str()).collect();
     assert!(
         !joined.contains("Codex reported back: done:"),
@@ -330,37 +333,98 @@ fn the_await_reply_streamed_a_word_at_a_time_is_read_whole() {
 }
 
 #[test]
+fn an_earlier_run_is_not_read_through_a_later_one() {
+    let said = "Codex reported back: done:";
+    let two_runs = [
+        row(
+            "agent",
+            "text",
+            delta("Codex is still working."),
+            Some("r1"),
+        ),
+        row(
+            "agent",
+            "text",
+            delta("Codex reported back: done: ok"),
+            Some("r2"),
+        ),
+    ];
+    assert!(!turn_said(&two_runs, "r1", said), "r1 never said it");
+    assert!(turn_said(&two_runs, "r2", said));
+}
+
+#[test]
+fn rows_no_run_wrote_never_make_up_a_runs_words() {
+    let said = "Codex reported back: done:";
+    let untagged = [
+        row("agent", "text", delta("Codex reported "), None),
+        row("agent", "text", delta("back: done: ok"), None),
+    ];
+    assert!(
+        !turn_said(&untagged, "r1", said),
+        "two untagged rows combined"
+    );
+    let mixed = [
+        row("agent", "text", delta("Codex reported "), Some("r1")),
+        row("agent", "text", delta("back: done: ok"), None),
+    ];
+    assert!(
+        !turn_said(&mixed, "r1", said),
+        "an untagged row finished r1's words"
+    );
+    // A prompt's run is the one its row is tied to; a prompt no run wrote has none.
+    let prompts = [
+        row("user", "text", "please delegate".into(), Some("r1")),
+        row("user", "text", "later".into(), None),
+    ];
+    assert_eq!(run_of(&prompts, "please delegate"), Some("r1"));
+    assert_eq!(run_of(&prompts, "later"), None);
+}
+
+#[test]
+fn a_row_that_is_no_text_delta_says_nothing() {
+    let said = "Codex reported back: done:";
+    let not_deltas = [
+        row(
+            "agent",
+            "text",
+            "Codex reported back: done: ok".into(),
+            Some("r1"),
+        ),
+        row(
+            "agent",
+            "text",
+            json!({"type": "text", "text": said}).to_string(),
+            Some("r1"),
+        ),
+    ];
+    assert!(!turn_said(&not_deltas, "r1", said), "a raw body was read");
+}
+
+#[test]
 fn a_streamed_phrase_split_by_a_card_is_read_from_its_deltas() {
     // As the pump stores a streamed reply: one JSON text event per delta, with the harness's question card between two.
-    let row = |role: &str, kind: &str, body: String| Message {
-        id: 0,
-        thread_id: 1,
-        role: role.into(),
-        kind: kind.into(),
-        body,
-        created_at: 0,
-        run_id: Some("r1".into()),
-    };
-    let delta = |d: &str| json!({"type": "text", "delta": d}).to_string();
+    let r1 = Some("r1");
     let split = [
-        row("agent", "text", delta("\n\nwake ")),
-        row("assistant", "card", "{\"card\":\"question\"}".into()),
+        row("agent", "text", delta("\n\nwake "), r1),
+        row("assistant", "card", "{\"card\":\"question\"}".into(), r1),
         row(
             "agent",
             "text",
             delta("tool deny\n\n Starting a Codex thread."),
+            r1,
         ),
     ];
-    assert!(turn_said(&split, "wake tool deny"));
-    let other = [row("agent", "text", delta("wake tool allow"))];
-    assert!(!turn_said(&other, "wake tool deny"));
+    assert!(turn_said(&split, "r1", "wake tool deny"));
+    let other = [row("agent", "text", delta("wake tool allow"), r1)];
+    assert!(!turn_said(&other, "r1", "wake tool deny"));
     // Streamed a word at a time, with no card between, the reply still lies in no one row.
     let words = [
-        row("agent", "text", delta("wake")),
-        row("agent", "text", delta(" tool")),
-        row("agent", "text", delta(" allow")),
+        row("agent", "text", delta("wake"), r1),
+        row("agent", "text", delta(" tool"), r1),
+        row("agent", "text", delta(" allow"), r1),
     ];
-    assert!(turn_said(&words, "wake tool allow"));
+    assert!(turn_said(&words, "r1", "wake tool allow"));
     assert!(
         !words
             .iter()
@@ -516,8 +580,9 @@ async fn a_leads_delegate_is_a_child_run_whose_result_returns_to_the_turn() {
     // The child's result came back inside the lead's own turn: the await text says so, and the
     // run's report is recorded under the parent thread.
     let msgs = messages(&api, lead);
+    let turn = run_of(&msgs, "please delegate the CLI detection task").expect("the lead's turn");
     assert!(
-        turn_said(&msgs, "Codex reported back: done:"),
+        turn_said(&msgs, turn, "Codex reported back: done:"),
         "the child's result returns to the lead's turn: {msgs:?}"
     );
     let reports: Vec<&Message> = msgs.iter().filter(|m| m.kind == "report").collect();
@@ -631,8 +696,10 @@ async fn a_leads_delegate_starts_a_titled_child_on_the_asked_model_and_effort() 
         "the child CLI got the asked flags: {spawns:?}"
     );
     let msgs = messages(&api, lead);
+    let turn = run_of(&msgs, "please delegate a coding thread called tree drawing")
+        .expect("the lead's turn");
     assert!(
-        turn_said(&msgs, "done:"),
+        turn_said(&msgs, turn, "done:"),
         "the child result returned to the lead: {msgs:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -1179,9 +1246,15 @@ async fn assert_pilot_dm_delegate(api: &Api, provider: &str, project: &Path) -> 
     wait_idle(api, dm).await;
     wait_outcome(api, dm, "finished").await;
     let msgs = messages(api, dm);
+    let turn = run_of(
+        &msgs,
+        "start a coding thread for me under a Sonnet 5.5 subagent",
+    )
+    .expect("the DM's turn");
     assert!(
         turn_said(
             &msgs,
+            turn,
             "tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"
         ),
         "the {provider} DM's actual harness tools: {msgs:?}"
@@ -1207,7 +1280,8 @@ async fn assert_pilot_dm_delegate(api: &Api, provider: &str, project: &Path) -> 
         .unwrap();
     wait_outcome(api, child.id, "finished").await;
     assert!(
-        turn_said(&msgs, "\"status\": \"done\"") || turn_said(&msgs, "\"status\":\"done\""),
+        turn_said(&msgs, turn, "\"status\": \"done\"")
+            || turn_said(&msgs, turn, "\"status\":\"done\""),
         "the child's result returns to the {provider} DM: {msgs:?}"
     );
     assert!(
@@ -1267,12 +1341,17 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
     wait_idle(&api, dm).await;
     wait_outcome(&api, dm, "finished").await;
     let msgs = messages(&api, dm);
+    let turn = run_of(
+        &msgs,
+        "start a coding thread for me under a Sonnet 5.5 subagent",
+    )
+    .expect("the DM's turn");
     assert!(
-        turn_said(&msgs, "\"delegate\""),
+        turn_said(&msgs, turn, "\"delegate\""),
         "the ACP run's own tool list includes delegate: {msgs:?}"
     );
     assert!(
-        turn_said(&msgs, "\"await\""),
+        turn_said(&msgs, turn, "\"await\""),
         "the ACP run's own tool list includes await: {msgs:?}"
     );
 
@@ -1299,12 +1378,13 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
     assert!(
         turn_said(
             &msgs,
+            turn,
             "tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"
         ),
         "the DM lists the one work-start path: {msgs:?}"
     );
     assert!(
-        turn_said(&msgs, "\"status\": \"done\""),
+        turn_said(&msgs, turn, "\"status\": \"done\""),
         "the child's result returns to the DM: {msgs:?}"
     );
     assert!(
@@ -1483,8 +1563,13 @@ async fn a_pilot_dm_reports_an_unknown_model_without_starting_a_child() {
     .unwrap();
     wait_idle(&api, dm).await;
     let msgs = messages(&api, dm);
+    let turn = run_of(
+        &msgs,
+        "start a coding thread for me under a Sonnet 5.5 subagent",
+    )
+    .expect("the DM's turn");
     assert!(
-        turn_said(&msgs, "has no model") && turn_said(&msgs, "Use one of:"),
+        turn_said(&msgs, turn, "has no model") && turn_said(&msgs, turn, "Use one of:"),
         "{msgs:?}"
     );
     assert!(!api
@@ -1647,7 +1732,7 @@ async fn a_full_access_leads_wake_turn_is_never_asked() {
             "the wake turn's tool, answered without asking",
             || {
                 never_asked();
-                turn_said(&messages(&api, thread), said)
+                wake_said(&api, thread, said)
             },
             || seen_by(&api, thread),
         )
@@ -1723,7 +1808,7 @@ async fn a_queued_wake_turn_keeps_the_leads_mode() {
                 "the queued wake turn asked: {:?}",
                 api.approvals_pending().first().map(|q| q.label())
             );
-            turn_said(&messages(&api, chat), "wake tool allow")
+            wake_said(&api, chat, "wake tool allow")
         },
     )
     .await;
@@ -1786,7 +1871,7 @@ async fn a_friends_wake_turn_still_asks_the_owner() {
         "the friend's wake turn to ask the owner",
         || {
             assert!(
-                !turn_said(&messages(&api, chat), "wake tool allow"),
+                !wake_said(&api, chat, "wake tool allow"),
                 "a friend's wake turn ran its tool without asking the owner"
             );
             asked = api
@@ -1812,7 +1897,7 @@ async fn a_friends_wake_turn_still_asks_the_owner() {
         .respond(&q.id, sequence_core::approval::Decision::Deny);
     wait_for_saying(
         "the owner's no to reach the wake turn",
-        || turn_said(&messages(&api, chat), "wake tool deny"),
+        || wake_said(&api, chat, "wake tool deny"),
         || seen_by(&api, chat),
     )
     .await;
@@ -1920,7 +2005,7 @@ async fn a_friends_queued_wake_turn_still_asks_the_owner() {
         "the friend's queued wake turn to ask the owner",
         || {
             assert!(
-                !turn_said(&messages(&api, chat), "wake tool allow"),
+                !wake_said(&api, chat, "wake tool allow"),
                 "a friend's queued wake turn ran its tool without asking the owner"
             );
             asked = api
