@@ -426,10 +426,22 @@ async function inToaster(run: (w: {
   shown: () => (string | null)[]; settle: (ms?: number) => Promise<void>; focus: (on: boolean) => void;
   host: Element; dom: any;
 }) => Promise<void>) {
-  const { JSDOM } = createRequire(import.meta.url)("jsdom");
-  const dom = new JSDOM("<main></main>", { url: "https://example.test", pretendToBeVisual: true });
+  const { JSDOM, VirtualConsole } = createRequire(import.meta.url)("jsdom");
+  // Every error the window would print fails the test: the suite runs clean.
+  const errors: string[] = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on("jsdomError", (e: Error) => errors.push(String(e.message)));
+  virtualConsole.on("error", (...args: unknown[]) => errors.push(args.map(String).join(" ")));
+  // React reports what an event handler threw on the console.
+  const log = console.error;
+  console.error = (...args: unknown[]) => void errors.push(args.map(String).join(" "));
+  const dom = new JSDOM("<main></main>", { url: "https://example.test", pretendToBeVisual: true, virtualConsole });
   const g = globalThis as any;
-  const saved = { window: g.window, document: g.document, matchMedia: g.matchMedia, requestAnimationFrame: g.requestAnimationFrame };
+  // The DOM's constructors too, as a browser has them: Sonner's focus handler asks `instanceof HTMLElement`.
+  const constructors = ["HTMLElement", "Element", "Node"];
+  const saved = { window: g.window, document: g.document, matchMedia: g.matchMedia, requestAnimationFrame: g.requestAnimationFrame,
+    ...Object.fromEntries(constructors.map((name) => [name, g[name]])) };
+  for (const name of constructors) g[name] = dom.window[name];
   let focused = true;
   dom.window.document.hasFocus = () => focused;
   g.window = dom.window;
@@ -459,7 +471,9 @@ async function inToaster(run: (w: {
     dom.window.close();
     Object.assign(g, saved);
     delete g.IS_REACT_ACT_ENVIRONMENT;
+    console.error = log;
   }
+  assert.deepEqual(errors, [], "the window logged no errors");
 }
 
 test("in a real toaster: one notice at a time, the newest in front", () => inToaster(async ({ shown, settle }) => {
@@ -478,7 +492,7 @@ test("a notice raised just after its last one was dismissed stays", () => inToas
   const { notice } = await import("../src/message_base");
   notice.needsYou("needs-you", "Needs you: Fix login", () => {});
   await settle();
-  (host.querySelector("[data-sonner-toast] button[aria-label=Dismiss]") as HTMLButtonElement).click();
+  await React.act(async () => (host.querySelector("[data-sonner-toast] button[aria-label=Dismiss]") as HTMLButtonElement).click());
   await settle(50);
   notice.needsYou("needs-you", "Needs you: Tidy header", () => {});
   await settle();
@@ -595,9 +609,12 @@ test("with no room the notice is its glyph: a click opens the whole text with it
   // jsdom lays nothing out: the notice is as wide as its title's box allows, here 20 px, and the chat pane ends at 600.
   const proto = dom.window.HTMLElement.prototype;
   const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 10, bottom: 38, height: 28, x: left, y: 10 });
-  let paneRight = 600;
+  let paneRight = 600, pillWidth = 20;
+  // The line is longer than any room it gets, so the sheet stays open as the notice changes form.
+  Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return this.classList.contains("toastTitle") ? 400 : 0; } });
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get() { return 0; } });
   proto.getBoundingClientRect = function () {
-    if (this.matches("[data-sonner-toast]")) return rect(481, 20);
+    if (this.matches("[data-sonner-toast]")) return rect(481, pillWidth);
     if (this.matches(".pane.center")) return rect(357, paneRight - 357);
     return rect(0, 0);
   };
@@ -620,6 +637,28 @@ test("with no room the notice is its glyph: a click opens the whole text with it
   assert.equal((host.querySelector(".toastFull") as HTMLElement).style.getPropertyValue("--sheet-room"), "79px");
   let undo = sheet.querySelector("button") as HTMLButtonElement;
   assert.equal(undo?.textContent, "Undo", "with the notice's action");
+  // The window widens with the sheet open: the notice is its line again, with Undo in it, so the sheet holds none.
+  // Narrowed again, the sheet holds Undo again. One Undo in one place at every width.
+  const undos = () => [...host.querySelectorAll("[data-sonner-toast] button")].filter((b) => b.textContent === "Undo")
+    .map((b) => (b.closest(".toastFull") ? "sheet" : "line"));
+  pillWidth = 300;
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+  assert.ok(host.querySelector(".toastFull"), "still open");
+  assert.deepEqual(undos(), ["line"], "glyph to line: Undo is the line's alone");
+  pillWidth = 20;
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+  assert.deepEqual(undos(), ["line", "sheet"], "line to glyph: the sheet holds Undo again (the line's is out of sight)");
+  // A line that reads whole closes the sheet as the window widens; held by focus, it opens again as it narrows.
+  Object.defineProperty(proto, "scrollWidth", { configurable: true, get() { return 0; } });
+  await React.act(async () => void pill.focus());
+  pillWidth = 300;
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+  assert.equal(host.querySelector(".toastFull"), null, "the line reads whole: no sheet");
+  assert.deepEqual(undos(), ["line"]);
+  pillWidth = 20;
+  await React.act(async () => void dom.window.dispatchEvent(new dom.window.Event("resize")));
+  assert.deepEqual(undos(), ["line", "sheet"], "focus kept it in reach");
+  undo = host.querySelector(".toastFull button") as HTMLButtonElement;
   // Esc with focus inside the sheet closes it and gives focus back to the notice, without opening it again.
   await React.act(async () => void undo.focus());
   await React.act(async () => void undo.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));

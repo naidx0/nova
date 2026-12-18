@@ -66,15 +66,12 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
     if (!el) return;
     find(el);
     el.setAttribute("aria-label", said[kind] ? said[kind] + ": " + text : text);
-    const line = el.querySelector(".toastTitle");
-    const glyph = () => el.getBoundingClientRect().width < 160;
     let closing = 0;
     const on = () => {
       window.clearTimeout(closing);
       if (hush.current) return;
-      const small = glyph();
-      if (!small && !(line && line.scrollWidth > line.clientWidth)) return;
-      show({ room: room(el), glyph: small });
+      const now = measure(el);
+      if (now) show(now);
     };
     // The pointer leaving closes it a moment later, unless it comes back to the notice or its sheet on the way (from a
     // glyph it crosses the bar to Undo) or the notice holds focus: a click or Tab opened it to be used.
@@ -90,6 +87,22 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
       for (const [name, fn] of events) el.removeEventListener(name, fn);
     };
   }, []);
+  // The notice may change form as the window does: glyph mode, the sheet and where the action is come from one
+  // measure, so the action is in one place at every width. Held by focus or the pointer, the sheet opens again on the
+  // way back into glyph mode, so Undo stays in reach.
+  useEffect(() => {
+    if (!pill) return;
+    const again = () => show((now) => (now || pill.contains(document.activeElement) || pill.matches(":hover") ? measure(pill) : null));
+    const pane = document.querySelector(".pane.center");
+    const watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(again);
+    if (pane) watch?.observe(pane);
+    watch?.observe(pill);
+    window.addEventListener("resize", again);
+    return () => {
+      window.removeEventListener("resize", again);
+      watch?.disconnect();
+    };
+  }, [pill]);
   const open = !!sheet;
   useEffect(() => {
     if (!open || !pill) return;
@@ -102,17 +115,8 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
         hush.current = false;
       }
     };
-    const measure = () => show((now) => now && { ...now, room: room(pill) });
-    const pane = document.querySelector(".pane.center");
-    const watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
-    if (pane) watch?.observe(pane);
     document.addEventListener("keydown", key);
-    window.addEventListener("resize", measure);
-    return () => {
-      document.removeEventListener("keydown", key);
-      window.removeEventListener("resize", measure);
-      watch?.disconnect();
-    };
+    return () => document.removeEventListener("keydown", key);
   }, [open, pill]);
   return (
     <span ref={at} title={text}>
@@ -132,8 +136,14 @@ function Line({ text, id, kind, action }: { text: string; id: string; kind: Kind
 }
 // How long the sheet waits after the pointer leaves before it closes.
 export const leaveDelay = 400;
-// From where the notice starts to the chat pane's right edge: as far as its sheet may reach.
-function room(pill: HTMLElement) {
+// What the sheet is now: open while the notice is its glyph alone (no room for its line in the title's box, so its
+// action moves into the sheet) or its line is cut short; null while the line reads whole. `room` runs from where the
+// notice starts to the chat pane's right edge: as far as the sheet may reach.
+function measure(pill: HTMLElement) {
+  const at = pill.getBoundingClientRect();
+  const glyph = at.width < 160;
+  const line = pill.querySelector(".toastTitle");
+  if (!glyph && !(line && line.scrollWidth > line.clientWidth)) return null;
   const pane = document.querySelector(".pane.center")?.getBoundingClientRect();
-  return pane && Math.round(pane.right - pill.getBoundingClientRect().left);
+  return { room: pane && Math.round(pane.right - at.left), glyph };
 }
