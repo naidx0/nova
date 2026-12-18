@@ -33,14 +33,15 @@ export {
   Follow,
   Host,
   loadToasts,
-  notify,
+  notice,
+  noticeGap,
   OfflineBanner,
   ProjectFiles,
   toastTime,
   Toasts,
   type ProjectFileList,
   type ThreadHost,
-  type Toast,
+  withdraw,
 } from "./message_base";
 const compactCount = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 export const shortCount = (n: number) => compactCount.format(n);

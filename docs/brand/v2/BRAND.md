@@ -462,30 +462,40 @@ Never recolour it with an accent, stretch it or add effects.
 
 ### Notices
 
-- A notice is the update sheet's glass at a notice's size (`.toast`): the same thin fill, blur, hairline edge, 4 px
-  corners and Geist 500 at -0.02em, 360 px wide, in the chat's bottom-right corner 20 px above the composer, rising as
-  the composer grows.
-- It reads as the sheet's head: an icon for its kind (green done, red error, `--warn` for a limit, violet when a person
-  is needed), then, with a note, its title as the mono eyebrow over the note in `--t1`; the kit's ghost close button
-  at the top right, and an action as a washed row action in its foot.
-- At most three stack, the newest in front; one under the pointer holds the stack. A notice stays two seconds and a
-  quarter-second a word, at most fifteen; an error stays twice as long, at least eight seconds, and is read whole.
+- Only three things are a notice: Undo after Settle or Archive, a thread or a room that needs the person, and what
+  went wrong out of their sight. A finished or failed thread, a new message and a connector that connected say so on
+  their own rows; an error in the composer stays under it (`role="alert"`). Code reaches a notice only through
+  `notice.undo`, `notice.needsYou` and `notice.background` (`message_base.tsx`), each id with its one kind
+  (`desktop/test/notices.test.tsx`).
+- One at a time. A notice is a one-line pill, 28 px high, of the update sheet's glass (`.toast`): the same thin fill,
+  blur, hairline edge, 4 px corners and Geist 500 at -0.02em, with no note under it. What went wrong may take two
+  lines; its whole text is the line's title.
+- It sits where it covers no work: over the sidebar's foot, 8 px in from its edges, as wide as the sidebar less
+  16 px. With the sidebar folded it sits in the chat's bottom-left gutter, level with the composer's foot and 12 px
+  clear of it, at most 280 px; a gutter too narrow puts it just under the composer. Never over the transcript or the
+  composer.
+- Undo is the plain line. A person needed wears the Needs you glyph in violet, the only violet notice; what went wrong
+  wears Failed in `--bad`. An action (Undo, Open) is a washed row action at the line's end, and the kit's ghost close
+  button follows it.
+- The same notice again within four seconds changes in place, so a burst reads once: "3 threads need you". A notice
+  with an action stays at least six seconds; what went wrong stays twice a notice's time, at least eight seconds. One
+  under the pointer holds.
 - It rises 8 px and fades in at `--t-sheet`, eased out, and leaves at `--t-menu`.
-- An error the window raises is an error notice under the eyebrow Error. An inline error (`role="alert"`) stays where
-  it is written, in `--del-text`; nothing floats it.
-- While the window is away (unfocused, hidden or minimised) the same news is also an OS notification, in plain words:
-  no Markdown, no line breaks, no sender its title already names. One per thread, withdrawn when the window comes back;
-  a click brings the window forward on that thread.
+- While the window is away (unfocused, hidden or minimised) no notice shows: what went wrong waits for the window to
+  come back, and the rest is an OS notification, in plain words: no Markdown, no line breaks, no sender its title
+  already names. One per thread, withdrawn when the window comes back; a click brings the window forward on it.
 
 | Part | Selector | `theme.css` sets |
 |---|---|---|
-| A notice | `.toast` | `padding: 14px 10px 14px 14px`, `border-radius: var(--r-xs)`, `border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent)`, `background: color-mix(in srgb, var(--pop) 52%, transparent)`, `backdrop-filter: blur(40px) saturate(1.8)`, `box-shadow: var(--pop-shadow)`, `font-weight: 500`, `letter-spacing: -0.02em` |
-| Its eyebrow, over a note | `.toastBody:has(.toastNote) .toastTitle` | `font: 450 var(--f11)/1.5 var(--mono)`, `letter-spacing: 0.06em`, `text-transform: uppercase`, `color: var(--t3)` |
-| Its note, the headline | `.toastNote` | `color: var(--t1)`, `-webkit-line-clamp: 4` |
+| A notice | `.toast` | `min-height: 28px`, `padding: 0 2px 0 8px`, `border-radius: var(--r-xs)`, `border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent)`, `background: color-mix(in srgb, var(--pop) 52%, transparent)`, `backdrop-filter: blur(40px) saturate(1.8)`, `box-shadow: var(--pop-shadow)`, `font-size: var(--f12)`, `font-weight: 500`, `letter-spacing: -0.02em` |
+| Its line | `.toastTitle` | `white-space: nowrap`, `text-overflow: ellipsis` |
+| What went wrong, two lines | `.toast.background .toastTitle` | `-webkit-line-clamp: 2` |
 | A person needed | `.toast.needsYou .toastIcon` | `color: var(--plan)` |
+| What went wrong | `.toast.background .toastIcon` | `color: var(--bad)` |
 | Coming in | `[data-sonner-toast].toast` | `transition: transform var(--t-sheet) var(--easeout), opacity var(--t-sheet) var(--easeout)` |
 | Going | `[data-sonner-toast].toast[data-removed="true"]` | `transition-duration: var(--t-menu)` |
-| Above the composer | `.pane.center [data-sonner-toaster]` | `bottom: calc(anchor(--composer top, 104px) + 20px)` |
+| Over the sidebar's foot | `.sidebar [data-sonner-toaster][data-sonner-theme]` | `left: 8px`, `right: 8px`, `bottom: 8px` |
+| Beside the composer | `.pane.center .chat [data-sonner-toaster][data-sonner-theme]` | `left: 12px`, `bottom: anchor(--composer bottom, 12px)`, 12 px clear of `anchor(--composer left)` |
 | An inline error | `[role="alert"]` | `color: var(--del-text)` |
 
 ### Anti-patterns
@@ -501,7 +511,7 @@ Never recolour it with an accent, stretch it or add effects.
 | Animating width, height, top or left; a transition during a drag | `transform` and `opacity`; transitions off while dragging |
 | A JavaScript timer driving a shimmer or a spinner | A CSS animation, or a reel stepped by transform |
 | A middle dot between two words | A gap, or `/` in a path |
-| An error floated out of its place as a bare pill | The toaster's error notice, or the error in place |
+| A notice over the transcript or the composer, or one for news its row already shows | One line over the sidebar's foot, only for Undo, a person needed or what went wrong; the error in place |
 | Ease-in, or a tween over 300 ms for something done often | `--easeout` at the token for how often it happens |
 
 ## Copy

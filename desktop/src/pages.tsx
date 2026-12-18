@@ -82,7 +82,7 @@ import {
   type RemoteJob,
 } from "./api";
 import { ModelEffortMenu, ModelPicker } from "./picker";
-import { notify, shortCount, toastTime } from "./message";
+import { shortCount } from "./message";
 import {
   Bot,
   ChannelTile,
@@ -1757,9 +1757,8 @@ export function Connectors({
           await call("connector_sign_in", { id: c.id });
         }
       }
+      // Its row says it is connected: no notice.
       select(undefined);
-      const done = known ? known.name + " connected" : "Added " + data.name;
-      notify((toast) => toast.success(done, { duration: toastTime(done) }));
     } catch (err) {
       report(
         !known

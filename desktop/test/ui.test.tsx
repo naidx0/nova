@@ -1053,7 +1053,7 @@ test("a notice stays two seconds and a quarter-second a word, at most fifteen", 
   assert.equal(renderToStaticMarkup(<Toasts theme="dark" />), "", "nothing draws before the toaster has loaded");
   await loadToasts();
   assert.match(renderToStaticMarkup(<Toasts theme="dark" />), /^<section aria-label="Notifications/);
-  for (const name of [".toast", ".toastIcon", ".toastNote"])
+  for (const name of [".toast", ".toastIcon", ".toast button.toastAction"])
     assert.match(rule(name), /var\(--/, name + " wears the kit's tokens");
   // A notice's action is the kit's washed row action (message.tsx toaster: "sq row toastAction"), so its tokens are
   // that rule's; .toastAction itself only places it in the card's foot.
@@ -1664,7 +1664,7 @@ test("channels, Pilots and coding threads tell the person the same way when some
   assert.deepEqual(bench.news(done, done), [], "a thread that stays finished says it once");
 });
 
-test("news goes to the toaster and, for the window to raise while it is away, as an OS notification in plain words", () => {
+test("news is an OS notification in plain words for the window to raise while it is away; in the window only an ask is a notice", () => {
   const pilot = (preview: string, timestamp: number, unread: number) => ({
     projects: [], spaces: [], pending: [], channels: [], workbench: { threads: [] },
     pilots: [{ id: "ada", name: "Ada", role: "Reviewer", agent: "claude",
@@ -1678,8 +1678,9 @@ test("news goes to the toaster and, for the window to raise while it is away, as
     delete g.nova.notify;
   }
   assert.deepEqual(sent, [{ title: "Ada", body: "Shipped the fix tests pass", page: "Pilots", thread: "9" }]);
-  // The toast reads the same plain line under the Pilot's name.
-  assert.match(readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8"), /description: said\.body,/);
+  // A message shows on its own row with its unread mark: in the window only a thread that needs the person is a notice.
+  assert.match(readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8"),
+    /window\.nova\.notify\?\.\(osNotice\(n\)\)\.catch\(\(\) => \{\}\);\s*if \(n\.kind !== "ask"\) continue;/);
 });
 
 test("a Pilot reply that streams in as several rows and then folds raises one toast", () => {
@@ -1745,7 +1746,7 @@ test("a send that moves a thread to another agent hands it over at once, and a t
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
   assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return report\(blocked\);/);
+  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return sayInComposer\(blocked\);/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 

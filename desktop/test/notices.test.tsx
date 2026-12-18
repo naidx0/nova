@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readdirSync, readFileSync } from "node:fs";
+import { parseAst } from "vite";
 
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8")
   .replace(/\r\n/g, "\n")
@@ -107,6 +108,10 @@ test("an OS notification goes only while the window is away, one per thread, and
   // A click opens what it is about, once; the window comes forward in `open`.
   Note.made[2].handlers.click();
   assert.deepEqual(opened, [["Pilots", "9"]]);
+  // A room someone asks to join opens its review.
+  assert.equal(notes.show({ title: "Join request", body: "Someone wants to join Studio", page: "Join room", thread: "join:ab12" }), true);
+  Note.made.at(-1)!.handlers.click();
+  assert.deepEqual(opened.at(-1), ["Join room", "join:ab12"]);
 
   // Back in front, every notification still out is withdrawn.
   notes.clear();
@@ -143,42 +148,47 @@ test("an OS notification goes only while the window is away, one per thread, and
   assert.equal(notes.show(ask), false);
 });
 
-test("the toaster gives every notice a close button and an icon for its kind", async () => {
-  const { toaster } = await import("../src/toaster");
+test("the toaster holds one notice at a time, with a close button, and a glyph only where it means something", async () => {
+  const { toaster, looks } = await import("../src/toaster");
+  assert.equal(toaster.visibleToasts, 1, "one notice at a time");
+  assert.equal(toaster.position, "bottom-left");
   assert.equal(toaster.closeButton, true);
   assert.equal(toaster.toastOptions.closeButtonAriaLabel, "Dismiss");
-  for (const kind of ["success", "info", "warning", "error", "loading", "close"] as const)
-    assert.ok(toaster.icons[kind], kind + " has an icon");
-  const names = toaster.toastOptions.classNames;
+  const names = toaster.toastOptions.classNames as Record<string, string>;
   assert.match(names.closeButton, /\bsq\b/, "the close button is the kit's ghost action, as on the update sheet");
   assert.match(names.closeButton, /\bghost\b/);
   assert.match(names.actionButton, /\bsq\b/, "an action is a washed action");
   assert.match(names.actionButton, /\brow\b/);
-  // One glyph, one meaning: the chat bubble with dots is Needs you alone, so an error, a limit and a plain notice
-  // each wear their own.
+  assert.equal(names.description, undefined, "one line: no note under it");
+  // Its width is where it sits (theme.css --notice-width), not sonner's 356 px.
+  assert.equal((toaster.style as Record<string, string>)["--width"], "var(--notice-width)");
+  // One glyph, one meaning: the chat bubble with dots is Needs you alone. Undo is the plain line.
   const { AlertCircle } = await import("../src/icons");
   const needs = renderToStaticMarkup(<AlertCircle />);
-  const drawn = (["success", "info", "warning", "error"] as const).map((k) => renderToStaticMarkup(toaster.icons[k]));
-  assert.ok(drawn.every((d) => d !== needs), "no kind borrows the Needs you glyph");
-  assert.equal(new Set(drawn).size, 4, "each kind has its own glyph");
-  // Sonner writes its own 356 px width inline on the stack; the card is BRAND.md's 360 px.
-  assert.equal((toaster.style as Record<string, string>)["--width"], "360px");
+  assert.equal(looks.undo, undefined);
+  assert.equal(renderToStaticMarkup(looks.needsYou), needs);
+  assert.notEqual(renderToStaticMarkup(looks.background), needs, "what went wrong does not borrow the Needs you glyph");
 });
 
-test("a notice wears the update sheet's glass, its title the sheet's eyebrow over its note", () => {
+test("a notice is a one-line pill of the update sheet's glass, violet only for a person needed", () => {
   const sheet = sets(".updateSheet");
   const card = sets(".toast");
   for (const p of ["border-radius", "border", "background", "backdrop-filter", "box-shadow", "font-weight", "letter-spacing"])
     assert.equal(card[p], sheet[p], ".toast " + p + " is the update sheet's");
-  const eyebrow = sets(".toastBody:has(.toastNote) .toastTitle");
-  const sheetEyebrow = sets(".updateJump small");
-  for (const p of ["font", "letter-spacing", "text-transform", "color"])
-    assert.equal(eyebrow[p], sheetEyebrow[p], "the eyebrow's " + p + " is the update sheet's");
-  assert.equal(sets(".toastNote").color, "var(--t1)", "the note is the headline");
-  // Sonner's stylesheet lands after the app's: the card names its own face, and its dark grey for a description
-  // (0,3,0) is outranked so the note stays --t1.
+  assert.equal(card["min-height"], "28px");
   assert.equal(card["font-family"], "var(--sans)");
-  assert.equal(sets("[data-sonner-toaster][data-sonner-theme] [data-sonner-toast] .toastNote").color, "var(--t1)");
+  const line = sets(".toastTitle");
+  assert.equal(line["white-space"], "nowrap");
+  assert.equal(line["text-overflow"], "ellipsis");
+  assert.equal(sets(".toast.background .toastTitle")["-webkit-line-clamp"], "2", "what went wrong takes at most two lines");
+  assert.equal(sets(".toast.needsYou .toastIcon").color, "var(--plan)");
+  assert.equal(sets(".toast.background .toastIcon").color, "var(--bad)");
+  // Violet is a person needed alone: no other notice rule names it.
+  const notices = [...css.matchAll(/([^{};]*)\{([^{}]*)\}/g)].filter(([, head]) => /toast|sonner/.test(head));
+  assert.deepEqual(notices.filter(([, head, body]) => /--plan/.test(body) && !/needsYou/.test(head)).map(([, h]) => h.trim()), []);
+  // Tokens only: no raw colour or size outside the kit's few fixed lengths.
+  for (const [, head, body] of notices)
+    assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i, head.trim() + " uses tokens");
   // It comes and goes on the kit's motion: eased out, an exit quicker than its entrance, never over 300 ms.
   const motion = sets("[data-sonner-toast].toast");
   assert.match(motion.transition, /^transform var\(--t-sheet\) var\(--easeout\), opacity var\(--t-sheet\) var\(--easeout\)/);
@@ -188,10 +198,36 @@ test("a notice wears the update sheet's glass, its title the sheet's eyebrow ove
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*,?[^{]*\{[^}]*transition: none !important/);
 });
 
-test("an error raised in the window is the toaster's error notice, and an inline error stays where it is written", () => {
+test("a notice sits where it covers no work: the sidebar's foot, else beside or under the composer", () => {
+  const dock = sets("[data-sonner-toaster][data-sonner-theme]");
+  assert.equal(dock.position, "absolute");
+  assert.equal(dock["--notice-width"], "100cqw", "the dock's width is the notice's");
+  assert.equal(dock["container-type"], "inline-size");
+  const side = sets(".sidebar [data-sonner-toaster][data-sonner-theme]");
+  assert.deepEqual([side.left, side.right, side.bottom], ["8px", "8px", "8px"], "as wide as the sidebar less 16 px");
+  // The first rule for it, outside the narrow-gutter container query below.
+  const beside = Object.fromEntries(css.match(/\.pane\.center \.chat \[data-sonner-toaster\]\[data-sonner-theme\] \{([^}]*)\}/)![1]
+    .split(";").map((d) => d.split(/:(.*)/s).map((x) => x.trim())).filter(([k]) => k));
+  assert.equal(beside.bottom, "anchor(--composer bottom, 12px)", "level with the composer's foot");
+  assert.match(beside.right, /anchor\(--composer left, 100%\) \+ 12px/, "12 px clear of the composer");
+  assert.equal(sets(".composerArea > .composer")["anchor-name"], "--composer", "the anchor is the composer's box");
+  assert.match(css, /@container \(max-width: 1143px\) \{\s*\.pane\.center \.chat \[data-sonner-toaster\]\[data-sonner-theme\] \{[^}]*top: calc\(anchor\(--composer bottom, 100%\) \+ 2px\)/,
+    "a gutter too narrow puts it under the composer, not over it");
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(main, /<div role="alert">/, "no bare floating pill");
-  assert.match(main, /toast\.error\("Error", \{\s*id: "fail",\s*description: fail,/);
+  assert.match(main, /\{!folded && notices\}\s*<\/aside>/, "in the sidebar while it is open");
+  assert.match(main, /\{\(!sidebar \|\| folded\) && notices\}/, "beside the composer when it is folded");
+});
+
+test("an error out of its place is the background notice, and the composer's own errors stay under it", () => {
+  const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  // A newer error raised while this one shows is not cleared when this one closes.
+  assert.match(main, /notice\.background\("fail", fail, \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\)\);/);
+  assert.match(main, /if \(!fail\) return withdraw\("fail"\);/);
+  assert.match(main, /\{composerError && <p className="composerAlert" role="alert">\{composerError\}<\/p>\}/);
+  // The composer's six: a picture it cannot take, local pictures to another computer, a switch it cannot make, a send
+  // that failed, and a paste that failed at launch or after.
+  assert.equal([...main.matchAll(/sayInComposer\((?!"")/g)].length, 6);
+  assert.match(main, /function editDraft\(\) \{[^}]*sayInComposer\(""\);/, "cleared on the next edit");
   const alert = sets('[role="alert"]');
   assert.equal(alert.position, undefined, "an inline error is not pulled out of its place");
   assert.equal(alert.transform, undefined);
@@ -199,30 +235,129 @@ test("an error raised in the window is the toaster's error notice, and an inline
   assert.equal(alert["box-shadow"], undefined);
 });
 
-// The error notices in the window's sources whose call names no errorTime(...).
-const unheld = (text: string) =>
-  [...text.matchAll(/toast\.error\(/g)]
-    .map((m) => text.slice(m.index, text.indexOf("}))", m.index!)))
-    .filter((call) => !call.includes("errorTime("));
-
-test("an error notice stays an error's time, and closing it clears only the error it showed", () => {
-  const dir = new URL("../src/", import.meta.url);
-  const read = (f: string) => readFileSync(new URL(f, dir), "utf8");
-  const files = readdirSync(dir).filter((f) => /\.tsx?$/.test(f));
-  const errors = files.flatMap((f) => [...read(f).matchAll(/toast\.error\(/g)].map(() => f));
-  assert.ok(errors.length >= 2, "the scan found the error notices: " + errors);
-  assert.deepEqual(files.flatMap((f) => unheld(read(f)).map((c) => f + ": " + c.slice(0, 60))), []);
-  // Negative control: an error notice on a notice's time is caught.
-  assert.equal(unheld('notify((toast) => toast.error("Oops", { description: why }));').length, 1);
-  // News that failed is an error too.
-  assert.match(read("workbench.tsx"), /duration: \(type === "error" \? errorTime : toastTime\)\(said\.title, said\.body\),/);
-  // A newer error raised while this one shows is not cleared when this one closes.
-  const main = read("main.tsx");
-  assert.match(main, /onDismiss: \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\),/);
-  assert.match(main, /onAutoClose: \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\),/);
+test("what went wrong stays an error's time; a notice with a button long enough to reach it", async () => {
+  const base = readFileSync(new URL("../src/message_base.tsx", import.meta.url), "utf8");
+  assert.match(base, /background: \(id: string, text: string, gone\?: \(\) => void\) => raise\("background", id, text, errorTime\(text\)/);
+  assert.match(base, /undo: [^\n]*actionTime\(text\)/);
+  assert.match(base, /needsYou: [^\n]*\n[^\n]*actionTime\(text\)/);
+  const { errorTime, toastTime } = await import("../src/message_base");
+  assert.equal(errorTime("Engine disconnected. Restart Nova."), 8000);
+  assert.equal(toastTime("Archived"), 2240);
 });
 
 test("a window that closes withdraws its OS notifications", () => {
   const main = readFileSync(new URL("../main.cjs", import.meta.url), "utf8");
   assert.match(main, /win\.on\("close", \(\) => \{[^}]*notices\.clear\(\);/);
+});
+
+// The window's notices are a closed set: `notice.<kind>("<id>", ...)` from message_base.tsx, each id with its one
+// kind. Nothing else reaches sonner: no toast, no notify, no import of it outside the toaster and the notice API.
+const ALLOWED: Record<string, string> = { "thread-undo": "undo", "join-request": "needsYou", "needs-you": "needsYou", fail: "background" };
+const KINDS = new Set(["undo", "needsYou", "background"]);
+const RAW_OK = new Set(["toaster.tsx", "message_base.tsx"]);
+type Node = { type: string; start: number; [key: string]: any };
+const literal = (n?: Node) => (n?.type === "Literal" && typeof n.value === "string" ? (n.value as string) : undefined);
+function scanNotices(files: [string, string][]) {
+  const found: Record<string, string> = {}, problems: string[] = [];
+  for (const [name, text] of files) {
+    const at = (n: Node) => name + ":" + (text.slice(0, n.start).split("\n").length) + " ";
+    const raw = !RAW_OK.has(name);
+    const visit = (n: Node, parent?: Node) => {
+      const callee = n.type === "CallExpression" ? n.callee : undefined;
+      if (callee?.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier" && callee.object.name === "notice") {
+        const kind: string = callee.property.name, id = literal(n.arguments[0]);
+        if (!KINDS.has(kind)) problems.push(at(n) + "notice." + kind + " is not a kind of notice");
+        else if (id === undefined) problems.push(at(n) + "notice." + kind + " names no literal id");
+        else if (!(id in ALLOWED)) problems.push(at(n) + 'unknown notice id "' + id + '"');
+        else if (ALLOWED[id] !== kind) problems.push(at(n) + '"' + id + '" is a ' + ALLOWED[id] + " notice, not " + kind);
+        else found[id] = kind;
+      }
+      if (raw && n.type === "Identifier" && (n.name === "toast" || n.name === "notify")
+        && ((parent?.type === "CallExpression" && parent.callee === n) || (parent?.type === "MemberExpression" && parent.object === n)))
+        problems.push(at(n) + "raw " + n.name);
+      if (raw && /^(ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration|ImportExpression|TSImportType)$/.test(n.type)
+        && literal(n.source) === "sonner")
+        problems.push(at(n) + "sonner import");
+      for (const value of Object.values(n))
+        for (const child of Array.isArray(value) ? value : [value])
+          if (child && typeof child === "object" && typeof child.type === "string") visit(child, n);
+    };
+    visit(parseAst(text, { lang: name.endsWith(".tsx") ? "tsx" : name.endsWith(".js") ? "js" : "ts" }) as unknown as Node);
+  }
+  return { found, problems };
+}
+function sources(dir: URL): [string, string][] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e): [string, string][] =>
+    e.isDirectory() ? sources(new URL(e.name + "/", dir))
+      : /\.(tsx?|js)$/.test(e.name) ? [[e.name, readFileSync(new URL(e.name, dir), "utf8")]] : []);
+}
+
+test("every notice in the window is one of the allowed few, by a literal id of its one kind", () => {
+  const { found, problems } = scanNotices(sources(new URL("../src/", import.meta.url)));
+  assert.deepEqual(problems, []);
+  // A stale id (allowed but no longer raised) fails as surely as an unknown one.
+  assert.deepEqual(found, ALLOWED);
+});
+
+test("the notice guard catches what it is for, and nothing that only looks like it", () => {
+  const planted = scanNotices([["planted.tsx", [
+    'notice.undo("planted", "Archived", () => {});',
+    'toast.success("Saved");',
+    'import { toast } from "sonner";',
+    'notice.background(id, "Could not open");',
+    'notice.needsYou("fail", "Open", () => {});',
+    'notify((t) => t.info("x"));',
+    'notice.success("fail", "Done");',
+    'const s: typeof import("sonner").toast = x; void import("sonner");',
+  ].join("\n")]]).problems;
+  for (const want of [/planted\.tsx:1 unknown notice id "planted"/, /:2 raw toast/, /:3 sonner import/, /:4 notice\.background names no literal id/,
+    /:5 "fail" is a background notice, not needsYou/, /:6 raw notify/, /:7 notice\.success is not a kind/])
+    assert.ok(planted.some((p) => want.test(p)), want + " in " + JSON.stringify(planted));
+  assert.equal(planted.filter((p) => /:8 sonner import/.test(p)).length, 2, "a type import and a dynamic one");
+  // Negative control: a comment, a name that only starts like one, copy that mentions a toast, and JSX text.
+  const quiet = scanNotices([["quiet.tsx", [
+    '// toast.success("x") and notice.undo("planted")',
+    "/* notify(x) */",
+    'noticeboard("x"); notices.show(x); window.nova.notify?.(said);',
+    'const copy = "Use toast. here and notify( there, or sonner";',
+    "const p = <p>Don't toast.it</p>;",
+  ].join("\n")]]);
+  assert.deepEqual(quiet, { found: {}, problems: [] });
+  // The toaster itself may hold sonner.
+  assert.deepEqual(scanNotices([["toaster.tsx", 'import { toast } from "sonner"; toast.dismiss();']]).problems, []);
+});
+
+// The bench chunk reads the window as it loads; here it is a bare one, as in ui.test.tsx.
+async function loadBench() {
+  const g = globalThis as any;
+  g.window ??= g;
+  g.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  g.nova ??= { call: async () => null, listen: () => () => {} };
+  return import("../src/workbench");
+}
+
+test("a thread that stops to ask is news, by the question waiting on it as its row shows", async () => {
+  const bench = await loadBench();
+  const home = (status: string, asking: boolean) => ({
+    projects: [], spaces: [], channels: [], pilots: [],
+    pending: asking ? [{ item: { thread_id: 3 } }] : [],
+    workbench: { threads: [{ id: "3", title: "Plan the migration", status, last_at_ms: 5 }] },
+  }) as any;
+  assert.deepEqual(bench.news(home("Working", false), home("Working", true)),
+    [{ title: "Needs you", note: "Plan the migration", page: "Thread", thread: "3", kind: "ask" }]);
+  assert.deepEqual(bench.news(home("Working", true), home("Working", true)), [], "a question still waiting says it once");
+  assert.deepEqual(bench.news(home("Working", false), home("Working", true), "3"), [], "the open thread is in front already");
+});
+
+test("asks that land within the notice gap of each other are one notice that counts them", async () => {
+  const { gather, askLine } = await loadBench();
+  const { noticeGap } = await import("../src/message_base");
+  assert.equal(noticeGap, 4000);
+  let burst = gather(undefined, "1", 1000);
+  assert.equal(askLine(burst, "Plan the migration"), "Needs you: Plan the migration");
+  burst = gather(burst, "2", 1000 + noticeGap - 1);
+  burst = gather(burst, "2", 1000 + noticeGap);
+  assert.equal(askLine(burst, "Fix login"), "2 threads need you", "one thread asking twice counts once");
+  burst = gather(burst, "3", 1000 + 3 * noticeGap);
+  assert.equal(askLine(burst, "Tidy header"), "Needs you: Tidy header", "after a quiet gap a new burst starts");
 });

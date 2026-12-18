@@ -1,22 +1,60 @@
 // What the window draws and reads at launch, before the transcript's renderers (message.tsx) load: the contexts
-// they read, the toaster, the offline banner over a thread and two small formatters. message.tsx says them again.
+// they read, the notices, the offline banner over a thread and two small formatters. message.tsx says them again.
 import type { Data } from "./api";
 import { createContext, useEffect, useState } from "react";
-// The window's one toaster (sonner): Settle and Archive with Undo, copies, limit hits and a Pilot that finished. It
-// loads after the first paint; a notice raised before it is up waits for it, so none is lost.
+// The window's notices (toaster.tsx), and the only way to them: Undo after Settle or Archive, a thread or a room that
+// needs the person, and what went wrong out of their sight. One at a time, one line, where it covers no work. The
+// toaster loads after the first paint; a notice raised before it is up waits for it, so none is lost.
 let sonner: typeof import("./toaster") | undefined;
 let up = () => {};
 const mounted = new Promise<void>((resolve) => (up = resolve));
 export const loadToasts = () => import("./toaster").then((m) => (sonner = m));
-export type Toast = typeof import("sonner").toast;
-export function notify(show: (toast: Toast) => void) {
-  void Promise.all([loadToasts(), mounted]).then(() => show(sonner!.toast));
-}
 // How long a notice stays: two seconds and a quarter-second a word, at most fifteen.
 export const toastTime = (...text: (string | undefined)[]) =>
   Math.min(15000, 2000 + 240 * text.join(" ").trim().split(/\s+/).filter(Boolean).length);
 // An error stays twice as long, and at least eight seconds.
 export const errorTime = (...text: (string | undefined)[]) => Math.max(8000, 2 * toastTime(...text));
+// A notice with a button stays long enough to reach it.
+const actionTime = (text: string) => Math.max(6000, toastTime(text));
+// The same notice raised again within this gap of the last is one notice, changed in place: a burst reads once.
+export const noticeGap = 4000;
+const last = new Map<string, { at: number; key: string }>();
+let made = 0;
+// What went wrong while the window was away waits for it to come back; the rest is news only in the moment.
+let held: { id: string; raise: () => void } | undefined;
+const away = () => typeof document === "undefined" || !document.hasFocus();
+if (typeof window !== "undefined")
+  window.addEventListener?.("focus", () => {
+    const h = held;
+    held = undefined;
+    h?.raise();
+  });
+type Kind = import("./toaster").Kind;
+function raise(kind: Kind, id: string, text: string, duration: number, action?: { label: string; onClick: () => void }, gone?: () => void) {
+  if (away()) {
+    if (kind === "background") held = { id, raise: () => raise(kind, id, text, duration, action, gone) };
+    return;
+  }
+  void Promise.all([loadToasts(), mounted]).then(() => {
+    const now = Date.now(), was = last.get(id);
+    const key = was && now - was.at < noticeGap && sonner!.live(was.key) ? was.key : id + "/" + ++made;
+    last.set(id, { at: now, key });
+    sonner!.show(kind, key, text, duration, action, gone);
+  });
+}
+export const notice = {
+  undo: (id: string, text: string, undo: () => void) => raise("undo", id, text, actionTime(text), { label: "Undo", onClick: undo }),
+  needsYou: (id: string, text: string, open: () => void) =>
+    raise("needsYou", id, text, actionTime(text), { label: "Open", onClick: open }),
+  // `gone`: it closed, by its time or the person.
+  background: (id: string, text: string, gone?: () => void) => raise("background", id, text, errorTime(text), undefined, gone),
+};
+// The notice `id` no longer holds: it leaves, or never comes if it was waiting for the window.
+export function withdraw(id: string) {
+  if (held?.id === id) held = undefined;
+  const was = last.get(id);
+  if (was && sonner) sonner.hide(was.key);
+}
 export function Toasts({ theme }: { theme: "light" | "dark" }) {
   const [ready, set] = useState(!!sonner);
   useEffect(() => {
@@ -24,7 +62,7 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
     else up();
   }, [ready]);
   if (!sonner) return null;
-  return <sonner.Toaster theme={theme} gap={14} {...sonner.toaster} />;
+  return <sonner.Toaster theme={theme} {...sonner.toaster} />;
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});
