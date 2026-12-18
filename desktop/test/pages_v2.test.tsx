@@ -670,15 +670,15 @@ const ready = async (over: Record<string, unknown>) => {
   return html.replace(/<!--[^]*?-->/g, "");
 };
 
-// Repeating also covers hourly presets. Both routine forms now use the square primary action.
-test("Add a routine: who, what, and when with presets, Create routine after Cancel", async () => {
+// Repeating also covers hourly presets. The brand book puts the solid primary action before Cancel.
+test("Add a routine: who, what, and when with presets, Create routine before Cancel", async () => {
   const html = await ready({ page: "Routines", edit: "Add routine" });
   assert.match(html, /aria-label="New routine"/);
   for (const name of ["At a time", "Repeating", "On an event", "Mon", "Fri", "Only look", "Can make changes",
     "Run once when it wakes", "Skip it"])
     assert.match(html, new RegExp(">" + name + "<"));
   assert.match(html, /Every weekday at 09:00\./);
-  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="sq solid"[^>]*>Create routine</);
+  assert.match(html, /class="dialogFoot"><button class="sq solid"[^>]*>Create routine<\/button><button type="button"[^>]*>Cancel</);
 });
 
 test("an interval routine offers the 15 min, Hourly and Every 4 hours presets", async () => {
@@ -693,7 +693,19 @@ test("an interval routine offers the 15 min, Hourly and Every 4 hours presets", 
   assert.match(html, /aria-pressed="true">Hourly</);
   assert.match(html, /aria-pressed="false">Every 4 hours</);
   assert.match(html, /Every hour\./);
-  assert.match(html, /class="dialogFoot"><button[^>]*>Cancel<\/button><button class="sq solid"[^>]*>Save</);
+  assert.match(html, /class="dialogFoot"><button class="sq solid"[^>]*>Save<\/button><button type="button"[^>]*>Cancel</);
+});
+
+test("Remove comes first in the routine dialog while ordinary dialogs keep Cancel first", async () => {
+  const { RoutineEditor } = await import("../src/routines");
+  const html = renderToStaticMarkup(
+    <RoutineEditor edit="Remove routine" home={home as any} pilot={home.pilots[0] as any} refresh={() => {}} form={() => {}} />,
+  );
+  assert.match(html, /class="dialogFoot"><button class="sq solid danger">Remove<\/button><button type="button">Cancel</);
+  const ordinary = renderToStaticMarkup(
+    <pages.ActionDialog title="Confirm" close={() => {}} confirm="Save" submit={async () => {}}>Details</pages.ActionDialog>,
+  );
+  assert.match(ordinary, /class="dialogFoot"><button type="button">Cancel<\/button><button class="primary">Save</);
 });
 
 test("a Pilot's page offers Add routine, or its routine with Edit and the switch", async () => {

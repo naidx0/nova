@@ -3048,7 +3048,7 @@ export function ActionDialog({
   children,
   close,
   confirm,
-  confirmClassName = "primary",
+  solid = false,
   submit,
   disabled,
   tone,
@@ -3058,7 +3058,7 @@ export function ActionDialog({
   children: React.ReactNode;
   close: () => void;
   confirm: string;
-  confirmClassName?: string;
+  solid?: boolean;
   submit: (data: Data) => Promise<void>;
   disabled?: boolean;
   tone?: "danger";
@@ -3066,6 +3066,11 @@ export function ActionDialog({
 }) {
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
+  const cancel = (
+    <button type="button" disabled={busy} onClick={close}>
+      Cancel
+    </button>
+  );
   return (
     <div
       className="mask"
@@ -3106,12 +3111,11 @@ export function ActionDialog({
           </p>
         )}
         <div className="dialogFoot">
-          <button type="button" disabled={busy} onClick={close}>
-            Cancel
-          </button>
-          <button className={confirmClassName + (tone ? " " + tone : "")} disabled={busy || disabled}>
+          {!solid && cancel}
+          <button className={(solid ? "sq solid" : "primary") + (tone ? " " + tone : "")} disabled={busy || disabled}>
             {busy ? "Saving…" : confirm}
           </button>
+          {solid && cancel}
         </div>
       </form>
     </div>

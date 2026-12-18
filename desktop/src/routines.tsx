@@ -610,7 +610,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
         title="Remove routine"
         close={() => form("")}
         confirm="Remove"
-        confirmClassName="sq solid"
+        solid
         tone="danger"
         submit={async () => {
           await rpc("routine", { id: d.pilot, routine: null });
@@ -631,7 +631,7 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
       title={adding ? "New routine" : "Edit routine"}
       close={() => form("")}
       confirm={adding ? "Create routine" : "Save"}
-      confirmClassName="sq solid"
+      solid
       className="routineSheet"
       disabled={!d.pilot || (adding && !available.some((p) => p.id === d.pilot))}
       submit={async () => {
