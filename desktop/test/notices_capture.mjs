@@ -123,6 +123,8 @@ try {
   const clearToasts = async () => {
     for (const close of await page.getByRole("button", { name: "Dismiss", exact: true }).all()) await close.click().catch(() => {});
     await toasts.first().waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+    // The pointer leaves the bar, so the next notice is shot at rest, not under it.
+    await page.mouse.move(640, 300);
   };
   await page.waitForSelector("textarea");
   const { providers } = await call("models");
