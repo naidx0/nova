@@ -28,8 +28,9 @@ export function Toasts({ theme }: { theme: "light" | "dark" }) {
 }
 // A web link in a reply opens in the app's Browser tool: the window itself never navigates.
 export const Follow = createContext<(url: string) => void>(() => {});
-// The open project's files, so inline code in a message that names one of them opens it in Files.
-export type ProjectFileList = { list: string[]; open: (path: string, line?: number) => void };
+// The open project's files, so inline code or a link in a message that names one of them opens it in Files. `root`:
+// the thread's folder on this computer, which an absolute link inside it names a file of.
+export type ProjectFileList = { list: string[]; root?: string; open: (path: string, line?: number) => void };
 export const ProjectFiles = createContext<ProjectFileList | null>(null);
 // The open thread when another computer runs it: what its turns made comes from there (`thread_file`), never from a
 // file of the same name on this computer. `online`: that computer is linked now.

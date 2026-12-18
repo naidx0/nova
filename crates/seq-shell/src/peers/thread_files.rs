@@ -41,11 +41,7 @@ pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
     {
         return Err(SHARED_GUEST.into());
     }
-    Ok(thread
-        .worktree
-        .map(|t| t.path)
-        .or(thread.project)
-        .filter(|p| !p.is_empty()))
+    sequence_core::sessions::working_folder(s, &thread).map_err(e)
 }
 
 /// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A

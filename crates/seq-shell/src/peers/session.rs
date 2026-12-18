@@ -51,6 +51,7 @@ struct Room {
     wake: Arc<tokio::sync::Notify>,
 }
 struct Prompt {
+    mentions: Vec<sequence_core::store::ThreadMention>,
     id: String,
     client_id: String,
     by: KeyId,
@@ -168,7 +169,16 @@ pub fn send_if_shared(
         {
             return Ok(false);
         }
-        host_call(api, m, &chat, m.key(), "session.send", &json!(req), None)?;
+        host_call(
+            api,
+            m,
+            &chat,
+            m.key(),
+            "session.send",
+            &json!(req),
+            None,
+            &req.mentions,
+        )?;
         Ok(true)
     })
 }
@@ -363,7 +373,7 @@ pub(super) fn receive(
         let result = if snapshot {
             handle(&api, &peers, &chat, key, &method, &args)
         } else {
-            peers.with(|m| host_call(&api, m, &chat, key, &method, &args, Some(deadline)))
+            peers.with(|m| host_call(&api, m, &chat, key, &method, &args, Some(deadline), &[]))
         }
         .map_err(|why| match why.as_str() {
             DENIED | EXPIRED => why,
@@ -415,6 +425,7 @@ fn access(room: &Room, owner: KeyId, key: KeyId) -> &str {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn host_call(
     api: &Arc<Api>,
     m: &mut Machine,
@@ -423,6 +434,7 @@ fn host_call(
     method: &str,
     p: &Value,
     deadline: Option<Instant>,
+    chips: &[sequence_core::store::ThreadMention],
 ) -> R<Value> {
     super::check_remote_method(method)?;
     if expired(deadline) {
@@ -557,6 +569,11 @@ fn host_call(
                 return Err("The prompt queue is full.".into());
             }
             let prompt = Prompt {
+                mentions: if key == owner {
+                    chips.to_vec()
+                } else {
+                    Vec::new()
+                },
                 by: key,
                 id,
                 client_id,
@@ -677,10 +694,10 @@ fn handle(
     p: &Value,
 ) -> R<Value> {
     if !matches!(method, "session.snapshot" | "session.presence") {
-        return peers.with(|m| host_call(api, m, chat, key, method, p, None));
+        return peers.with(|m| host_call(api, m, chat, key, method, p, None, &[]));
     }
     let (mut result, owner, history, git) = peers.with_quiet(|m| {
-        let result = host_call(api, m, chat, key, method, p, None)?;
+        let result = host_call(api, m, chat, key, method, p, None, &[])?;
         let owner = m.key() == key;
         let room = m.sessions.rooms.get_mut(chat).ok_or(CLOSED)?;
         Ok((
@@ -918,16 +935,15 @@ async fn consume(
 }
 
 async fn start(api: &Arc<Api>, chat: &str, tid: i64, prompt: &Prompt) -> R<()> {
-    let (who, guest) = api.peers()?.with_quiet(|m| {
-        let person = m
-            .hosted(chat)
+    let guest = api.peers()?.with_quiet(|m| {
+        m.hosted(chat)
             .and_then(|h| h.roster().person_by_key(&prompt.by))
             .ok_or(CLOSED)?;
         let room = m.sessions.rooms.get(chat).ok_or(CLOSED)?;
         if access(room, m.key(), prompt.by) == "view" {
             return Err(DENIED.into());
         }
-        Ok((person.name.clone(), prompt.by != m.key()))
+        Ok(prompt.by != m.key())
     })?;
     if !matches!(api.run_route(tid), super::devices::RunRoute::Local) {
         return Err(CLOSED.into());
@@ -995,11 +1011,16 @@ async fn start(api: &Arc<Api>, chat: &str, tid: i64, prompt: &Prompt) -> R<()> {
         Box::new(move |_| {
             let _ = tx.send(());
         });
-    if guest {
-        crate::turn::start_turn_by(api, turn, &who, emit, Some(end)).await?;
+    use sequence_core::store::PromptOrigin;
+    let guest_id;
+    let source = if guest {
+        guest_id = seq_peer::peer_person_id(&prompt.author);
+        PromptOrigin::Guest(&guest_id)
     } else {
-        crate::turn::start_turn(api, turn, emit, Some(end)).await?;
-    }
+        PromptOrigin::Composer(&prompt.mentions)
+    };
+    crate::turn::start_bound_turn(api, turn, emit, Some(end), None, source, None, None, None)
+        .await?;
     if guest {
         api.peers()?.with_quiet(|m| {
             if let Some(room) = m.sessions.rooms.get_mut(chat) {

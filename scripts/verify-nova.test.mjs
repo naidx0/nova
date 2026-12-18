@@ -168,7 +168,8 @@ test("the desktop driver captures the complete scene set in both themes and unkn
   const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src), [
     // Both states must show the adjacent launcher when the first document opens in chat.
-    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chip-menu", "coding", "commands", "computers-settings",
+    // chat-file-link: a reply's link to a project file opens it in the Files pane.
+    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "machines", "memory", "mentions", "missing-file-menu",

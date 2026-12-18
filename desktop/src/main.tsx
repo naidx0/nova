@@ -97,6 +97,7 @@ import {
   type Model,
   type Provider,
   type Thread,
+  type ThreadMention,
   type Subagent,
   type DesktopRpc,
 } from "./api";
@@ -117,6 +118,7 @@ import {
   duration,
   Follow,
   ProjectFiles,
+  type ProjectFileList,
   Host,
   OfflineBanner,
   notify,
@@ -334,9 +336,14 @@ export function giveBack(said: string, id: string, open: string | undefined, dra
 // hears about must not leave Stop up for good.
 const LAUNCH_GRACE_MS = 15_000;
 // Where a model pick lands: an open thread keeps it for itself, New thread also makes it the app's default, and any
-// other composer (a task from a channel) uses it for its next send only.
-export const pickScope = (thread?: string, task?: boolean, newThread?: boolean) =>
-  thread && !task ? "thread" : newThread ? "default" : "draft";
+// other composer uses it for its next send only.
+export const pickScope = (thread?: string, newThread?: boolean) =>
+  thread ? "thread" : newThread ? "default" : "draft";
+// A side thread's links and file chips open the parent's Files only when the engine says it works in the parent's own
+// folder here: a child with a worktree of its own, on another computer (named or not) or in another folder has files
+// the parent's list does not name.
+export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: ProjectFileList | null) =>
+  child.parent_folder ? files : null;
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
 export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
@@ -584,7 +591,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     targetPilot(id);
     setEdit(action);
   }
-  const [task, setTask] = useState(false);
   const [details, showDetails] = useState(true);
   const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
   // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
@@ -824,7 +830,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const streaming = useLive(thread, Boolean);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
-  const lands = pickScope(thread, task, page === "New thread");
+  const lands = pickScope(thread, page === "New thread");
   const defaults =
     (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
@@ -943,8 +949,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const fileList = useRef<string[]>(undefined);
   fileList.current = steadyList(fileList.current, files.data);
   const projectFiles = useMemo(
-    () => (fileList.current ? { list: fileList.current, open: (name: string, line?: number) => open({ tool: "Files", name, line }) } : null),
-    [fileList.current],
+    () => (fileList.current ? {
+      list: fileList.current, root: current?.folder || scope.project,
+      open: (name: string, line?: number) => open({ tool: "Files", name, line }),
+    } : null),
+    [fileList.current, current?.folder, scope.project],
   );
   const messages: Data[] = detail.data?.messages || [];
   const edits = useQuery<{ id: number; files: Change[] }[]>(
@@ -1113,6 +1122,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [drafts] = useState(new Map<string, string>());
   const [photos, setPhotos] = useState(new Map<string, File[]>());
   const draftKey = thread || "new";
+  type Chip = ThreadMention & { id: string; title: string };
+  const [chips, setChips] = useState(new Map<string, Chip[]>());
+  const chipKey = current?.thread_uid || draftKey;
+  const selected = chips.get(chipKey) || [];
+  function pickThreads(next: Chip[]) {
+    setChips(prev => {
+      const map = new Map(prev);
+      if (next.length) map.set(chipKey, next);
+      else map.delete(chipKey);
+      return map;
+    });
+  }
   const pictures = photos.get(draftKey) || [];
   function updatePictures(change: (files: File[]) => File[]) {
     setPhotos((prev) => {
@@ -1147,7 +1168,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     setCaret(undefined);
     drafts.set(thread || "new", text);
     form("");
-    setTask(false);
     setThread(id);
     setPage(page);
     type(drafts.get(id || "new") || "");
@@ -1265,7 +1285,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     slash && coding && provider ? "agent_commands" : "", { ...scope, provider: provider?.id },
   );
   const matchesToken = (s: string) => s.toLowerCase().includes(mention![2].toLowerCase());
-  type Suggestion = { label: string; hint?: string; icon: React.ComponentType; insert?: string };
+  type Suggestion = { label: string; hint?: string; icon: React.ComponentType; insert?: string; chip?: Chip };
   const groups = new Map<string, Suggestion[]>();
   const cli = new Map<string, string>();
   if (slash) {
@@ -1296,10 +1316,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (docs.length === 20 && images.length === 20) break;
     }
     groups.set("Files", docs);
-    groups.set("Threads", ranked(rows.filter((t) => t.id !== thread), typed, (t) => [t.title, t.workspace])
+    if (!/^thread:/i.test(typed)) groups.set("Threads", ranked(rows.filter((t) => t.id !== thread && t.thread_uid &&
+      !selected.some(c => c.thread_uid === t.thread_uid)), typed, (t) => [t.title, t.workspace])
       .slice(0, 12)
       .map((t) => ({
-        label: t.title, hint: t.workspace, icon: MessageSquare, insert: "thread:" + t.id + " " + JSON.stringify(t.title),
+        label: t.title, hint: "Thread " + t.id + (t.workspace ? " in " + t.workspace : ""), icon: MessageSquare,
+        ...(coding && !guest && (thread ? current?.machine_transport : machine) === "local"
+          ? { chip: { id: t.id, title: t.title, thread_uid: t.thread_uid! } }
+          : { insert: "thread:" + t.id + " " + JSON.stringify(t.title) }),
       })));
     groups.set("Images", images);
   }
@@ -1331,15 +1355,17 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       } else menu("Plan");
     } else if (t === "/clear") {
       updatePictures(() => []);
+      pickThreads([]);
       go("New thread");
       drafts.delete(thread || "new");
     } else return false;
     return true;
   }
-  function complete({ label, insert }: Suggestion) {
+  function complete({ label, insert, chip }: Suggestion) {
     const start = before.slice(0, -token.length);
     let next = start;
-    if (insert) next += "@" + insert + " ";
+    if (chip) pickThreads([...selected, chip]);
+    else if (insert) next += "@" + insert + " ";
     else if (label.startsWith("/")) {
       if (!localSlash(label)) next += label + " ";
     } else command(label);
@@ -1351,7 +1377,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
-  const canSend = !detail.data?.imported && (text.trim() || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  const canSend = !detail.data?.imported && (text.trim() || selected.length || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
   useEffect(() => {
     if (snapshots.error || models.error) queued.current = undefined;
     if (!ready) return;
@@ -1362,12 +1388,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   async function send() {
     if (!ready && newThread) {
       if (snapshots.error || models.error) return;
-      if (text.trim() || pictures.length || pendingPastes) queued.current = draftVersion.current;
+      if (text.trim() || selected.length || pictures.length || pendingPastes) queued.current = draftVersion.current;
       return;
     }
     if (!canSend || !model) return;
     queued.current = undefined;
-    if (!pictures.length && localSlash(text.trim())) {
+    if (!selected.length && !pictures.length && localSlash(text.trim())) {
       type("");
       setCaret(undefined);
       return;
@@ -1377,13 +1403,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     working(true);
     try {
       let path: string | undefined = scope.project;
-      if ((!thread || task) && !path) {
+      if (!thread && !path) {
         path = await window.nova.folder(true);
         if (!path) return;
         repo(path);
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
-      if (pictures.length && !task && location && location !== "local") {
+      if (pictures.length && location && location !== "local") {
         report("Choose this computer to send local images.");
         return;
       }
@@ -1392,17 +1418,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : undefined;
       const blocked = away && switchNote(seat?.agent, provider.id, away);
       if (blocked) return report(blocked);
-      const prompt = await imagePrompt(text, pictures, window.nova.saveImage);
-      if (task && pilot) {
-        const id = await call<number>("start_pilot_task", {
-          pilot: pilot.id, project: path, draft: prompt,
-        });
-        go("Thread", String(id));
-        updatePictures(() => []);
-        drafts.delete(thread!);
-        return;
-      }
-      if (!task && (channel || detail.data?.pilot)) {
+      // Labels tell the agent what was picked. Only the separate uid list carries authority.
+      const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
+      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
+      if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
         // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
@@ -1434,25 +1453,26 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         setText("");
       }
       const tid = await call<string>("send", {
-        ...promptLocation(task ? undefined : thread, path, task ? "local" : machine, !task && worktree),
+        ...promptLocation(thread, path, machine, worktree),
         provider: provider.id,
         model: model.id,
         effort,
         text: prompt,
-        permission_mode: thread && !task ? undefined : mode?.id || prefs.modes[provider.id],
+        mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
+        permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
         throw err;
       });
+      pickThreads([]);
       updatePictures(() => []);
       if (place.current.visit !== visit) return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
-      if (!thread || task) {
-        setTask(false);
+      if (!thread) {
         setThread(tid);
-        if (multi && !task && machine === "local") form("Share");
+        if (multi && machine === "local") form("Share");
         multiplayer(false);
         setPage("Thread");
       }
@@ -1754,6 +1774,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </button>
                   </div>
                   {sideData.error}
+                  <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
                   <Transcript
                     key={child.id}
                     messages={sideData.data?.messages || []}
@@ -1765,6 +1786,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     open={open}
                     stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                   />
+                  </ProjectFiles.Provider>
                   {sideQuestions.map((q) => (
                     <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                   ))}
@@ -1791,13 +1813,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const placeholder = newThread
     ? "Describe a task or ask a question…"
-    : task
-      ? "Task in " + (home.projects.find((p) => p.path === scope.project)?.name || "a project") + "…"
-      : pilot
-        ? pilotPlaceholder(pilot.name, pilotFolder)
-        : channel
-          ? "Message #" + channel.title
-          : "Send a follow-up…";
+    : pilot
+      ? pilotPlaceholder(pilot.name, pilotFolder)
+      : channel
+        ? "Message #" + channel.title
+        : "Send a follow-up…";
   // Keep the browser's live editing session (including composition and undo) as the panes take over.
   useLayoutEffect(() => {
     if (!launch || !slot.current) {
@@ -2502,7 +2522,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           const Icon = t.icon;
                           return (
                             <button
-                              key={t.insert || t.label}
+                              key={t.chip?.thread_uid || t.insert || t.label}
                               type="button"
                               role="option"
                               id={"suggestion-" + i}
@@ -2526,6 +2546,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ))}
                   </div>
                 )}
+                {!!selected.length && (
+                  <div className="threadChips">
+                    {selected.map(c => (
+                      <button key={c.thread_uid} disabled={busy} aria-label={"Remove thread " + c.title}
+                        title={"Remove thread " + c.title} onClick={() => {
+                          editDraft();
+                          pickThreads(selected.filter(item => item !== c));
+                          input.current?.focus();
+                        }}>
+                        <MessageSquare /><span>{c.title}</span><X />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {!!pictures.length && (
                   <div className="draftImages">
                     {pictures.map((file, i) => (
@@ -2545,7 +2579,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   <Suspense fallback={null}>
                     <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={() => refreshThread(thread)} report={report}
                       unavailable={unoffered}
-                      run={coding && !task && thread && model && detail.data?.checkpoint && !running
+                      run={coding && thread && model && detail.data?.checkpoint && !running
                         ? { checkpoint: detail.data.checkpoint, provider: provider.id, model: model.id,
                             name: modelName, effort, place, clear: () => pin((current) => current === kept ? undefined : current) }
                         : undefined} />
@@ -2584,9 +2618,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       }
                     }}
                     onFocus={() => hush("")}
-                    onInput={() => {
+                    onInput={(e) => {
                       setCaret(input.current!.selectionStart);
-                      hush("");
+                      hush((e.nativeEvent as InputEvent).inputType === "insertFromPaste" ? input.current!.value : "");
                       type(input.current!.value);
                     }}
                     onKeyDown={(e) => {
@@ -2666,20 +2700,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       </Menu>
                     )}
                     <div className="grow" />
-                    {(pilot || channel) && (
-                      <button
-                        className="task"
-                        title="Start a separate coding thread"
-                        aria-pressed={task}
-                        disabled={busy}
-                        onClick={() => {
-                          setTask(!task);
-                          input.current?.focus();
-                        }}
-                      >
-                        <SquarePen /> Task
-                      </button>
-                    )}
                     {pilot && (
                       <PilotModel
                         key={pilot.id}
@@ -2691,7 +2711,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {(coding || (channel && task)) && (
+                    {coding && (
                       <button
                         className="model"
                         disabled={!allHidden && !model}
@@ -2707,7 +2727,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         {effort && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
                     )}
-                    {running && !text ? (
+                    {running && !text && !selected.length ? (
                       <button
                         className="primary send"
                         title={stopping === thread ? "Stopping" : "Stop"}
@@ -2720,7 +2740,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <button
                         className="primary send"
                         disabled={!canSend && !(newThread && !ready && text.trim())}
-                        title={task ? "Start task" : "Send"}
+                        title="Send"
                         onClick={send}
                       >
                         <ArrowUp />
