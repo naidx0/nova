@@ -593,6 +593,7 @@ mod memory;
 mod models;
 mod pilots;
 mod policy;
+mod pull_requests;
 mod pump;
 mod questions;
 mod remote_binding;

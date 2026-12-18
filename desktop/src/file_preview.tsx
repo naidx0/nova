@@ -2,6 +2,7 @@
 // films, sounds, tables, JSON, Markdown and Jupyter notebooks. Loaded the first time one opens, with its stylesheet
 // (workbench.tsx). Every read goes through the engine, which keeps a thread's files inside its folder and checks
 // their bytes against their names; a thread another computer runs is read from there, never from this disk.
+import { OutputCard } from "./output_menu";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, reason, type Data, type Panel, type DesktopRpc } from "./api";
@@ -491,7 +492,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
 export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: string; open: (p: Panel) => void }) {
   const host = useContext(Host);
   const offline = !!host && !host.online;
-  const id = "artifact_id" in data ? data.artifact_id : undefined;
+  const id = "path" in data ? undefined : data.artifact_id;
   const language = "language" in data ? data.language : undefined;
   const path = "path" in data ? data.path : "";
   const name = data.title || nameOf(path);
@@ -522,15 +523,20 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
     : panel.markdown != null ? <Message user={false} text={panel.markdown} />
     : null;
   return (
-    <div className="inlineFile genui">
-      <div className="genuiHead">
-        <Artifact />
-        <span className="genuiTitle truncate" title={path || name}>{name}</span>
-        <button type="button" disabled={!panel || offline} onClick={() => panel && open(panel)}>
-          <PanelRight />{panel?.tool === "Files" ? "Open in Files" : "Expand"}
-        </button>
-      </div>
-      {body && <div className="inlineBody scroll">{body}</div>}
-    </div>
+    <OutputCard className="inlineFile genui" name={name}
+      file={"message_id" in data ? { thread, message_id: data.message_id } : { thread, artifact_id: data.artifact_id }}
+      preview={() => panel && open(panel)}>
+      {(trigger) => <>
+        <div className="genuiHead">
+          <Artifact />
+          <span className="genuiTitle truncate" title={path || name}>{name}</span>
+          <button type="button" disabled={!panel || offline} onClick={() => panel && open(panel)}>
+            <PanelRight />{panel?.tool === "Files" ? "Open in Files" : "Expand"}
+          </button>
+          {trigger}
+        </div>
+        {body && <div className="inlineBody scroll">{body}</div>}
+      </>}
+    </OutputCard>
   );
 }

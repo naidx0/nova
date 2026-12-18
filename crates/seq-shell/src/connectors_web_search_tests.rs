@@ -675,6 +675,7 @@ async fn out_of_credits_and_rate_limits_read_as_our_words_once_and_the_run_goes_
 async fn a_planted_key_is_in_no_argument_file_or_log_line() {
     let _one = ONE.lock().await;
     let dir = tempfile::tempdir().unwrap();
+    crate::connectors::use_keychain();
     let s = Store::open(dir.path().join("nova.db")).unwrap();
     let v = Arc::new(MemStore::default());
     let c = connect(&s, &In(&v), ID, Some(KEY), PROVIDERS).unwrap();
@@ -1806,6 +1807,7 @@ fn a_store_that_refuses_the_row_keeps_no_key_for_the_old_address() {
     let _one = ONE.blocking_lock();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("nova.db");
+    crate::connectors::use_keychain();
     let s = Store::open(&path).unwrap();
     let v = MemStore::default();
     connect(&s, &In(&v), ID, None, PROVIDERS).unwrap();
@@ -1880,6 +1882,7 @@ fn file_store(
     let dir = std::env::temp_dir().join(format!("nova-web-search-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    crate::connectors::use_keychain();
     let s = Store::open(dir.join("store.db")).unwrap();
     let v = Arc::new(MemStore::default());
     let mut c = connect(&s, &In(&v), ID, Some(KEY), PROVIDERS).unwrap();

@@ -3,7 +3,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AddServer, ImportServers, SetHeaders } from "../src/connector_sheets";
+import { AddServer, ImportServers } from "../src/connector_sheets";
 
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: true }); });
 
@@ -46,10 +46,19 @@ test("a Test connection answer for an address changed since is never shown", asy
   expect(host.textContent).toContain("from_two");
 });
 
+test("an empty scan names each missing app once and offers no access switch", async () => {
+  window.nova.call.mockResolvedValue([{ source: "claude", label: "Claude Code", found: false, servers: [] }]);
+  await act(async () => root.render(<ImportServers close={() => {}} imported={vi.fn()} />));
+  expect(host.textContent).toContain("No config file");
+  expect(host.textContent.match(/Claude Code/g)).toHaveLength(1);
+  expect(host.querySelector("input[type=checkbox]")).toBeNull();
+  expect(button("Import").disabled).toBe(true);
+});
+
 test("a server listed twice goes once, and the copy left out asks for nothing", async () => {
   const scan = [{ source: "claude", label: "Claude Code", found: true, servers: [
-    { name: "notes", kind: "stdio", command: "node", args: ["notes.js"], secrets: [], skip: null, digest: "d1" },
-    { name: "notes", kind: "stdio", command: "node", args: ["other.js"], secrets: [{ key: "TOKEN", place: "env", keep: "enter" }],
+    { name: "notes", kind: "stdio", program: "node", secrets: [], skip: null, digest: "d1" },
+    { name: "notes", kind: "stdio", program: "node", secrets: [{ key: "TOKEN", place: "env", keep: "enter" }],
       skip: "Listed twice; the first one is used.", digest: "d2" },
   ] }];
   const sent = [];
@@ -95,7 +104,7 @@ test("a plain HTTP 401 offers a header field and only HTTPS offers sign-in", asy
 test("a changed destination needs a fresh selection and fresh credentials", async () => {
   const sent = [];
   const scan = (digest) => [{ source: "claude", label: "Claude Code", found: true, servers: [
-    { name: "docs", kind: "http", url: "https://" + digest + ".example.test", digest,
+    { name: "docs", kind: "http", host: "https://" + digest + ".example.test", digest,
       secrets: ["TOKEN", "KEY"].map((key) => ({ key, place: "header", keep: "enter" })) },
   ] }];
   window.nova.call.mockImplementation(async (method, params) => {
@@ -124,16 +133,29 @@ test("a changed destination needs a fresh selection and fresh credentials", asyn
   expect(sent[1].values).toEqual({ docs: { TOKEN: "second", KEY: "second" } });
 });
 
-test("a header save carries the address and instance shown when the sheet opened", async () => {
-  const c = { id: "c-docs", name: "Docs", url: "http://localhost/mcp", instance: "original" };
-  const render = (row) => root.render(<SetHeaders c={row} saved={() => {}} close={() => {}} />);
-  window.nova.call.mockResolvedValue({});
-  await act(async () => render(c));
-  await act(async () => typeInto(host.querySelector('[aria-label="Header name"]'), "X-Key"));
-  await act(async () => typeInto(host.querySelector('[aria-label="Header value"]'), "entered"));
-  await act(async () => render({ ...c, url: "http://localhost/other", instance: "replacement" }));
-  await act(async () => button("Save headers").click());
-  expect(window.nova.call).toHaveBeenCalledWith("connector_headers", {
-    id: c.id, url: c.url, instance: c.instance, secrets: [{ key: "X-Key", place: "header", value: "entered" }],
+test("Show command asks for the whole line only when pressed, and shows it", async () => {
+  const scan = [{ source: "claude", label: "Claude Code", found: true, servers: [
+    { name: "pg", kind: "stdio", program: "npx", secrets: [], skip: null, digest: "d1" },
+  ] }];
+  const asked = [];
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method === "connectors_import_scan") return scan;
+    if (method === "connectors_import_show") {
+      asked.push(params);
+      return { command: "npx", args: ["-y", "pg-mcp", "--dsn", "host=h password=planted-pass"] };
+    }
+    return null;
   });
+  await act(async () => root.render(<ImportServers close={() => {}} imported={() => {}} />));
+  expect(host.textContent).toContain("npx");
+  expect(host.textContent).not.toContain("pg-mcp");
+  expect(asked).toEqual([]);
+  await act(async () => button("Show command").click());
+  expect(asked).toEqual([{ source: "claude", name: "pg", digest: "d1" }]);
+  expect(host.textContent).toContain("npx -y pg-mcp --dsn host=h password=planted-pass");
+  // Hide puts it away again: the line leaves the page, and Show command asks again.
+  await act(async () => button("Hide").click());
+  expect(host.textContent).not.toContain("planted-pass");
+  await act(async () => button("Show command").click());
+  expect(asked).toHaveLength(2);
 });

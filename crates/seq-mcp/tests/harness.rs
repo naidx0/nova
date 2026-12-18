@@ -715,8 +715,8 @@ async fn thread_and_memory_actions_return_what_the_old_tools_returned() {
         !ok && why
             .as_str()
             .unwrap()
-            // Changed contract (Nov 20 2026): `stop` joined the actions the refusal names.
-            .contains("list, read, message, archive or stop"),
+            // Changed contract (Nov 20 2026): `stop` joined the actions the refusal names; then `rename` and `settle`.
+            .contains("list, read, message, archive, stop, rename or settle"),
         "{why}"
     );
     let (ok, why) = call(&c, "memory", json!({"action": "write", "key": "k"})).await;
@@ -2359,6 +2359,50 @@ async fn thread_archive_crosses_the_socket() {
     assert!(s.thread_archive(&lead, tid, true).await.unwrap().archived);
     assert!(s.threads(&lead).await.unwrap()[0].archived);
     assert!(!s.thread_archive(&lead, tid, false).await.unwrap().archived);
+}
+
+/// Dogfooding: asked "is this the right title for this thread?", an agent had no way to rename it. `thread rename` and
+/// `thread settle` with no thread act on the caller's own thread, by the tool and over the socket `seqd mcp` uses; a
+/// thread of another chat the person never mentioned is refused, and the refusal names the mention that hands it over.
+#[tokio::test]
+async fn thread_rename_and_settle_reach_the_callers_own_thread_by_tool_and_socket() {
+    let (h, _) = team_harness(4);
+    let c = client(Arc::new(h.clone()), 0).await;
+    let (ok, t) = call(
+        &c,
+        "thread",
+        json!({"action": "rename", "title": "Drone RL benchmark plan"}),
+    )
+    .await;
+    assert!(ok, "{t}");
+    assert_eq!(t["title"], "Drone RL benchmark plan");
+    let own = t["thread_id"].as_i64().unwrap();
+    let (ok, t) = call(&c, "thread", json!({"action": "settle"})).await;
+    assert!(ok, "{t}");
+    assert_eq!(
+        (t["thread_id"].as_i64(), t["settled"].as_bool()),
+        (Some(own), Some(true))
+    );
+    let (ok, why) = call(&c, "thread", json!({"action": "rename"})).await;
+    assert!(!ok && why.as_str().unwrap().contains("title"), "{why}");
+
+    let _dir = tempfile::Builder::new()
+        .prefix("seqmcp-edit-")
+        .tempdir()
+        .unwrap();
+    let s = serve(_dir.path().join("h.sock"), Arc::new(h.clone())).await;
+    let other = Caller {
+        run_id: "lead-b".into(),
+        depth: 0,
+    };
+    let settle = ThreadEdit::Settle;
+    assert!(s.thread_edit(&other, None, &settle).await.unwrap().settled);
+    let why = s
+        .thread_edit(&other, Some(own), &settle)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains(&format!("@thread:{own}")), "{why}");
 }
 
 /// The harness server lists the team tools beside the others, and its instructions send a lead to `delegate`. Changed
@@ -4101,7 +4145,8 @@ async fn thread_stop_reaches_the_harness_over_mcp_and_the_socket() {
         "{v}"
     );
     let (ok, v) = call(&c, "thread", json!({"action": "halt", "thread_id": 7})).await;
-    assert!(!ok && v.to_string().contains("archive or stop"), "{v}");
+    // Changed contract: the refusal names `rename` and `settle` after `stop` now.
+    assert!(!ok && v.to_string().contains("archive, stop"), "{v}");
 
     let dir = tempfile::Builder::new()
         .prefix("seqmcp-stop-")

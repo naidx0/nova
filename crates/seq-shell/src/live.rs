@@ -7,8 +7,9 @@
 use async_trait::async_trait;
 use seq_mcp::{
     ArtifactArgs, ArtifactRef, BotCreateArgs, BrowserArgs, BrowserOut, Caller, ComputerOut,
-    Decision, DelegateArgs, Harness, HarnessError, MemoryEntry, RunCall, RunCancellation,
-    TaskResult, TaskStatus, TeamThread, TeamTranscript, TokenScope, WorktreeArgs,
+    Decision, DelegateArgs, EditedThread, Harness, HarnessError, MemoryEntry, RunCall,
+    RunCancellation, TaskResult, TaskStatus, TeamThread, TeamTranscript, ThreadEdit, TokenScope,
+    WorktreeArgs,
 };
 use seq_peer::stream::{PeerOutcome, PeerOutcomeKind};
 use seq_providers::failover::{self as fo, Failover};
@@ -337,11 +338,17 @@ pub struct Live {
     pub(crate) alwayson: Arc<Notify>,
     /// Wakes background service loops when relevant state changes instead of polling at idle.
     pub(crate) resume_wake: Arc<Notify>,
+    /// The runs of each thread's chat turns whose task has not yet written what the thread's next turn reads
+    /// ([`Live::turn_tail`]); `tails_done` wakes the turns waiting for them.
+    tails: Mutex<HashMap<i64, Vec<String>>>,
+    tails_done: Notify,
     /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
     /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
     pub(crate) switch_checked: Mutex<HashMap<i64, SwitchBinding>>,
     pub(crate) pr_wake: Arc<Notify>,
+    /// The threads whose PR watch step is running: one at a time per thread (`crate::pr_watch`).
+    pub(crate) pr_steps: Mutex<std::collections::HashSet<i64>>,
     pub(crate) events_wake: Arc<Notify>,
     pub(crate) automations_wake: Arc<Notify>,
     pub(crate) teammates_wake: Arc<Notify>,
@@ -885,8 +892,11 @@ impl Live {
             taps: Default::default(),
             alwayson: Arc::new(Notify::new()),
             resume_wake: Arc::new(Notify::new()),
+            tails: Mutex::default(),
+            tails_done: Notify::new(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
+            pr_steps: Mutex::default(),
             events_wake: Arc::new(Notify::new()),
             automations_wake: Arc::new(Notify::new()),
             teammates_wake: Arc::new(Notify::new()),

@@ -9,8 +9,102 @@ use crate::members::Role;
 use crate::store::{Store, Thread};
 use crate::threadstatus::ThreadStatus;
 use rusqlite::{params, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
+
+/// Who the fix turns are from, on the stored prompt and the queue.
+pub const PR_WATCH_WHO: &str = "PR watch";
+/// The things a watch did that its row keeps, newest last.
+const LOG_MAX: usize = 10;
+
+/// A watch's row (`kv` `thread.pr_watch.<id>`; empty when unwatched). Rows from before `head` and the rest read with
+/// those empty.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrWatch {
+    pub verdict: Option<String>,
+    /// Follow-ups sent in this watch.
+    pub fixes: u32,
+    pub stopped: bool,
+    pub failing_heads: u32,
+    pub last_failure: String,
+    pub last_sent_at: i64,
+    pub last_sent_head: String,
+    pub deferred: bool,
+    /// The head commit `tries` counts for.
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub tries: u32,
+    pub previous: std::collections::BTreeMap<String, u32>,
+    /// The ids of the review comments and reviews already sent.
+    #[serde(default)]
+    pub sent: Vec<String>,
+    /// The head `perms` were asked for: who can push is asked again after a push.
+    pub perms_head: String,
+    /// Who can push to the repository, as GitHub's permission check answered for `perms_head`.
+    pub perms: Vec<(String, bool)>,
+    #[serde(default)]
+    pub log: Vec<PrWatchEntry>,
+}
+
+/// One thing a watch did, for the panel's "Watching PR...".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrWatchEntry {
+    pub at: i64,
+    pub text: String,
+}
+
+impl PrWatch {
+    pub fn did(&mut self, at: i64, text: String) {
+        if self.log.last().is_some_and(|d| d.text == text) {
+            return;
+        }
+        self.log.push(PrWatchEntry { at, text });
+        let over = self.log.len().saturating_sub(LOG_MAX);
+        self.log.drain(..over);
+    }
+
+    /// Whether `login` can push, as GitHub answered for `head`; `None` when it was not asked for this head.
+    pub fn can_push(&self, head: &str, login: &str) -> Option<bool> {
+        if self.perms_head != head {
+            return None;
+        }
+        self.perms
+            .iter()
+            .find(|(l, _)| l == login)
+            .map(|(_, can)| *can)
+    }
+
+    /// GitHub's `answers` for `head`: a new head forgets what was answered for the last.
+    pub fn knew(&mut self, head: &str, answers: &[(String, bool)]) {
+        if self.perms_head != head {
+            self.perms_head = head.to_string();
+            self.perms.clear();
+        }
+        for (login, can) in answers {
+            if self.can_push(head, login).is_none() {
+                self.perms.push((login.clone(), *can));
+            }
+        }
+    }
+}
+
+impl Store {
+    pub fn pr_watch(&self, tid: i64) -> Result<Option<PrWatch>, ApiError> {
+        Ok(self
+            .kv(&format!("thread.pr_watch.{tid}"))?
+            .and_then(|row| crate::json_from_str(&row).ok()))
+    }
+
+    pub fn pr_fix_wanted(&self, tid: i64) -> bool {
+        self.pr_watch(tid)
+            .is_ok_and(|watch| watch.is_some_and(|w| !w.stopped))
+            && self
+                .session_pr_state(tid)
+                .is_ok_and(|state| !matches!(state.as_deref(), Some("merged" | "closed")))
+    }
+}
 
 /// `runs_on` for a session that runs here; a session on a linked computer names it instead.
 pub const RUNS_LOCAL: &str = "this computer";
@@ -39,6 +133,9 @@ pub struct SessionRow {
     pub runs_on: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
+    /// It works in its lead's folder on this computer ([`in_lead_folder`]): only then do its file links open the
+    /// lead's Files.
+    pub parent_folder: bool,
 }
 
 /// What `prompt` did with a session prompt.
@@ -88,7 +185,58 @@ fn row_of(s: &Store, data: Option<&Path>, t: &Thread) -> SessionRow {
             .clone()
             .unwrap_or_else(|| RUNS_LOCAL.to_string()),
         machine_name,
+        parent_folder: in_lead_folder(s, t),
     }
+}
+
+/// A reader can inherit a worktree while keeping the project for workspace policy.
+pub fn set_inherited_folder(s: &Store, id: i64, folder: &Path) -> rusqlite::Result<()> {
+    s.conn.execute(
+        "INSERT OR REPLACE INTO session_folders(thread_id,folder) VALUES(?1,?2)",
+        rusqlite::params![id, folder.to_string_lossy()],
+    )?;
+    Ok(())
+}
+
+pub fn working_folder(s: &Store, t: &Thread) -> rusqlite::Result<Option<String>> {
+    if let Some(w) = &t.worktree {
+        return Ok(Some(w.path.clone()));
+    }
+    let inherited = if t.parent_id.is_some() {
+        s.conn
+            .query_row(
+                "SELECT folder FROM session_folders WHERE thread_id=?1",
+                [t.id],
+                |r| r.get(0),
+            )
+            .optional()?
+    } else {
+        None
+    };
+    Ok(inherited
+        .or_else(|| t.project.clone())
+        .filter(|p| !p.trim().is_empty()))
+}
+
+fn in_lead_folder(s: &Store, t: &Thread) -> bool {
+    if !matches!(destination(s, t.id), Ok(None))
+        || !matches!(s.remote_task(&format!("remote-{}", t.id)), Ok(None))
+        || !matches!(s.thread_worktree(t.id), Ok(None))
+    {
+        return false;
+    }
+    let Some(lead) = t.parent_id.and_then(|p| s.thread(p).ok().flatten()) else {
+        return false;
+    };
+    let real = |thread| {
+        working_folder(s, thread)
+            .ok()
+            .flatten()
+            .and_then(|p| std::fs::canonicalize(p).ok())
+    };
+    real(t)
+        .zip(real(&lead))
+        .is_some_and(|(child, parent)| child == parent)
 }
 
 /// A side thread's run in one word for the row that points at it (`queued`, `running`, `waiting`, `done`, `failed`,
@@ -530,6 +678,90 @@ mod tests {
         assert_eq!(runs_on(&s, placed).as_deref(), Some("Studio Mac"));
         set_runs_on(&s, placed, "Home PC").unwrap();
         assert_eq!(runs_on(&s, placed).as_deref(), Some("Home PC"));
+    }
+
+    /// A session works in its lead's folder here only when it runs on this computer (no destination, named or not,
+    /// and no receipt of work sent away), has no worktree of its own and shares the actual directory: only then do its
+    /// file links open the lead's Files.
+    #[test]
+    fn a_session_shares_its_leads_folder_only_on_this_computer_without_its_own() {
+        let s = Store::memory_db().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let lead = s
+            .create_thread_as("Plan", "claude", None, "chat", Some(root))
+            .unwrap();
+        let kid = |title: &str, project: Option<&str>| {
+            s.create_thread_as(title, "claude", Some(lead), "chat", project)
+                .unwrap()
+        };
+        kid("Reader", Some(root));
+        let writer = kid("Writer", Some(root));
+        s.set_thread_worktree(writer, Some(("/wt/writer", root)))
+            .unwrap();
+        kid("Elsewhere", Some("/other"));
+        kid("No folder", None);
+        let named = kid("Named", Some(root));
+        set_runs_on(&s, named, "Laptop").unwrap();
+        let unnamed = kid("Unnamed", Some(root));
+        s.set_kv(&runs_on_key(unnamed), "").unwrap();
+        s.create_remote_task("Sent", "claude", lead, Some(root), "go", "")
+            .unwrap();
+        // An older child keeps only its receipt.
+        let (receipt, _) = s
+            .create_remote_task("Receipt", "claude", lead, Some(root), "go", "")
+            .unwrap();
+        s.conn
+            .execute("DELETE FROM app_kv WHERE key=?1", [runs_on_key(receipt)])
+            .unwrap();
+        let shares: Vec<(String, bool)> = rows(&s, None, lead)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.title, r.parent_folder))
+            .collect();
+        let want = [
+            ("Reader", true),
+            ("Writer", false),
+            ("Elsewhere", false),
+            ("No folder", false),
+            ("Named", false),
+            ("Unnamed", false),
+            ("Sent", false),
+            ("Receipt", false),
+        ];
+        assert_eq!(shares, want.map(|(t, here)| (t.to_string(), here)));
+    }
+
+    #[test]
+    fn reader_naming_project_root_does_not_share_leads_worktree() {
+        let s = Store::memory_db().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let tree = dir.path().join("wt/lead");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&tree).unwrap();
+        let root = repo.to_str().unwrap();
+        let wt = tree.to_str().unwrap();
+        let lead = s
+            .create_thread_as("Plan", "claude", None, "chat", Some(root))
+            .unwrap();
+        s.set_thread_worktree(lead, Some((wt, root))).unwrap();
+        let reader = s
+            .create_thread_as("Reader", "claude", Some(lead), "chat", Some(root))
+            .unwrap();
+        assert!(!in_lead_folder(&s, &s.thread(reader).unwrap().unwrap()));
+        set_inherited_folder(&s, reader, &tree).unwrap();
+        assert!(in_lead_folder(&s, &s.thread(reader).unwrap().unwrap()));
+        let same = s
+            .create_thread_as(
+                "Here",
+                "claude",
+                Some(lead),
+                "chat",
+                Some(&format!("{wt}/.")),
+            )
+            .unwrap();
+        assert!(in_lead_folder(&s, &s.thread(same).unwrap().unwrap()));
     }
 
     #[test]

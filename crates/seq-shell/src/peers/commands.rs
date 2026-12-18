@@ -986,12 +986,6 @@ pub(crate) fn ask_pilot_on(
             depth,
         );
     }
-    // The wire format cannot represent a read-only seat or custom approval words.
-    if t.pilot.permission == Some(Permission::ReadOnly)
-        || (t.pilot.permission != Some(Permission::FullAutonomy) && !t.pilot.ask_before.is_empty())
-    {
-        return Err("This Pilot's restrictions require a local run.".into());
-    }
     let limit = t
         .pilot
         .permission
@@ -1068,6 +1062,16 @@ fn ask_target(
     pick: Option<&super::devices::DevicePick>,
     depth: Option<u32>,
 ) -> R<(i64, String)> {
+    // Neither direct nor routed requests can carry a read-only seat or custom approval words.
+    use sequence_core::pilots::Permission;
+    if let Some(t) = mate {
+        if t.pilot.permission == Some(Permission::ReadOnly)
+            || (t.pilot.permission != Some(Permission::FullAutonomy)
+                && !t.pilot.ask_before.is_empty())
+        {
+            return Err("This Pilot's restrictions require a local run.".into());
+        }
+    }
     // Settings, Devices: a linked computer switched off gets no asks (T3 Code's per-environment switch); nothing is made
     // here and nothing is sent. The link, the circle and memory sync stay.
     if sequence_core::settings::device_off(&live.store.lock().unwrap(), &d.key) {
@@ -1778,7 +1782,7 @@ pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunReq
             emit,
             Some(end),
             None,
-            Some(&asked),
+            sequence_core::store::PromptOrigin::Other(Some(&asked)),
             limits,
             device.then_some(&req),
             None,
@@ -2101,6 +2105,7 @@ fn create_link(app: &Api, p: P<'_>, thread: i64, coding: bool) -> R<Value> {
         let host = m.key().to_hex();
         let (chat, title) = {
             let s = app.store.lock().map_err(crate::e)?;
+            super::check_shareable(&s, thread)?;
             let t = s
                 .thread(thread)
                 .map_err(crate::e)?

@@ -2,7 +2,7 @@
 // the Import sheet (the servers other apps on this computer already list, previewed before anything is added). Loaded
 // only when the person opens one, so the launch chunk never carries it.
 import { useEffect, useRef, useState } from "react";
-import { call, rpc, type Data } from "./api";
+import { call, rpc, type Data, type Spec } from "./api";
 import { Check, Plus, Ring, X } from "./icons";
 import "./connector_sheets.css";
 
@@ -14,7 +14,8 @@ export const mcp = {
   test: (request: ReturnType<typeof toRequest>) => rpc("connector_try", request),
 };
 
-const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const why = (e: unknown) =>
+  (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method 'rpc': (?:Error: )?/, "");
 const MAX_NAME = 40;
 const MAX_VALUES = 16;
 const REFRESH_KEY = "authorization-refresh";
@@ -231,42 +232,27 @@ export function AddServer({ name = "", taken, close, added }: {
   );
 }
 
-/** A saved address's headers, for a server that wants a key and cannot sign in (plain http): kept in place of the ones
- * it had, the row's id and who has it unchanged. */
-export function SetHeaders({ c: row, close, saved }: { c: Data; close: () => void; saved: () => void }) {
-  const [c] = useState(row);
-  const [rows, set] = useState<Pair[]>([{ key: "", value: "" }]);
-  const [busy, work] = useState(false);
+/** How a server starts, shown only when the person asks: its whole command line or address, read now (from the
+ * credential store, or the other app's file) and kept nowhere. */
+export function ShowCommand({ ask, lineClass = "mono muted" }: { ask: () => Promise<Spec>; lineClass?: string }) {
+  const [line, setLine] = useState<string | null>(null);
   const [problem, report] = useState("");
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const bad = checkDraft({ name: c.name, kind: "http", command: "", url: c.url, env: [], headers: rows }, []);
-    if (bad) return report(bad);
-    const pairs = filled(rows);
-    if (!pairs.length) return report("Enter the header the server wants.");
-    work(true);
-    try {
-      const secrets = pairs.map((p) => ({ key: p.key.trim(), place: "header" as const, value: p.value }));
-      await rpc("connector_headers", { id: c.id, url: c.url, instance: c.instance ?? null, secrets });
-      saved();
-    } catch (err) {
-      report(why(err));
-    } finally {
-      work(false);
-    }
+  if (line !== null) {
+    return (
+      <span className="connShown">
+        <span className={lineClass + " connLine"}>{line}</span>
+        <button type="button" className="link connShow" onClick={() => setLine(null)}>Hide</button>
+      </span>
+    );
   }
   return (
-    <Sheet label={"Headers for " + c.name} close={close} busy={busy} onSubmit={submit}>
-      <p>Its server wants a sign-in, and sign-in needs https. Give it the header it takes instead, such as its API key.</p>
-      <span className="mono muted truncate" title={c.url}>{c.url}</span>
-      <Pairs title="Headers" noun="Header" rows={rows} set={(next) => (set(next), report(""))} />
-      <small className="muted">Values are kept in this computer's credential store, never in a file.</small>
-      {problem && <p className="red" role="alert">{problem}</p>}
-      <div className="connActions">
-        <button type="button" className="sq" disabled={busy} onClick={close}>Cancel</button>
-        <button className="sq solid" disabled={busy}>{busy ? "Saving" : "Save headers"}</button>
-      </div>
-    </Sheet>
+    <span>
+      <button type="button" className="link connShow" onClick={() =>
+        ask().then((s) => setLine(s.url || [s.command, ...(s.args || [])].join(" ")), (e) => report(why(e)))}>
+        Show command
+      </button>
+      {problem && <span className="red"> {problem}</span>}
+    </span>
   );
 }
 
@@ -304,14 +290,15 @@ function Result({ tried, testing, plain }: { plain: boolean; tried?: Tried; test
 }
 
 export type Plan = { key: string; place: string; keep: "store" | "env" | "enter"; var?: string };
-export type Found = { name: string; kind?: string; command?: string; args?: string[]; url?: string; secrets: Plan[]; skip?: string | null; digest: string };
+export type Found = { name: string; kind?: string; program?: string; host?: string; secrets: Plan[]; skip?: string | null; digest: string };
 export type Scan = { source: string; label: string; path?: string; found: boolean; error?: string | null; servers: Found[] };
 type Values = Record<string, Record<string, string>>;
 const pick = (source: string, f: Found) => source + "/" + f.digest;
 
 /** Every server a scan offers (no reason to leave it out), bound to its source and reviewed digest. */
-export function importable(scans: Scan[]): Set<string> {
-  return new Set(scans.flatMap((s) => s.servers.filter((f) => !f.skip).map((f) => pick(s.source, f))));
+export function importable(scans: Scan[], previous?: Set<string>): Set<string> {
+  const offered = scans.flatMap((s) => s.servers.filter((f) => !f.skip && f.digest).map((f) => pick(s.source, f)));
+  return new Set(previous ? offered.filter((key) => previous.has(key)) : offered);
 }
 
 /** The first value a picked server still needs entered, in words, or null when every one is there. */
@@ -346,7 +333,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
       .then((s) => {
         const list = s as Scan[];
         load(list);
-        if (initial) choose(importable(list));
+        choose((old) => importable(list, initial ? undefined : old));
       })
       .catch((e) => fail(why(e)));
   useEffect(() => void scan(true), []);
@@ -413,7 +400,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
         </p>
       )}
       {failed && <p className="red" role="alert">{failed}</p>}
-      {scans && !present.length && <p>No config file of Claude Code, Claude Desktop, Codex, Cursor or VS Code is on this computer.</p>}
+      {scans && !present.length && <p>No config files found{absent.length ? " for " + absent.join(", ") : ""}.</p>}
       {present.map((s) => (
         <section className="connSource" key={s.source} aria-label={s.label}>
           <h3>{s.label}</h3>
@@ -423,14 +410,15 @@ export function ImportServers({ close, imported }: { close: () => void; imported
             // A name can come twice (the copy is skipped): `key` picks the one that can go, the row is its own.
             const key = pick(s.source, f);
             const on = picked.has(key);
-            const where = f.kind === "http" ? f.url : [f.command, ...(f.args || [])].join(" ");
+            const where = f.kind === "http" ? f.host : f.program;
             return (
               <div className="connFound" key={key + ":" + i} data-skip={f.skip ? "" : undefined}>
                 <label className="connPick">
                   <input type="checkbox" checked={on && !f.skip} disabled={!!f.skip || busy} onChange={() => toggle(key)} />
                   <b>{f.name}</b>
                 </label>
-                <span className="mono muted truncate" title={where}>{where}</span>
+                <span className="mono muted truncate">{where}</span>
+                {!f.skip && <ShowCommand ask={() => rpc("connectors_import_show", { source: s.source, name: f.name, digest: f.digest })} />}
                 {f.skip && <span className="muted">{f.skip}</span>}
                 {!f.skip && f.secrets.map((p) =>
                   p.keep === "enter" ? (
@@ -448,7 +436,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
           })}
         </section>
       ))}
-      {absent.length > 0 && scans && <small className="muted">Not on this computer: {absent.join(", ")}.</small>}
+      {present.length > 0 && absent.length > 0 && <small className="muted">Not on this computer: {absent.join(", ")}.</small>}
       {present.length > 0 && (
         <label className="connPick">
           <input type="checkbox" checked={everyone} disabled={busy} onChange={() => share(!everyone)} />

@@ -1,3 +1,5 @@
+import { fileKind } from "./file_kind";
+import { OutputCard } from "./output_menu";
 import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
@@ -127,7 +129,7 @@ function modelName(id: string) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function Segments({
+export function Segments({
   name,
   options,
   value,
@@ -1216,46 +1218,51 @@ function Artifacts({
         }}
       >
         {rows.map((a) => (
-          <section
-            key={a.id}
+          <OutputCard as="section" name={a.title || a.key} file={{ thread: String(a.thread_id), artifact_id: a.id }}
+            preview={(path) => path && fileKind(path)
+              ? open({ tool: "Preview", thread: String(a.thread_id), name: a.title || a.key, path })
+              : preview(a)} key={a.id}
             className="min-w-0 rounded-(--r-card) border border-[var(--line)] overflow-hidden bg-[var(--card18)] hover:border-[var(--line2)]"
           >
-            <button
-              className="w-full flex-col items-stretch! gap-0! text-left p-0! rounded-none!"
-              onClick={() => preview(a)}
-              aria-label={"Preview " + (a.title || a.key)}
-            >
-              <span
-                aria-hidden
-                className="block h-24 overflow-hidden bg-[var(--s1)] px-4 pt-3 font-normal"
-                style={{ maskImage: "linear-gradient(currentColor 45%, transparent)" }}
-              >
-                <span className="block origin-top-left scale-75 w-4/3">
-                  <ArtifactThumbnail item={a} />
-                </span>
-              </span>
-              <span className="flex items-center gap-2 px-4 py-1">
-                <b className="truncate text-(color:--t1)" title={a.title || a.key}>
-                  {a.title || a.key}
-                </b>
-                <span className="ml-auto" />
-                <Badge>{artifactType(a)}</Badge>
-              </span>
-            </button>
-            {missing === a.id && <p role="status" className="px-4 text-xs">Preview unavailable</p>}
-            <div className="flex items-center gap-2 pl-2 pr-4 pb-3 text-xs">
+            {(trigger) => <>
               <button
-                className="min-w-0 font-normal! text-(color:--quiet)!"
-                title={a.thread_title || "Source thread"}
-                onClick={() => go("Thread", String(a.thread_id))}
+                className="w-full flex-col items-stretch! gap-0! text-left p-0! rounded-none!"
+                onClick={() => preview(a)}
+                aria-label={"Preview " + (a.title || a.key)}
               >
-                <MessageSquare />
-                <span className="truncate">{a.thread_title || "Source thread"}</span>
+                <span
+                  aria-hidden
+                  className="block h-24 overflow-hidden bg-[var(--s1)] px-4 pt-3 font-normal"
+                  style={{ maskImage: "linear-gradient(currentColor 45%, transparent)" }}
+                >
+                  <span className="block origin-top-left scale-75 w-4/3">
+                    <ArtifactThumbnail item={a} />
+                  </span>
+                </span>
+                <span className="flex items-center gap-2 px-4 py-1">
+                  <b className="truncate text-(color:--t1)" title={a.title || a.key}>
+                    {a.title || a.key}
+                  </b>
+                  <span className="ml-auto" />
+                  <Badge>{artifactType(a)}</Badge>
+                </span>
               </button>
-              <span className="muted ml-auto">v{a.version}</span>
-              <Stamp at={a.at} />
-            </div>
-          </section>
+              {missing === a.id && <p role="status" className="px-4 text-xs">Preview unavailable</p>}
+              <div className="flex items-center gap-2 pl-2 pr-4 pb-3 text-xs">
+                <button
+                  className="min-w-0 font-normal! text-(color:--quiet)!"
+                  title={a.thread_title || "Source thread"}
+                  onClick={() => go("Thread", String(a.thread_id))}
+                >
+                  <MessageSquare />
+                  <span className="truncate">{a.thread_title || "Source thread"}</span>
+                </button>
+                <span className="muted ml-auto">v{a.version}</span>
+                <Stamp at={a.at} />
+                {trigger}
+              </div>
+            </>}
+          </OutputCard>
         ))}
       </div>
     </>
@@ -1616,24 +1623,30 @@ export async function connectGitHub(
 }
 
 const McpInspector = lazy(() => import("./mcp_inspector").then((m) => ({ default: m.McpInspector })));
+const loadRoutines = () => import("./routines");
+const RoutinesPage = lazy(() => loadRoutines().then((m) => ({ default: m.RoutinesPage })));
+const RoutineEditor = lazy(() => loadRoutines().then((m) => ({ default: m.RoutineEditor })));
+const PilotRoutine = lazy(() => loadRoutines().then((m) => ({ default: m.PilotRoutine })));
 const AddServer = lazy(() => import("./connector_sheets").then((m) => ({ default: m.AddServer })));
 const ImportServers = lazy(() => import("./connector_sheets").then((m) => ({ default: m.ImportServers })));
-const SetHeaders = lazy(() => import("./connector_sheets").then((m) => ({ default: m.SetHeaders })));
+const ShowCommand = lazy(() => import("./connector_sheets").then((m) => ({ default: m.ShowCommand })));
 
-type Status = { tone: "ok" | "ask" | "err" | "off" | "idle"; text: string; act?: "retry" | "sign_in" | "turn_on" | "headers" };
+type Status = { tone: "ok" | "ask" | "err" | "off" | "idle"; text: string; act?: "retry" | "sign_in" | "turn_on" };
 
 /** What an installed server's row says, from what its server last answered, and the one thing to do about it. A
  * server that works but no agent has is off; one that never answered can be checked. */
 export function serverStatus(c: Data, state?: { answer: string; error?: string | null }): Status {
+  // How it starts is kept in the credential store; without it nothing starts.
+  if (c.keychain) return { tone: "err", text: c.keychain };
   switch (state?.answer) {
     case "broken":
       return { tone: "err", text: state.error || "Its server did not answer.", act: "retry" };
     case "needs_sign_in":
       if (c.kind !== "http")
         return { tone: "ask", text: "A value it needs is not in the credential store. Remove it and add it again." };
-      // Sign-in needs https: a server on plain http takes the header it wants instead.
-      return /^http:\/\//i.test(c.url || "")
-        ? { tone: "ask", text: "Needs a header", act: "headers" }
+      // Sign-in needs https: a server on plain http is added again with the header it wants.
+      return /^http:\/\//i.test(c.host || "")
+        ? { tone: "ask", text: "Needs a header. Remove it and add it again with the header it wants." }
         : { tone: "ask", text: "Needs sign-in", act: "sign_in" };
     case "ok": {
       const on = !!c.all_agents || [c.providers, c.teammates].some((m) => Object.values(m || {}).some(Boolean));
@@ -1658,7 +1671,7 @@ export function Connectors({
   const [row, select] = useState<Data>();
   const [busy, working] = useState(false);
   const [error, report] = useState("");
-  const [sheet, openSheet] = useState<{ add?: string; import?: true; headers?: Data }>();
+  const [sheet, openSheet] = useState<{ add?: string; import?: true }>();
   const [checking, check] = useState("");
   const [waiting, wait] = useState("");
   const [said, say] = useState<Record<string, string>>({});
@@ -1799,10 +1812,10 @@ export function Connectors({
       <div className="line">
         <h1>Connectors</h1>
         <span className="flex gap-2">
-          <button className="pill" onClick={() => openSheet({ import: true })}>
+          <button className="sq row" onClick={() => openSheet({ import: true })}>
             Import
           </button>
-          <button className="pill" onClick={() => setup({})}>
+          <button className="sq row" onClick={() => setup({})}>
             <Plus />
             Add server
           </button>
@@ -1821,7 +1834,7 @@ export function Connectors({
         // A server of the person's own says what it last answered, with the one thing to do about it.
         const status = entry ? undefined : serverStatus(c, tools.states?.[c.id]);
         const act = status?.act;
-        const where = c.kind === "http" ? c.url : [c.command, ...(c.args || [])].join(" ");
+        const where = c.kind === "http" ? c.host : c.program;
         return (
           <section key={c.id} className="group">
             <div className="line flex-wrap">
@@ -1831,7 +1844,12 @@ export function Connectors({
                   <b>{c.name}</b>
                   {status ? (
                     <>
-                      <p className="mono truncate" title={where}>{where}</p>
+                      <p className="serverAddress truncate">{where}</p>
+                      {!c.keychain && (
+                        <Suspense fallback={null}>
+                          <ShowCommand lineClass="serverAddress" ask={() => rpc("connector_launch", { id: c.id })} />
+                        </Suspense>
+                      )}
                       <p>
                         {checking === c.id ? (
                           <span className="serverStatus" data-tone="busy"><Ring /> Checking</span>
@@ -1870,16 +1888,14 @@ export function Connectors({
                 <button
                   disabled={!!checking || !!waiting}
                   onClick={() =>
-                    act === "turn_on" ? expand(c.id) : act === "headers" ? openSheet({ headers: c }) : rowDo(c.id, act)
+                    act === "turn_on" ? expand(c.id) : rowDo(c.id, act)
                   }
                 >
                   {act === "turn_on"
                     ? "Turn on"
                     : act === "sign_in"
                       ? "Sign in"
-                      : act === "headers"
-                        ? "Add header"
-                        : status.tone === "idle"
+                      : status.tone === "idle"
                           ? "Check"
                           : "Retry"}
                 </button>
@@ -1982,16 +1998,7 @@ export function Connectors({
       )}
       {sheet && (
         <Suspense fallback={null}>
-          {sheet.headers ? (
-            <SetHeaders
-              c={sheet.headers}
-              close={() => openSheet(undefined)}
-              saved={() => {
-                openSheet(undefined);
-                refresh();
-              }}
-            />
-          ) : sheet.import ? (
+          {sheet.import ? (
             <ImportServers
               close={() => openSheet(undefined)}
               imported={(names) => {
@@ -3085,11 +3092,12 @@ function WorkspaceFlow({
   );
 }
 
-function ActionDialog({
+export function ActionDialog({
   title,
   children,
   close,
   confirm,
+  solid = false,
   submit,
   disabled,
   tone,
@@ -3099,6 +3107,7 @@ function ActionDialog({
   children: React.ReactNode;
   close: () => void;
   confirm: string;
+  solid?: boolean;
   submit: (data: Data) => Promise<void>;
   disabled?: boolean;
   tone?: "danger";
@@ -3106,6 +3115,11 @@ function ActionDialog({
 }) {
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
+  const cancel = (
+    <button type="button" disabled={busy} onClick={close}>
+      Cancel
+    </button>
+  );
   return (
     <div
       className="mask"
@@ -3146,12 +3160,11 @@ function ActionDialog({
           </p>
         )}
         <div className="dialogFoot">
-          <button type="button" disabled={busy} onClick={close}>
-            Cancel
-          </button>
-          <button className={"primary" + (tone ? " " + tone : "")} disabled={busy || disabled}>
+          {!solid && cancel}
+          <button className={(solid ? "sq solid" : "primary") + (tone ? " " + tone : "")} disabled={busy || disabled}>
             {busy ? "Saving…" : confirm}
           </button>
+          {solid && cancel}
         </div>
       </form>
     </div>
@@ -3347,186 +3360,6 @@ export function Skills({
   );
 }
 
-const EVENTS: [string, string][] = [
-  ["thread_done", "A thread finishes"],
-  ["pr_opened", "A pull request opens"],
-  ["ci_failed", "CI fails"],
-  ["app_start", "Nova starts"],
-  ["error_spike", "Errors spike"],
-  ["new_email", "New email arrives"],
-];
-const EVERY: [number, string][] = [
-  [15, "15 min"],
-  [60, "Hourly"],
-  [240, "Every 4 hours"],
-];
-type When = "every" | "at" | "on";
-// The routine a dialog saves: one clock (an interval or a time of day), or an
-// event; the store refuses both clocks at once and anything under 5 minutes.
-export function routineOf(
-  when: When,
-  fields: { minutes: number; time: string; weekdays: boolean; event: string },
-): { every_minutes?: number; at?: { time: string; weekdays: number[] }; on?: string } {
-  if (when === "at") return { at: { time: fields.time, weekdays: fields.weekdays ? [1, 2, 3, 4, 5] : [] } };
-  if (when === "on") return { on: fields.event };
-  return { every_minutes: Math.max(5, Math.round(fields.minutes) || 60) };
-}
-
-function RoutineDialog({
-  edit,
-  home,
-  project,
-  refresh,
-  form,
-  pilot,
-}: Pick<
-  PageProps,
-  "edit" | "home" | "project" | "refresh" | "form" | "pilot"
->) {
-  const adding = edit === "Add routine",
-    remove = edit === "Remove routine";
-  const available = home.pilots.filter((p) => !p.routine);
-  const [id, pick] = useState(pilot?.id || available[0]?.id || "");
-  const existing = adding ? undefined : pilot?.routine;
-  const [when, schedule] = useState<When>(existing?.at ? "at" : existing?.on && !existing?.every_minutes ? "on" : "every");
-  const [minutes, setMinutes] = useState<number>(existing?.every_minutes || 60);
-  const [time, setTime] = useState<string>(existing?.at?.time || "09:00");
-  const [weekdays, setWeekdays] = useState<boolean>(existing?.at?.weekdays?.length === 5);
-  const [event, setEvent] = useState<string>(existing?.on || "thread_done");
-  const custom = !EVERY.some(([m]) => m === minutes);
-  const owner = home.pilots.find((p) => p.id === id);
-  if (remove)
-    return (
-      <ActionDialog
-        title="Remove routine"
-        close={() => form("")}
-        confirm="Remove"
-        tone="danger"
-        submit={async () => {
-          await rpc("routine", { id, routine: null });
-          refresh();
-        }}
-      >
-        <p>{pilot?.name} stops running “{pilot?.routine?.prompt}”. Its threads stay.</p>
-      </ActionDialog>
-    );
-  return (
-    <ActionDialog
-      title={adding ? "Add a routine" : "Edit routine"}
-      close={() => form("")}
-      confirm={adding ? "Create routine" : "Save"}
-      className="routineSheet"
-      disabled={!id || (adding && !available.some((p) => p.id === id))}
-      submit={async (data) => {
-        const prompt = String(data.prompt || "").trim();
-        if (!prompt) throw Error("Say what it should do each time.");
-        await rpc("routine", {
-          id,
-          routine: {
-            ...(existing ? { ...existing, every_minutes: undefined, at: undefined, on: undefined } : { project }),
-            enabled: existing?.enabled ?? true,
-            prompt,
-            ...routineOf(when, { minutes, time, weekdays, event }),
-          },
-        });
-        refresh();
-      }}
-    >
-      <fieldset className="sheetStep">
-        <legend>Who runs it</legend>
-        {adding ? (
-          <div className="pickRow" role="radiogroup" aria-label="Pilot">
-            {available.map((p) => (
-              <button
-                type="button"
-                key={p.id}
-                role="radio"
-                aria-checked={p.id === id}
-                onClick={() => pick(p.id)}
-              >
-                <Bot id={p.id} size={20} />
-                {p.name}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="pickedPilot">
-            {owner && <Bot id={owner.id} size={20} />}
-            {pilot?.name}
-            <span className="muted">{existing?.enabled ? "Running" : "Paused"}</span>
-          </p>
-        )}
-      </fieldset>
-      <fieldset className="sheetStep">
-        <legend>What it does each time</legend>
-        <textarea
-          autoFocus
-          required
-          name="prompt"
-          maxLength={4000}
-          aria-label="Instructions"
-          placeholder="Check open pull requests and summarise what needs review"
-          defaultValue={existing?.prompt}
-        />
-      </fieldset>
-      <fieldset className="sheetStep">
-        <legend>When it runs</legend>
-        <div className="segs" role="group" aria-label="Trigger">
-          {([["every", "On a schedule"], ["at", "At a time"], ["on", "On an event"]] as const).map(([k, name]) => (
-            <button key={k} type="button" aria-pressed={when === k} onClick={() => schedule(k)}>
-              {name}
-            </button>
-          ))}
-        </div>
-        {when === "every" && (
-          <div className="chips" role="group" aria-label="Interval">
-            {EVERY.map(([m, name]) => (
-              <button key={m} type="button" aria-pressed={minutes === m} onClick={() => setMinutes(m)}>
-                {name}
-              </button>
-            ))}
-            <label className="chipInput" data-on={custom || undefined}>
-              Every
-              <input
-                type="number"
-                min={5}
-                step={5}
-                aria-label="Minutes between runs"
-                value={minutes}
-                onChange={(e) => setMinutes(Number(e.target.value))}
-              />
-              min
-            </label>
-          </div>
-        )}
-        {when === "at" && (
-          <div className="chips">
-            <input type="time" aria-label="Time of day" required value={time} onChange={(e) => setTime(e.target.value)} />
-            <button type="button" aria-pressed={!weekdays} onClick={() => setWeekdays(false)}>Every day</button>
-            <button type="button" aria-pressed={weekdays} onClick={() => setWeekdays(true)}>Weekdays</button>
-          </div>
-        )}
-        {when === "on" && (
-          <div className="chips" role="radiogroup" aria-label="Event">
-            {EVENTS.map(([k, name]) => (
-              <button key={k} type="button" role="radio" aria-checked={event === k} onClick={() => setEvent(k)}>
-                {name}
-              </button>
-            ))}
-          </div>
-        )}
-        <small className="muted">
-          {when === "every"
-            ? "Runs every " + (minutes === 60 ? "hour" : minutes % 60 === 0 ? minutes / 60 + " hours" : minutes + " minutes") + "."
-            : when === "at"
-              ? "Runs at " + time + (weekdays ? " on weekdays" : " every day") + ", your local time."
-              : "Runs when " + EVENTS.find(([k]) => k === event)?.[1].toLowerCase() + ", at most every 5 minutes."}
-        </small>
-      </fieldset>
-    </ActionDialog>
-  );
-}
-
 type Target = { pilot?: string; channel?: string };
 // What a Pilot's or a channel's menu offers, right-click and "..." alike.
 function RosterItems({ target, home, act }: { target: Target; home: Home; act: (action: string, ref: Target) => void }) {
@@ -3628,7 +3461,6 @@ export function Station(props: PageProps) {
     </button>
   );
   const [routineId, setRoutineId] = useState("");
-  const [routineFilter, setRoutineFilter] = useState("All");
   const [pluginNote, setPluginNote] = useState("");
   const [review, inspect] = useState<Data>();
   const pilot = props.pilot || home.pilots[0];
@@ -3679,51 +3511,6 @@ export function Station(props: PageProps) {
     setRoutineId(p?.id || "");
     form(action);
   }
-  const routine = (p: Pilot) =>
-    p.routine && (
-      <div key={p.id} className="line toolRow py-3">
-        <span className="min-w-0 grow">
-          {!compact && <Bot id={p.id} />}
-          <span className="min-w-0">
-            {!compact && <b>{p.name}</b>}
-            <p className="break-words">{p.routine.prompt}</p>
-            <small className="muted">
-              {[
-                p.routine.every_minutes &&
-                  "Every " + p.routine.every_minutes + " min",
-                p.routine.at?.time,
-                p.routine.on?.replaceAll("_", " "),
-                !p.routine.enabled && "Paused",
-              ]
-                .filter(Boolean)
-                .join(" / ")}
-            </small>
-          </span>
-        </span>
-        <div className="flex items-center gap-2 shrink-0">
-          <button onClick={() => editRoutine("Edit routine", p)}>Edit</button>
-          <button onClick={() => editRoutine("Remove routine", p)}>
-            Remove
-          </button>
-          <Toggle
-            name={p.name + " routine"}
-            checked={p.routine.enabled}
-            change={() =>
-              rpc("routine.toggle", {
-                id: p.id,
-                enabled: !p.routine!.enabled,
-              }).then(refresh)
-            }
-          />
-        </div>
-      </div>
-    );
-  const routines = home.pilots.filter(
-    (p) =>
-      p.routine &&
-      (routineFilter === "All" ||
-        p.routine.enabled === (routineFilter === "Enabled")),
-  );
   return (
     <>
       {(!compact || visible) && (
@@ -3917,50 +3704,15 @@ export function Station(props: PageProps) {
                 <h3>Recent outputs ({outputs.length})</h3>
                 {outputs.length ? outputs.map(active) : <p>No outputs yet.</p>}
                 <h3>Routines</h3>
-                {pilot.routine ? (
-                  routine(pilot)
-                ) : (
-                  <button
-                    className="pill"
-                    onClick={() => editRoutine("Add routine", pilot)}
-                  >
-                    <Plus />
-                    Add routine
-                  </button>
-                )}
+                <Suspense fallback={null}>
+                  <PilotRoutine pilot={pilot} edit={(action) => editRoutine(action, pilot)} refresh={refresh} />
+                </Suspense>
               </>
             )}
             {page === "Routines" && (
-              <>
-                <div className="line">
-                  <h2>Routines</h2>
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      home.pilots.some((p) => !p.routine)
-                        ? editRoutine("Add routine")
-                        : form("Create Pilot")
-                    }
-                  >
-                    <Plus />
-                    {home.pilots.some((p) => !p.routine)
-                      ? "Add routine"
-                      : "Create Pilot"}
-                  </button>
-                </div>
-                <div className="flex">
-                  <Segments
-                    name="Routines"
-                    value={routineFilter}
-                    onChange={setRoutineFilter}
-                    options={["All", "Enabled", "Paused"]}
-                  />
-                </div>
-                {!routines.length && (
-                  <p className="mt-4">No routines in this view.</p>
-                )}
-                {routines.map(routine)}
-              </>
+              <Suspense fallback={null}>
+                <RoutinesPage home={home} rev={rev} refresh={refresh} go={go} form={form} project={project} />
+              </Suspense>
             )}
             {page === "Machines" && (
               <>
@@ -4141,11 +3893,17 @@ export function Station(props: PageProps) {
         edit !== "Delegate task" &&
         page !== "Skills" &&
         (edit.endsWith("routine") ? (
-          <RoutineDialog
-            {...props}
-            key={edit}
-            pilot={home.pilots.find((p) => p.id === routineId)}
-          />
+          <Suspense fallback={null}>
+            <RoutineEditor
+              key={edit}
+              edit={edit}
+              home={home}
+              project={project}
+              refresh={refresh}
+              form={form}
+              pilot={home.pilots.find((p) => p.id === routineId)}
+            />
+          </Suspense>
         ) : edit.endsWith("plugin") && review ? (
           <ActionDialog
             title={edit}
@@ -4205,7 +3963,7 @@ export function Station(props: PageProps) {
     </>
   );
 }
-function Toggle({
+export function Toggle({
   checked,
   change,
   name,
@@ -5368,6 +5126,9 @@ export function Settings({
   refresh,
   home,
   machines,
+  importProjects,
+  historyFailure,
+  undoImport,
   start = "Appearance",
 }: {
   prefs: Prefs;
@@ -5382,10 +5143,14 @@ export function Settings({
   refresh: () => void;
   home: Home;
   machines: Data[];
+  importProjects?: () => void;
+  historyFailure?: string;
+  undoImport?: (batch: string) => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
   const [tab, set] = useState(start);
+  const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
     thread,
@@ -5462,6 +5227,15 @@ export function Settings({
                     {home.projects.length === 1 ? "project" : "projects"}
                   </code>
                 </Row>
+                {importProjects && <Row title="Project history" note={historyFailure || "Bring in conversations from Claude Code and Codex"}>
+                  <button className="sq row" onClick={importProjects}>Import projects</button>
+                </Row>}
+                {undoImport && batches.data?.map(({batch, count, at}) =>
+                  <Row key={batch} title={`Imported ${count} ${count === 1 ? "thread" : "threads"}`}
+                    note={new Date(at).toLocaleString()}>
+                    <button className="sq row" onClick={() => undoImport(batch)}>Undo import</button>
+                  </Row>
+                )}
                 <Row
                   title="Favorite models"
                   note="Star a model in the picker to keep it at the top"

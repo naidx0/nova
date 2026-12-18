@@ -1,7 +1,13 @@
 //! `seqd connector-run`: how every agent runs one of the person's connectors (Settings > Connectors,
 //! `sequence_core::connectors`). Usage:
-//!   seqd connector-run --id <id> --name <name> --socket <path> --run <run id> [--env K1,K2] [--header H1,H2]
-//!                      [--search-over <bytes>] (--url <https url> | -- <command> [args...])
+//!   seqd connector-run --id <id> --name <name> --socket <path> --rev <save> --run <run id> [--env K1,K2]
+//!                      [--header H1,H2] [--search-over <bytes>] [--url <https url> | -- <command> [args...]]
+//! How the server starts (its command line, or its whole address) is read from the credential store by id
+//! (`cx::LAUNCH_KEY`, one item per connector): the app's command line for an agent never carries it, so no part of it
+//! is in an agent's config or the process list. A store that does not give it, or gives one another save wrote than
+//! `--rev` (which the app also checks against the row when it authorizes the run), starts nothing. A `--url` or a
+//! command after `--` runs as given instead: only a caller that registered that exact command line for the run gets
+//! that far (the tests), never the app.
 //! `--search-over`: a whole tools/list over that many bytes goes to the agent as two search tools (`toolsearch`);
 //! without it the list is sent whole.
 //! The secrets named by `--env` and `--header` are read from the OS credential store (`seq-vault`), never from an
@@ -23,6 +29,21 @@
 use sequence_core::accounts::GOOGLE_TOKEN_VAR;
 use sequence_core::connectors as cx;
 use serde_json::Value;
+
+/// The credential store ([`seq_vault`]'s switch: the OS store, or a debug profile's), for connector launch specs.
+pub struct Keychain;
+
+impl cx::Secrets for Keychain {
+    fn put(&self, id: &str, key: &str, value: &str) -> Result<(), String> {
+        seq_vault::connector_store(id, key, value).map_err(|e| e.to_string())
+    }
+    fn get(&self, id: &str, key: &str) -> Result<Option<String>, String> {
+        seq_vault::connector_load(id, key).map_err(|e| e.to_string())
+    }
+    fn delete(&self, id: &str, key: &str) -> Result<(), String> {
+        seq_vault::connector_delete(id, key).map_err(|e| e.to_string())
+    }
+}
 
 fn opt(args: &[String], k: &str) -> Option<String> {
     let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
@@ -173,6 +194,12 @@ pub async fn run(args: &[String]) {
                 "{k} is the sign-in's refresh token and is never given to a server"
             ));
         }
+        // How the server starts is read once, below; it is never a variable or a header.
+        if k.eq_ignore_ascii_case(cx::LAUNCH_KEY) {
+            return Err(format!(
+                "{k} is how the server starts and is never given to it"
+            ));
+        }
         match seq_vault::connector_load(&id, k) {
             Ok(Some(v)) => Ok((k.clone(), v)),
             Ok(None) if k == GOOGLE_TOKEN_VAR => Err(signed_out.clone()),
@@ -181,6 +208,17 @@ pub async fn run(args: &[String]) {
         }
     };
     let load = |k: &String| try_load(k).unwrap_or_else(|e| fail(e));
+    let given = args.iter().any(|a| a == "--") || opt(args, "--url").is_some();
+    let spec = if given {
+        cx::Spec {
+            url: opt(args, "--url").unwrap_or_default(),
+            ..Default::default()
+        }
+    } else {
+        let rev = opt(args, "--rev").unwrap_or_default();
+        cx::read_spec(&Keychain, &id, &rev)
+            .unwrap_or_else(|why| fail(format!("{name} did not start. {why}")))
+    };
     let env_keys = keys(args, "--env");
     let google = env_keys.iter().any(|k| k == GOOGLE_TOKEN_VAR);
     if google {
@@ -203,7 +241,8 @@ pub async fn run(args: &[String]) {
         }
     };
     let search_over = opt(args, "--search-over").and_then(|b| b.parse().ok());
-    if let Some(url) = opt(args, "--url") {
+    if !spec.url.is_empty() {
+        let url = spec.url.clone();
         // seqd links no network code (seq-guards no_network_crate_reaches_seqd): the app's bridge sends the messages.
         // The header values loaded above are only used to scrub what comes back.
         let session = format!(
@@ -247,16 +286,28 @@ pub async fn run(args: &[String]) {
         }
         return;
     }
-    let Some(dash) = args.iter().position(|a| a == "--") else {
-        fail("a command after -- or --url is required")
+    let (program, server_args): (String, Vec<String>) = if given {
+        let Some(dash) = args.iter().position(|a| a == "--") else {
+            fail("a command after -- or --url is required")
+        };
+        let Some(program) = args.get(dash + 1) else {
+            fail("no command after --")
+        };
+        (program.clone(), args[dash + 2..].to_vec())
+    } else if spec.command.is_empty() {
+        fail(format!(
+            "{name} did not start: the keychain keeps no command for it"
+        ))
+    } else {
+        // A catalogue package under npx runs at its pinned release.
+        let run = cx::run_args(&spec.command, &spec.args);
+        (spec.command.clone(), run)
     };
-    let Some(program) = args.get(dash + 1) else {
-        fail("no command after --")
-    };
+    let program = &program;
     if let Err(e) = seq_mcp::plugins::verify_staged_entry(program) {
         fail(format!("{name} did not start: {e}"));
     }
-    let child = cx::spawn_server(program, &args[dash + 2..], &env)
+    let child = cx::spawn_server(program, &server_args, &env)
         .unwrap_or_else(|e| fail(cx::not_started(&name, program, &env, &e)));
     // The grant (#1051): a call or method out of it is refused here, before the hub is asked. #1205: it is the app's
     // stored row's grant, asked over `--socket` before every tool or scoped method (as the HTTP bridge reloads the row),
@@ -264,7 +315,7 @@ pub async fn run(args: &[String]) {
     // Listing and protocol methods never reach `refuse`.
     let c: cx::Connector =
         serde_json::from_value(serde_json::json!({"id": id, "name": name, "server": "",
-        "kind": "stdio", "command": program, "args": &args[dash + 2..], "created_at": 0}))
+        "kind": "stdio", "command": program, "args": &server_args, "created_at": 0}))
         .unwrap_or_else(|e| fail(e));
     // A tool refusal is reported to the run's chat (no run: a tool count, nobody to tell) before it is answered. A
     // method refusal is answered with a JSON-RPC error (a notification's is dropped by the relay), and makes no card.
@@ -311,7 +362,7 @@ pub async fn run(args: &[String]) {
                 Ok((_, t)) if started.contains(&t) => cx::Renew::Keep,
                 Ok(_) => match env_keys.iter().map(try_load).collect::<Result<Vec<_>, _>>() {
                     Err(e) => cx::Renew::Refuse(e),
-                    Ok(env) => match cx::spawn_server(program, &args[dash + 2..], &env) {
+                    Ok(env) => match cx::spawn_server(program, &server_args, &env) {
                         Ok(c) => cx::Renew::Restart(c, env.into_iter().map(|(_, v)| v).collect()),
                         Err(e) => cx::Renew::Refuse(format!("{name} did not start again: {e}")),
                     },

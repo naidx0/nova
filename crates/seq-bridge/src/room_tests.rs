@@ -336,6 +336,19 @@ fn coding_snapshot_survives_a_slow_host_and_a_lost_read_during_reconnect() {
         .create_thread("Review", "codex", None)
         .unwrap();
     let guest = join_session(&a, &b, &tid.to_string());
+    for op in [
+        "history.list",
+        "history.import",
+        "history.batches",
+        "history.undo",
+    ] {
+        let id = guest.as_str().unwrap().parse().unwrap();
+        let result = seq_shell::peers::session::dispatch(&b.api, id, op, json!({}));
+        assert_eq!(
+            result.unwrap_err(),
+            "Project history is local to this computer"
+        );
+    }
     let snapshot = || call(&b, "session.snapshot", json!({"thread":guest}));
 
     // Simulate a cold store taking longer than a signed control frame stays valid.
@@ -409,6 +422,73 @@ fn coding_snapshot_merges_later_reads_into_the_same_messages_the_host_sees() {
     append("user", "Third prompt");
     assert_eq!(same(), 5);
     assert_eq!(same(), 5);
+    stop(b);
+    stop(a);
+}
+
+#[test]
+fn shared_guest_named_me_cannot_send_owner_chips() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("host"), &net, Arc::default(), "Host");
+    let b = start(&root.path().join("guest"), &net, Arc::default(), "me");
+    let (tid, target, uid) = {
+        let db = a.api.store.lock().unwrap();
+        let t = db
+            .create_thread_as("Review", "codex", None, "chat", root.path().to_str())
+            .unwrap();
+        let other = db.create_thread("Target", "codex", None).unwrap();
+        (
+            t,
+            other,
+            db.room_by_thread_id(other).unwrap().unwrap().room_uid,
+        )
+    };
+    let thread = tid.to_string();
+    let guest = join_session(&a, &b, &thread);
+    let snapshot = || call(&b, "session.snapshot", json!({"thread":guest})).unwrap();
+    call(
+        &a,
+        "session.member.set_access",
+        json!({"thread":thread,"member":snapshot()["me"],"access":"control"}),
+    )
+    .unwrap();
+    let text = format!("settle @thread:{target}");
+    let chips = json!([{"thread_uid":uid}]);
+    call(
+        &b,
+        "session.send",
+        json!({"thread":guest,"text":text,"mentions":chips}),
+    )
+    .unwrap();
+    wait(|| {
+        let view = snapshot();
+        view["run_id"].is_null()
+            && view["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["body"] == text)
+    });
+    {
+        let db = a.api.store.lock().unwrap();
+        assert!(!db.owner_mentions_thread(tid, target).unwrap());
+        assert!(db.turn_retry(tid).is_err());
+    }
+    call(
+        &a,
+        "send",
+        json!({"thread_id":thread,"text":"settle this","model":"","effort":"","mentions":chips}),
+    )
+    .unwrap();
+    wait(|| {
+        a.api
+            .store
+            .lock()
+            .unwrap()
+            .owner_mentions_thread(tid, target)
+            .unwrap()
+    });
     stop(b);
     stop(a);
 }

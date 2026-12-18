@@ -190,8 +190,12 @@ async function previews(...titles) {
 test("a broken inline viewer leaves its sibling card and reply mounted", async () => {
   window.nova.call.mockResolvedValue('{"ok":true}');
   await previews("Broken", "Working");
-  expect(host.querySelector('[role="status"]').textContent).toContain("Broken");
-  expect(host.querySelector(".inlineFile .jsonValue").textContent).toContain("true");
+  // Both cards draw after their lazy viewer and its read: one import tick is not always enough when another spec file
+  // runs beside this one, so wait for them.
+  await vi.waitFor(() => {
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Broken");
+    expect(host.querySelector(".inlineFile .jsonValue")?.textContent).toContain("true");
+  });
   expect(host.textContent).toContain("Still here");
 });
 
@@ -419,4 +423,148 @@ test("an expanded prompt stays expanded when the next turn begins", async () => 
   await act(async () => root.render(<Transcript {...props} messages={[...messages, next]} />));
   expect(host.querySelector(".prompt")).toBe(prompt);
   expect(prompt.dataset.fold).toBe("open");
+});
+
+test.each(["Address these review comments:", "Review comments to address, each with where it points, who wrote it and what they said:"])("only a PR watch turn folds its full instructions behind an auto-fix chip", async (heading) => {
+  const body = "These checks failed, each with its page:\n```text\nunit tests\nhttps://example.test/job\n```\n" +
+    "\n" + heading + "\n```text\nat: cart.ts:3\nfrom: reviewer\n\nFix the total\n```\n";
+  const draw = author => act(async () => root.render(<Transcript
+    messages={[{ id: 1, role: "user", author, kind: "text", body, created_at: 1 }]}
+    thread="7" working={false} live="" changes={[]} artifacts={[]} open={vi.fn()} />));
+  await draw(undefined);
+  expect(host.querySelector(".promptText").textContent).toBe(body);
+  await draw("PR watch");
+  expect(host.querySelector(".prompt")).toBeNull();
+  expect(host.textContent).toContain("Auto-fix sent");
+  expect(host.textContent).toContain("unit tests + 1 comment");
+  expect(host.textContent).not.toContain("Fix the total");
+  const toggle = [...host.querySelectorAll("button")].find(b => b.textContent.includes("Show more"));
+  await act(async () => toggle.click());
+  expect(host.querySelector("pre").textContent).toBe(body);
+  await act(async () => toggle.click());
+  expect(host.textContent).not.toContain("Fix the total");
+});
+test.each(["darwin", "win32"])("output menu on %s uses the card identity and keyboard kit", async platform => {
+  window.nova.platform = platform;
+  window.nova.outputAction = vi.fn(async (_, action) => action === "apps" ? [{ id: "reader", name: "Reader" }] : undefined);
+  window.nova.call.mockImplementation(async method => method === "output_file" ? { opens: true } : '{"ok":true}');
+  await previews("Draft");
+  const card = host.querySelector(".inlineFile");
+  const trigger = card.querySelector('[aria-haspopup="menu"]');
+  expect(trigger).toBeTruthy();
+  const menu = () => document.querySelector('[role="menu"]');
+  const key = key => act(async () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+  trigger.focus();
+  await act(async () => trigger.click());
+  expect(window.nova.call.mock.calls.filter(([m]) => m === "output_file")).toEqual([
+    ["output_file", { thread: "7", artifact_id: 1 }],
+  ]);
+  expect(document.activeElement.textContent).toBe("Open");
+  expect(menu().textContent).toContain(platform === "darwin" ? "Show in Finder" : "Show in Explorer");
+  expect(menu().textContent.includes("Share")).toBe(platform === "darwin");
+  await key("ArrowDown");
+  expect(document.activeElement.getAttribute("aria-label")).toBe("Open With");
+  await key("ArrowRight");
+  expect(document.activeElement.textContent).toBe("Reader");
+  await key("ArrowLeft");
+  expect(document.activeElement.getAttribute("aria-label")).toBe("Open With");
+  await key("Escape");
+  expect(menu()).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  const context = () => act(async () => card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+  await context();
+  await act(async () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+  expect(menu()).toBeNull();
+  await context();
+  await act(async () => menu().querySelector('[aria-label="Copy path"]').click());
+  expect(window.nova.outputAction).toHaveBeenCalledWith({ thread: "7", artifact_id: 1 }, "path", undefined);
+  expect(menu()).toBeNull();
+  delete window.nova.outputAction;
+  delete window.nova.platform;
+});
+
+test.each(["right-click", "trigger"])("a partial card keeps its position and menu on %s", async opening => {
+  const lookup = Promise.withResolvers();
+  window.nova.call.mockImplementation(async method => method === "output_file" ? lookup.promise : '{"ok":true}');
+  await previews("Draft");
+  const pane = host.querySelector(".transcript");
+  const card = pane.querySelector(".inlineFile");
+  const trigger = card.querySelector('[aria-haspopup="menu"]');
+  const menu = () => document.querySelector(".outputMenu");
+  // Only the header fits above the bottom of the viewport. Model browser focus scrolling in jsdom.
+  pane.scrollTop = 120;
+  const top = pane.clientHeight - 24;
+  vi.spyOn(card, "getBoundingClientRect").mockReturnValue(new DOMRect(0, top, 320, 160));
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(296, top, 24, 24));
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (options) {
+    if (!options?.preventScroll && (card.contains(this) || this.closest(".outputMenu"))) pane.scrollTop += 136;
+    focus.call(this, options);
+  });
+  await act(async () => {
+    if (opening === "right-click") {
+      card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 16, clientY: top + 10 }));
+    } else {
+      if (trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))) trigger.focus();
+      trigger.click();
+    }
+  });
+  expect(menu().textContent).toContain("Checking file…");
+  expect(pane.scrollTop).toBe(120);
+  // The scroll that exposed the card can be delivered after the menu has opened.
+  await act(async () => pane.dispatchEvent(new Event("scroll")));
+  await act(async () => lookup.resolve({ opens: true }));
+  expect(menu()?.querySelector('[aria-label="Copy file"]')?.disabled).toBe(false);
+  expect(pane.scrollTop).toBe(120);
+  await act(async () => pane.dispatchEvent(new Event("scroll")));
+  expect(menu()).toBeTruthy();
+  await act(async () => pane.dispatchEvent(opening === "trigger"
+    ? new WheelEvent("wheel", { bubbles: true, deltaY: 60 })
+    : new Event("touchmove", { bubbles: true })));
+  expect(menu()).toBeNull();
+  await act(async () => trigger.click());
+  await act(async () => pane.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "PageDown" })));
+  expect(menu()).toBeNull();
+});
+
+test("dismissing Open With while handlers load cancels the chooser", async () => {
+  const handlers = Promise.withResolvers();
+  window.nova.outputAction = vi.fn(() => handlers.promise);
+  window.nova.call.mockImplementation(async method => method === "output_file" ? { opens: true } : '{"ok":true}');
+  await previews("Draft");
+  await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
+  await act(async () => document.querySelector('[aria-label="Open With"]').click());
+  expect(document.querySelector('[aria-label="Open With"]').getAttribute("aria-busy")).toBe("true");
+  expect(document.querySelector('[aria-label="Open With"]').textContent).toBe("Loading apps…");
+  await act(async () => document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
+  await act(async () => handlers.resolve([]));
+  expect(window.nova.outputAction).toHaveBeenCalledTimes(1);
+  delete window.nova.outputAction;
+});
+
+test.each([
+  ["missing", "File not found"], ["another computer", "On another computer"], ["script", ""],
+])("the output menu disables unavailable actions for %s", async (problem, message) => {
+  window.nova.outputAction = vi.fn();
+  window.nova.call.mockImplementation(async method => {
+    if (method !== "output_file") return '{"ok":true}';
+    if (problem === "script") return { opens: false };
+    throw Error(problem);
+  });
+  await previews("Draft");
+  await act(async () => host.querySelector('.inlineFile [aria-haspopup="menu"]').click());
+  const menu = document.querySelector('[role="menu"]');
+  if (message) {
+    expect(menu.querySelector(".menu-h").textContent).toBe(message);
+    expect(menu.querySelectorAll("button:enabled")).toHaveLength(0);
+  } else {
+    expect(menu.querySelector('[aria-label="Copy file"]').disabled).toBe(false);
+  }
+  const item = menu.querySelector('[aria-label="Open With"]');
+  expect(item.disabled).toBe(true);
+  await act(async () => item.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+  expect(window.nova.outputAction).not.toHaveBeenCalled();
+  await act(async () => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  delete window.nova.outputAction;
 });

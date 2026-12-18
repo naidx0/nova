@@ -601,7 +601,8 @@ impl Api {
     }
 
     pub fn queue_take_next(&self, thread_id: i64) -> C<Option<QueueItem>> {
-        self.store.lock().unwrap().queue_take_next(thread_id)
+        let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        s.queue_take_next(thread_id)
     }
 
     /// A message sent while the thread's turn runs (T56, docs SHELL-API.md "queue_send"): queued; Steer also puts it
@@ -668,23 +669,17 @@ impl Api {
         who: String,
         origin: Option<sequence_core::approval::Origin>,
     ) -> Option<&'static str> {
-        Some(
-            self.live
-                .get()?
-                .send_turn_as(thread_id, text, who, None, origin),
-        )
+        self.live
+            .get()?
+            .send_turn_as(thread_id, text, who, None, origin)
     }
 
     /// The turn ended (`last_reply` is its answer): what to send now. The queue's head first; else, after an Auto send,
     /// the continue prompt while turns are left and the reply did not end with [`AUTO_DONE`]. `None` while the thread
     /// still runs, and when there is nothing to send.
     pub fn queue_after_turn(&self, thread_id: i64, last_reply: &str) -> C<Option<NextSend>> {
-        let taken = self
-            .store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .queue_take_next_with_origin(thread_id)?;
-        if let Some((q, origin)) = taken {
+        let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((q, origin)) = s.queue_take_next_with_origin(thread_id)? {
             return Ok(Some(NextSend {
                 text: q.text,
                 auto: false,
@@ -693,7 +688,6 @@ impl Api {
                 origin,
             }));
         }
-        let s = self.store.lock().unwrap();
         let left: u32 = s
             .kv(&auto_key(thread_id))
             .ok()
@@ -830,6 +824,7 @@ impl Api {
                     false,
                     sent_for,
                     None,
+                    &[],
                 )
                 .await;
             if let Err(why) = ran {
@@ -1012,6 +1007,7 @@ impl Api {
                     true,
                     None,
                     None,
+                    &r.mentions,
                 )
                 .await
                 .is_err()
@@ -1201,6 +1197,52 @@ mod tests {
                 .any(|(w, t, _)| w.ptr_eq(&a_store) && *t == 7),
             "the last claim gone frees it"
         );
+    }
+
+    /// A PR watch's follow-up whose watch was turned off, or whose request merged or closed, is dropped when its turn
+    /// comes, and the next message goes instead; one for a request still watched and open goes.
+    #[test]
+    fn a_pr_watch_follow_up_whose_watch_ended_is_dropped_when_its_turn_comes() {
+        let api = api(Arc::new(Heard::default()));
+        let t = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Chat", "claude", None)
+            .unwrap();
+        let queue = |text: &str, who: Option<&str>| {
+            api.store
+                .lock()
+                .unwrap()
+                .queue_add_as(t, text, who)
+                .unwrap();
+        };
+        let next = || api.queue_after_turn(t, "").unwrap().map(|n| n.text);
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        queue("Then the docs.", None);
+        assert_eq!(next().as_deref(), Some("Then the docs."), "no watch");
+        {
+            let s = api.store.lock().unwrap();
+            s.set_kv(&format!("thread.pr_watch.{t}"), "{}").unwrap();
+            s.set_session_pr(t, "https://github.com/acme/shop/pull/9")
+                .unwrap();
+            s.set_session_pr_state(t, Some("merged")).unwrap();
+        }
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        assert_eq!(next(), None, "the request merged");
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        queue("Keep this message.", None);
+        assert_eq!(
+            api.queue_take_next(t).unwrap().unwrap().text,
+            "Keep this message."
+        );
+        api.store
+            .lock()
+            .unwrap()
+            .set_session_pr_state(t, Some("open"))
+            .unwrap();
+        queue("Fix the failing check.", Some(crate::pr_watch::WHO));
+        assert_eq!(next().as_deref(), Some("Fix the failing check."));
     }
 
     /// T56: Steer puts its text first (and stops the turn), Queue sends after what is queued, Auto goes on by itself

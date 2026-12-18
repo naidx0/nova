@@ -247,7 +247,9 @@ mod tests {
     fn supermemory_connects_as_a_memory_source_and_its_token_never_touches_disk() {
         const PLANTED: &str = "sm_planted_FAKE_4f9c2b7e1d";
         let dir = tempfile::tempdir().unwrap();
-        let store = Mutex::new(Store::open(dir.path().join("sequence.db")).unwrap());
+        let mut s = Store::open(dir.path().join("sequence.db")).unwrap();
+        s.set_connector_specs(std::sync::Arc::new(MemSecrets::default()));
+        let store = Mutex::new(s);
         let vault = MemSecrets::default();
         let c = connected(&store, &vault, "https://mcp.supermemory.ai/mcp", PLANTED);
         let sources = store.lock().unwrap().memory_sources().unwrap();

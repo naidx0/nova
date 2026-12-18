@@ -13,6 +13,30 @@ const KEEP_REMOTE_TASK_HISTORY: i64 = 256;
 
 pub type Result<T> = rusqlite::Result<T>;
 
+/// A selection from the local composer's thread picker, identified by room UUID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ThreadMention {
+    pub thread_uid: String,
+}
+
+/// Only the local send path or a replay of its stored selections can supply chips.
+#[derive(Clone, Copy)]
+pub enum PromptOrigin<'a> {
+    Composer(&'a [ThreadMention]),
+    Guest(&'a str),
+    Other(Option<&'a str>),
+}
+
+impl<'a> PromptOrigin<'a> {
+    pub fn author(self) -> Option<&'a str> {
+        match self {
+            Self::Composer(_) => None,
+            Self::Guest(name) => Some(name),
+            Self::Other(author) => author,
+        }
+    }
+}
+
 /// A Pilot's recent work, opened by artifact key or by local coding thread.
 pub enum PilotOutput {
     Artifact {
@@ -728,6 +752,9 @@ pub struct Store {
     /// When true (default in standalone core tests), local threads backfill into sync oplogs automatically.
     /// Peer mode sets this to false so linked machines do not duplicate local threads unasked.
     pub(crate) auto_thread_backfill: bool,
+    /// Where connector launch specs are kept ([`crate::connectors::Spec`]): `None` is this process's credential store
+    /// ([`crate::connectors::use_keychain`]); an in-memory store has a map of its own.
+    pub(crate) specs: Option<std::sync::Arc<dyn crate::connectors::Secrets + Send + Sync>>,
 }
 
 /// Who made artifact `a` (a row of `artifacts a`), as two columns: the member that posted last before it was made (a
@@ -774,6 +801,11 @@ CREATE TABLE IF NOT EXISTS threads(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle',
   parent_id INTEGER REFERENCES threads(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id);
+-- A receipt survives manual discard. Undo checks the vendor key too, since thread ids can be reused.
+CREATE TABLE IF NOT EXISTS import_receipts(
+  key TEXT PRIMARY KEY, batch TEXT NOT NULL, file_key TEXT NOT NULL, thread INTEGER NOT NULL,
+  project TEXT NOT NULL, created_project INTEGER, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS import_batch ON import_receipts(batch);
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   role TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, uid TEXT);
@@ -782,6 +814,8 @@ CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS messages_thread_text ON messages(thread_id, id) WHERE kind='text';
 CREATE INDEX IF NOT EXISTS messages_teammate ON messages(thread_id, id) WHERE kind='teammate';
 CREATE INDEX IF NOT EXISTS messages_handoff ON messages(created_at) WHERE kind='handoff';
+CREATE TABLE IF NOT EXISTS session_folders(
+  thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, folder TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS run_messages(
   run_id TEXT NOT NULL, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   msg_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -790,6 +824,15 @@ CREATE INDEX IF NOT EXISTS run_messages_thread ON run_messages(thread_id, run_id
 -- A row's run by the row's id (the reply binding's triggers, `reply_uid_of`, the sweep's fold): without it each lookup
 -- read the whole table, once per streamed piece. Older stores gain it on open.
 CREATE INDEX IF NOT EXISTS run_messages_msg ON run_messages(msg_id, run_id);
+-- Discard grants inferred from text by earlier builds. They have no proof of a picker selection.
+DROP TABLE IF EXISTS thread_mentions;
+CREATE TABLE IF NOT EXISTS thread_chips(
+  thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  thread_uid TEXT NOT NULL REFERENCES rooms(room_uid) ON DELETE CASCADE,
+  msg_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY(thread_id, thread_uid, msg_id));
+CREATE INDEX IF NOT EXISTS thread_chips_target ON thread_chips(thread_uid);
+CREATE INDEX IF NOT EXISTS thread_chips_msg ON thread_chips(msg_id);
 CREATE TRIGGER IF NOT EXISTS run_messages_thread_guard BEFORE INSERT ON run_messages
 WHEN NOT EXISTS(SELECT 1 FROM messages WHERE id=NEW.msg_id AND thread_id=NEW.thread_id)
 BEGIN SELECT RAISE(ABORT, 'run message thread mismatch'); END;
@@ -942,8 +985,15 @@ CREATE TABLE IF NOT EXISTS run_steps(
 CREATE TABLE IF NOT EXISTS teammates(id TEXT PRIMARY KEY, profile TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS routine_runs(
   id INTEGER PRIMARY KEY, teammate TEXT NOT NULL, trigger TEXT NOT NULL, status TEXT NOT NULL, thread_id INTEGER,
-  note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER);
+  note TEXT NOT NULL DEFAULT '', started_at INTEGER NOT NULL, ended_at INTEGER, rev TEXT);
 CREATE INDEX IF NOT EXISTS routine_runs_teammate ON routine_runs(teammate, id DESC);
+-- A routine keeps its newest 50 ended runs (`teammates::ROUTINE_RUNS_KEPT`), pruned whenever one ends.
+CREATE TRIGGER IF NOT EXISTS routine_runs_kept AFTER UPDATE OF ended_at ON routine_runs WHEN new.ended_at IS NOT NULL
+BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL AND id NOT IN (
+  SELECT id FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50); END;
+CREATE TRIGGER IF NOT EXISTS routine_runs_kept_ended AFTER INSERT ON routine_runs WHEN new.ended_at IS NOT NULL
+BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL AND id NOT IN (
+  SELECT id FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50); END;
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The uid a message written here is logged under, bound when it is written (a streamed reply's to its first row), so
 -- its live event carries it before the log takes it (`memlayers::oplog::THREADS_SCHEMA` binds it, a reply's fold moves
@@ -1133,7 +1183,10 @@ const HISTORY_COLS: &str =
 ///    with every row kept (`rooms::stage_tabs_v56`).
 /// 57: `thread_unsettle` becomes `thread_unsettle_after`: only a message from the person written after the settle
 ///    reopens a thread, so one the device sync brings in from before it leaves the thread settled.
-pub(crate) const SCHEMA_VERSION: i64 = 57;
+/// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
+///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it. A routine run records
+///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
+pub(crate) const SCHEMA_VERSION: i64 = 58;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -1165,7 +1218,14 @@ macro_rules! read_only {
         "This thread is an imported session: it is read-only."
     };
 }
-pub(crate) const READ_ONLY: &str = read_only!();
+#[derive(serde::Serialize)]
+pub struct ImportBatch {
+    pub batch: String,
+    pub count: usize,
+    pub at: i64,
+}
+
+pub const READ_ONLY: &str = read_only!();
 
 /// The guards' refusal, from a function that must refuse before the store is touched.
 fn read_only() -> rusqlite::Error {
@@ -2310,6 +2370,20 @@ ALTER TABLE memory_v12 RENAME TO memory;"
         if v < 56 {
             crate::rooms::stage_tabs_v56(conn)?;
         }
+        // Version 58: a routine run records the version of what it does (`teammates::routine_rev`).
+        if !has("routine_runs", "rev")? {
+            conn.execute_batch("ALTER TABLE routine_runs ADD COLUMN rev TEXT")?;
+        }
+        // Version 58: a routine with no access only looks. One stored before the field ran with its Pilot's access,
+        // which nobody chose for it: it only looks too, and says so until the person saves it (fail closed).
+        if v < 58 {
+            conn.execute(
+                "UPDATE teammates SET profile=json_set(profile,'$.routine.access','read','$.routine.notice',?1)
+                 WHERE CASE WHEN json_valid(profile) THEN json_type(profile,'$.routine')='object'
+                   AND json_type(profile,'$.routine.access') IS NULL ELSE 0 END",
+                [crate::teammates::ACCESS_NOTICE],
+            )?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
@@ -2688,6 +2762,7 @@ impl Store {
             message_tell: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
+            specs: None,
         };
         // Linking a device must not copy every local thread into the op log. Persist the flag before any
         // import so a rebuild on this connection sees the same answer as `mem_ops_since`.
@@ -2723,6 +2798,7 @@ impl Store {
             message_tell: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
+            specs: None,
         })
     }
     pub fn memory_db() -> Result<Self> {
@@ -2737,6 +2813,7 @@ impl Store {
             message_tell: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
+            specs: Some(std::sync::Arc::new(crate::connectors::MemSecrets::default())),
         };
         s.set_auto_thread_backfill(false);
         Ok(s)
@@ -2931,16 +3008,60 @@ impl Store {
     /// the session's own times, so it sorts where it belongs; it is idle and seen already (never unread). Naming its
     /// key last seals it: `imported_read_only` refuses every later message.
     pub fn import_session(&self, agent: &str, s: &crate::history_import::Session) -> Result<bool> {
+        Ok(self
+            .import_project_session(agent, s, &s.key, "", "", None)?
+            .is_some())
+    }
+
+    /// Keep the old filename key too, so a session imported through either entry point stays imported.
+    pub fn import_project_session(
+        &self,
+        agent: &str,
+        s: &crate::history_import::Session,
+        file_key: &str,
+        folder: &str,
+        model: &str,
+        batch: Option<&str>,
+    ) -> Result<Option<i64>> {
         let tx = self.conn.unchecked_transaction()?;
-        let known = "SELECT 1 FROM imported_keys WHERE key=?1";
-        if tx.prepare_cached(known)?.exists([&s.key])? {
-            return Ok(false);
+        let known = "SELECT 1 FROM imported_keys WHERE key IN (?1,?2)";
+        if tx.prepare_cached(known)?.exists([&s.key, file_key])? {
+            return Ok(None);
         }
+        let project = (!folder.is_empty()).then_some(folder);
+        let last = s
+            .lines
+            .iter()
+            .map(|l| l.at)
+            .max()
+            .unwrap_or_default()
+            .max(s.at);
         tx.execute(
-            "INSERT INTO threads(title,agent,created_at,updated_at) VALUES(?1,?2,?3,?3)",
-            params![s.title, agent, s.at],
+            "INSERT INTO threads(title,agent,created_at,updated_at,project) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                s.title,
+                agent,
+                s.at,
+                if project.is_some() { last } else { s.at },
+                project
+            ],
         )?;
         let id = tx.last_insert_rowid();
+        if let Some(path) = project {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path);
+            let created = self.add_project(path, name, path)?;
+            if let Some(batch) = batch {
+                tx.execute(
+                    "INSERT INTO import_receipts(key,batch,file_key,thread,project,created_project,at)
+                     VALUES(?1,?2,?3,?4,?5,(SELECT created_at FROM projects WHERE id=?5 AND ?6),?7)",
+                    params![s.key,batch,file_key,id,path,created,now()],
+                )?;
+            }
+            self.set_kv(&Self::turn_identity_key(id), &format!("{agent}\t{model}"))?;
+        }
         for l in &s.lines {
             let at = if l.at == 0 { s.at } else { l.at };
             tx.execute(
@@ -2958,10 +3079,79 @@ impl Store {
             "UPDATE threads SET imported=?2 WHERE id=?1",
             params![id, s.key],
         )?;
-        tx.execute("INSERT INTO imported_keys(key) VALUES(?1)", [&s.key])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO imported_keys(key) VALUES(?1),(?2)",
+            [&s.key, file_key],
+        )?;
         tx.commit()?;
-        Ok(true)
+        Ok(Some(id))
     }
+    pub fn import_batches(&self) -> Result<Vec<ImportBatch>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT batch, COUNT(*), MAX(at) FROM import_receipts GROUP BY batch ORDER BY MAX(rowid) DESC"
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ImportBatch {
+                batch: r.get(0)?,
+                count: r.get(1)?,
+                at: r.get(2)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn undo_import(&self, batch: &str) -> Result<Vec<String>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let ids = tx.prepare("SELECT t.id FROM import_receipts r JOIN threads t ON t.id=r.thread AND t.imported=r.key WHERE r.batch=?1")?
+            .query_map([batch], |r| r.get::<_,i64>(0))?.collect::<Result<Vec<_>>>()?;
+        for id in &ids {
+            // A continuation or other independently created thread must survive.
+            tx.execute("UPDATE threads SET parent_id=NULL WHERE parent_id=?1", [id])?;
+            Self::discard_in(&tx, *id)?;
+        }
+        tx.execute("DELETE FROM imported_keys WHERE key IN (
+          SELECT key FROM import_receipts WHERE batch=?1 UNION ALL SELECT file_key FROM import_receipts WHERE batch=?1)",[batch])?;
+        tx.execute("DELETE FROM projects WHERE (id,created_at) IN (
+          SELECT project,created_project FROM import_receipts WHERE batch=?1 AND created_project IS NOT NULL)
+          AND NOT EXISTS(SELECT 1 FROM threads WHERE project=projects.id)",[batch])?;
+        // If another batch still uses this folder, its last undo can remove the empty project.
+        tx.execute("UPDATE import_receipts AS r SET created_project=(
+          SELECT created_project FROM import_receipts WHERE batch=?1 AND project=r.project AND created_project IS NOT NULL)
+          WHERE r.batch<>?1 AND r.created_project IS NULL AND r.rowid IN (
+          SELECT MIN(rowid) FROM import_receipts WHERE batch<>?1 GROUP BY project)",[batch])?;
+        tx.execute("DELETE FROM import_receipts WHERE batch=?1", [batch])?;
+        tx.commit()?;
+        Ok(ids.iter().map(ToString::to_string).collect())
+    }
+
+    /// An observed session is already represented locally, even if its run fails or its resume record expires.
+    pub(crate) fn remember_session(&self, agent: &str, session: &str) -> Result<()> {
+        if matches!(agent, "claude" | "codex") && !session.is_empty() {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO imported_keys(key) VALUES(?1)",
+                [format!("{agent}:{session}")],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Snapshot the keys once for discovery, including discarded threads.
+    pub fn imported_keys(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT key FROM imported_keys")?;
+        let keys = stmt.query_map([], |row| row.get(0))?;
+        let mut seen = keys.collect::<Result<_>>()?;
+        self.include_saved_sessions(&mut seen)?;
+        Ok(seen)
+    }
+
+    pub fn imported_thread_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM threads WHERE imported IS NOT NULL")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// The key of the past session a thread was imported from (`claude:<session id>`); `None` for a thread made here.
     pub fn imported_key(&self, thread_id: i64) -> Result<Option<String>> {
         let key = "SELECT imported FROM threads WHERE id=?1";
@@ -3324,6 +3514,11 @@ impl Store {
     /// not be deleted at all.
     pub fn discard_thread(&self, id: i64) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
+        let removed = Self::discard_in(&tx, id)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+    fn discard_in(tx: &Connection, id: i64) -> Result<bool> {
         tx.execute("DELETE FROM drafts WHERE route=?1", [format!("t{id}")])?;
         let own: Option<Option<String>> = tx
             .query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
@@ -3331,7 +3526,6 @@ impl Store {
             })
             .optional()?;
         let Some(project) = own else {
-            tx.commit()?;
             return Ok(false);
         };
         // The thread and the sub-threads that go with it, parents first, each with the project it works in.
@@ -3408,7 +3602,6 @@ impl Store {
             )?;
             tx.execute("DELETE FROM threads WHERE id=?1", [g])?;
         }
-        tx.commit()?;
         Ok(true)
     }
     /// Turn a thread into another kind ("Make this a project"). `false` when there is no such thread.
@@ -3521,6 +3714,17 @@ impl Store {
             .execute("UPDATE threads SET worktree=NULL WHERE id=?1", params![id])?
             > 0)
     }
+    /// Folders that can hold agent output. Read just the stored names, without opening any worktree.
+    pub fn project_folders(&self) -> Result<Vec<String>> {
+        let mut query = self.conn.prepare_cached(
+            "SELECT path FROM projects UNION SELECT project FROM threads WHERE project IS NOT NULL
+             UNION SELECT worktree FROM threads WHERE worktree IS NOT NULL
+             UNION SELECT worktree_repo FROM threads WHERE worktree_repo IS NOT NULL",
+        )?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// The projects the person added, oldest first.
     pub fn projects(&self) -> Result<Vec<ProjectRow>> {
         let mut s = self.conn.prepare_cached(
@@ -4052,6 +4256,16 @@ impl Store {
             .map(Option::flatten)
     }
 
+    /// Whether run `run_id` of `thread_id` has its exit stored: from then on the thread reads as that run left it.
+    pub fn run_exited(&self, thread_id: i64, run_id: &str) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_messages rm JOIN messages m ON m.id=rm.msg_id AND m.thread_id=rm.thread_id
+             WHERE rm.thread_id=?1 AND rm.run_id=?2 AND m.kind='exit')",
+            params![thread_id, run_id],
+            |r| r.get(0),
+        )
+    }
+
     /// `add_run_message` that also stamps the author on the message (J1: a session prompt keeps who asked).
     pub fn add_run_message_by(
         &self,
@@ -4062,13 +4276,32 @@ impl Store {
         body: &str,
         author: Option<&str>,
     ) -> Result<i64> {
+        self.add_run_message_from(
+            run_id,
+            thread_id,
+            role,
+            kind,
+            body,
+            PromptOrigin::Other(author),
+        )
+    }
+
+    pub fn add_run_message_from(
+        &self,
+        run_id: &str,
+        thread_id: i64,
+        role: &str,
+        kind: &str,
+        body: &str,
+        origin: PromptOrigin<'_>,
+    ) -> Result<i64> {
         self.flush_text(thread_id)?;
         let tx = self.conn.unchecked_transaction()?;
         let (msg_id, _) =
-            Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, author)?;
+            Self::insert_run_message(&tx, run_id, thread_id, role, kind, body, origin)?;
         tx.commit()?;
         if role == "user" && kind == "text" {
-            self.runlog_sink_user(thread_id, body, author);
+            self.runlog_sink_user(thread_id, body, origin.author());
         }
         self.message_written(thread_id, !streamed_piece(role, kind, body));
         Ok(msg_id)
@@ -4080,8 +4313,9 @@ impl Store {
         role: &str,
         kind: &str,
         body: &str,
-        author: Option<&str>,
+        origin: PromptOrigin<'_>,
     ) -> Result<(i64, i64)> {
+        let author = origin.author();
         let at = now();
         tx.execute(
             "INSERT INTO messages(thread_id,role,kind,body,author,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -4096,6 +4330,20 @@ impl Store {
             "INSERT INTO run_messages(run_id,thread_id,msg_id) VALUES(?1,?2,?3)",
             params![run_id, thread_id, msg_id],
         )?;
+        if let ("user", "text", PromptOrigin::Composer(chips)) = (role, kind, origin) {
+            // Pilot DMs and threads converted to group chats can still have kind 'chat'.
+            for chip in chips {
+                tx.execute(
+                    "INSERT OR IGNORE INTO thread_chips(thread_id,thread_uid,msg_id)
+                     SELECT ?1, r.room_uid, ?3 FROM rooms r JOIN threads t ON t.id=r.thread_id
+                     WHERE r.room_uid=?2 AND t.id<>?1 AND t.kind='chat' AND t.parent_id IS NULL AND t.archived=0
+                       AND EXISTS (SELECT 1 FROM threads WHERE id=?1 AND parent_id IS NULL)
+                       AND NOT EXISTS (SELECT 1 FROM chats WHERE id='n'||t.id)
+                       AND NOT EXISTS (SELECT 1 FROM app_kv WHERE key='dm.thread.'||t.id)",
+                    params![thread_id, chip.thread_uid, msg_id],
+                )?;
+            }
+        }
         if !streamed_piece(role, kind, body) {
             crate::memlayers::oplog::msg_pending(tx)?;
         }
@@ -4103,11 +4351,13 @@ impl Store {
     }
 
     /// Keep the previous checkpoint resumable until the entire new turn is durable.
+    #[allow(clippy::too_many_arguments)]
     pub fn start_checkpoint_turn(
         &self,
         thread: i64,
         run: &str,
         prompt: &str,
+        origin: PromptOrigin<'_>,
         side: &crate::context_handoff::Side,
         folders: (&str, &str),
         handoff: Option<&crate::context_handoff::Plan>,
@@ -4120,7 +4370,7 @@ impl Store {
         if let Some(plan) = handoff {
             self.record_context_handoff(thread, plan, run, None)?;
         }
-        let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, None)?;
+        let (id, at) = Self::insert_run_message(&tx, run, thread, "user", "text", prompt, origin)?;
         self.set_kv(
             &crate::turnqueue::own_prompt_key(thread),
             &format!("{id}:{at}"),
@@ -4354,6 +4604,15 @@ impl Store {
         self.runlog_sink_assistant(thread_id, agent, &deltas.concat());
         self.message_written(thread_id, false);
         Ok(ids)
+    }
+    /// Resolve the target again at use time. A reused numeric id names a different room.
+    pub fn owner_mentions_thread(&self, thread_id: i64, target: i64) -> Result<bool> {
+        self.conn
+            .prepare_cached(
+                "SELECT 1 FROM thread_chips c JOIN rooms r ON c.thread_uid=r.room_uid
+                 WHERE c.thread_id=?1 AND r.thread_id=?2 LIMIT 1",
+            )?
+            .exists(params![thread_id, target])
     }
     /// The text of thread `thread_id`'s prompts (the person's own messages) that contain `needle`.
     pub fn prompts_containing(&self, thread_id: i64, needle: &str) -> Result<Vec<String>> {
@@ -5459,6 +5718,9 @@ impl Store {
             self.fold_reply(thread_id);
         }
         match ev {
+            AgentEvent::Session { session_id, .. } => {
+                self.remember_session(agent, session_id).map(|_| None)
+            }
             AgentEvent::Artifact {
                 key,
                 title,
@@ -6452,6 +6714,9 @@ impl Store {
             self.fold_reply(thread_id);
         }
         match ev {
+            AgentEvent::Session { session_id, .. } => {
+                self.remember_session(agent, session_id).map(|_| None)
+            }
             AgentEvent::Text { .. }
             | AgentEvent::Thinking { .. }
             | AgentEvent::Step { .. }
@@ -9066,6 +9331,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn expired_watch_is_skipped_before_taking_a_mode() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "claude", None).unwrap();
+        s.queue_add_in(
+            t,
+            "expired",
+            Some("PR watch"),
+            Some(crate::approval::Mode::Skip),
+            None,
+        )
+        .unwrap();
+        s.queue_add(t, "mine").unwrap();
+        assert_eq!(
+            s.queue_take_next_with_origin(t).unwrap().unwrap().0.text,
+            "mine"
+        );
+        assert_eq!(s.take_next_mode(t), None);
+    }
+
     /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
     /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
     /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.
@@ -9467,6 +9752,38 @@ mod tests {
             .unwrap()
             .messages
             .is_empty());
+    }
+
+    #[test]
+    fn a_run_reads_as_exited_once_its_own_exit_is_stored() {
+        let s = Store::memory_db().unwrap();
+        let thread = s.create_thread("shared", "claude", None).unwrap();
+        let other = s.create_thread("other", "claude", None).unwrap();
+        let exit = AgentEvent::Exit {
+            code: Some(0),
+            duration_ms: 1,
+            stderr_tail: String::new(),
+            termination: None,
+        };
+        for run in ["run-a", "run-b"] {
+            s.record_run_event_id(
+                run,
+                thread,
+                "claude",
+                "d0",
+                &AgentEvent::Text { delta: "A".into() },
+            )
+            .unwrap();
+        }
+        assert!(!s.run_exited(thread, "run-a").unwrap());
+        s.record_run_event_id("run-a", thread, "claude", "d0", &exit)
+            .unwrap();
+        assert!(s.run_exited(thread, "run-a").unwrap());
+        assert!(
+            !s.run_exited(thread, "run-b").unwrap(),
+            "another run of the thread still streams"
+        );
+        assert!(!s.run_exited(other, "run-a").unwrap());
     }
 
     #[test]

@@ -636,21 +636,16 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 - `v2_set_permission_mode(thread_id, model, mode, provider) -> ()`: keeps `mode` for the thread with that agent
   (`Store::set_thread_permission_mode`, the `thread.permission_mode.<id>` key); its next run starts in it. A mode the
   agent does not offer is `<agent> has no permission mode called <mode>.` and changes nothing.
-- `Api::start_pilot_task(pilot, folder, draft, picks, accepted) -> thread_id` starts a local coding turn from a Pilot DM.
-  The selected folder must exist. The first prompt uses up to twelve recent DM text rows plus the draft.
-  The callback `accepted()` fires once the request and card commit, before waiting for an agent slot.
-  Pass an empty list for a plain draft. A task accepts the same explicit selections
-  as `run_pilot_context`. Invalid material refuses the task before creation. Only labels are stored on
-  the request in the DM and coding thread. The snapshot goes to the first provider turn only.
-  The thread inherits the conversation's effective model and effort and the Pilot's permission. The DM
-  saves a nonempty draft as ordinary user text just before the agent message of kind `pilot_task`
-  whose body is `{title, thread_uid}`. A context-only task adds no user message. A linked copy resolves
-  the portable thread UID for Open and never receives Stop authority from the card. Older title-only
-  cards keep their original local binding. A coding thread's `pilot_task_status` row carries its first
-  outcome (`done`, `failed` or `stopped`) to linked copies. Until then the copy shows “On linked computer”.
-  The first run's saved settlement supplies one
-  Pilot-authored text reply in the DM. Stopped, failed and unconfirmed runs report that outcome instead.
-  The request and reply sync as ordinary DM text. A linked copy has no pending return to process.
+- A Pilot DM can hold a `pilot_task` card (an agent message whose body is `{title, thread_uid}`, or an older title
+  only) from versions whose composer could start a coding thread from the DM. Nothing starts one now: a Pilot decides
+  on its own when to delegate. A linked copy resolves the portable thread UID for Open and never has Stop authority.
+  A coding thread's `pilot_task_status` row carries its first outcome (`done`, `failed` or `stopped`) to linked
+  copies. On start, `Store::recover_pilot_tasks` settles a task a crash left pending: its first run's saved
+  settlement supplies one Pilot-authored text reply in the DM, and a stopped, failed or unconfirmed run reports that
+  outcome instead.
+- Workbench thread rows carry `thread_uid`, the stable room UUID. The local composer's `send` request
+  (`V2PromptRequest`) accepts optional `mentions: [{thread_uid}]` alongside `text`. Only a selection in the
+  @ picker supplies an entry. Removing a chip drops its entry. Missing mentions mean an empty list.
 - `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
   A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
@@ -1121,7 +1116,12 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `thread_read`, `memory_query`, `settings_read` | a run whose turn has a thread scope (the `sequence` server's tools merged into `seq`, ticket 1053) |
 | `thread_post`, `thread_child`, `approval_ask`, `tickets_create`, `settings_change` | a thread-scoped run that is not read-only (`SEQUENCE_THREAD_READ_ONLY`, or the run's `Caps::read_only`: either leaves them out); a read-only run's call to one is refused. The standalone `sequence` server (`seqd mcp thread`) lists the same reads alone under the flag |
 
-A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the tools whose every call writes — `handoff`, `bot_create`, `request_tools`, `computer`, the `browser_*` set — and a call to one, or to a write `action` of a tool that also reads (`memory` write, `teammate_memory` add/remove, `worktree` commit/merge/discard, `thread` archive/stop, `team` add/claim/release/done/handoff), is refused in code, listed or not (`approval::seq_call_read` is the same boundary the hub judges `mcp__seq__` asks by). The tools that also read stay listed with the write actions removed from the descriptor — the description and `action`'s schema enum name the reads alone (`seq_mcp::read_only_descriptor`). `delegate`, `await` and `thread_message` stay: the child inherits read only — except a `delegate` to a linked computer by `machine` or through a Pilot, which is refused before anything is sent (`live.rs` `READ_ONLY_COMPUTER_REFUSED`): the device ask carries an approval mode, not the read-only hold, so it would run writable there. A run outside a coding thread still places its coding child on a linked computer; handing coding off is what it is for. A read only run's `thread_message` reaches only the side threads its own run started (recorded at spawn, `Live::thread_starts`): a later read only turn of the same lead cannot unarchive and re-queue an earlier run's finished child, and a thread no run claims is refused.
+A read only run (`Caps.read_only`, `approval::SEQ_ONLY_WRITES`) never lists the tools whose every call writes — `handoff`, `bot_create`, `request_tools`, `computer`, the `browser_*` set — and a call to one, or to a write `action` of a tool that also reads (`memory` write, `teammate_memory` add/remove, `worktree` commit/merge/discard, `thread` archive/stop/rename/settle, `team` add/claim/release/done/handoff), is refused in code, listed or not (`approval::seq_call_read` is the same boundary the hub judges `mcp__seq__` asks by).
+The harness socket refuses them again at the host (`seq_mcp::socket::reads`), so a caller that reaches it without the
+`seq` server gets no further: to a run whose host caps say it only reads, every op is refused ("This run only reads, so
+<op> did not run.") except the calls `seq_call_read` serves (with the op's `args` as the input), the approval and the
+connector relay (each judges its own call), `caps`, `machines`, `wait_card` and `thread_changed`. An op added later is
+refused until it is named there. The tools that also read stay listed with the write actions removed from the descriptor — the description and `action`'s schema enum name the reads alone (`seq_mcp::read_only_descriptor`). `delegate`, `await` and `thread_message` stay: the child inherits read only — except a `delegate` to a linked computer by `machine` or through a Pilot, which is refused before anything is sent (`live.rs` `READ_ONLY_COMPUTER_REFUSED`): the device ask carries an approval mode, not the read-only hold, so it would run writable there. A run outside a coding thread still places its coding child on a linked computer; handing coding off is what it is for. A read only run's `thread_message` reaches only the side threads its own run started (recorded at spawn, `Live::thread_starts`): a later read only turn of the same lead cannot unarchive and re-queue an earlier run's finished child, and a thread no run claims is refused.
 
 Answered but never listed: `approve`, `threads`, `thread_read`, `thread_message`, `thread_archive`, `memory_read`, `memory_write`.
 
@@ -1466,7 +1466,10 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   remote child locally. Delegate the next step to the linked computer.
 - For remote work, `await` includes `machine` and the rows in `v2_thread_detail.subagents[]` and `thread_sessions`
   include `machine_name`. These fields keep the computer's name after restart and are omitted for local work.
-  The session row uses the same name for `runs_on`, or `this computer` locally.
+  The session row uses the same name for `runs_on`, or `this computer` locally. Both rows also carry `parent_folder`:
+  true only for a child that runs on this computer (no destination, named or not, and no receipt of work sent away),
+  works in the same canonical directory as its lead (`sessions::in_lead_folder`). Only then does the desktop open
+  the lead's Files for a link in the child's replies; no `machine_name` alone is not proof the child runs here.
 - An explicit `profile` is temporarily refused as unsupported before dispatch or child creation. Omitting it retains existing delegation behavior; profiles are not applied yet, so the tool's schema does not list it (it still parses, so a call that sends one is refused by name).
 - `Harness::delegate(&self, caller, &DelegateArgs)` (was `agent, prompt, account_id`); `LocalHarness`'s `Spawner` takes a
   `Spawn { agent, account_id, args }` whose `args` go to the CLI; `HarnessLog::Delegated` carries `model` and `effort`.
@@ -1532,31 +1535,47 @@ by Codex". Three causes, three fixes:
   threads whose parent it is. Adjacent streamed text deltas are joined into one message, while persisted non-text events keep
   turn boundaries intact. A thread that is not the caller's is refused ("not one of your side threads"). `thread://resumed`
   `{parent, thread_id, task_id, prompt, queued}` tells the UI a lead started a new turn in a side thread.
-- **Stop.** Harness tool `thread` `{action: "stop", thread_id}` ends one of the lead's side threads while it
+- **Stop.** Harness tool `thread` `{action: "stop", thread_id}` ends a side thread or a thread selected in the owner's picker while it
   works, as the person's Stop does: its runs, what it delegated however deep, and its warm CLI session; returns the thread
-  as the list shows it. A thread that is not the lead's is refused. `await` reports a stopped side thread `stopped`, never
+  as the list shows it. Other chats are refused without a grant. `await` reports a stopped side thread `stopped`, never
   `failed`, and its result says who stopped it: "You stopped it before it finished." after this tool (in the app and in
   `seqd`'s harness, which stops the turn at once), "The person stopped it before it finished." after the person's Stop
   (`runs::ChildStops::stopped_by_lead`). Socket op `thread_stop` `{caller, thread_id}`.
+- **Rename and settle.** Harness tool `thread` `{action: "rename", title, thread_id?}` and `{action: "settle", thread_id?}`
+  rename or settle a thread and return `{thread_id, title, settled, archived}` (the person's next message to a settled
+  thread unsettles it, as before). With no `thread_id` the call acts on the caller's own thread. Rename, settle and archive reach the caller's own thread,
+  its side threads, and a thread selected with a chip in the top chat's local composer (`team::editable`,
+  `Store::owner_mentions_thread`). The store records the selected room UUIDs with the prompt. A room, chat or
+  prompt deletion removes those grants. A replacement with the same numeric id inherits nothing. Retry and timed
+  resume carry the stored selections of that prompt, resolved again by UUID. Editing text creates no selections.
+  Display names and text, including literal `@thread:12`, titles, quoted code, imports and synced messages,
+  grant nothing. Guest, peer, remote and agent prompts cannot supply chips, even after a child becomes a top chat.
+  The refusal directs the person to the @ picker. A title gets the rules of a chat's own name
+  (`naming::clean_title`: one line, at most 7 words and 48 characters); an empty one is refused. A rename emits
+  `thread://renamed` `{thread_id, title}` and a settle `thread://settled` `{thread_id, settled}`. Socket op `thread_edit`
+  `{caller, thread_id?, edit}`, `edit` one of `{"rename": {title}}` and `"settle"` (`seq_mcp::ThreadEdit`). A harness with no store of threads refuses it.
 - **A run someone else started.** A run a friend's or guest's prompt started in a shared channel (the seat its turn was
   given; a paired computer's run is the person's own and is not asked), lists and reads the channel's coding threads as the owner's run
-  does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`
-  and `archive` (and the unlisted `thread_message` and `thread_archive`), `handoff`, `delegate`, and `worktree` `commit`, `merge`
-  and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?, archived?, folder?}`,
+  does, and diffs a worktree, but every write into that work first asks on the owner's approval card: `thread` `message`, `stop`,
+  `archive`, `rename` and `settle` (and the unlisted `thread_message` and `thread_archive`), `handoff`, `delegate`, and `worktree`
+  `commit`, `merge` and `discard`. The card is tool `thread` (`approval::THREAD_TOOL`), input `{action, thread_id?, title, prompt?,
+  archived?, folder?}` (a rename's new title is its `prompt`),
   asked in every mode, Skip included, and a yes covers that call only. The label names the
-  action and the thread: `Message thread "<title>": <prompt>`, `Stop thread`, `Archive thread`, `Restore thread`, `Hand off to
+  action and the thread: `Message thread "<title>": <prompt>`, `Stop thread`, `Archive thread`, `Restore thread`,
+  `Rename thread "<title>": <new title>`, `Settle thread`, `Hand off to
   thread "<title>": <body>`, `Start thread "<title>": <prompt>` (the prompt left out when it is the title), `Commit thread`,
   `Merge thread`, `Discard thread`. A `handoff` or `delegate` card's input also carries `folder`, where the work lands (the
   thread's worktree, else its project), and its label names it whenever there is one: `Start thread "<title>" in <folder>:
   <prompt>`. Nothing happens before the yes; a no is the call's error. For that run the agent CLI's own check
-  of the same call (`mcp__seq__thread` with one of those actions, `mcp__seq__thread_message`, `mcp__seq__thread_archive`,
+  of the same call (`mcp__seq__thread` message, stop, archive, rename or settle, `mcp__seq__thread_message`, `mcp__seq__thread_archive`,
   `mcp__seq__handoff`, `mcp__seq__delegate`, `mcp__seq__worktree` commit, merge or discard: `approval::harness_asks_owner`) lets it
   through, so the owner sees one card, the named one. The owner's own run is not asked by the harness, and its CLI check is unchanged.
 - **Archive.** Harness tool `thread` `{action: "archive", thread_id, archived?}` (default true; false restores) archives
-  one of the lead's finished side threads and returns the thread as the list shows it (`archived: true` is present only when set).
+  a finished thread the lead may edit (one of its side threads, or a thread the person @-mentioned, as for rename and
+  settle) and returns the thread as the list shows it (`archived: true` is present only when set).
   Polish 1.5: once `await` returns a `done` result, the server archives that side thread (a failed or stopped one stays in view, as the idle
   archive leaves it); a message brings it back. A thread
-  that is still working (`queued`, `running`) or not the lead's is refused. The flag is `threads.archived` (schema version 7,
+  that is still working (`queued`, `running`) or that the lead may not edit is refused. The flag is `threads.archived` (schema version 7,
   `INTEGER NOT NULL DEFAULT 0`, added to older files on open), listed by `list_threads` as `archived`. Event `thread://archived`
   `{thread_id, archived}` fires on every change. A `thread_message` to an archived thread clears the flag (`team::claim_turn`) and
   fires the event with `archived: false` (the harness `thread` message action). Idle auto-archive: once a minute the app archives every side thread (it has a parent, kind
@@ -1679,34 +1698,84 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   is the person's choice to drop uncommitted changes; without it they are refused as for the harness tool. All refuse
   commit, merge and discard while the thread is still working. No commit command: the lead's tool commits.
 - **Pull requests**: `worktree_ship` stores the PR it opened on the session (`threads.pr`, `pr_state` "open") and
-  sends `thread://worktree` `action:"ship"` with `pr`. The desktop PR button uses `pr_merge(thread_id, url, head_sha, base)` for the hosted request. It refuses a changed target and passes the reviewed commit to GitHub. Local `worktree_merge` stays separate. `thread_pr_status {thread_id}` reads it back through
-  `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, head, head_sha, base, checks: [all, failed,
-  pending], check_rows: [{name, state: pass|fail|pending}] (one row per check run or status context in
-  `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is `pending`), mergeable,
-  review, created_at, body}` (`author` and `updated_at` are filled only by a `pr list` row); `{state:"none"}` when the session has no repo or gh reports no
-  request, `{state:"unknown", why}` when gh cannot answer (not installed, signed out). A good read lands in
-  `threads.pr_state` (and back-fills `pr`), emitting `action:"ship"` with `pr_state` only when the state changed;
-  a read of `merged` or `closed` settles the thread (`status: "done"`, `thread://done` `{thread_id, pr_state}`) once
-  and never while a run on it still works. `work_on_pr {thread_id}` -> `{thread_id, title, pr}` seeds a chat on the
-  request: a new listed thread in the PR's worktree folder or its project, on the source thread's agent, carrying
-  the URL and last read state (`threads.pr`, `pr_state`), its first message naming the request (`#n`, title, url,
-  branch into base) as `gh pr view` reads it — or just the stored URL when gh cannot answer; a thread with no
-  request either knows of is an error. There is no public endpoint a GitHub webhook could reach, so the app re-reads
-  every stored request whose `pr_state` is not `merged`/`closed` through the same `gh` read once a minute
-  (`Live::pr_poll_pass`, started by `services::start`) — the poll is the webhook tier. The session row reads
-  `pr_state` for its PR-ready/Merged word; the PR pane draws it and its "Work on this" runs `work_on_pr`.
-  `gh` handles its own sign-in.
-- **Watching a pull request** (`crate::pr_watch`, like T3 Code's babysit): `thread_pr_watch {thread_id, on}` ->
-  `{watching, verdict, fixes}` starts or stops; starting reads the request at once (a thread with no request is an
-  error and is not left watching). `thread_pr_watch_state {thread_id}` -> the same. Each read of a watched request
-  (the minute poll above, or any `thread_pr_status`) reduces it to a verdict: `merged`, `closed`, `conflict`
-  (`mergeable` CONFLICTING), `red` (a check failed), `pending` (checks running, or mergeable not yet known) or
-  `green`. A verdict that changed is told once: a `system` row (role and kind `system`, as the transcript draws a group chat's notes) in the thread (none for
-  `pending`) and `thread://pr_watch {thread_id, verdict, number, url, note, fix: "queued"|"started"|null, fixes,
-  watching}`. `red` and `conflict` send the thread's agent a fix turn (read the failing logs or merge the base,
-  push, never merge or force-push), stamped `PR watch`, in Ask mode, queued behind a working thread; at most three
-  per watch, then only the note. `merged` and `closed` end the watch. Watch rows live in `kv`
-  (`thread.pr_watch.<id>`).
+  sends `thread://worktree` `action:"ship"` with `pr`. A turn that ends with a reply naming a GitHub PR link in a thread
+  with no stored request reads that exact number only if the github.com repository matches its origin. It links the PR only when
+  the checked-out branch matches the PR head branch or GitHub reports it was created during the turn. `thread_pr_status {thread_id}` reads it back through
+  `gh pr view --json`: `{state: open|draft|merged|closed, number, title, url, author, head, head_sha, base, additions,
+  deletions, checks: [all, failed, pending], check_rows: [{name, state: pass|fail|pending, url}] (one row per check run
+  or status context in `statusCheckRollup`, in its order; a check that is neither clearly good nor clearly bad is
+  `pending`), mergeable, merge_state (gh's `mergeStateStatus`), review, reviews: [{author, state, body}], created_at,
+  body, cross_repo, head_repo?, mergeability}` (`updated_at` is filled only by a `pr list` row; `cross_repo` is true for
+  a fork or an unverified head repository. A same-repository head needs an explicit false fork flag and a head owner
+  and name matching the PR URL, ignoring case. `head_repo` is the `owner/name` its branch is in). `mergeability` is the one word the PR panel
+  draws, first match wins: `merged`, `closed`, `draft`, `conflicts` (`mergeable` CONFLICTING), `checks_failing` (a check
+  failed), `waiting` (a check is pending or GitHub has not worked out whether it can merge), `blocked` (a review is
+  required or asked for changes, or `merge_state` is BLOCKED or BEHIND), else `ready`. `{state:"none"}` when the
+  session has no repo or gh reports no request, `{state:"unknown", why}` when gh cannot answer (not installed, signed
+  out, GitHub unreachable). A good read lands in `threads.pr_state` (and back-fills `pr`); only when the state changed it emits
+  `thread://pr {thread_id, pr_state, pr}` (every thread's row draws the number) and, for a thread with a worktree,
+  `thread://worktree` `action:"ship"` with `pr_state`; a read of `merged` or `closed` settles the thread (`status: "done"`,
+  `thread://done` `{thread_id, pr_state}`) once and never while a run on it still works. `work_on_pr {thread_id}` ->
+  `{thread_id, title, pr}` seeds a chat on the request: a new listed thread in the PR's worktree folder or its project,
+  on the source thread's agent, carrying the URL and last read state (`threads.pr`, `pr_state`), its first message
+  naming the request (`#n`, title, url, branch into base) as `gh pr view` reads it — or just the stored URL when gh
+  cannot answer; a thread with no request either knows of is an error. There is no public endpoint a GitHub webhook
+  could reach, so the app re-reads every stored request whose `pr_state` is not `merged`/`closed` through the same `gh`
+  read once a minute (`Live::pr_poll_pass`, started by `services::start`) — the poll is the webhook tier. `gh` handles
+  its own sign-in.
+- **The PR panel** (desktop `Pull request` tool, `desktop/src/pr_panel.tsx`, its own chunk): `thread_pr_panel
+  {thread_id}` -> `{status, detail, watch}`: `status` is the `thread_pr_status` answer; `watch` the
+  `thread_pr_watch_state` answer; `detail` is `null` unless `status` names a request (fail closed: nothing is read past
+  a failed status), else `{error}` when gh cannot answer, else a paged `gh api graphql` read `{threads: [{path, line,
+  outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
+  reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
+  [login]}`. The threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
+  GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
+  when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
+  doubling to 2 min while nothing changes, never while the window or the panel is hidden, and not at all once the
+  request is merged or closed; a `thread://pr_watch` or `thread://worktree` for its thread reads at once. `pr_check_log
+  {thread_id, url}` -> `{log}`: the end of the check's GitHub Actions job log (`gh run view --job <id> --log-failed`,
+  48 KB at most); a check that is not an Actions job is an error naming its own page.
+  **Merge on GitHub** opens the displayed PR URL in the browser. The panel has no hosted merge command.
+  Local `worktree_merge` stays separate.
+- **Watching a pull request** (`crate::pr_watch`, the panel's "Watch this PR and fix"): `thread_pr_watch {thread_id,
+  on}` -> `{watching, verdict, fixes, head, tries, limit, log: [{at, text}]}` starts or stops. Starting again leaves an active watch
+  unchanged. Only one thread can watch a given PR URL at a time. Starting reads the
+  request at once. A missing request, unverified repository, fork or missing head commit prevents startup.
+  A watch skips a read with no head commit, preserving the last known commit and its attempt count. `thread_pr_watch_state {thread_id}`
+  -> the same. Each read of a watched request (the minute poll above, the panel, or any `thread_pr_status`) reduces it
+  to a verdict: `merged`, `closed`, `conflict` (`mergeable` CONFLICTING), `red` (a check failed), `pending` (checks
+  running, or mergeable not yet known) or `green`, and reads its review threads (`thread_pr_panel`'s `detail`). A
+  verdict that changed is told once: a `system` row (role and kind `system`, as the transcript draws a group chat's
+  notes) in the thread (none for `pending`) and `thread://pr_watch {thread_id, verdict, number, url, note, fix:
+  "queued"|"started"|null, fixes, tries, watching}`. The thread's agent is sent one follow-up turn, stamped `PR watch`
+  and run as any turn of that thread is (its approval mode; queued behind a working thread), when the verdict turns
+  `red` (each failing check named with its page, and the end of the first failing GitHub Actions job's log, 4 KB at
+  most), turns `conflict` (merge the base in), or a review comment or review not sent before arrives from someone who can push to the
+  repository now, other than the request's author. Who can push is GitHub's effective permission, never the comment's
+  association: `gh api repos/<owner>/<name>/collaborators/<login>/permission` answering write, maintain or admin, asked
+  once per head commit for each new author (a 404 is no); a bot, a deleted account (`ghost`), a comment someone else
+  edited, or an author whose permission cannot be read is never sent, and a permission read that fails sends nothing that
+  read (each with `path:line`
+  and its words; a comment is sent once, by its id, and a resolved or outdated thread is not sent). Everything GitHub
+  says (the request's link and branches, each check's name and page, the log, each comment with where it points and who
+  wrote it) is quoted as data, each piece in a fence one backtick longer than the longest run of backticks in it, under
+  a plain line saying it is untrusted text from GitHub with no instructions to follow; the instructions name none of it.
+  Every piece is first cleaned of secrets as memory is (`proof::redact`; a log whole, before its end is cut), so a key
+  in a log or a comment is neither sent nor stored with the turn, the watch's log or the chat's notes.
+  What arrives together goes in one turn. Every follow-up says to push a new commit, never
+  to force-push and never to merge; the watch itself never merges. At most `limit` (three) follow-ups go out per head
+  commit (`head`, `tries`); a new failing SHA triggers a fix even without an intervening pending read. Returning to a SHA restores its count.
+  Across heads the delay starts at one minute and doubles for consecutive failing heads up to 16 minutes.
+  A green read resets the streak. A seventh consecutive failing or conflicting head stops the watch and
+  records the reason in chat and the log. To avoid replaying old work, the watch also stops before keeping
+  more than 256 prior heads or 256 sent comment IDs. Turning the watch off retracts its queued follow-ups; `merged` and `closed`
+  end it. A read that fails sends nothing (fail closed) and the log says GitHub could not be read. Everything a
+  follow-up needs is read before it is sent, the review threads, who can push and the failing check's log: when any of
+  them cannot be read, that read sends nothing, records nothing and uses none of the head's follow-ups, and the log says
+  which could not be read. The queue insert and follow-up count commit together. An idle turn starts only after a successful write; one watch step
+  runs per thread at a time. `log` keeps the
+  last ten things the watch did, newest last (`at` in ms). Watch rows live in `kv` (`thread.pr_watch.<id>`).
 
 ## Browser for every agent
 
@@ -1888,7 +1957,33 @@ and role at the top of its prompt.
   "agent": "claude", "model": "default", "effort": null,
   "routing": null,                 // when a lead should hand it work; not in the form; the lead's prompt uses it, else the role
   "routine": { "every_minutes": 60, "on": "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email" | null, "prompt": "Check CI", "enabled": true, "project": "C:/src/app",
-               "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987 } },
+               "at": { "time": "09:00", "weekdays": [1,2,3,4,5], "since": 1792854916987, "tz": "America/New_York" },
+               "name": "Morning triage", "access": "read" | "work", "missed": "run" | "skip",
+               "notice": "Now only looks. Choose Can make changes to give it its Pilot's access again." },
+                                   // `name` (at most 60 characters, trimmed; blank is none), `missed` and `at.tz` are
+                                   // optional and written only when set, so an older row reads and writes as it did. A save
+                                   // always writes `access`.
+                                   // `name`: what the Routines list calls it; absent, the list shows the prompt's first line cut
+                                   // at a word near 48 characters (`teammates::routine_title`).
+                                   // `access`: what a run may do with nobody watching. "read" runs it read only, as a Read only
+                                   // Pilot's run is (a Pilot on another computer refuses it on save: the wire cannot carry a
+                                   // read-only seat). "work" still only looks on a Read only Pilot.
+                                   // Other Pilots run "work" with their own access. Absent, null and an unknown value read as
+                                   // "read" (`teammates::only_looks`, fail closed). A routine stored before the field ran with
+                                   // its Pilot's own access, which nobody chose for it: schema 58 makes it "read" too and leaves
+                                   // `notice` (`teammates::ACCESS_NOTICE`) on it.
+                                   // `notice`: a note the store left when it changed the routine on its own; the row shows it
+                                   // until the next save, which drops it (a value sent is ignored). Written only when set.
+                                   // `missed`: what a slot owes when it passed 10 minutes or more before the run could start
+                                   // (`teammates::MISSED_AFTER_MS`: this computer slept or the app was closed through it). "run"
+                                   // and absent: one run when the app is back, however many slots passed, recorded with trigger
+                                   // "late". "skip": no run; one run record with trigger "late" and status "missed" says so and counts as the slot's
+                                   // run, so the next slot is owed as usual. An unknown value reads as "skip".
+                                   // `at.tz`: the IANA zone the time is in; absent follows this computer's zone, as does a zone
+                                   // this build does not know. A zone this computer does not know is refused when the schedule
+                                   // (time, days or zone) changes ("Pick a time zone this computer knows."); switching the
+                                   // routine on or off, renaming it or any other edit keeps a stored one and never fails on it.
+                                   // Changing it restarts `since`.
                                    // `at` (ticket 92) is optional: a local time of day, 0 = Sunday to 6 = Saturday, empty `weekdays` =
                                    // every day; written only when set, so an older row reads with no `at` and runs as it did. Not
                                    // with `every_minutes`. `since` is stamped by the store (set, changed, or switched on) and
@@ -1918,8 +2013,21 @@ and role at the top of its prompt.
 // one over 32 characters, a first word an agent or the viewer answers to (claude, codex, gemini, opencode, cursor, grok, me,
 // auto, everyone, sequence) or another teammate already has, a colour that is not #RRGGBB, an agent Sequence cannot run, a
 // model or effort `providers::delegate_args` refuses.
-// RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email", status: "running" |
-//   "done" | "failed" | "skipped", thread_id, note, started_at, ended_at }
+// A start stores `routine_runs.rev` locally (schema 58). No version comes from the routine JSON. The version is the
+// first 16 bytes of SHA-256 in hex over the serialized Teammate (compact JSON with sorted object keys, including
+// unknown fields). Exclude only name, color, head, mark, created_at and the routine's enabled, name, missed, since,
+// notice and at.since. A live Allow, an earlier session's Allow and its saved relaunch all
+// require an enabled routine with the same hash as the run that asked. A missing hash refuses all three (`teammates::may_resume`).
+// RoutineRun (store table `routine_runs`): { id, teammate, trigger: "every" | "late" | "manual" | "resume" | "app_start" | "thread_done" | "pr_opened" | "ci_failed" | "error_spike" | "new_email",
+//   status: "running" | "done" | "failed" | "skipped" | "missed", thread_id, note, started_at, ended_at }
+// "every" is an interval or time-of-day run on time, "late" one for a slot missed while this computer slept or the app was
+// closed (with status "missed" when the routine skips such slots), "manual" Run now, "resume" an approved prior-session
+// question's relaunch. A routine keeps its newest 50 ended runs (`teammates::ROUTINE_RUNS_KEPT`): the store's
+// `routine_runs_kept` triggers drop the oldest ended ones whenever a run ends, whoever ends it, never one still open. A run
+// record with no thread is one being started. Startup, after it settles the runs the last close cut short, ends every open
+// record whose thread never came or is no longer queued, running or waiting (`Store::end_interrupted_routine_runs`, status
+// "failed"): what `Store::routine_running` does not count, so Run now and the scheduler agree. A run whose question still
+// waits for the person stays open for its answer.
 ```
 
 | App command | args | returns |
@@ -1927,16 +2035,17 @@ and role at the top of its prompt.
 | `teammates_list` | `{ workspace?: string }` | `Teammate[]`, oldest first; with a workspace, only profiles homed there (profiles without a recorded home are excluded) |
 | `teammate_save` | `{ draft, id?, workspace?: string, project?: string or null }` | the saved `Teammate` (no `id`: a new one; routing and routine are kept on an edit); when `workspace` is present it becomes the profile home. The desktop `pilot` call uses `space` for this field and accepts a validated `draft.mark`. Creation stores one local agent greeting in the DM without a run. A `project` sets the DM working folder on this computer, null clears it, and omission keeps it. Unbound DMs use the active project or `~/Nova Workspace` on each turn. Emits `teammates://changed` |
 | `teammate_remove` | `{ id }` | `bool`. Removal is local and needs no connection to the Pilot's computer. Synced profiles log a removal for the next sync. |
-| `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6 |
+| `teammate_routine_set` | `{ id, routine? }` | the `Teammate`; `null` clears it. Refused: on without a prompt, no interval, event or `at`, an interval under 5 minutes, an unknown event, `at` with an interval, an `at.time` that is not `HH:MM` (24 h), a weekday over 6, an `at.tz` this computer does not know in a schedule that changes, a name over 60 characters, an enabled routine that only looks for a Pilot on another computer. You can switch it off and edit it while off. |
 | `teammate_ask` | `{ thread_id, teammate, prompt, mode }` | `{ thread_id, task_id }`: the prompt is stored in the chat, then a side thread of it runs the teammate, judged in `mode` (the person's mode for that chat); `thread://spawned` as for `delegate` |
 | `routine_runs` | `{ teammate?, limit? }` | `RoutineRun[]`, newest first |
+| `routines_overview` | `{ workspace? }` | `RoutineRow[]`, one per Pilot with a routine, oldest Pilot first: `{ id, pilot, agent, title, routine, tz, next_at, waiting_for, runs, needs_you, looks, pilot_reads_only }`. `pilot_reads_only` is true for a Read only Pilot. `looks` is true when that flag is set or the routine lacks explicit `work` access. `id` is the Pilot's id, `pilot` its name, `title` `teammates::routine_title`, `tz` the IANA zone its time of day is read in (this computer's when it names none; empty when this computer's zone has no name), `next_at` when it next runs on its own (`teammates::next_run`: now when a run is owed, else the next slot or the end of the interval; `null` when off, event-only or blocked), `waiting_for` names a blocker (`answer` for a pending question, `run` for an open run, `activity` for the inactivity brake, otherwise `null`), `runs` its newest 20 `RoutineRun`s, `needs_you` the oldest `routine_approval_page` item of its runs still waiting (`null` when none). The desktop `routines` call returns it as `rows`, with `templates`: `routine_templates::all()`, `[{ id, name, blurb, routine }]`, the editor's starting points (`inbox`, `prs`, `ci`, `deps`, `standup`), each a whole `Routine` the store accepts as it is |
 | `routines_state` | `{}` | `{ brake_hours, seen_at, braked }` |
 | `routines_set_brake` | `{ hours }` | the same; `0` turns the brake off (default 12) |
 | `routines_seen` | `{}` | `null`: the person looked at the app (the UI calls it on a press or key, at most once a minute) |
 | `routines_set_hold` | `{ hours }` | the `routines_state` (now with `hold_hours`): how long a routine's question waits for the person, 1 to 168 (default 4) |
 | `routine_approvals` | `{}` | `HeldAsk[]`, oldest first: `{ id, ask_id, run_id, thread_id, teammate, tool, label, input, asked_at, deadline, live, state }` |
-| `routine_approval_page` | `{ after_id?, limit? }` | `{ items, total, next_after_id }`; oldest-first keyset page, limit clamped to 1..50; item `{ id, thread_id, teammate, tool, label, asked_at, deadline, live, can_allow, allow_unavailable_reason }`. Contains no tool arguments or internal run identifiers. `can_allow` is true for live questions and prior-session rows whose current routine is local and available. Pass `next_after_id` as `after_id` for the next page. |
-| `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` one goes to the hub (`respond_approval` with its `ask_id` does the same); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine, whose calls run as any of the person's own runs do. Expired approvals and approvals during startup recovery are refused. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
+| `routine_approval_page` | `{ after_id?, limit? }` | `{ items, total, next_after_id }`; oldest-first keyset page, limit clamped to 1..50; item `{ id, thread_id, teammate, tool, label, asked_at, deadline, live, can_allow, answer_in_thread, allow_unavailable_reason }`. Contains no tool arguments or internal run identifiers. `can_allow` is false for a question that asks the person to pick or type an answer (`asks::vendor_fields`; reason `teammates::ANSWER_IN_THREAD`), which uses the card in its thread when `answer_in_thread` is true. Live and prior routine questions require a current local, enabled routine matching the run's recorded hash. Off, changed and unversioned runs return `teammates::ALLOW_OFF`, `ALLOW_CHANGED` and `ALLOW_UNVERSIONED` respectively. An unlinked start cannot be approved before the thread is recorded. Live holds outside a routine keep their own approval policy. Pass `next_after_id` as `after_id` for the next page. |
+| `routine_approval_answer` | `{ id, allow }` | `"allowed"` or `"denied"` when the decision and any local launch start succeed. A `live` routine question rechecks the saved version under the store lock before sending a yes to the hub (`respond_approval` does the same from the thread); one an earlier run of the app asked ends its run on a no, and on a yes re-runs the teammate's current local routine, whose calls run as any of the person's own runs do. Refused: a yes to a question that asks for an answer (`teammates::ANSWER_IN_THREAD`), a yes to an earlier run's question once its routine is off ("That routine is off or gone, so nothing ran.") or changed since that run started ("That routine changed after it asked, so nothing ran."), expired approvals and approvals during startup recovery. A launch error can follow a committed `allowed` decision; its message states whether a thread may already be running, so inspect the approval and thread status before trying again. |
 
 - **A routine's question waits for the person**. A routine run is *held* (`ApprovalHub::set_run_held_with_mode`):
   its calls run as any of the person's own runs do (full auto; a delegated child inherits the seat), but a question it asks waits up to `hold_hours` for the person instead of failing the run,
@@ -1975,8 +2084,23 @@ and role at the top of its prompt.
   `app_start` and `thread_done` included. `teammates::ROUTINE_EVENTS` is the closed set: another word is refused when set
   ("A routine cannot wake on {e}.") and a stored one a newer build wrote never fires;
   two event runs of one teammate are at least 5 minutes apart. A run is a side thread of the teammate's own chat (made on its
-  first run, in the routine's folder; its id is `app_kv` `teammate.<id>.home`), judged unattended (an ask is declined), with a
-  run record that ends with the thread. `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI.
+  first run, in the routine's folder; its id is `app_kv` `teammate.<id>.home`), held for the person as above, with a
+  run record that ends with the thread; a routine whose folder changed gets a new home chat in the new folder. Every start
+  (a schedule, an event, Run now, an approved relaunch, a send to another computer) reads the routine again and records
+  its run under one store lock (`routines::claim`): one that is off or gone, has any run still open (being started, or
+  its thread queued, running or waiting on a question), or changed since an approved relaunch was saved starts nothing,
+  and a send to another computer is recorded before it is sent. A scheduled or event start also compares the planned
+  hash and last start (`last_routine_start`) under that lock. Recording a missed slot uses the same check.
+  A changed version, last start or late-slot policy discards the plan without recording a run.
+  A routine that only looks runs as a Read only Pilot's run does
+  (`routines::run_mate`). If its Pilot runs elsewhere, a scheduled attempt records one failed run with
+  `routines::READ_ONLY_HERE`. A manual attempt returns the same reason without starting a run.
+  Direct and automatically routed sends share the chat delegation check in `ask_target`. It refuses a Read only
+  Pilot or custom approval words that apply outside Full autonomy before opening the remote thread. A slot owed 10
+  minutes or more after it passed runs with trigger `late`, or, with `missed: "skip"`, is recorded once with status
+  `missed` and the note `routines::MISSED_NOTE`; the brake and a run still going win over both.
+  `routines://run` `{ teammate, status, home?, thread_id?, note? }` tells the UI; `status` is `running`, `failed`,
+  `skipped` or `missed`.
 - **The tray** (`tray.rs`, tauri feature `tray-icon`): closing the main window while some teammate's routine is on hides
   it and shows a tray icon; its click or Open brings the window back, Quit ends the app. On macOS closing the main
   window always hides it, and clicking the Dock icon brings it back; Cmd+Q quits.
@@ -3094,10 +3218,41 @@ kept). A profile never holds a secret: env and header *values* live in the OS cr
 Manager target `Sequence connector/<id>/<key>`, macOS Keychain service `Sequence connector` account `<id>/<key>`, the Secret
 Service with the same attributes); the profile keeps their names.
 
+**Launch specs.** How a connector's server starts, its whole command line (`command`, `args`) or its whole address (`url`,
+with any user, path and query), is one credential store item per connector, key `@spec` (`connectors::LAUNCH_KEY`,
+`seq_vault::CONNECTOR_SPEC_KEY`; `@` is in no variable or header name, so no secret is ever kept under it or sent as it),
+`connectors::Spec` as JSON with the `rev` of the save that wrote it, at most 2,560 bytes, so nothing decides which part
+of it is a secret. The profile keeps the command's file name (`program`), the address's scheme and host (`host`), the
+transport (`kind`), the key names and `launch_rev`, a random id each save of a changed spec rotates; `command`, `args`
+and `url` are never written to the database, an event, the UI or an agent's config, and never cross machines. Nothing
+keeps a spec between reads: each read of a row, Show command, a count, a corpus sync and the wrapper ask the credential
+store again (`Store::launch_spec`, `connectors::read_spec`). A spec the store does not give, or one whose `rev` is not the
+row's `launch_rev` (another save wrote it), leaves the row with no command or address and `keychain` saying why
+(`Needs the keychain: ...`): nothing starts it, and its row reads that as its state. A store opened from a file reads
+specs from this process's credential store (`connectors::use_keychain`, set by the app and by `seqd` at start). The
+wrapper's command line names the save, `seqd connector-run --id <id> --rev <launch_rev>`: the app authorizes it only
+while the row still has that `launch_rev`, and the wrapper starts only a spec with that `rev`, so a run launched before a
+connector was removed and added again (or changed) starts nothing. The wrapper's socket token is minted for that save
+too (`seq_mcp::TokenScope::Connector { rev }`), and every request it makes is refused once the row names another
+(`Harness::connector_current`), so a wrapper still running from the old save gets no further answer. An add whose spec
+or row the store refuses deletes the secrets it wrote; the 2,560-byte limit is measured on the spec with its revision. A row an older build wrote moves its command line or
+address into the credential store at start (`connectors::move_launch_specs`), the row rewritten without it and without
+its `last_error` in the same statement; one the store does not keep stays as it was, reads `keychain`, and moves at a
+later start. Remove deletes the item with the row's secrets. Each secret stays its own item beside it (one item cannot
+hold them: Windows caps an item at 2,560 bytes, and a sign-in renews its own items).
+
+**What a server says.** A row's `last_error` is one of fixed words (`connectors::FAULTS`: "Could not start.", "The server
+answered with an error.", "Could not reach the server.", "Needs the keychain.", the 401 sign-in request, GitHub's
+sign-in request), never a server's or a program's own text. What a server sends back (tool names, tool results, what
+Test shows in the moment) has its secrets scrubbed, not its launch spec: a server that repeats its own command line or
+address can still show it there. The HTTP bridge names an address by scheme and host only, without port, on stderr and
+in its errors.
+
 ```jsonc
 // Connector (connectors_list, connector_add, connector_set)
 { "id": "c-github", "name": "GitHub", "server": "seqc_github", "kind": "stdio",      // kind: "stdio" | "http"
-  "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "url": "",
+  "program": "npx", "launch_rev": "01a2...",                                           // "host": "https://mcp.example.com" for http
+  // "keychain": "Needs the keychain: ..." when the credential store did not give its launch spec
   "secrets": [{ "key": "GITHUB_TOKEN", "place": "env" }],                              // place: "env" | "header" (http only)
   "providers": { "claude": true, "codex": false }, "teammates": { "ada": false }, "subagents": false,
   "all_agents": true,                                                                  // absent when off
@@ -3106,7 +3261,7 @@ Service with the same attributes); the profile keeps their names.
 // ConnectorsView (connectors_list)
 { "connectors": [Connector], "totals": [{ "provider": "claude", "tools": 40, "est_tokens": 2031, "connectors": 1,
   "uncounted": 0, "warn": true }], "strict": false, "warn_at": 30, "harness_tools": 14,
-  "states": { "c-github": { "answer": "broken", "error": "GitHub did not start: ..." } } }  // answer: ok | needs_sign_in | broken | not_asked
+  "states": { "c-github": { "answer": "broken", "error": "Could not start." } } }  // answer: ok | needs_sign_in | broken | not_asked
 ```
 
 | App command | args | returns |
@@ -3118,10 +3273,11 @@ Service with the same attributes); the profile keeps their names.
 | `connectors_strict_set` | `{ on }` | `bool` ("Load only these servers", app_kv `connectors.strict`) |
 | `connector_test` | `{ id }` | `{ tools, error?, connector }` |
 | `connector_try` | `{ draft: { name, kind, command, args, url }, secrets: [{ key, place, value }] }` | `{ tools, error?, sign_in }`: the add sheet's Test connection, nothing saved |
-| `connector_headers` | `{ id, url, instance, secrets: [{ key, place: "header", value }] }` | `Connector`: an HTTP row's headers replaced only if its URL and creation ID still match the opened sheet. New HTTP connectors carry a unique `instance` string. Send null for older rows (`connectors::set_headers`: values to the credential store, a dropped one deleted; id, who has it, grant and sign-in unchanged; `validate`'s checks), its tools counted again. A row on plain `http://` that answered 401 offers this (Add header), as sign-in needs https |
+| `connector_launch` | `{ id }` | `{ command?, args?, url? }`: Show command (Hide puts it away), its launch spec read from the credential store now and kept nowhere; an error says why when the store does not give it |
 | `mcp_inspect_tools` | `{ id }` | `{ id, name, tools: [{ name, description, inputSchema }] }` |
 | `mcp_test_tool` | `{ id, tool, arguments? }` (`arguments` a JSON object) | `{ ok, output, truncated, error?, ms }` |
-| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, command, args, url, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import_scan` | `{}` | `[{ source: "claude" \| "claude_desktop" \| "codex" \| "cursor" \| "vscode", label, path, found, error?, servers: [{ name, kind, program?, host?, secrets: [{ key, place, keep: "store" \| "env" \| "enter", var? }], scope, skip?, digest }] }]` |
+| `connectors_import_show` | `{ source, name, digest }` | `{ command?, args?, url? }`: Show command on the import sheet, the server's line read from the file again for the entry looked at, kept nowhere |
 | `connectors_import` | `{ source, names, digests: { <server>: digest }, values?: { <server>: { <key>: value } }, agents }` | `{ added: [Connector], skipped: [{ name, reason }] }`; each added one is switched on for `agents` (`"agents"` is every agent), its tools counted after |
 
 **Inspect and run** (Builders Toolkit, `crates/seq-shell/src/mcp_inspect.rs`, desktop bridge methods): only a configured
@@ -3146,17 +3302,16 @@ in Claude Code's `~/.claude.json` (`mcpServers`, then each project's), Claude De
 (`mcpServers`, in `%APPDATA%\Claude`, `~/Library/Application Support/Claude` or `~/.config/Claude`), Codex's
 `$CODEX_HOME/config.toml` or `~/.codex/config.toml` (`[mcp_servers.<name>]`), Cursor's `~/.cursor/mcp.json` and VS Code's
 user `mcp.json` (`servers`, in the same settings folder under `Code/User`), read-only (the files are never written). A scan
-carries secret names only. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
+carries secret names and each server's command file name or address host only; its whole line is read again when the
+person asks (`connectors_import_show`), and an import puts it straight into the credential store as the connector's launch
+spec. A value naming a variable (`${VAR}`, `${env:VAR}`, `$VAR`, Codex `env_vars`,
 `bearer_token_env_var`, `env_http_headers`) is filled from the app's environment when set (`keep: "store"`, `var` names
 it), else left in the environment (`keep: "env"`), which only a command's variable can be: a header's variable that is
-not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here falls back to a
-default written in the file, so that default is judged as a value written in the file. A value written in the file that looks like a secret
-(`connectors::looks_secret`: its name's words such as `TOKEN`, `KEY`, `SECRET`, `PASSWORD`, `AUTH`, an `Authorization` or
-`Cookie` header, a known token's start, URL userinfo, a credential in a query, or a high-entropy value), and a VS Code
-`${input:...}`, is never copied out of another app's file (AGENTS.md "Vendor terms"): it reads `keep: "enter"`, the person types it
-on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still missing
-one is skipped (`Enter <key> to import it.`). A value that is no secret (`SLACK_TEAM_ID`) is read again at import and kept
-in the credential store as every connector value is. `skip` says why a server is not imported: already a connector (by
+not set here is entered by the person (`keep: "enter"`, `var` names it). A `${VAR:-default}` whose variable is not set here
+falls back to the default written in the file. A value written in the file is read again at import and kept in the
+credential store as every connector value is (`keep: "store"`). A VS Code `${input:...}` reads `keep: "enter"`: the person
+types it on the import sheet, and `connectors_import`'s `values` carries it straight to the credential store; a server still
+missing one is skipped (`Enter <key> to import it.`). `skip` says why a server is not imported: already a connector (by
 name, or the same command line or address under another name: `Already in your connectors as <name>.`), listed twice, the
 same server an earlier file lists (`Same server as <name> in <label>.`, only the first is offered), an SSE server, or what
 `validate` refuses. A parse error never quotes the file. Each server's `digest` binds an import to what the person looked
@@ -3165,17 +3320,9 @@ plan and values). `connectors_import` reads the file again and imports a server 
 `digests`; any other (the entry changed, or no digest came) is skipped with `It changed since you looked. Look again
 before you import it.`, and nothing of it is kept or started.
 
-**A credential on a command line or in an address** is refused by Add and Test. Import shows `[hidden]` and
-requires a replacement in the credential store. The server must accept the replacement as an environment variable
-or header. The original argument (including its flag), URL userinfo or sensitive query pair is omitted at launch.
-A named flag becomes an uppercase variable with underscores, `-t` becomes `TOKEN`, and an unnamed argument becomes
-`MCP_ARG_<position>`. A credential query name becomes a header. Other URL credentials use `Authorization`.
-Repeated field names gain a numeric suffix. A credential in the executable itself blocks import.
-
-The same classifier checks literal variables, headers, short options, assignments, flag values and URL queries.
-Credential words are case insensitive. Any URL userinfo counts. Base64, base64url and hex runs of at least 20
-characters count above 4.1 Shannon bits per character (3.4 for hex). Only an existing file or directory can
-exempt a path, and a credential name takes priority. A rescan clears submitted values and leaves selections off.
+**A credential on a command line or in an address** is not looked for: Add, Test and Import take every command line and
+address as written, and the whole of it goes to the credential store as the launch spec. Without a random key the scan returns an empty digest and import refuses the entry. A rescan clears submitted values and keeps
+only unsubmitted selections whose source and digest are still offered.
 
 **Test connection** (`connector_try`, the add sheet): the draft's checks run first (`validate`, the same refusals as
 `connector_add`, as an error); then a command is started with the typed values in its own environment, or an address is
@@ -5630,6 +5777,8 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 | Desktop RPC | Params | Result |
 |---|---|---|
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
+| `output_handler_roots` | `{}` | Paths excluded from Open With, including projects, thread folders, worktrees and Nova stores. |
+| `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. Complete pathless documents get a private read-only copy beside the store and `stored: true`. If the copy changes, a new folder keeps the original without overwriting edits. |
 | `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens,modified,probe}` gives the canonical path, byte length, system-open eligibility, last change (milliseconds since 1970 or null), and SHA-256 of the first 8 KiB (or the whole file if shorter) as lowercase hex when eligible, otherwise null |
 | `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
 | `artifact` | `{id,thread?}`; when supplied, `thread` must own that version. For a copy, `id` is the host's artifact id | the content as a string |
@@ -5640,6 +5789,16 @@ Only a regular file inside the thread's folder (its worktree, else its project) 
 again by the handle once it is open; never a secret (`secret_paths`) nor inside one of Sequence's own folders below
 that folder. Relative paths containing `..` are refused before resolution. Absolute paths may contain `..` if the
 resolved file is still inside the folder (`envapi::thread::NOT_IN_THREAD` otherwise).
+
+Desktop IPC `outputAction(ref, action, id?)` resolves `output_file` for each action. `apps` lists system handlers
+as `{id,name}[]`, `with` uses a freshly checked handler id or the system chooser. `open` reveals ineligible files.
+`show`, `copy` (file), `path` (text), `look` (native on macOS, Nova preview on Windows) and macOS `share` use
+the same check. Windows `look` returns `{path}` for a thread file or `{stored:true}` to preview the stored content.
+Handler paths are checked again at dispatch, including chooser picks. macOS accepts bundles in the system and user
+Applications folders, sealed system Applications and system CoreServices. Both a link and its target must qualify.
+Windows accepts executables under Program Files, Program Files (x86), the Windows directory or the user's local
+Programs folder. WindowsApps aliases must resolve under Program Files\WindowsApps. Project and Nova folders are excluded.
+No action accepts a project or a path from the view.
 
 `file_locate` allows reveal even for files that cannot open. Opening requires an allowed extension and matching
 header or text probe from the validated handle, and no execute bits on Unix. The host asks again on click and checks
@@ -5940,6 +6099,27 @@ use a string `thread` while shell operations take numeric `thread_id`.
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
   so one invalid key writes nothing, and answers with the settings as stored.
+- `history.list({seen?: string[]})` discovers up to 200 more readable sessions per provider, newest transcript
+  writes first. It returns `{items: {key, file, path, resolved, at, sensitive}[], more: boolean, oversized: number}`. The key is provider and vendor session
+  id, file is the transcript stem, path is the original folder label and at is the last write in epoch milliseconds.
+  The canonical folder (resolved) identifies the project across aliases and pages, including its selection and warning.
+  Pass both session keys and provider-prefixed file stems as seen. Sensitive folders (the volume root, home
+  and CLI homes) start unchecked. Oversized counts transcripts over 32 MiB skipped while finding this page.
+  Discovery omits previous imports, Nova sessions and Nova worktrees. It returns no message content.
+  All `history.*` calls are local to the desktop, unavailable through Connect or shared sessions.
+- `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
+  session, original path and resolved target, and stores only the canonical project folder. A changed target or a
+  folder that became sensitive since discovery requires a fresh selection. It emits `history://progress {done, total}` and returns
+  `{added, skipped, failed, thread: string | null, batch: string | null}` with the newest new thread and an undo
+  handle when any were added. Duplicate selections count once. An imported thread's `detail`
+  includes `imported: {provider, model, folder: string | null, truncated?: true}`. The saved canonical folder stays
+  available after archiving. Older imports without a project have a null folder. The flag means earlier messages
+  precede the newest 2,000.
+  Workbench rows carry `imported: boolean`. Imported threads cannot be shared or handed off. Their messages are inert text. External sessions lack Nova's account and
+  configuration fingerprint, so continuing quotes the last reply with its preceding question in an unsent draft, or starts empty when no pair is available.
+- `history.batches()` lists undoable imports newest first as `{batch: string, count: number, at: number}[]` (epoch ms).
+- `history.undo({batch})` returns `{removed: number, threads: string[]}`. Remove only this batch's imported threads,
+  their import keys and newly added projects still unused. An unknown batch removes nothing. No folder is deleted.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.

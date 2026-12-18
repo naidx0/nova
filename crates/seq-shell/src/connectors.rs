@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 const PROVIDERS: &[&str] = &["claude", "codex", "gemini"];
 
 /// What GitHub's row and its server say while Nova's GitHub sign-in is not kept.
-pub const GITHUB_SIGN_IN: &str = "Sign in with GitHub in Settings > Profile to connect it.";
+pub const GITHUB_SIGN_IN: &str = cx::GITHUB_SIGN_IN;
 
 /// The env flag that lets the accounts' init-line records mark catalogue rows "Through Claude" (#568):
 /// off for everyone until the owner has done one real sign-in through Claude Code, which a fake CLI
@@ -27,6 +27,12 @@ const THROUGH_CLAUDE: &str = "SEQ_THROUGH_CLAUDE";
 
 /// The OS credential store, for connectors.
 pub struct Vault;
+
+/// Keep every store's connector launch specs in the credential store ([`cx::use_keychain`]): the app calls it once at
+/// start, before it reads a connector.
+pub fn use_keychain() {
+    cx::use_keychain(Arc::new(Vault));
+}
 
 impl cx::Secrets for Vault {
     fn put(&self, id: &str, key: &str, value: &str) -> Result<(), String> {
@@ -150,26 +156,22 @@ impl Api {
             .unwrap_or(c))
     }
 
-    /// Give an HTTP connector the headers its server wants ([`cx::set_headers`]), then count its tools again: a server on
-    /// plain http that answered 401 takes its key so, as it cannot sign in.
-    pub async fn connector_headers(
-        &self,
-        id: String,
-        url: String,
-        instance: Option<String>,
-        secrets: Vec<SecretValue>,
-    ) -> R<Connector> {
-        {
-            let s = lock(&self.store);
-            cx::set_headers(&s, &Vault, &id, &url, instance.as_deref(), &secrets)?;
-            forget_401(&s, &id);
-        }
-        changed(self);
-        let _ = count(self, &id).await;
-        lock(&self.store)
+    /// How connector `id`'s server starts (Show command), read from the credential store now and kept nowhere else:
+    /// its command line, or its whole address. A store that does not give it says why.
+    pub fn connector_launch(&self, id: String) -> R<cx::Spec> {
+        let c = lock(&self.store)
             .connector(&id)
             .map_err(e)?
-            .ok_or_else(|| "That connector is gone.".into())
+            .ok_or("That connector is gone.")?;
+        if let Some(why) = c.keychain {
+            return Err(why);
+        }
+        Ok(cx::Spec {
+            command: c.command,
+            args: c.args,
+            url: c.url,
+            rev: String::new(),
+        })
     }
 
     /// Remove a connector, its secrets and (#1051) its "Always allow" rules in the live hub, under the store lock, so
@@ -1291,6 +1293,22 @@ impl Api {
         .await
     }
 
+    /// Server `name`'s whole command line or address in `source`'s file, for the import sheet's Show command: read from
+    /// the file again for the entry the person looked at (`digest`), and kept nowhere ([`mcp_import::show`]).
+    pub async fn connectors_import_show(
+        &self,
+        source: String,
+        name: String,
+        digest: String,
+    ) -> R<cx::Spec> {
+        let src = mcp_import::Source::from_id(&source).ok_or("Unknown source.")?;
+        crate::blocking(move || {
+            let path = src.path(&mcp_import::Homes::here(crate::live::user_home()));
+            mcp_import::show(src, &path, &env_var, &name, &digest)
+        })
+        .await
+    }
+
     /// Add the servers `names` from `source`'s file (read again now; secret values go straight to the credential store,
     /// with what the person entered in `values` for those the file's value was not copied from), switched on for
     /// `agents`, each only when its entry is still the one the person looked at (`digests`, from the scan). Their tools
@@ -2215,7 +2233,7 @@ pub(crate) fn kept_401(c: &Connector) -> Option<Challenge> {
 }
 
 /// What a 401 that no refresh answered says.
-const SIGN_IN_WANTED: &str = "the server wants a sign-in (HTTP 401)";
+const SIGN_IN_WANTED: &str = cx::SIGN_IN_WANTED;
 
 /// How long a sign-in waits for the browser to come back.
 const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
@@ -2587,7 +2605,10 @@ where
         .connector(id)
         .map_err(e)?
         .ok_or("That connector is gone.")?;
-    let got = if c.kind == cx::Kind::Http {
+    let got = if let Some(why) = &c.keychain {
+        // Its launch spec is not in the credential store: nothing is started or asked.
+        Err(why.clone())
+    } else if c.kind == cx::Kind::Http {
         // D5: an HTTP server is counted by the app's bridge directly (no tool is ever called).
         let h = headers(&c);
         let mut sent: Vec<String> = h.iter().flatten().map(|(_, v)| v.clone()).collect();
@@ -3349,7 +3370,8 @@ mod catalog_tests {
                 args: k.args.iter().map(|a| a.to_string()).collect(),
                 url: String::new(),
             };
-            let run = cx::launch(&cx::validate(&d, &[], &[]).unwrap(), "seqd", "S", None).args;
+            let c = cx::validate(&d, &[], &[]).unwrap();
+            let run = cx::run_args(&c.command, &c.args);
             for package in k.args.iter().filter(|a| !a.starts_with('-')) {
                 let ran = run
                     .iter()
@@ -3565,6 +3587,9 @@ mod catalog_tests {
             Some("Bearer ghp_fake123")
         );
         let all = s.connectors().unwrap();
+        assert!(all
+            .iter()
+            .any(|r| r.id == c.id && r.url == "https://api.githubcopilot.com/mcp/"));
         for p in PROVIDERS {
             let on: Vec<cx::Launch> = cx::for_run(&all, p, None, 0)
                 .into_iter()
@@ -3572,8 +3597,9 @@ mod catalog_tests {
                 .collect();
             let cfg: Value = crate::json_from_str(&cx::claude_config("{}", &on)).unwrap();
             let args = cfg["mcpServers"][&c.server]["args"].to_string();
+            // The wrapper reads the address from the credential store: the config names the connector only.
             assert!(
-                args.contains("https://api.githubcopilot.com/mcp/"),
+                args.contains(&c.id) && !args.contains("https://"),
                 "{p}: {cfg}"
             );
             assert!(
@@ -4968,9 +4994,8 @@ mod sign_in_tests {
         let (state, why) = row("linear");
         assert_eq!(state, ToolState::Broken, "{why:?}");
         let why = why.expect("a broken row says why");
-        // Contract change (coordinator, after #85): the reason is plain words naming the address, not the HTTP
-        // library's "did not answer: error sending request for url (...)".
-        assert_eq!(why, format!("nothing answered at 127.0.0.1:{port}"));
+        // Changed contract (#453): a row keeps fixed words for why, never a message naming the address.
+        assert_eq!(why, cx::UNREACHABLE);
         assert!(!why.contains("tok-fake-r6"), "{why}");
         // Up again at the same address: the next probe brings it back.
         let _again = FakeHttp::start(port);

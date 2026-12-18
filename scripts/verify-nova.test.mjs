@@ -138,7 +138,7 @@ test("control: a shot 500 ms or more after the last change passes, and a pinned 
 });
 
 // The driver now shoots generated tab, range and settings names as well as literal scene ids.
-function desktopScenes(src) {
+function desktopScenes(src, pr = "") {
   const scenes = [...src.matchAll(/await snap\("([\w-]+)"\)/g)].map(m => m[1]);
   const values = (variable) => {
     const list = src.match(new RegExp('for \\(const ' + variable + ' of \\[([^\\]]+)\\]\\)'))[1];
@@ -148,14 +148,23 @@ function desktopScenes(src) {
   assert.match(src, /await snap\("usage-" \+ r\)/);
   assert.equal([...src.matchAll(/await snap\(/g)].length, scenes.length + 2);
   scenes.push(...values("tab").map(t => t.toLowerCase()), ...values("r").map(r => "usage-" + r));
-  const loops = [...src.matchAll(/^([ ]*)for \(const theme of \["light", "dark"\]\) \{([\s\S]*?)^\1\}/gm)];
-  assert.equal(loops.length, 6, "snap, toast, search, profile, update and settings each shoot both themes");
+  const themeLoops = source => [...source.matchAll(/^([ ]*)for \(const theme of \["light", "dark"\]\) \{([\s\S]*?)^\1\}/gm)];
+  const loops = themeLoops(src);
+  assert.equal(loops.length, 7, "snap, file card menu, toast, search, profile, update and settings each shoot both themes");
   assert.match(loops[0][2], /name \+ "-" \+ theme \+ "\.png"/);
+  assert.match(loops[1][2], /scene \+ "-" \+ theme \+ "\.png"/);
+  const menus = [...src.matchAll(/await shootMenu\(.*?, "([\w-]+)"\);/g)].map(m => m[1]);
+  assert.equal(menus.length, [...src.matchAll(/await shootMenu\(/g)].length);
+  scenes.push(...menus);
   for (const [, , body] of loops.slice(1)) {
     scenes.push(...[...body.matchAll(/"(\w[\w-]*)-" \+ theme \+ "\.png"/g)].map(m => m[1]));
   }
   assert.match(loops.at(-1)[2], /name\.split\(" "\)\[0\]\.toLowerCase\(\) \+ "-settings-" \+ theme \+ "\.png"/);
   scenes.push(...values("name").map(n => n.split(" ")[0].toLowerCase() + "-settings"));
+  const panel = themeLoops(pr).flatMap(([, , body]) =>
+    [...body.matchAll(/await shot\(`([\w-]+)-\$\{theme\}`\)/g)].map(m => m[1]));
+  assert.equal(panel.length, [...pr.matchAll(/await shot\(/g)].length, "every PR shot must cover both themes");
+  scenes.push(...panel);
   assert.equal(new Set(scenes).size, scenes.length, "duplicate scene id");
   return scenes.sort();
 }
@@ -164,17 +173,32 @@ test("the desktop driver captures the complete scene set in both themes and unkn
   const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src), [
     // Both states must show the adjacent launcher when the first document opens in chat.
-    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "browser", "channel", "coding", "commands", "computers-settings",
+    // chat-file-link: a reply's link to a project file opens it in the Files pane.
+    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
-    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "inline-files", "keybinds-settings", "limit",
-    "limit-paused", "machines", "memory", "mentions",
-    "models", "new", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
+    "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
+    "limit-paused", "machines", "memory", "mentions", "missing-file-menu",
+    "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "routines", "search", "settings", "skills",
-    "terminal-find-pty", "toast", "traces", "update", "usage", "usage-30d", "usage-90d",
+    "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
+  assert.throws(() => desktopScenes(src.replace('"chip-menu"', '"transcript-menu"')), /duplicate scene/);
   assert.throws(() => desktopScenes(src.replace('snap("files")', 'snap("browser")')), /duplicate scene/);
   assert.throws(() => vn.unsettledShots("teleport home\nwait 500\nshot a\n"), /teleport is not a step the driver knows/, "an unclassed step fails the check");
+});
+
+test("the desktop scene count includes both the file menus and the PR panel in both themes", () => {
+  const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
+  const pr = fs.readFileSync(path.join(REPO, "desktop", "test", "pr_capture.mjs"), "utf8");
+  assert.deepEqual(desktopScenes(src, pr), [
+    ...desktopScenes(src),
+    // Confirmation and queue management now happen on GitHub.
+    "blocked", "conflicts", "failing", "fork", "long-checks", "long-reviews-bottom",
+    "merged", "none", "ready", "unreachable", "waiting", "watching",
+  ].sort());
+  assert.throws(() => desktopScenes(src, pr.replace('["light", "dark"]', '["light"]')), /both themes/);
+  assert.throws(() => desktopScenes(src, pr.replace("ready-", "none-")), /duplicate scene/);
 });
 
 test("every script beside the skill waits before each shot", () => {

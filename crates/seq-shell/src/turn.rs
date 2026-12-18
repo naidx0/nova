@@ -10,6 +10,7 @@ use seq_clis::detect;
 use sequence_core::approval::Mode;
 use sequence_core::context_handoff as handoff;
 use sequence_core::failover::agent_label;
+use sequence_core::store::PromptOrigin;
 use sequence_core::store::RunCheckpoint;
 use sequence_core::sync::Mutex;
 use sequence_core::{AgentEvent, AgentRun, AgentSpec, Store};
@@ -468,7 +469,7 @@ pub fn record_turn(
     agent: &str,
     prompt: &str,
 ) -> sequence_core::store::Result<()> {
-    record_turn_inner(s, thread_id, agent, prompt, None, None).map(|_| ())
+    record_turn_inner(s, thread_id, agent, prompt, None, PromptOrigin::Other(None)).map(|_| ())
 }
 
 pub fn record_turn_for_run(
@@ -478,37 +479,29 @@ pub fn record_turn_for_run(
     prompt: &str,
     run_id: &str,
 ) -> sequence_core::store::Result<()> {
-    record_turn_inner(s, thread_id, agent, prompt, Some(run_id), None).map(|_| ())
+    record_turn_inner(
+        s,
+        thread_id,
+        agent,
+        prompt,
+        Some(run_id),
+        PromptOrigin::Other(None),
+    )
+    .map(|_| ())
 }
 
-/// `record_turn_for_run` that stamps `who` on the stored prompt (J1: a session prompt keeps who asked). The stored
-/// prompt's message id.
-pub fn record_turn_by(
-    s: &Store,
-    thread_id: i64,
-    agent: &str,
-    prompt: &str,
-    run_id: &str,
-    who: Option<&str>,
-) -> sequence_core::store::Result<i64> {
-    record_turn_inner(s, thread_id, agent, prompt, Some(run_id), who)
-}
-
-pub fn record_turn_inner(
+fn record_turn_inner(
     s: &Store,
     thread_id: i64,
     agent: &str,
     prompt: &str,
     run_id: Option<&str>,
-    who: Option<&str>,
+    source: PromptOrigin<'_>,
 ) -> sequence_core::store::Result<i64> {
     let lead = s.thread(thread_id)?.map(|t| t.agent);
-    let id = match (run_id, who) {
-        (Some(run_id), who @ Some(_)) => {
-            s.add_run_message_by(run_id, thread_id, "user", "text", prompt, who)
-        }
-        (Some(run_id), None) => s.add_run_message(run_id, thread_id, "user", "text", prompt),
-        (None, who) => s.add_message_by(thread_id, "user", "text", prompt, who),
+    let id = match run_id {
+        Some(run_id) => s.add_run_message_from(run_id, thread_id, "user", "text", prompt, source),
+        None => s.add_message_by(thread_id, "user", "text", prompt, source.author()),
     }?;
     // A new turn supersedes a resume the last one scheduled: its prompt, not that one's, would be
     // what a late tick would send (114).
@@ -812,13 +805,12 @@ impl Api {
                 .map_err(|_| "The previous run is still stopping.")?
                 .map_err(e)?;
         }
-        let c = {
+        let (c, retry) = {
             let s = self.store.lock().map_err(e)?;
             let (saved, _) = local_checkpoint(&s, id)?
                 .filter(|(saved, busy)| !busy && saved.run == c.run)
                 .ok_or("The run has changed. Check the thread before continuing.")?;
-            s.turn_retry(id).map_err(|e| e.message)?;
-            saved
+            (saved, s.turn_retry(id).map_err(|e| e.message)?)
         };
         let events = self.events.clone();
         let emit: Emit = Arc::new(move |event| {
@@ -849,7 +841,7 @@ impl Api {
             emit,
             None,
             Some(run_id),
-            None,
+            PromptOrigin::Composer(&retry.mentions),
             None,
             None,
             None,
@@ -980,7 +972,7 @@ pub async fn start_turn_inner(
         emit,
         on_end,
         supplied_run_id,
-        who,
+        PromptOrigin::Other(who),
         origin,
         None,
         None,
@@ -995,7 +987,7 @@ pub(crate) async fn start_bound_turn(
     emit: Emit,
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
     supplied_run_id: Option<String>,
-    who: Option<&str>,
+    source: PromptOrigin<'_>,
     origin: Option<sequence_core::approval::Origin>,
     remote: Option<&crate::peers::machine::RunRequest>,
     picked: Option<dm::Picked>,
@@ -1006,7 +998,7 @@ pub(crate) async fn start_bound_turn(
         emit,
         on_end,
         supplied_run_id,
-        who,
+        source,
         origin,
         remote,
         picked,
@@ -1022,12 +1014,14 @@ async fn start_checked_turn(
     emit: Emit,
     on_end: Option<Box<dyn FnOnce(Option<seq_providers::failover::Outcome>) + Send>>,
     supplied_run_id: Option<String>,
-    who: Option<&str>,
+    source: PromptOrigin<'_>,
     origin: Option<sequence_core::approval::Origin>,
     remote: Option<&crate::peers::machine::RunRequest>,
     picked: Option<dm::Picked>,
     mut launch: Option<Continuation>,
 ) -> R<()> {
+    let turn_started = seq_accounts::now_ms();
+    let who = source.author();
     let resume = launch.as_ref().map(|c| &c.checkpoint);
     let Turn {
         thread_id,
@@ -1044,6 +1038,11 @@ async fn start_checked_turn(
         teammate,
         class,
     } = t;
+    // A turn of this thread that already reads as ended may still be writing what this one reads: the seat a failover
+    // moved the thread to, the warm session it parks.
+    if let Some(lv) = app.live.get() {
+        lv.after_ended_turns(thread_id).await;
+    }
     // A turn the app sends on a run's behalf (a lead's wake) keeps that run ([`sequence_core::approval::Origin`]), carried
     // with the turn: a friend's is a friend's run in the friend's folder, never the owner's held seat. A wake with no
     // record of its run is held to the floor.
@@ -1576,8 +1575,15 @@ async fn start_checked_turn(
                             let why = context_handoff::too_small(&agent);
                             s.record_context_handoff(thread_id, &plan, &run_id, Some(&why))
                                 .map_err(e)?;
-                            record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who)
-                                .map_err(e)?;
+                            record_turn_inner(
+                                &s,
+                                thread_id,
+                                &agent,
+                                &prompt,
+                                Some(&run_id),
+                                source,
+                            )
+                            .map_err(e)?;
                             drop(s);
                             if let Some(end) = on_end {
                                 end(Some(seq_providers::failover::Outcome::Failed(why.clone())));
@@ -1620,6 +1626,7 @@ async fn start_checked_turn(
                 thread_id,
                 &run_id,
                 &prompt,
+                source,
                 &side,
                 folders,
                 handing.as_ref().map(|(plan, _)| plan),
@@ -1646,13 +1653,14 @@ async fn start_checked_turn(
                         line
                     }
                     None => {
-                        record_turn_by(&s, thread_id, &agent, &prompt, &run_id, who).map_err(e)?
+                        record_turn_inner(&s, thread_id, &agent, &prompt, Some(&run_id), source)
+                            .map_err(e)?
                     }
                 },
             };
             // The owner's own turn vouches for the prompt it recorded (that row, by its id), so Retry and the timed resume
             // may send it again on their seat; a friend's never does.
-            if !(peer && !device) {
+            if (!peer || device) && !matches!(source, PromptOrigin::Guest(_)) {
                 s.mark_own_prompt(thread_id, prompt_id)
                     .map_err(|x| x.message)?;
             }
@@ -2063,6 +2071,7 @@ async fn start_checked_turn(
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
             let runs = app.runs.clone();
+            let tail = lv.turn_tail(thread_id, &run_id);
             crate::rt::spawn(async move {
                 let run_guard = run_guard;
                 let id = run_id.clone();
@@ -2148,6 +2157,7 @@ async fn start_checked_turn(
                 // Warm for the thread's next turn only when the turn finished and its records are stored.
                 let finished = matches!(&final_outcome, seq_providers::failover::Outcome::Finished);
                 lv2.park(parked, finished).await;
+                drop(tail);
                 run_guard.finish().await;
                 drop(active);
                 teammates::unbind_run(&id);
@@ -2155,6 +2165,15 @@ async fn start_checked_turn(
                 // `thread://settlement`, with the reply's App line as `app_url` when it has one.
                 lv2.settle_turn(thread_id, &id, settlement_project, &final_outcome, &reply)
                     .await;
+                // A request the agent opened itself and named in its reply lands on the thread (the PR panel).
+                if finished && !peer && reply.contains("/pull/") {
+                    let turn = turn_started..=seq_accounts::now_ms();
+                    let (lv3, reply) = (lv2.clone(), reply.clone());
+                    crate::rt::spawn(async move {
+                        let path = std::env::var_os("PATH").unwrap_or_default();
+                        lv3.find_pr_after_turn(thread_id, &reply, turn, path).await;
+                    });
+                }
                 if finished && !peer {
                     crate::dream::compact_after_turn(&lv2.store, thread_id);
                 }

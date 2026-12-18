@@ -31,6 +31,7 @@ base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
+url = "2"
 tokio.workspace = true
 jiff.workspace = true
 process-wrap = { version = "10", features = ["tokio1", "std"] }

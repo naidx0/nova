@@ -212,7 +212,7 @@ impl Api {
         });
         crate::rt::spawn(async move {
             let ran = app
-                .run_agent(
+                .run_agent_as(
                     thread_id,
                     retry.prompt,
                     retry.agent,
@@ -224,6 +224,10 @@ impl Api {
                     None,
                     None,
                     emit.clone(),
+                    false,
+                    None,
+                    None,
+                    &retry.mentions,
                 )
                 .await;
             if let Err(message) = ran {

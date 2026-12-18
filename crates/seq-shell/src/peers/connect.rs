@@ -183,6 +183,7 @@ impl Connect {
         args: &Value,
     ) -> R<Value> {
         self.check(peers, from)?;
+        super::check_remote_method(method)?;
         let attachments = self.state.lock().map_err(e)?.attachments.clone();
         if let Some(read) = super::thread_files::answer(store, attachments.as_deref(), method, args)
         {
@@ -505,6 +506,7 @@ pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
     peers.connect.check(&peers, key)?;
     let data = {
         let db = api.store.lock().map_err(e)?;
+        super::check_shareable(&db, thread)?;
         let t = db.thread(thread).map_err(e)?.ok_or("Unknown thread")?;
         let hide = super::sanitize::Hide::for_thread(
             &db,

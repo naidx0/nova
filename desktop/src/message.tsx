@@ -153,6 +153,28 @@ export function Visual({ data }: { data: InlineV1 }) {
     </VisualBoundary>
   );
 }
+// The watch quotes GitHub in variable-length fences. Read only the headings outside those fences.
+function fixSummary(text: string) {
+  const pieces: string[] = [];
+  let comments = 0, reviewing = false, fence = "", check = false;
+  for (const line of text.split("\n")) {
+    if (fence) {
+      if (line === fence) fence = "";
+      else if (check) {
+        pieces.push(line.slice(0, 80));
+        check = false;
+      }
+    } else if (/^`{3,}text$/.test(line)) {
+      fence = line.slice(0, -4);
+      if (reviewing) comments++;
+    } else if (line === "These checks failed, each with its page:") check = true;
+    else if (line === "Address these review comments:" || line.startsWith("Review comments to address,")) reviewing = true;
+    else if (line.startsWith("It conflicts with its base branch:")) pieces.push("merge conflict");
+  }
+  if (comments) pieces.push(comments + (comments === 1 ? " comment" : " comments"));
+  return pieces.join(" + ");
+}
+
 // A Pilot or channel reply carries who wrote it; the caller supplies the face. Only an agent's own reply in the
 // transcript draws its visuals (`inline`); a prompt, a step's narration or a preview shows a visual fence as code.
 export const Message = memo(function Message({
@@ -180,10 +202,23 @@ export const Message = memo(function Message({
   const [risen] = useState(rise || undefined);
   const [more, set] = useState(false);
   const [, loaded] = useState(!!markdown);
-  const pasted = useMemo(() => (user && thread ? pastedPictures(text) : { text, paths: [] }), [user, thread, text]);
+  const fix = user && author === "PR watch";
+  const pasted = useMemo(() => (user && !fix && thread ? pastedPictures(text) : { text, paths: [] }), [user, fix, thread, text]);
   useEffect(() => {
     if ((!user || pasted.paths.length) && !markdown) void loadMarkdown().then(() => loaded(true));
   }, [user, pasted.paths.length]);
+  if (fix) {
+    return (
+      <div className="autoFix">
+        <button type="button" aria-expanded={more} onClick={() => set(!more)}>
+          <span>Auto-fix sent</span>
+          <span className="truncate">{fixSummary(text)}</span>
+          <span>Show {more ? "less" : "more"}</span>
+        </button>
+        {more && <pre>{text}</pre>}
+      </div>
+    );
+  }
   if (user) {
     text = pasted.text;
     const Pasted = markdown?.PastedPicture;
@@ -995,16 +1030,16 @@ export function turnReply(rows: Record<string, any>[], live: string): string[] {
 // A visual fence as an agent writes one: the opener alone on its line, at the start of the line.
 export const visualFence = /^(`{3,}|~{3,})(nova-ui|html-live)[ \t]*\r?$/m;
 // An inline visual in a turn: drawn before reply run `at` (after the last run when `at` is the run count).
-export type PreviewRef = { path: string; title?: string } | { artifact_id: number; title: string; language: string };
+export type PreviewRef = ({ path: string; title?: string } & ({ message_id: number } | { artifact_id: number })) | { artifact_id: number; title: string; language: string };
 export type TurnVisual = { at: number; key: string; data: InlineV1 | PreviewRef };
 
 // Read only the reference. Scope always comes from the open thread, never from a stored widget.
-function previewRef(kind: string, data?: Data): PreviewRef | undefined {
+function previewRef(message_id: number, kind: string, data?: Data): PreviewRef | undefined {
   if (!data || typeof data !== "object") return;
   const { path, title, artifact_id, language } = data;
   if (kind === "file" && typeof path === "string" && path.trim() === path && !/[\\:\x00-\x1f]/.test(path) &&
       path.split("/").every((part) => part && part !== "." && part !== "..") &&
-      (title === undefined || typeof title === "string")) return { path, title };
+      (title === undefined || typeof title === "string")) return { path, title, message_id };
   if (kind === "artifact" && Number.isSafeInteger(artifact_id) && artifact_id > 0 &&
       typeof title === "string" && typeof language === "string") return { artifact_id, title, language };
 }
@@ -1026,7 +1061,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     if (m.kind !== "widget" || m.role === "user" || typeof m.body !== "string" || m.body.length > WIDGET_MAX) continue;
     const event = parsedBody(m);
     if (event?.type !== "widget") continue;
-    const data = event.kind === "inline" ? inlineData(event.data) : previewRef(event.kind, event.data);
+    const data = event.kind === "inline" ? inlineData(event.data) : previewRef(m.id, event.kind, event.data);
     if (data) visuals.push({ at: runsSoFar, key: "w" + m.id, data });
   }
   const shown = visuals.length > 0 || runs.some((r) => visualFence.test(r));

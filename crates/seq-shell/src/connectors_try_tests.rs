@@ -254,90 +254,37 @@ async fn a_kept_header_a_server_echoes_is_never_recorded() {
         let renew = |_, _, _| async { None };
         let got = count_in(&app, id, headers, renew).await.unwrap();
         assert!(!format!("{got:?}").contains(PLANTED), "{flag}: {got:?}");
-        let kept = app.store.lock().unwrap().connector(id).unwrap().unwrap();
-        let kept = crate::json_to_string(&kept).unwrap();
-        assert!(kept.contains("[secret removed]"), "{flag}: {kept}");
+        let row = app.store.lock().unwrap().connector(id).unwrap().unwrap();
+        let kept = crate::json_to_string(&row).unwrap();
         assert!(!kept.contains(PLANTED), "{flag}: {kept}");
+        // Changed contract: a stored error is fixed words, never the server's own (which quoted the header).
+        match flag {
+            "--echo" => assert!(kept.contains("[secret removed]"), "{flag}: {kept}"),
+            _ => assert_eq!(row.last_error.as_deref(), Some(cx::SERVER_ERROR)),
+        }
     }
 }
 
-/// A server on plain http that answers 401 cannot sign in (sign-in wants https): its row takes the header it wants in
-/// place, keeping its id and who has it, and then counts its tools. A header for a command, or under the name the
-/// sign-in's refresh token is kept under, is refused.
+/// A saved address whose server repeats it in its initialize error keeps none of it on the row: the row keeps fixed
+/// words for the error. (Changed contract, #453 review: what a server echoes in tool names, and the error Test shows in
+/// the moment, are out of this change, as on main, so only the stored row is checked.)
 #[tokio::test]
-async fn a_row_takes_the_header_its_server_wants_in_place() {
+async fn an_address_a_server_repeats_in_its_error_is_never_recorded() {
     let app = app();
-    let http = Http::start("X-Api-Key");
-    let vault = cx::MemSecrets::default();
-    let d = Draft {
-        name: "Docs".into(),
-        kind: cx::Kind::Http,
-        command: String::new(),
-        args: vec![],
-        url: http.1.clone(),
-    };
-    let c = {
-        let s = app.store.lock().unwrap();
-        let c = cx::add(&s, &vault, &d, &[]).unwrap();
-        cx::set_enabled(&s, &c.id, "claude", Some(true)).unwrap()
-    };
-    let headers = |c: &Connector| -> Result<Vec<(String, String)>, String> {
-        c.secrets
-            .iter()
-            .map(|k| {
-                Ok((
-                    k.key.clone(),
-                    cx::Secrets::get(&vault, &c.id, &k.key)?.unwrap_or_default(),
-                ))
-            })
-            .collect()
-    };
-    let got = count_in(&app, &c.id, headers, |_, _, _| async { None })
-        .await
-        .unwrap();
-    assert!(got.unwrap_err().starts_with(SIGN_IN_WANTED));
-    let typed = [secret("X-Api-Key", cx::Place::Header, "k-1")];
-    let kept = cx::set_headers(
-        &app.store.lock().unwrap(),
-        &vault,
-        &c.id,
-        &c.url,
-        c.extra["instance"].as_str(),
-        &typed,
-    )
+    let http = Http::start_with("", &["--fail-init"]);
+    let url = format!("{}?key=planted-token-14", http.1);
+    let row: Connector = serde_json::from_value(serde_json::json!({"id": "c-q", "name": "Q",
+        "server": "seqc_q", "kind": "http", "url": url, "created_at": 0}))
     .unwrap();
-    assert_eq!(
-        (kept.id.as_str(), kept.providers.get("claude")),
-        (c.id.as_str(), Some(&true))
-    );
-    let got = count_in(&app, &c.id, headers, |_, _, _| async { None })
-        .await
-        .unwrap();
-    assert_eq!(got.unwrap().len(), 2);
-    let refresh = [secret("Authorization-refresh", cx::Place::Header, "r")];
-    assert!(cx::set_headers(
-        &app.store.lock().unwrap(),
-        &vault,
-        &c.id,
-        &c.url,
-        c.extra["instance"].as_str(),
-        &refresh
-    )
-    .is_err());
-    let cmd = {
-        let s = app.store.lock().unwrap();
-        cx::add(&s, &vault, &stdio("Files", "node", &[SERVER]), &[]).unwrap()
-    };
-    let no = cx::set_headers(
-        &app.store.lock().unwrap(),
-        &vault,
-        &cmd.id,
-        &cmd.url,
-        None,
-        &typed,
-    )
-    .unwrap_err();
-    assert!(no.starts_with("Headers are for HTTP servers"), "{no}");
+    app.store.lock().unwrap().put_connector(&row).unwrap();
+    let headers = |_: &Connector| Ok(vec![]);
+    let renew = |_, _, _| async { None };
+    let got = count_in(&app, "c-q", headers, renew).await.unwrap();
+    assert!(got.is_err(), "{got:?}");
+    let kept = app.store.lock().unwrap().connector("c-q").unwrap().unwrap();
+    let text = crate::json_to_string(&kept).unwrap();
+    assert!(!text.contains("planted"), "{text}");
+    assert_eq!(kept.last_error.as_deref(), Some(cx::SERVER_ERROR));
 }
 
 #[tokio::test]
@@ -358,12 +305,38 @@ async fn probes_scrub_bare_bearers_even_after_renewal() {
         let renew = |_, _, _| async { Some(vec![("Authorization".into(), value.clone())]) };
         let got = count_in(&app, &c.id, |_| Ok(vec![]), renew).await.unwrap();
         assert_eq!(got.is_ok(), flag == "--echo");
-        let kept = crate::json_to_string(&lock(&app.store).connector(&c.id).unwrap()).unwrap();
-        for text in [format!("{draft:?}"), format!("{got:?}"), kept] {
+        let row = lock(&app.store).connector(&c.id).unwrap().unwrap();
+        let kept = crate::json_to_string(&row).unwrap();
+        for text in [format!("{draft:?}"), format!("{got:?}")] {
             assert!(
                 text.contains("[secret removed]") && !text.contains(PLANTED),
                 "{flag}"
             );
         }
+        // Changed contract (#453): the row keeps fixed words for an error, never the server's own.
+        assert!(!kept.contains(PLANTED), "{flag}");
+        match flag {
+            "--echo" => assert!(kept.contains("[secret removed]"), "{flag}"),
+            _ => assert_eq!(row.last_error.as_deref(), Some(cx::SERVER_ERROR)),
+        }
     }
+}
+
+/// A header its person named "launch" goes out with its own value, never with how the server starts: the launch spec's
+/// item is `@spec` in both crates, which no header name can be.
+#[test]
+fn a_header_named_launch_sends_its_own_value() {
+    assert_eq!(cx::LAUNCH_KEY, seq_vault::CONNECTOR_SPEC_KEY);
+    let m = seq_vault::MemStore::default();
+    let row: Connector = serde_json::from_value(serde_json::json!({"id": "c-docs", "name": "Docs",
+        "server": "seqc_docs", "kind": "http", "url": "https://docs.example.test/mcp",
+        "secrets": [{"key": "launch", "place": "header"}], "created_at": 0}))
+    .unwrap();
+    seq_vault::connector_store_in(&m, "c-docs", "launch", "header-value-10").unwrap();
+    let spec = r#"{"url":"https://docs.example.test/mcp","rev":"r1"}"#;
+    seq_vault::connector_store_in(&m, "c-docs", seq_vault::CONNECTOR_SPEC_KEY, spec).unwrap();
+    assert_eq!(
+        header_secrets(&m, &row).unwrap(),
+        [("launch".to_string(), "header-value-10".to_string())]
+    );
 }

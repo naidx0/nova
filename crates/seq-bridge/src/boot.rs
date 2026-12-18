@@ -256,6 +256,10 @@ pub(crate) fn boot_with_seqd(
     db.clear_session_prompts().map_err(|x| e(&x))?;
     // Still-open S6: the programs the person pointed providers at, before anything detects a CLI.
     seq_shell::commands::load_program_paths(&db);
+    // Connector launch specs live in the credential store; rows an older build wrote move there first (one the store
+    // does not keep stays as it was and does not start).
+    seq_shell::connectors::use_keychain();
+    sequence_core::connectors::move_launch_specs(&db).map_err(|x| e(&x))?;
     // #1051 rule 7: rows the interim build saved turn read only, once, before anything can launch a connector. Fail
     // closed: a store this cannot write does not boot with the old wide grants.
     sequence_core::connectors::flip_interim_grants(&db).map_err(|x| e(&x))?;

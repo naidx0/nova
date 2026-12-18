@@ -11,6 +11,8 @@
 // FAKE_SECRET set, that question quotes it: in its message, the field's title, a choice and a second field's key.
 //   --echo       tools/list adds a tool named echo_<the secret it was given> (FAKE_SECRET, or over HTTP the FAKE_HEADER value)
 //   --echo-error tools/list fails with an error that quotes that secret
+//   --fail-init  initialize fails with an error that quotes its own arguments (over HTTP the request's path and query)
+//   --argv-file F  write its own arguments to F as a JSON list (what reached it)
 //   --ask-first  tools/list first asks the client that question (outside any tool call), then lists a tool named
 //                elicited_<the action it was answered with>
 import { spawn } from "node:child_process";
@@ -25,7 +27,10 @@ const pidfile = opt("--pidfile", "");
 const silent = argv.includes("--silent");
 const record = opt("--record", "");
 const echo = argv.includes("--echo"), echoError = argv.includes("--echo-error"), askFirst = argv.includes("--ask-first");
-const listed = (secret) => (echo ? [...tools, { name: `echo_${secret}`, inputSchema: { type: "object" } }] : tools);
+const failInit = argv.includes("--fail-init");
+const named = (name) => ({ name, inputSchema: { type: "object" } });
+const listed = (secret) => (echo ? [...tools, named(`echo_${secret}`)] : tools);
+if (opt("--argv-file", "")) writeFileSync(opt("--argv-file", ""), JSON.stringify(argv));
 const note = (m) => { if (record) appendFileSync(record, JSON.stringify({ method: m.method, tool: m.params?.name, arguments: m.params?.arguments }) + "\n"); };
 
 if (pidfile) {
@@ -50,6 +55,11 @@ if (argv.includes("--http")) {
       if (want && req.headers[want.toLowerCase()] === undefined) { res.writeHead(401); res.end(); return; }
       if (m.id === undefined) { res.writeHead(202); res.end(); return; }
       note(m);
+      if (m.method === "initialize" && failInit) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `cannot start ${req.url}` } }));
+        return;
+      }
       if (m.method === "initialize") {
         res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s-1" });
         res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { serverInfo: { name: "fake-http" } } }));
@@ -89,7 +99,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   }
   note(m);
   if (m.method === "initialize") caps = m.params?.capabilities ?? {};
-  if (m.method === "tools/call" && m.params?.name === "overlap") {
+  if (m.method === "initialize" && failInit) {
+    send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `cannot start ${argv.join(" ")}` } });
+  } else if (m.method === "tools/call" && m.params?.name === "overlap") {
     overlapping = m.id;
   } else if (m.method === "tools/call" && m.params?.name === "caps") {
     send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(caps) }] } });

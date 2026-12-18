@@ -12,7 +12,14 @@ export type LimitHold = {
   waiting: boolean;
   switch_to?: string;
 };
+// Group, select and save by resolved. Keep the original path for the engine to verify.
+export type HistoryItem = { key: string; file: string; path: string; resolved: string; at: number; sensitive?: boolean };
+export type Imported = { provider: string; model: string; folder: string | null; truncated?: boolean };
+export type ThreadMention = { thread_uid: string };
 export type Thread = {
+  thread_uid?: string;
+  machine_transport?: string;
+  imported?: boolean;
   id: string;
   title: string;
   /** The project it is filed under: its repository's name on every computer, else its folder's. */
@@ -45,6 +52,8 @@ export type Subagent = {
   elapsed_secs: number;
   /** Omitted when the sub-thread runs here. */
   machine_name?: string;
+  /** It works in its lead's folder on this computer: only then do its file links open the lead's Files. */
+  parent_folder?: boolean;
 };
 export type Model = {
   id: string;
@@ -142,6 +151,8 @@ export type Pilot = {
   model?: string;
   effort?: string;
   routine?: Data;
+  /** What the Pilot may do (its profile's flattened `pilot.permission`); `read_only` makes no changes. */
+  permission?: string;
 };
 export type Home = {
   workbench: { threads: Thread[]; machine_by_thread?: Record<string, string>; sessions?: Record<string, "host" | "member"> };
@@ -152,6 +163,9 @@ export type Home = {
   pilots: Pilot[];
 };
 export type Change = { name: string; add: number | null; del: number | null };
+export type OutputRef = { thread: string } & ({ artifact_id: number } | { message_id: number });
+export type OutputAction = "apps" | "open" | "with" | "look" | "show" | "copy" | "path" | "share";
+export type OutputApp = { name: string; id: string };
 export type TurnArtifact = {
   id: number;
   turn_id: number | null;
@@ -221,6 +235,7 @@ declare global {
       // A PDF's bytes to a private file the preview view may show; its file: URL (main.cjs).
       previewDocument: (bytes: Uint8Array, name: string) => Promise<string>;
       // A thread's file opened by the system's own app, or shown in its folder; the engine names it (file_locate).
+      outputAction: (ref: OutputRef, action: OutputAction, id?: string) => Promise<OutputApp[] | { path: string } | { stored: true } | void>;
       openFile: (file: { thread?: string; project?: string; path: string }) => Promise<void>;
       showFile: (file: { thread?: string; project?: string; path: string }) => Promise<void>;
       update?: UpdateBridge;
@@ -271,7 +286,53 @@ const names: Record<string, string> = {
   monitor: "Desktop",
 };
 export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.slice(1);
-export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces"];
+export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces", "Pull request"];
+
+// A thread's pull request as the PR panel reads it (`thread_pr_panel`, docs/CORE-API.md, "The PR panel").
+export type Mergeability = "ready" | "conflicts" | "checks_failing" | "waiting" | "blocked" | "draft" | "merged" | "closed";
+export type PrCheck = { name: string; state: "pass" | "fail" | "pending"; url: string };
+export type PrStatus = {
+  state: "open" | "draft" | "merged" | "closed";
+  number: number;
+  title: string;
+  url: string;
+  author?: string;
+  cross_repo: boolean;
+  head_repo?: string;
+  head: string;
+  head_sha: string;
+  base: string;
+  additions: number | null;
+  deletions: number | null;
+  /** All, failed and pending; the rest passed. */
+  checks: [number, number, number];
+  check_rows: PrCheck[];
+  mergeable: string;
+  merge_state: string;
+  review: string;
+  reviews: { author: string; state: string; body: string }[];
+  mergeability: Mergeability;
+};
+export type PrComment = { id: string; author: string; body: string; url: string; state?: string; association: string };
+export type PrDetail = {
+  threads: { path: string; line: number | null; outdated: boolean; comments: PrComment[] }[];
+  reviews: PrComment[];
+  participants: string[];
+};
+export type PrWatch = {
+  watching: boolean;
+  verdict: string | null;
+  fixes: number;
+  head: string;
+  tries: number;
+  limit: number;
+  log: { at: number; text: string }[];
+};
+export type PrPanelData = {
+  status: PrStatus | { state: "none" } | { state: "unknown"; why: string };
+  detail: PrDetail | { error: string } | null;
+  watch: PrWatch;
+};
 
 export type ProjectScope = { thread?: string; project?: string };
 // A project's one-click action and a run of one (`actions.*`, docs/CORE-API.md).
@@ -532,8 +593,17 @@ export type Artifact = {
 };
 /** What a connector's server last answered (`connectors_list` `states`). */
 export type ServerState = { answer: "ok" | "needs_sign_in" | "broken" | "not_asked"; error?: string };
+/** How a connector's server starts (`connector_launch`, Show command): read from the credential store when asked. */
+export type Spec = { command?: string; args?: string[]; url?: string };
 export type Connector = {
   instance?: string;
+  /** The command's file name, or the address's scheme and host: all the list keeps of how it starts. */
+  program?: string;
+  host?: string;
+  /** Which save of how it starts the row names (the wrapper's `--rev`). */
+  launch_rev?: string;
+  /** Why it cannot start: the credential store did not give how it starts. */
+  keychain?: string;
   id: string;
   name: string;
   providers: Record<string, boolean>;
@@ -552,8 +622,56 @@ export type Routine = {
   project?: string;
   every_minutes?: number;
   on?: string;
-  at?: { time: string; weekdays?: number[] };
+  /** `tz`: the IANA zone the time is in; absent follows this computer's. */
+  at?: { time: string; weekdays?: number[]; tz?: string };
+  name?: string;
+  /** What a run may do with nobody watching: only look (default), or use the Pilot's own access. */
+  access?: "read" | "work";
+  /** A slot missed while the computer slept: one late run (absent), or skipped. */
+  missed?: "run" | "skip";
+  /** A one-time note on a change the store made on its own; the routine's next save clears it. */
+  notice?: string;
 };
+/** One run of a routine (`routine_runs`). */
+export type RoutineRun = {
+  id: number;
+  teammate: string;
+  trigger: string;
+  status: "running" | "done" | "failed" | "skipped" | "missed" | string;
+  thread_id: number | null;
+  note: string;
+  started_at: number;
+  ended_at: number | null;
+};
+/** A routine's question waiting for the person (`routine_approval_page` item). */
+export type RoutineAsk = {
+  id: number;
+  thread_id: number | null;
+  label: string;
+  deadline: number;
+  live: boolean;
+  can_allow: boolean;
+  answer_in_thread: boolean;
+  allow_unavailable_reason?: string | null;
+};
+/** One routine as the Routines list shows it (`routines_overview`). */
+export type RoutineRow = {
+  id: string;
+  pilot: string;
+  agent: string;
+  title: string;
+  routine: Routine;
+  tz: string;
+  next_at: number | null;
+  waiting_for: "answer" | "run" | "activity" | null;
+  runs: RoutineRun[];
+  needs_you: RoutineAsk | null;
+  /** What a run may really do: true when the routine only looks or its Pilot is Read only. */
+  looks: boolean;
+  /** Its Pilot is Read only, so the routine cannot make changes. */
+  pilot_reads_only: boolean;
+};
+export type RoutineTemplate = { id: string; name: string; blurb: string; routine: Routine };
 export type TurnChanges = {
   id: number;
   files: (Change & { source: "worktree" | "step" })[];
@@ -818,6 +936,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
       detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
       messages: Data[];
@@ -856,6 +975,7 @@ export interface DesktopRpc {
       machine?: string;
       worktree?: boolean;
       permission_mode?: string;
+      mentions?: ThreadMention[];
       text: string;
     },
     string,
@@ -890,6 +1010,13 @@ export interface DesktopRpc {
   "actions.output": [{ run: number }, { run: ActionRun; at: number; end: number; data: string }];
   thread: [{ thread: string }, { row: Data | null }];
   workspace: [{ id?: string; name: string }, Data];
+  "history.list": [{ seen?: string[] }, { items: HistoryItem[]; more: boolean; oversized: number }];
+  "history.batches": [NoArgs, { batch: string; count: number; at: number }[]];
+  "history.undo": [{ batch: string }, { removed: number; threads: string[] }];
+  "history.import": [
+    { items: HistoryItem[] },
+    { added: number; skipped: number; failed: number; thread: string | null; batch: string | null },
+  ];
   home: [NoArgs, Home];
   models: [
     NoArgs,
@@ -938,6 +1065,8 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
+  output_handler_roots: [NoArgs, string[]];
+  output_file: [OutputRef, DesktopRpc["file_locate"][1] & { root: string; stored?: boolean }];
   file_locate: [ProjectScope & { path: string }, { path: string; size: number; opens: boolean; modified: number | null; probe: string | null }];
   pasted_picture: [{ thread: string; path: string }, { mime: string; data: string }];
   turnChanges: [{ thread: string }, TurnChanges[]];
@@ -976,7 +1105,14 @@ export interface DesktopRpc {
   "routine.toggle": [{ id: string; enabled: boolean }, Pilot];
   routines: [
     { space?: string },
-    { pilots: Pilot[]; state: Data; approvals: Data[]; runs: Data[] },
+    {
+      pilots: Pilot[];
+      state: Data;
+      approvals: Data[];
+      runs: Data[];
+      rows: RoutineRow[];
+      templates: RoutineTemplate[];
+    },
   ];
   prs: [
     NoArgs,
@@ -1028,7 +1164,6 @@ export interface DesktopRpc {
   update_unpack: [{ path: string; version: string }, string];
   handoff_send: [{ thread_id: number; text: string }, Data];
   ticket_follow_up: [{ id: number; text: string; project?: string }, number];
-  start_pilot_task: [ProjectScope & { pilot: string; draft: string }, number];
   pilot_set: [{ id: string; pilot: Data }, Pilot];
   pilot_pause: [{ id: string; paused: boolean }, Data];
   send_held: [{ thread_id: number; text: string }, string | null];
@@ -1132,10 +1267,7 @@ export interface DesktopRpc {
     },
     { tools: string[]; error?: string | null; sign_in: boolean },
   ];
-  connector_headers: [
-    { id: string; url: string; instance: string | null; secrets: Array<{ key: string; place: "header"; value: string }> },
-    Connector,
-  ];
+  connector_launch: [{ id: string }, Spec];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
@@ -1149,6 +1281,7 @@ export interface DesktopRpc {
     Data,
   ];
   connectors_import_scan: [NoArgs, Array<Data>];
+  connectors_import_show: [{ source: string; name: string; digest: string }, Spec];
   connectors_strict_set: [{ on: boolean }, boolean];
   control_list: [{ kind: string; project?: string | null }, Array<ControlItem>];
   control_run_mate: [{ project: string; item_id: string; by: string }, unknown];
@@ -1467,8 +1600,10 @@ export interface DesktopRpc {
   thread_handoff: [{ thread_id: number; to: string }, string];
   thread_namer: [NoArgs, string | null];
   thread_namers: [NoArgs, Array<string>];
-  thread_pr_watch: [{ thread_id: number; on: boolean }, unknown];
-  thread_pr_watch_state: [{ thread_id: number }, unknown];
+  thread_pr_panel: [{ thread_id: number }, PrPanelData];
+  pr_check_log: [{ thread_id: number; url: string }, { log: string }];
+  thread_pr_watch: [{ thread_id: number; on: boolean }, PrWatch];
+  thread_pr_watch_state: [{ thread_id: number }, PrWatch];
   thread_rename: [{ thread_id: number; title: string }, boolean];
   thread_sessions: [{ thread_id: number }, Array<Data>];
   thread_set_archived: [{ thread_id: number; archived: boolean }, boolean];
@@ -1595,10 +1730,12 @@ export interface EventPayload {
   "terminal://exit": { id: string };
   "thread://event": { thread_id: number; author?: string; event: Data };
   "thread://renamed": { thread_id: number; title: string };
+  "thread://settled": { thread_id: number; settled: boolean };
   "chats://members": { chat_id: string };
   "chats://invites": { chat_id: string };
   "accounts://connect": Progress;
   "connectors://sign_in": Progress;
+  "history://progress": { done: number; total: number };
   "usage://limits": { probed: number };
   "update://progress": { version: string; done: number; total: number };
   "update://available": UpdateOffer | null;

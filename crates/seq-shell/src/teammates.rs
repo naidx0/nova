@@ -592,6 +592,13 @@ impl Api {
                 .teammate(&id)
                 .map_err(e)?
                 .ok_or("That teammate is gone.")?;
+            if routine
+                .as_ref()
+                .is_some_and(|r| r.enabled && tm::only_looks(&t, r))
+                && t.device.is_some()
+            {
+                return Err(crate::routines::READ_ONLY_HERE.into());
+            }
             t.routine = match routine {
                 Some(r) => Some(tm::check_routine_at(
                     t.routine.as_ref(),
@@ -622,10 +629,115 @@ impl Api {
             .map_err(e)
     }
 
+    /// Every routine as the Routines list shows it, oldest Pilot first ([`RoutineRow`]).
+    pub fn routines_overview(&self, workspace: Option<String>) -> R<Vec<RoutineRow>> {
+        self.routines_overview_at(
+            workspace,
+            crate::routines::now_ms(),
+            &jiff::tz::TimeZone::system(),
+        )
+    }
+
+    /// [`routines_overview`](Self::routines_overview) at `now_ms` on a computer in zone `machine`.
+    pub(crate) fn routines_overview_at(
+        &self,
+        workspace: Option<String>,
+        now_ms: i64,
+        machine: &jiff::tz::TimeZone,
+    ) -> R<Vec<RoutineRow>> {
+        let s = self.store.lock().expect("core locks do not poison");
+        let mut asks = Vec::new();
+        let mut after = None;
+        loop {
+            let page = s
+                .held_pending_page(after, tm::HELD_ASK_PAGE_MAX)
+                .map_err(e)?;
+            asks.extend(page.items);
+            match page.next_after_id {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        let braked = tm::braked(s.seen_at(), now_ms, s.brake_hours());
+        let mut rows = Vec::new();
+        for t in s.teammates_in_workspace(workspace.as_deref()).map_err(e)? {
+            let looks = t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r));
+            let pilot_reads_only =
+                t.pilot.permission == Some(sequence_core::pilots::Permission::ReadOnly);
+            let Some(routine) = t.routine else { continue };
+            let zone = routine
+                .at
+                .as_ref()
+                .map_or_else(|| machine.clone(), |a| tm::zone_of(a, machine));
+            let needs_you = asks.iter().find(|a| a.teammate == t.id).cloned();
+            let waiting_for = if !routine.enabled {
+                None
+            } else if needs_you.is_some() {
+                Some("answer")
+            } else if s.routine_running(&t.id) {
+                Some("run")
+            } else if braked {
+                Some("activity")
+            } else {
+                None
+            };
+            let next_at = if waiting_for.is_none() {
+                tm::next_run(&routine, s.last_routine_start(&t.id), now_ms, machine)
+            } else {
+                None
+            };
+            rows.push(RoutineRow {
+                title: tm::routine_title(&routine),
+                tz: zone.iana_name().unwrap_or_default().to_string(),
+                next_at,
+                waiting_for,
+                runs: s.routine_runs(Some(&t.id), RUNS_SHOWN).map_err(e)?,
+                needs_you,
+                looks,
+                pilot_reads_only,
+                id: t.id,
+                pilot: t.name,
+                agent: t.agent,
+                routine,
+            });
+        }
+        Ok(rows)
+    }
+
     /// The inactivity brake: its hours, when the person last looked, and whether routines are paused now.
     pub fn routines_state(&self) -> Value {
         state(&self.store.lock().unwrap())
     }
+}
+
+const RUNS_SHOWN: usize = 20;
+
+/// One routine as the Routines list shows it (docs/CORE-API.md, "AI teammates and routines").
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RoutineRow {
+    /// The Pilot's id: what `teammate_routine_set`, `routine_run_now` and `routine.toggle` take.
+    pub id: String,
+    /// The Pilot's name, and the agent it runs on.
+    pub pilot: String,
+    pub agent: String,
+    /// What the list calls it ([`tm::routine_title`]).
+    pub title: String,
+    pub routine: Routine,
+    /// The IANA zone its time of day is read in (this computer's when it names none); empty when unnamed.
+    pub tz: String,
+    /// When the clock can start it next. Off, event-only and blocked routines have no next time.
+    pub next_at: Option<i64>,
+    /// What has to finish or resume before the clock can start it.
+    pub waiting_for: Option<&'static str>,
+    /// Its newest runs, newest first.
+    pub runs: Vec<RoutineRun>,
+    /// The oldest question one of its runs waits on ("needs you").
+    pub needs_you: Option<tm::HeldAskSummary>,
+    /// What a run may really do: true when it only looks, by its own access or because its Pilot is Read only
+    /// ([`tm::only_looks`]).
+    pub looks: bool,
+    /// Its Pilot is Read only, so the routine cannot make changes whatever it was saved with.
+    pub pilot_reads_only: bool,
 }
 
 pub fn state(s: &Store) -> Value {
@@ -1500,5 +1612,315 @@ mod turn_tests {
         );
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod overview_tests {
+    use crate::{Api, Events};
+    use sequence_core::approval::{ApprovalHub, Mode};
+    use sequence_core::sync::Mutex;
+    use sequence_core::teammates::{self as tm, Routine, Teammate};
+    use sequence_core::Store;
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    struct Sink;
+    impl Events for Sink {
+        fn emit(&self, _: &str, _: Value) {}
+    }
+
+    fn api() -> Api {
+        let (hub, _) = ApprovalHub::new(Mode::Ask);
+        Api {
+            store: Arc::new(Mutex::new(Store::memory_db().unwrap())),
+            trace_db_path: None,
+            hub,
+            socket: PathBuf::new(),
+            runs: Arc::default(),
+            events: Arc::new(Sink),
+            live: Default::default(),
+        }
+    }
+
+    fn ms(t: &str) -> i64 {
+        t.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+    }
+
+    fn pilot(s: &Store, id: &str, name: &str, routine: Option<Routine>) -> Teammate {
+        let mut t: Teammate =
+            serde_json::from_value(json!({ "id": id, "name": name, "agent": "claude" })).unwrap();
+        t.routine = routine;
+        s.put_teammate(&t).unwrap();
+        t
+    }
+
+    #[test]
+    fn the_routines_list_says_who_when_next_what_ran_and_what_needs_you() {
+        let api = api();
+        {
+            let s = api.store.lock().unwrap();
+            let routine = Routine {
+                name: Some("Morning triage".into()),
+                prompt: "Sort the inbox".into(),
+                enabled: true,
+                access: Some(tm::Access::Read),
+                at: Some(tm::At {
+                    time: "09:00".into(),
+                    weekdays: vec![1, 2, 3, 4, 5],
+                    since: Some(ms("2026-10-01T00:00:00Z")),
+                    tz: Some("America/New_York".into()),
+                }),
+                ..Default::default()
+            };
+            pilot(&s, "juniper", "Juniper", Some(routine));
+            pilot(&s, "miso", "Miso", None);
+            let done = s
+                .begin_routine_run("juniper", "every", "running", "")
+                .unwrap();
+            s.set_routine_thread(done, 41).unwrap();
+            s.end_routine_run(done, "done", "All good").unwrap();
+            let failed = s
+                .begin_routine_run("juniper", "late", "running", "")
+                .unwrap();
+            s.set_routine_thread(failed, 42).unwrap();
+            s.end_routine_run(failed, "failed", "Build broke").unwrap();
+            s.put_held(
+                "a1",
+                "run",
+                Some(42),
+                "juniper",
+                "Bash",
+                "git push",
+                &Value::Null,
+                i64::MAX,
+            )
+            .unwrap();
+        }
+        // Friday 10:00 in New York, after that morning's run.
+        let now = ms("2026-10-30T14:00:00Z");
+        let rows = api
+            .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
+            .unwrap();
+        assert_eq!(rows.len(), 1, "a Pilot with no routine has no row");
+        let row = &rows[0];
+        assert_eq!(row.id, "juniper");
+        assert_eq!(row.pilot, "Juniper");
+        assert_eq!(row.agent, "claude");
+        assert_eq!(row.title, "Morning triage");
+        assert_eq!(row.tz, "America/New_York");
+        let started = row.runs[0].started_at;
+        assert!(started > 0);
+        let expect = tm::next_run(&row.routine, Some(started), now, &jiff::tz::TimeZone::UTC);
+        // The pending question now takes precedence. The same next slot returns once the question is settled.
+        assert_eq!(row.next_at, None);
+        assert_eq!(row.waiting_for, Some("answer"));
+        api.store
+            .lock()
+            .unwrap()
+            .settle_live_held("a1", tm::HeldState::Denied)
+            .unwrap();
+        let ready = api
+            .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
+            .unwrap();
+        assert_eq!(ready[0].waiting_for, None);
+        assert_eq!(ready[0].next_at, expect);
+        assert_eq!(
+            [row.runs[0].status.as_str(), row.runs[0].trigger.as_str()],
+            ["failed", "late"]
+        );
+        assert_eq!(row.runs[1].status, "done");
+        let ask = row.needs_you.as_ref().unwrap();
+        assert_eq!((ask.label.as_str(), ask.thread_id), ("git push", Some(42)));
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = s.teammate("juniper").unwrap().unwrap();
+            t.routine.as_mut().unwrap().enabled = false;
+            s.put_teammate(&t).unwrap();
+        }
+        let off = api
+            .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
+            .unwrap();
+        assert_eq!(off[0].next_at, None);
+    }
+
+    /// A row says what a run may really do: a routine saved to make changes only looks once its Pilot is Read only.
+    #[test]
+    fn a_read_only_pilots_routine_row_says_it_only_looks() {
+        let api = api();
+        let routine = |access| Routine {
+            prompt: "Check CI".into(),
+            enabled: true,
+            every_minutes: Some(30),
+            access: Some(access),
+            ..Default::default()
+        };
+        let row = |api: &Api| {
+            let rows = api
+                .routines_overview_at(None, 0, &jiff::tz::TimeZone::UTC)
+                .unwrap();
+            (rows[0].looks, rows[0].pilot_reads_only)
+        };
+        let mut t = pilot(
+            &api.store.lock().unwrap(),
+            "atlas",
+            "Atlas",
+            Some(routine(tm::Access::Read)),
+        );
+        assert_eq!(row(&api), (true, false));
+        t.routine = Some(routine(tm::Access::Work));
+        api.store.lock().unwrap().put_teammate(&t).unwrap();
+        assert_eq!(row(&api), (false, false));
+        t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+        api.store.lock().unwrap().put_teammate(&t).unwrap();
+        assert_eq!(row(&api), (true, true));
+    }
+
+    #[test]
+    fn a_migrated_remote_routine_can_be_switched_off_and_edited() {
+        let api = api();
+        let mut r = Routine {
+            enabled: true,
+            prompt: "Check CI".into(),
+            every_minutes: Some(30),
+            access: Some(tm::Access::Read),
+            notice: Some(tm::ACCESS_NOTICE.into()),
+            ..Default::default()
+        };
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = pilot(&s, "atlas", "Atlas", Some(r.clone()));
+            t.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: String::new(),
+            });
+            s.put_teammate(&t).unwrap();
+        }
+        let save = |r| api.teammate_routine_set("atlas".into(), Some(r));
+        r.enabled = false;
+        assert!(!save(r.clone()).unwrap().routine.unwrap().enabled);
+        r.name = Some("Test results".into());
+        assert_eq!(save(r.clone()).unwrap().routine.unwrap().name, r.name);
+        r.enabled = true;
+        assert_eq!(save(r).unwrap_err(), crate::routines::READ_ONLY_HERE);
+        assert!(!api.routines_overview(None).unwrap()[0].routine.enabled);
+    }
+
+    #[tokio::test]
+    async fn a_thread_cannot_allow_a_live_question_after_the_routine_is_turned_off() {
+        use sequence_core::approval::Decision;
+        let api = api();
+        api.hub.set_run_held("r", 60_000);
+        let hub = api.hub.clone();
+        let question = tokio::spawn(async move { hub.ask_person("r", "Bash", Value::Null).await });
+        tokio::task::yield_now().await;
+        let id = api.hub.pending_ids().remove(0);
+        {
+            let s = api.store.lock().unwrap();
+            let t = pilot(&s, "atlas", "Atlas", Some(Routine::default()));
+            let run = s
+                .start_routine_run(&t.id, "every", tm::routine_rev(&t).as_deref())
+                .unwrap();
+            let thread = s.create_thread("Routine", "claude", None).unwrap();
+            s.set_routine_thread(run, thread).unwrap();
+            s.put_held(
+                &id,
+                "r",
+                Some(thread),
+                &t.id,
+                "Bash",
+                "npm test",
+                &Value::Null,
+                i64::MAX,
+            )
+            .unwrap();
+        }
+        assert!(!api.respond_approval(id.clone(), Decision::Allow));
+        assert!(api.respond_approval(id, Decision::Deny));
+        assert_eq!(question.await.unwrap(), Decision::Deny);
+    }
+
+    #[test]
+    fn a_busy_or_braked_routine_has_no_next_time() {
+        let api = api();
+        pilot(
+            &api.store.lock().unwrap(),
+            "atlas",
+            "Atlas",
+            Some(Routine {
+                enabled: true,
+                prompt: "Check CI".into(),
+                every_minutes: Some(30),
+                since: Some(0),
+                ..Default::default()
+            }),
+        );
+        let next = || {
+            api.routines_overview_at(None, 86_400_000, &jiff::tz::TimeZone::UTC)
+                .unwrap()
+                .remove(0)
+        };
+        assert!(next().next_at.is_some());
+        api.store.lock().unwrap().mark_seen(1).unwrap();
+        assert_eq!(next().next_at, None, "paused for inactivity");
+        assert_eq!(next().waiting_for, Some("activity"));
+        {
+            let s = api.store.lock().unwrap();
+            s.set_brake_hours(0).unwrap();
+            s.start_routine_run("atlas", "every", None).unwrap();
+        }
+        assert_eq!(next().next_at, None, "still running");
+        assert_eq!(next().waiting_for, Some("run"));
+    }
+    /// A Pilot on another computer cannot take a routine that only looks: the wire to it cannot carry a read-only seat,
+    /// so the save fails closed rather than running it with the Pilot's full access there.
+    #[test]
+    fn a_pilot_on_another_computer_cannot_take_a_routine_that_only_looks() {
+        let api = api();
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = pilot(&s, "atlas", "Atlas", None);
+            t.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: "Desk".into(),
+            });
+            s.put_teammate(&t).unwrap();
+        }
+        let routine = |access| Routine {
+            prompt: "Check CI".into(),
+            enabled: true,
+            every_minutes: Some(30),
+            access,
+            ..Default::default()
+        };
+        let refused = api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Read))))
+            .unwrap_err();
+        assert!(refused.contains("this computer"), "{refused}");
+        let unsaid = api
+            .teammate_routine_set("atlas".into(), Some(routine(None)))
+            .unwrap_err();
+        assert!(
+            unsaid.contains("this computer"),
+            "no access only looks: {unsaid}"
+        );
+        assert!(api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
+            .is_ok());
+        // A Read only Pilot's routine only looks whatever it was saved with, so its computer cannot take it either.
+        {
+            let s = api.store.lock().unwrap();
+            let mut t = s.teammate("atlas").unwrap().unwrap();
+            t.pilot.permission = Some(sequence_core::pilots::Permission::ReadOnly);
+            s.put_teammate(&t).unwrap();
+        }
+        let reads = api
+            .teammate_routine_set("atlas".into(), Some(routine(Some(tm::Access::Work))))
+            .unwrap_err();
+        assert!(
+            reads.contains("this computer"),
+            "a Read only Pilot: {reads}"
+        );
     }
 }

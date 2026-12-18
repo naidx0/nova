@@ -363,6 +363,16 @@ impl Live {
     /// good read lands in `threads.pr_state` (and back-fills `pr` when gh names a URL we had not stored) so the
     /// session row stays truthful between reads.
     pub async fn thread_pr_status(&self, tid: i64, path: std::ffi::OsString) -> Value {
+        self.read_pr(tid, path, None, None).await
+    }
+
+    async fn read_pr(
+        &self,
+        tid: i64,
+        path: std::ffi::OsString,
+        panel: Option<&mut Value>,
+        reply: Option<(String, std::ops::RangeInclusive<i64>)>,
+    ) -> Value {
         let (dir, url) = {
             let s = self.store.guard();
             let Some(t) = s.thread(tid).ok().flatten() else {
@@ -384,7 +394,27 @@ impl Live {
             )
         };
         let off = self.gh_off();
+        let (at, gh_path) = (dir.clone(), path.clone());
+        let discovering = reply.is_some();
         let read = crate::rt::spawn_blocking(move || {
+            if let Some((reply, turn)) = reply {
+                let (target, number) =
+                    worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
+                let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
+                let created = st
+                    .created_at
+                    .parse::<jiff::Timestamp>()
+                    .is_ok_and(|at| turn.contains(&at.as_millisecond()));
+                if st.number != number
+                    || !st.url.eq_ignore_ascii_case(&target)
+                    || (!created
+                        && (st.cross_repo
+                            || worktree::current_branch(&dir).as_deref() != Ok(st.head.as_str())))
+                {
+                    return Err("no pull request".into());
+                }
+                return Ok(st);
+            }
             worktree::pr_status(&dir, url.as_deref(), &path, &off)
         })
         .await;
@@ -394,6 +424,9 @@ impl Live {
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let (changed, was_eligible) = {
                     let s = self.store.guard();
+                    if discovering && !matches!(s.session_pr(tid), Ok(None)) {
+                        return json!({"state":"none"});
+                    }
                     let was = s.session_pr_state(tid).ok().flatten();
                     let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
@@ -416,21 +449,72 @@ impl Live {
                     self.pr_wake.notify_one();
                 }
                 if changed {
+                    // Every thread's row draws its request's number, a thread with no worktree too.
+                    let _ = self.events.send(
+                        "thread://pr",
+                        json!({ "thread_id": tid, "pr_state": st.state, "pr": st.url }),
+                    );
                     if let Some(view) = self.worktree_view(tid) {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
                     }
                 }
-                self.pr_watch_step(tid, &st);
+                let detail = if let Some(panel) = panel.filter(|_| !st.url.is_empty()) {
+                    let url = st.url.clone();
+                    let read = self
+                        .gh_read(&at, &gh_path, move |d, p, o| {
+                            worktree::pr_detail(d, &url, p, o)
+                        })
+                        .await;
+                    *panel = match &read {
+                        Ok(d) => json!(d),
+                        Err(e) => json!({"error": e}),
+                    };
+                    Some(read)
+                } else {
+                    None
+                };
+                self.pr_watch_step(tid, &st, &at, &gh_path, detail).await;
                 // Item 11: checks that went from none failing to some wake the routines on `ci_failed`.
                 crate::routines::note_checks(tid, st.checks.1);
                 if matches!(st.state.as_str(), "merged" | "closed") {
                     self.pr_settle(tid, &st.state);
                 }
-                serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }))
+                let mut v =
+                    serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }));
+                v["mergeability"] = json!(st.mergeability());
+                v
             }
             Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
-            Ok(Err(e)) => json!({ "state": "unknown", "why": e }),
-            Err(e) => json!({ "state": "unknown", "why": e.to_string() }),
+            Ok(Err(e)) => {
+                self.pr_watch_unread(tid);
+                json!({ "state": "unknown", "why": e })
+            }
+            Err(e) => {
+                self.pr_watch_unread(tid);
+                json!({ "state": "unknown", "why": e.to_string() })
+            }
+        }
+    }
+
+    /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
+    /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
+    pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
+        let mut detail = Value::Null;
+        let status = self.read_pr(tid, path, Some(&mut detail), None).await;
+        json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid) })
+    }
+
+    /// Only discover the named request, and only for this checkout's GitHub origin.
+    pub async fn find_pr_after_turn(
+        &self,
+        tid: i64,
+        reply: &str,
+        turn: std::ops::RangeInclusive<i64>,
+        path: std::ffi::OsString,
+    ) {
+        if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
+            self.read_pr(tid, path, None, Some((reply.into(), turn)))
+                .await;
         }
     }
 
@@ -457,26 +541,6 @@ impl Live {
             (std::path::PathBuf::from(dir), url)
         };
         Ok((dir, url))
-    }
-
-    pub async fn pr_merge(
-        &self,
-        tid: i64,
-        url: String,
-        head: String,
-        base: String,
-        path: std::ffi::OsString,
-    ) -> crate::R<Value> {
-        let (dir, stored) = self.pr_target(tid)?;
-        if stored != url {
-            return Err("This thread's pull request changed. Refresh it first.".into());
-        }
-        let off = self.gh_off();
-        let p = path.clone();
-        crate::rt::spawn_blocking(move || worktree::pr_merge(&dir, &url, &head, &base, &p, &off))
-            .await
-            .map_err(crate::e)??;
-        Ok(self.thread_pr_status(tid, path).await)
     }
 
     /// Mark thread `tid`'s draft pull request ready for review (`gh pr ready`), then read it back: the fresh
@@ -539,7 +603,7 @@ impl Live {
 
     /// The hosts switched off in Settings, Source control (Main's `source_control_hosts` entries set to false): Nova
     /// runs no gh for a repo whose `origin` is on one of them.
-    pub(super) fn gh_off(&self) -> Vec<String> {
+    pub(crate) fn gh_off(&self) -> Vec<String> {
         let s = self.store.guard();
         sequence_core::settings::hosts_off(&s)
     }

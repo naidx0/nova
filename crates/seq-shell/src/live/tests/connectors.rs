@@ -25,11 +25,147 @@ fn only_an_agent_that_does_not_search_on_its_own_gets_the_wrappers_tool_search()
             let over = sequence_core::toolsearch::DEFER_OVER_BYTES.to_string();
             assert_eq!(args[i + 1], over);
             assert!(
-                i < args.iter().position(|a| a == "--").unwrap(),
-                "before the server's command"
+                !args.contains(&"npx".to_string()),
+                "no command line: {args:?}"
             );
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run's wrapper is bound to the save its row was launched from: removed and added again under the same id, the old
+/// run's registered command line is refused, as is one whose `--rev` was changed to the new save's.
+#[tokio::test]
+async fn an_old_runs_wrapper_cannot_start_a_connector_added_again() {
+    use seq_mcp::Harness;
+    use sequence_core::connectors as cx;
+    let dir = scratch("conn-rev");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let put = || {
+        let c: cx::Connector = serde_json::from_value(json!({"id": "c-mail", "name": "Mail",
+            "server": "seqc_mail", "kind": "stdio", "command": "npx", "args": ["mail"], "created_at": 0}))
+        .unwrap();
+        live.store.lock().unwrap().put_connector(&c).unwrap();
+        live.store
+            .lock()
+            .unwrap()
+            .connector("c-mail")
+            .unwrap()
+            .unwrap()
+    };
+    let first = put();
+    let launch = cx::launch(&first, "seqd", "S", Some("run-rev"));
+    live.register_connector_launches("run-rev", std::slice::from_ref(&launch));
+    let h = AppHarness(live.clone());
+    let caller = seq_mcp::Caller {
+        run_id: "run-rev".into(),
+        depth: 0,
+    };
+    let argv = launch.args[1..].to_vec();
+    assert!(h
+        .connector_run_authorize(&caller, "c-mail", &argv)
+        .await
+        .unwrap());
+    live.store
+        .lock()
+        .unwrap()
+        .delete_connector("c-mail")
+        .unwrap();
+    let again = put();
+    assert_ne!(again.launch_rev, first.launch_rev);
+    assert!(!h
+        .connector_run_authorize(&caller, "c-mail", &argv)
+        .await
+        .unwrap());
+    let mut forged = argv.clone();
+    let at = forged.iter().position(|a| a == "--rev").unwrap();
+    forged[at + 1] = again.launch_rev.clone();
+    assert!(!h
+        .connector_run_authorize(&caller, "c-mail", &forged)
+        .await
+        .unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every request a running wrapper makes is checked against its row's current save, not only its start: removed and
+/// added again under the same id while an old wrapper still runs, that wrapper's next request is refused, and one
+/// launched from the new save is answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_wrappers_next_request_is_refused_once_its_connector_is_added_again() {
+    use sequence_core::connectors as cx;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let dir = scratch("conn-rev-each");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let thread = thread_of(live, "claude");
+    let put = || {
+        let c: cx::Connector = serde_json::from_value(json!({"id": "c-mail", "name": "Mail",
+            "server": "seqc_mail", "kind": "stdio", "command": "npx", "args": ["mail"],
+            "providers": {"claude": true}, "created_at": 0}))
+        .unwrap();
+        live.store.lock().unwrap().put_connector(&c).unwrap();
+    };
+    put();
+    let sock = live.socket.clone();
+    let h: Arc<dyn seq_mcp::Harness> = Arc::new(AppHarness(live.clone()));
+    let served = sock.clone();
+    tokio::spawn(async move { seq_mcp::serve_socket(&served, h).await });
+    // A run's wrapper for c-mail: its token, as the run's private config gives it.
+    let token_of = |run: &str| -> String {
+        assert!(live.activate_run(run, thread));
+        let _ = live.secret_for(run);
+        let (mut launches, _) = live.connector_launches("claude", thread, run, 0, None, false);
+        scope_connector_launches(&mut launches, &live.seqd, |id| {
+            live.connector_secret_for(run, id)
+        });
+        live.register_connector_launches(run, &launches);
+        let mail = launches
+            .iter()
+            .find(|l| l.args.iter().any(|a| a == "c-mail"))
+            .expect("c-mail is launched");
+        let (_, token) = mail.env.iter().find(|(k, _)| k == "SEQ_RUN_TOKEN").unwrap();
+        token.clone()
+    };
+    let grant = |run: String, token: String| {
+        let sock = sock.clone();
+        async move {
+            let req = json!({"op": "connector_grant", "connector": "c-mail",
+                "caller": {"run_id": run, "depth": 0}, "token": token});
+            for _ in 0..50 {
+                if let Ok((r, mut w)) = sequence_core::ipc::connect(&sock).await {
+                    w.write_all(format!("{req}\n").as_bytes()).await.unwrap();
+                    let mut line = String::new();
+                    let mut reader = tokio::io::BufReader::new(r);
+                    let read = reader.read_line(&mut line);
+                    tokio::time::timeout(std::time::Duration::from_secs(10), read)
+                        .await
+                        .expect("the app answered within 10 s")
+                        .unwrap();
+                    return crate::json_from_str::<Value>(&line).unwrap();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("the socket never answered")
+        }
+    };
+    let old = token_of("run-rev-old");
+    let first = grant("run-rev-old".into(), old.clone()).await;
+    assert!(first.get("error").is_none(), "{first}");
+    live.store
+        .lock()
+        .unwrap()
+        .delete_connector("c-mail")
+        .unwrap();
+    put();
+    let again = grant("run-rev-old".into(), old).await;
+    assert!(
+        again.get("error").is_some(),
+        "the old save's wrapper is refused: {again}"
+    );
+    let fresh = token_of("run-rev-new");
+    let answered = grant("run-rev-new".into(), fresh).await;
+    assert!(answered.get("error").is_none(), "{answered}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

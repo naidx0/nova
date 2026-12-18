@@ -10,7 +10,9 @@
 //!
 //! Connector secrets (Settings > Connectors: an MCP server's tokens, API keys and header values) live beside it under
 //! their own name, [`CONNECTOR_SERVICE`], one item per connector and key (`Sequence connector/<id>/<key>`), through
-//! [`connector_load`], [`connector_store`] and [`connector_delete`]. The app's database keeps only the key names.
+//! [`connector_load`], [`connector_store`] and [`connector_delete`]. So does each connector's whole launch spec (its
+//! command line or address, as JSON, key [`CONNECTOR_SPEC_KEY`]): nothing decides which part of it is a secret. The
+//! app's database keeps only the key names, the command's file name and the address's host.
 //!
 //! Only items under those names are ever read or written; nothing else in a store is listed, searched or opened
 //! (AGENTS.md "Vendor terms": no vendor's credential is touched). A label is one short plain word, so no name built from it can
@@ -103,9 +105,14 @@ pub fn valid_key_name(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Where one connector secret lives: connector `id` (a label) and `key` (an env or header name).
+/// The one connector item that is no env or header name: how its server starts (`sequence_core::connectors::LAUNCH_KEY`).
+/// `@` is in no key name ([`valid_key_name`]), so no secret can be kept under it or be sent as it.
+pub const CONNECTOR_SPEC_KEY: &str = "@spec";
+
+/// Where one connector secret lives: connector `id` (a label) and `key` (an env or header name, or
+/// [`CONNECTOR_SPEC_KEY`]).
 pub fn connector_name(id: &str, key: &str) -> Result<Name, VaultError> {
-    if !valid_label(id) || !valid_key_name(key) {
+    if !valid_label(id) || !(valid_key_name(key) || key == CONNECTOR_SPEC_KEY) {
         return Err(VaultError::BadLabel);
     }
     Ok(Name {

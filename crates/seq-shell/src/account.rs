@@ -2136,6 +2136,31 @@ pub(crate) mod tests {
     /// computer's own updater then checks and installs. The ask carries a version and nothing else; anything but a
     /// release version is refused, and a computer that is not admitted cannot ask at all.
     #[test]
+    fn project_history_is_local_even_for_an_admitted_computer() {
+        let pair = admitted_pair();
+        assert!(connects(&pair.peers2, pair.k1));
+        let store = Mutex::new(Store::memory_db().unwrap());
+        for op in [
+            "history.list",
+            "history.import",
+            "history.batches",
+            "history.undo",
+        ] {
+            let answer = pair.peers2.connect.answer(
+                &store,
+                &pair.peers2,
+                pair.k1,
+                op,
+                &serde_json::json!({}),
+            );
+            assert_eq!(
+                answer.unwrap_err(),
+                "Project history is local to this computer"
+            );
+        }
+    }
+
+    #[test]
     fn an_admitted_computer_can_ask_for_an_update_and_reads_this_ones_version() {
         let x = admitted_pair();
         let store = Mutex::new(Store::memory_db().unwrap());

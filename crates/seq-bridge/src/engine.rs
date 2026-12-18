@@ -57,18 +57,6 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
                     .map_err(|err| err.message)?
             )
         }
-        "start_pilot_task" => {
-            let events = api.events.clone();
-            let pilot: String = get(p, "pilot")?;
-            let root = crate::files::folder(api, p)?;
-            json!(block_on(api.start_pilot_task(
-                pilot.clone(),
-                root.to_string_lossy().into_owned(),
-                get(p, "draft")?,
-                vec![],
-                move || events.emit("pilots://accepted", json!({"id":pilot}))
-            ))?)
-        }
         "pilot_set" => json!(api
             .pilot_set(s(p, "id")?, &p["pilot"])
             .map_err(|err| err.message)?),
@@ -244,12 +232,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         }
         "github_sign_in_cancel" => json!(seq_shell::github_app::here::open_cancel()),
         "connector_test" => json!(block_on(api.connector_test(get(p, "id")?))?),
-        "connector_headers" => json!(block_on(api.connector_headers(
-            get(p, "id")?,
-            get(p, "url")?,
-            get(p, "instance")?,
-            get(p, "secrets")?
-        ))?),
+        "connector_launch" => json!(api.connector_launch(get(p, "id")?)?),
         "connector_try" => json!(block_on(
             api.connector_try(get(p, "draft")?, get(p, "secrets")?)
         )?),
@@ -261,6 +244,11 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             get(p, "agents")?
         ))?),
         "connectors_import_scan" => json!(block_on(api.connectors_import_scan())?),
+        "connectors_import_show" => json!(block_on(api.connectors_import_show(
+            get(p, "source")?,
+            get(p, "name")?,
+            get(p, "digest")?
+        ))?),
         "connectors_strict_set" => json!(api.connectors_strict_set(get(p, "on")?)?),
         "control_list" => json!(api.control_list(get(p, "kind")?, get(p, "project")?)?),
         "control_run_mate" => json!(block_on(api.control_run_mate(
@@ -730,6 +718,10 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "thread_handoff" => json!(api.thread_handoff(get(p, "thread_id")?, get(p, "to")?)?),
         "thread_namer" => json!(api.thread_namer()),
         "thread_namers" => json!(api.thread_namers()),
+        "thread_pr_panel" => json!(block_on(api.thread_pr_panel(get(p, "thread_id")?))?),
+        "pr_check_log" => json!(block_on(
+            api.pr_check_log(get(p, "thread_id")?, get(p, "url")?)
+        )?),
         "thread_pr_watch" => json!(block_on(
             api.thread_pr_watch(get(p, "thread_id")?, get(p, "on")?)
         )?),

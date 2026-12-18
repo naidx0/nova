@@ -98,8 +98,8 @@ pub const REQUEST_TOOLS: &str = "request_tools";
 pub const COMPUTER_TOOL: &str = "computer";
 
 /// The harness's own ask before a run someone else started (a friend's or guest's prompt, a paired computer) writes to
-/// its channel's coding threads: `{action, thread_id?, title, prompt?, archived?}`, the action one of message, stop,
-/// archive, handoff, delegate, commit, merge or discard. Judged destructive, so that run asks the owner in every mode; the
+/// its channel's coding threads: `{action, thread_id?, title, prompt?, archived?}`, the action one of message,
+/// stop, archive, rename, settle, handoff, delegate, commit, merge or discard. Judged destructive, so that run asks the owner in every mode; the
 /// owner's own run is never asked.
 pub const THREAD_TOOL: &str = "thread";
 
@@ -109,7 +109,10 @@ pub const THREAD_TOOL: &str = "thread";
 pub fn harness_asks_owner(tool: &str, input: &Value) -> bool {
     let action = input.get("action").and_then(Value::as_str).map(str::trim);
     match tool.strip_prefix("mcp__seq__") {
-        Some("thread") => matches!(action, Some("message" | "stop" | "archive")),
+        Some("thread") => matches!(
+            action,
+            Some("message" | "stop" | "archive" | "rename" | "settle")
+        ),
         Some("thread_message" | "thread_archive" | "handoff" | "delegate") => true,
         Some("worktree") => matches!(action, Some("commit" | "merge" | "discard")),
         _ => false,
@@ -2429,6 +2432,8 @@ mod tests {
             ("mcp__seq__worktree", json!({"action": "discard"})),
             ("mcp__seq__thread", json!({"action": "archive"})),
             ("mcp__seq__thread", json!({"action": "stop"})),
+            ("mcp__seq__thread", json!({"action": "rename"})),
+            ("mcp__seq__thread", json!({"action": "settle"})),
             ("mcp__seq__thread_archive", json!({})),
             ("mcp__seq__handoff", json!({})),
             ("mcp__seq__team", json!({"action": "add"})),

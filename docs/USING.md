@@ -8,23 +8,25 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 
 ## First run and adding a provider
 
-The first screen asks **What do you want to do first?**: **Start coding**, **Hire a Pilot** or **Set up your team**.
-It only picks your first screen; everything stays one tap away.
+Nova opens on **New thread**. If Claude Code or Codex has conversations in folders that still exist, Nova offers
+**Bring in your work from Claude Code and Codex**. Uncheck any projects you want to leave out. The list starts
+with up to 200 recent threads per provider. Choose **Load older threads** for more. Nova leaves the root folder,
+your home folder and the CLI home folders unchecked. The sheet counts skipped transcripts over 32 MB.
 
-![Pick a provider: Anthropic, OpenAI, Antigravity and xAI, with Continue, Try a demo and Skip](images/first-run.png#gh-light-mode-only)
-![Pick a provider: Anthropic, OpenAI, Antigravity and xAI, with Continue, Try a demo and Skip](images/first-run-dark.png#gh-dark-mode-only)
+If you start typing or switch views while Nova looks for projects, the sheet stays closed. Choose
+**Import your Claude Code and Codex threads** when you're ready.
 
-Then **Pick a provider**. Your first Pilot runs on it. Each tile shows whether the CLI is signed in, signed out or not
-installed, and the main button follows:
+Choose **Skip** to start fresh. You can return to **Settings > General > Project history** at any time.
+Choose **Import projects** to scan again or check an import running in the background. Nova leaves out its
+own sessions, its worktrees and threads you've already imported.
 
-- **Install** installs the CLI (with winget, Homebrew or npm).
-- **Sign in** runs the CLI's own login, in a Terminal window on a Mac or a console on Windows. Nova never sees your
-  password or token.
-- **Get** opens the provider's install page when Nova can't install the CLI itself.
-- **Continue** makes your first Pilot and opens a chat with it.
+Choose **Undo** in the notification or **Undo import** beside the import in Settings to remove those copies.
+Nova also removes any projects that import added if they have no other threads. Your folders, the original
+transcripts and any new conversations you started stay in place.
 
-**Try a demo** opens a sample thread where nothing runs. **Skip** goes straight to the app. Without a provider, the
-chat box offers **Connect a provider**.
+Open a thread to read its messages, source and model. Nova keeps a local, read-only copy. **Continue in a new
+thread** puts the last question and answer in an editable draft in the project. Review the text and choose a
+model before sending.
 
 In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
@@ -37,8 +39,21 @@ The sidebar holds your **Pilots**, **Channels**, **Threads** and **People**. **N
 
 **A thread** is one piece of work. Choose a project folder and where it runs: **This computer**, or **New worktree** to
 keep the work on its own branch. The code pane beside the conversation has **Changes** (the diff), **Files**,
-**Terminal**, **Preview** and **Browser**. The model and its effort sit at the end of the chat box. While a Pilot works,
+**Terminal**, **Preview**, **Browser** and **Pull request**. The model and its effort sit at the end of the chat box. While a Pilot works,
 you see its steps as they happen, and they fold into one line when it's done.
+
+**Pull request** shows the request a thread's agent opened: its title, branch into base, lines added and removed,
+one word for whether it can merge (**Ready to merge**, **Checks failing**, **Waiting on checks**, **Conflicts**,
+**Blocked**), each check with its page and, for a failing GitHub Actions job, the end of its log under **Log**, the
+review decision, the unresolved comments with the file and line each points at, and who took part. It reads again on
+its own while you look and stops once the request is merged or closed. When the request is ready, **Merge on GitHub**
+opens the pull request in your browser. Choose the merge method and confirm on GitHub. You can open the request
+at any time by selecting its title.
+
+**Watch this PR and fix** sends the thread's agent a failing check's log, a conflict or new review comments from people
+with push access. It sends up to three follow-ups per commit and records each in its log. Turning it off cancels waiting
+fixes. Forks are visible with auto-fix disabled. The watch never merges or force-pushes. It needs `gh` signed in (see
+GitHub sign-in). When GitHub can't be read, nothing merges and the watch sends nothing.
 
 **Browser** is where you watch the app you're building. **Run preview** starts the project's dev script (`dev`,
 `preview` or `start` in `package.json`, or the one `.nova/preview.json` names) and opens its local address when the
@@ -92,6 +107,47 @@ Right-click a Pilot and choose **Delete Pilot** to remove it even if its compute
 **Export team** beside it writes your Pilots, their channels and routines into one `.nova-team.json` file; **Import
 team** reads one, shows every Pilot it brings before anything is written, and brings them in with their routines paused
 and no access of their own (docs/TEAM-FILE.md).
+
+## Routines
+
+A routine is work a Pilot does on its own, such as triaging your inbox every morning. **Customize > Routines** lists
+them. A row shows the routine's name, the Pilot that runs it, when it runs in plain words, its next run, and how the
+last run ended: Done, Failed, Missed or **Needs you**. Click that state to open the run's thread. Each row has **Run
+now**, **Edit** and a switch that turns it on or off. Click the row to see its last 20 runs, each with when it started,
+what started it, how long it took and how it ended. Nova keeps the last 50 runs of each routine. While a run is
+open, a question needs an answer or routines are paused for inactivity, the row shows what it is waiting for
+in place of the next time.
+
+**New routine** starts from a template or from a blank routine. The templates are Triage my inbox, Summarise
+yesterday's pull requests, Fix failing checks on my pull requests, Update dependencies and Write standup notes. Choose
+the Pilot that runs it, what it does, the project folder it works in, and when it runs: at a time on the days you pick,
+every few minutes, or on an event such as a pull request's checks failing. A time follows this computer's time zone
+unless you pick another one, and the editor names the zone in its summary. Each Pilot runs one routine.
+
+Routines run while the app is open on this computer. When the computer was asleep or the app was closed at a routine's
+time, **If the computer was asleep** decides what happens. **Run once when it wakes** runs it once, marked late.
+**Skip it** records the time as missed. If you use **Run now** while Nova is about to start a scheduled run, Nova
+drops the pending start. It also drops a start planned for instructions or a schedule you have since changed.
+
+**With nobody watching** sets what a run may do. **Only look**, the default for a new routine, runs it read only, like
+a Pilot set to **Read only**: it reads and reports and changes nothing. **Can make changes** runs it with the Pilot's
+own access. If the Pilot is **Read only**, the row says **Only looks** and the editor disables **Can make changes**.
+A routine saved before this choice existed now only looks, and its row says so until you save it: choose
+**Can make changes** to give it its Pilot's access again. A routine that only looks runs on this computer, so a Pilot
+that works on another computer takes only one that can make changes. Nova blocks direct and automatic sends when
+the other computer cannot enforce the Pilot's approval words. If a Pilot moves elsewhere or becomes **Read only**
+and can no longer run the routine, a scheduled attempt shows **Failed** with the reason. You can still turn the
+routine off and edit it. To keep it read only, move the Pilot back to this computer before turning it on.
+
+When a run asks a question, its row shows **Needs you**. You can **Decline** or open the thread. Choose **Allow**
+for a yes-or-no question or **Answer** to pick or type a response in the thread. By default, unanswered questions
+are declined after four hours.
+
+**Allow** continues a live run or starts a new one after you reopen Nova. In both cases, the routine must be on.
+If a run predates saved versions, its row explains why Nova cannot accept a yes. Nova checks that
+the folder, schedule, access and Pilot settings (including model, instructions, memory and review) still match
+the run that asked. An edit synced from elsewhere counts even if it was made offline before the run started.
+Renaming the routine or changing how it handles missed runs keeps the answer valid.
 
 ## Approvals
 

@@ -243,7 +243,7 @@ impl std::fmt::Debug for Bridge {
         write!(
             f,
             "Bridge {{ url: {}, headers: <{} hidden> }}",
-            self.url,
+            self.at(),
             lock(&self.headers).len()
         )
     }
@@ -328,7 +328,7 @@ impl Bridge {
         }
         let resp = req.send().await.map_err(|e| {
             *lock(&self.challenge) = None;
-            eprintln!("connector at {}: {}", self.at(), raw(&e));
+            eprintln!("{}", self.diagnostic(&e));
             words(no_answer(&e, e.is_timeout()), &self.at())
         })?;
         if let Some(s) = resp.headers().get(SESSION).and_then(|v| v.to_str().ok()) {
@@ -460,13 +460,17 @@ fn is_reply_to(v: &Value, id: &Value) -> bool {
 
 /// A reqwest error without the URL (a URL can carry a token in its query).
 impl Bridge {
-    /// The server's address as a person reads it: its host, and its port when the URL names one. Never the path or
-    /// query, where a key can ride.
+    /// What stderr keeps of a request that got no answer.
+    fn diagnostic(&self, e: &reqwest::Error) -> String {
+        format!("connector at {}: {}", self.at(), raw(e))
+    }
+
+    /// The server's address as a person reads it: its scheme and host. Never its port, user, path or query, which
+    /// stay in the credential store with the rest of how it starts.
     fn at(&self) -> String {
-        match (self.url.host_str(), self.url.port()) {
-            (Some(h), Some(p)) => format!("{h}:{p}"),
-            (Some(h), None) => h.to_string(),
-            (None, _) => "the server".into(),
+        match self.url.host_str() {
+            Some(h) => format!("{}://{h}", self.url.scheme()),
+            None => "the server".into(),
         }
     }
 }
@@ -538,12 +542,19 @@ fn words(why: NoAnswer, at: &str) -> String {
 
 /// `e` and every cause under it, without the URL: what the log keeps of a request that got no answer.
 fn raw(e: &reqwest::Error) -> String {
-    let mut s = without_url(e);
+    let mut s = e.to_string();
     let mut at = std::error::Error::source(e);
     while let Some(cause) = at {
         s.push_str(": ");
         s.push_str(&cause.to_string());
         at = cause.source();
+    }
+    // Any cause can repeat the address: none of it but the host stays.
+    if let Some(u) = e.url() {
+        s = s.replace(u.as_str(), "<connector url>");
+        if let (Some(h), Some(p)) = (u.host_str(), u.port()) {
+            s = s.replace(&format!("{h}:{p}"), h);
+        }
     }
     s
 }
@@ -752,6 +763,30 @@ mod tests {
     impl std::error::Error for Chained {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             self.1.as_ref().map(|e| e as _)
+        }
+    }
+
+    /// What a request that got no answer says, on stderr and to the person, and how a bridge prints itself, name the
+    /// address by its scheme and host only: never its port, path or query.
+    #[tokio::test]
+    async fn an_unanswered_request_names_only_the_scheme_and_host() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}/planted-path?token=planted-token-13");
+        let b = Bridge::new(&url, &[], Duration::from_secs(5)).unwrap();
+        let said = b
+            .send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
+            .await
+            .unwrap_err();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let e = client.get(&url).send().await.unwrap_err();
+        for text in [said, b.diagnostic(&e), format!("{b:?}")] {
+            assert!(text.contains("http://127.0.0.1"), "{text}");
+            assert!(!text.contains(&format!(":{port}")), "{text}");
+            assert!(!text.contains("planted"), "{text}");
         }
     }
 

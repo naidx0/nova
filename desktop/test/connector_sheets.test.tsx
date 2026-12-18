@@ -1,6 +1,7 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Scan } from "../src/connector_sheets";
@@ -99,6 +100,11 @@ test("Test connection runs the checks first and never reaches the app with a bad
     throw new Error("A connector with that name already exists.");
   });
   assert.deepEqual(await sheets.testDraft(draft(), []), { error: "A connector with that name already exists." });
+  const refusal = "Its command line holds a credential. Pass it in an environment variable instead.";
+  tried.mock.mockImplementation(async () => {
+    throw new Error("Error invoking remote method 'rpc': Error: " + refusal);
+  });
+  assert.deepEqual(await sheets.testDraft(draft(), []), { error: refusal });
 });
 
 test("the import picks: each importable server, and what must be entered before it goes", () => {
@@ -116,12 +122,22 @@ test("the import picks: each importable server, and what must be entered before 
   ];
   const picked = sheets.importable(scans);
   assert.deepEqual([...picked].sort(), ["claude/g1", "vscode/f1"]);
+  // A rescan can remove a server, skip it or change its digest. Keep only the surviving picks.
+  const earlier = new Set(["claude/g0", "claude/o1", "vscode/f1", "cursor/gone"]);
+  assert.deepEqual([...sheets.importable(scans, earlier)], ["vscode/f1"]);
   assert.equal(
     sheets.missingValue(scans, picked, {}),
     "Enter GITHUB_TOKEN for github, or leave github out.",
   );
   assert.equal(sheets.missingValue(scans, picked, { "claude/g1": { GITHUB_TOKEN: "t" } }), null);
   assert.equal(sheets.missingValue(scans, new Set(["vscode/f1"]), {}), null);
+});
+
+test("the connector status dot follows the spacing scale in both dimensions", () => {
+  const css = readFileSync(new URL("../src/pages_v2.css", import.meta.url), "utf8");
+  const dot = css.match(/\.serverStatus::before\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(dot, /width:\s*var\(--space-6\)/);
+  assert.match(dot, /height:\s*var\(--space-6\)/);
 });
 
 test("each installed server says what its server last answered, with the one thing to do about it", () => {
@@ -148,14 +164,15 @@ test("each installed server says what its server last answered, with the one thi
   assert.deepEqual(pages.serverStatus(row(on), undefined), { tone: "idle", text: "Not checked yet", act: "retry" });
 });
 
-test("a server on plain http that wants a sign-in is offered a header, which it can take, not a sign-in it cannot", () => {
-  const row = (url: string) => ({ kind: "http", url, providers: {}, teammates: {} });
-  assert.deepEqual(pages.serverStatus(row("http://127.0.0.1:3000/mcp"), { answer: "needs_sign_in" }), {
+// Changed contract (#453 review): a saved row's headers are not edited in place any more (that comes back with the
+// credentials keyed by save), so a server on plain http that wants one is removed and added again with it.
+test("a server on plain http that wants a sign-in is told to add it again with a header, not offered a sign-in", () => {
+  const row = (host: string) => ({ kind: "http", host, providers: {}, teammates: {} });
+  assert.deepEqual(pages.serverStatus(row("http://127.0.0.1"), { answer: "needs_sign_in" }), {
     tone: "ask",
-    text: "Needs a header",
-    act: "headers",
+    text: "Needs a header. Remove it and add it again with the header it wants.",
   });
-  assert.deepEqual(pages.serverStatus(row("https://mcp.example.test/mcp"), { answer: "needs_sign_in" }), {
+  assert.deepEqual(pages.serverStatus(row("https://mcp.example.test"), { answer: "needs_sign_in" }), {
     tone: "ask",
     text: "Needs sign-in",
     act: "sign_in",
@@ -167,4 +184,11 @@ test("the add sheet draws its two ways in, the values' fields and both actions",
   for (const want of ['aria-label="Add MCP server"', ">Command<", ">URL<", "Environment variables", "Test connection", "Add server"]) {
     assert.ok(html.includes(want), want);
   }
+});
+
+test("a row whose launch spec the credential store did not give says so, whatever its server last answered", () => {
+  const keychain = "Needs the keychain: the keychain is locked";
+  const row = { kind: "stdio", program: "npx", keychain, providers: { claude: true }, teammates: {} };
+  assert.deepEqual(pages.serverStatus(row, { answer: "ok" }), { tone: "err", text: keychain });
+  assert.deepEqual(pages.serverStatus({ ...row, keychain: undefined }, { answer: "ok" }).tone, "ok");
 });

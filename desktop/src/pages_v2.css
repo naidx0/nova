@@ -173,6 +173,13 @@ header .chTile {
   box-shadow: 0 0 0 1px var(--line2);
 }
 
+:root .segs button:disabled,
+:root .segs button[aria-disabled="true"] {
+  color: var(--quiet);
+  background: transparent;
+  cursor: not-allowed;
+}
+
 /* ---------- Usage ---------- */
 .usageBar {
   display: flex;
@@ -1327,6 +1334,9 @@ button.connectCopy {
   flex: 1;
   min-width: 0;
 }
+.serverAddress {
+  font-family: var(--mono);
+}
 /* A server's state on its Connectors row (pages.tsx serverStatus): its tone's colour, a dot before it. */
 .serverStatus {
   display: inline-flex;
@@ -1335,8 +1345,8 @@ button.connectCopy {
 }
 .serverStatus::before {
   content: "";
-  width: 6px;
-  height: 6px;
+  width: var(--space-6);
+  height: var(--space-6);
   border-radius: 50%;
   background: currentColor;
 }

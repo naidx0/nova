@@ -9,8 +9,8 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { loadavg, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,6 +30,7 @@ const { values: o } = parseArgs({
     deltas: { type: "string", default: "300" },
     pace: { type: "string", default: "5" },
     // Usage rows over the last 90 days, written to the profile's usage.db before the usage calls are timed.
+    history: { type: "string", default: "0" },
     usage: { type: "string", default: "0" },
     out: { type: "string" },
     // Diagnosis only (it adds a launch to every agent start): CLI launches and every event, stamped, in this file.
@@ -45,7 +46,7 @@ const stats = (xs) => {
   return { n: s.length, p50: +q(0.5).toFixed(2), p95: +q(0.95).toFixed(2), min: +s[0].toFixed(2) };
 };
 
-const world = mkdtempSync(join(tmpdir(), "nova-bench-"));
+const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-bench-")));
 // A run that throws leaves nothing behind: the bridge and what it started are stopped, then the throwaway world goes.
 let bridge;
 process.on("uncaughtException", (e) => {
@@ -82,7 +83,7 @@ for (let i = 0; i < +o.files; i++) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `file${i}.ts`), `export const v${i} = ${i};\n`.repeat(20));
 }
-git("add", "-A");
+git("add", "--", "src");
 git("-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "commit", "-qm", "seed");
 for (let i = 0; i < 30; i++) writeFileSync(join(project, "src", `m${i % 20}`, `file${i}.ts`), `export const changed${i} = true;\n`);
 
@@ -257,6 +258,35 @@ if (+o.usage) {
   report.usage_rows = +o.usage;
 }
 // Warm round trips of the hot calls, one at a time.
+if (+o.history) {
+  const count = +o.history;
+  for (const vendor of ["claude", "codex"]) {
+    const dir = vendor === "claude" ? join(env.HOME, ".claude", "projects", "studio")
+      : join(env.HOME, ".codex", "sessions", "2026", "12", "09");
+    mkdirSync(dir, {recursive:true});
+    const text = readFileSync(resolve("tests/fixtures/sessions/bring-" + vendor + ".jsonl"), "utf8")
+      .replace('"FOLDER"', JSON.stringify(project));
+    for (let i = 0; i < count; i++) {
+      const id = String(i).padStart(8,"0") + "-5566-7788-9900-aabbccddeeff";
+      writeFileSync(join(dir, (vendor === "claude" ? "" : "rollout-") + id + ".jsonl"),
+        text.replace(/[ab]1223344-5566-7788-9900-aabbccddeeff/, id));
+    }
+  }
+  const first = [], older = [], load = loadavg();
+  for (let i = 0; i < ITERS; i++) {
+    const start = now();
+    const page = await call("history.list", {});
+    first.push(now()-start);
+    const seen = page.items.flatMap(item => [item.key, item.key.split(":")[0] + ":" + item.file]);
+    const next = now();
+    const rest = await call("history.list", {seen});
+    older.push(now()-next);
+    if (page.items.length !== 2*Math.min(count,200) || rest.items.length !== 2*Math.min(Math.max(0,count-200),200))
+      throw Error("Unexpected history page size");
+  }
+  report.history = { per_provider: count, load, first: stats(first), older: stats(older) };
+}
+
 const hot = {
   home: {},
   detail: { thread: String(lastTid) },

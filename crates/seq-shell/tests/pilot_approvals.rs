@@ -7,6 +7,7 @@
 //! `item/*/requestApproval` path, and Ask launches it in the read-only sandbox (#1890) so the edit
 //! asks at all. Fake CLIs only; no network, no real account.
 #![cfg(unix)]
+use crate::journey_delegate_failover::{run_of, turn_said};
 use seq_mcp::HarnessServer;
 use seq_shell::live::{AppHarness, Live};
 use seq_shell::{Api, Emit};
@@ -396,21 +397,19 @@ async fn a_read_only_pilot_on_an_acp_agent_is_refused_its_edit_and_delete_with_n
         .await
         .unwrap();
         wait_idle(&api, t).await;
-        let said: String = api
-            .store
-            .lock()
-            .unwrap()
-            .messages(t, 0, 200)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(project.join("made.txt").exists(), wrote, "{id}: {said}");
-        assert_eq!(!project.join("stale.txt").exists(), wrote, "{id}: {said}");
+        let rows = api.store.lock().unwrap().messages(t, 0, 200).unwrap();
+        assert_eq!(project.join("made.txt").exists(), wrote, "{id}: {rows:?}");
+        assert_eq!(!project.join("stale.txt").exists(), wrote, "{id}: {rows:?}");
         let answer = if wrote { "allow" } else { "reject" };
-        assert!(said.contains(&format!(" edit={answer}")), "{id}: {said}");
-        assert!(said.contains(&format!(" delete={answer}")), "{id}: {said}");
+        let turn = run_of(&rows, "perm-edit perm-delete");
+        assert!(
+            turn_said(&rows, turn, &format!(" edit={answer}")),
+            "{id}: {rows:?}"
+        );
+        assert!(
+            turn_said(&rows, turn, &format!(" delete={answer}")),
+            "{id}: {rows:?}"
+        );
         assert!(asks.try_recv().is_err(), "{id}: nobody was asked");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -471,28 +470,32 @@ async fn a_read_only_run_takes_a_seq_ask_only_from_a_bound_name_and_a_read_kind(
         .await
         .unwrap();
         wait_idle(&api, t).await;
-        let said: String = api
-            .store
-            .lock()
-            .unwrap()
-            .messages(t, 0, 200)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.body)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let rows = api.store.lock().unwrap().messages(t, 0, 200).unwrap();
+        let turn = run_of(&rows, "perm-seq");
         let (read, title, del) = if reads == 1 {
             ("allow", "reject", "reject")
         } else {
             ("allow", "allow", "allow")
         };
-        assert!(said.contains(&format!(" seqread={read}")), "{id}: {said}");
-        assert!(said.contains(&format!(" seqtitle={title}")), "{id}: {said}");
-        assert!(said.contains(&format!(" seqdel={del}")), "{id}: {said}");
+        assert!(
+            turn_said(&rows, turn, &format!(" seqread={read}")),
+            "{id}: {rows:?}"
+        );
+        assert!(
+            turn_said(&rows, turn, &format!(" seqtitle={title}")),
+            "{id}: {rows:?}"
+        );
+        assert!(
+            turn_said(&rows, turn, &format!(" seqdel={del}")),
+            "{id}: {rows:?}"
+        );
+        // Every call in the thread counts, whichever row or run it landed in.
+        let calls: usize = (rows.iter())
+            .map(|m| m.body.matches(" inbox=").count())
+            .sum();
         assert_eq!(
-            said.matches(" inbox=").count(),
-            reads,
-            "{id}: only the allowed asks may call: {said}"
+            calls, reads,
+            "{id}: only the allowed asks may call: {rows:?}"
         );
         assert!(asks.try_recv().is_err(), "{id}: nobody was asked");
     }

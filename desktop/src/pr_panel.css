@@ -1,0 +1,370 @@
+/* The Pull request tool (pr_panel.tsx): the request's title and branches, one word for whether it can merge, then
+   Checks, Review, Participants and the watch, each a flat card a --space-12 from the next. Tokens only, so
+   light and dark follow theme.css; the panel's own sizes below are made of them. */
+.prPanel {
+  --pr-hair: calc(var(--space-4) / 2);
+  --pr-glyph: var(--f14);
+  --pr-ctl: calc(var(--space-12) * 2);
+  --pr-row: calc(var(--pr-ctl) + var(--space-4));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding-bottom: var(--space-16);
+  font-size: var(--f13);
+}
+.prPanel .mono {
+  font-family: var(--mono);
+  font-size: var(--f12);
+}
+.prPanel svg:not(.reel svg) {
+  flex: none;
+  width: var(--pr-glyph);
+  height: var(--pr-glyph);
+}
+.prQuiet {
+  color: var(--quiet);
+  font-size: var(--f12);
+}
+.prHead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-4) 0;
+}
+.prTitle, .prMeta, .prState, .prWhere, .prSaid, .prDid, .prPeople > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.prTitle {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  font-size: var(--f14);
+  line-height: 1.35;
+  color: var(--t1);
+}
+.prTitle b {
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+.prTitle .prQuiet {
+  margin-left: var(--space-6);
+  font-size: var(--f13);
+}
+.prTitle:hover b {
+  text-decoration: underline;
+  text-decoration-color: var(--line2);
+  text-underline-offset: 0.2em;
+}
+.prMeta, .prBase {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  color: var(--t2);
+}
+.prMeta {
+  flex-wrap: wrap;
+}
+.prMeta > .truncate {
+  flex: 1 1 0;
+  min-width: min(20%, 10ch);
+}
+.prBase > svg {
+  width: var(--f12);
+  height: var(--f12);
+  color: var(--t3);
+}
+.prMeta .prBase {
+  flex-shrink: 0;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.prState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-12);
+  border-radius: var(--r-xs);
+  background: var(--s1);
+}
+.prState > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pr-hair);
+  min-width: 0;
+}
+.prState b {
+  font-size: var(--f14);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+.prState span {
+  color: var(--t2);
+  font-size: var(--f12);
+}
+.prState[data-tone="ok"] b,
+.prState[data-tone="done"] b {
+  color: var(--add-text);
+}
+.prState[data-tone="bad"] b {
+  color: var(--del-text);
+}
+.prState[data-tone="wait"] b {
+  color: var(--t1);
+}
+.prSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pr-hair);
+  padding: var(--space-6) var(--space-4) var(--space-8);
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--s1) 70%, transparent);
+}
+.prSection h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--pr-ctl);
+  margin: 0;
+  padding: 0 var(--space-8);
+  font-size: var(--f12);
+  font-weight: 500;
+  color: var(--t2);
+}
+.prCount {
+  font-weight: 400;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.prRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--pr-row);
+  padding: 0 var(--space-8);
+}
+.prGlyph {
+  display: grid;
+  place-items: center;
+  color: var(--t3);
+}
+.prCheck[data-state="fail"] .prGlyph {
+  color: var(--del-text);
+}
+.prCheck[data-state="pass"] .prGlyph {
+  color: var(--add-text);
+}
+.prName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+}
+.prLink,
+.prIcon {
+  flex: none;
+  min-height: var(--pr-ctl);
+  height: var(--pr-ctl);
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
+  border-radius: var(--r-xs);
+  font-size: var(--f12);
+  color: var(--t2);
+}
+.prIcon {
+  width: var(--pr-ctl);
+  padding: 0;
+  justify-content: center;
+  color: var(--t3);
+}
+.prLink:hover,
+.prIcon:hover {
+  background: var(--hov);
+  color: var(--t1);
+}
+.prLink .caret {
+  width: var(--f11);
+  height: var(--f11);
+  transition: transform var(--t-hover) var(--easeout);
+}
+.prLink[aria-expanded="true"] .caret {
+  transform: rotate(90deg);
+}
+.prLog {
+  max-height: calc(var(--space-16) * 15);
+  margin: var(--space-4) var(--space-8) var(--space-6);
+  padding: var(--space-8) var(--space-10);
+  overflow: auto;
+  border-radius: var(--r-xs);
+  background: var(--s1);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+  color: var(--t2);
+  font-size: var(--f11);
+  line-height: 1.5;
+}
+.prDel {
+  color: var(--del-text);
+}
+.prAdd {
+  color: var(--add-text);
+}
+.prCheck > .prQuiet {
+  padding: 0 var(--space-8) var(--space-6) calc(var(--space-8) * 2 + var(--pr-glyph));
+}
+.prComment {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--pr-hair);
+  min-height: 0;
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--r-sm);
+  text-align: left;
+  font-weight: 400;
+}
+.prComment:not(:disabled):hover {
+  background: var(--hov);
+}
+.prWhere {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  font: var(--f11) var(--mono);
+  color: var(--t2);
+}
+.prKind {
+  font: var(--f11) var(--sans);
+  color: var(--t3);
+}
+.prTag {
+  padding: 0 var(--space-4);
+  border-radius: var(--r-xs);
+  background: var(--s2);
+  font: var(--f11) var(--sans);
+  color: var(--t3);
+}
+.prSaid {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--t1);
+  font-size: var(--f12);
+  line-height: 1.45;
+}
+.prSaid b {
+  font-weight: 500;
+  margin-right: var(--space-4);
+}
+.prPeople {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6) var(--space-10);
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--f12);
+  color: var(--t1);
+}
+.prPeople > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.prPeople .avatar.initial {
+  color: var(--t2);
+  background: var(--s2);
+  width: var(--space-16);
+  height: var(--space-16);
+  font-size: var(--f11);
+  border-radius: 50%;
+}
+.prSwitch:has(button:disabled) {
+  cursor: not-allowed;
+  color: var(--quiet);
+}
+.prSwitch > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+  color: var(--quiet);
+}
+.prSwitch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--f12);
+  color: var(--t1);
+  cursor: pointer;
+}
+.prSwitch > button {
+  flex: none;
+}
+.prError {
+  margin: var(--space-6) var(--space-8) 0;
+  color: var(--del-text);
+  font-size: var(--f12);
+}
+.prWatch {
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding: var(--space-6) var(--space-8);
+}
+.prWatch > span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pr-hair);
+}
+.prWatch b {
+  font-weight: 500;
+  font-size: var(--f13);
+}
+.prWatching {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pr-hair);
+  margin: var(--space-8) var(--space-8) 0;
+}
+.prWatching .prRow {
+  padding: 0;
+}
+.prDid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-10);
+  padding: var(--pr-hair) 0;
+  font-size: var(--f12);
+  line-height: 1.45;
+  color: var(--t1);
+}
+.prDid .prQuiet {
+  font-variant-numeric: tabular-nums;
+}
+.prEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  margin: calc(var(--space-16) * 4) auto 0;
+  max-width: 40ch;
+  padding: var(--space-16);
+  text-align: center;
+}
+.prEmpty > svg {
+  width: calc(var(--space-10) * 2);
+  height: calc(var(--space-10) * 2);
+  color: var(--t3);
+}
+.prEmpty b {
+  font-weight: 550;
+  color: var(--t1);
+}
+.prEmpty p {
+  margin: 0;
+  font-size: var(--f12);
+  line-height: 1.5;
+}
