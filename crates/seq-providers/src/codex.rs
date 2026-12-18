@@ -182,6 +182,9 @@ const NATIVE_SUBAGENT_FEATURES: &[&str] = &["multi_agent", "collab"];
 pub fn thread_start_params(spec: &SessionSpec) -> Value {
     let cwd = proc::plain_path(&spec.cwd);
     let mut p = wire::thread_start(&cwd.to_string_lossy());
+    if spec.ephemeral {
+        p["ephemeral"] = json!(true);
+    }
     let (policy, sandbox) = policy_for(spec);
     p["approvalPolicy"] = json!(policy);
     p["sandbox"] = json!(sandbox);
@@ -193,7 +196,7 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
     {
         p["developerInstructions"] = json!(i);
     }
-    if !spec.mcp_servers.is_empty() {
+    if spec.mcp_strict || !spec.mcp_servers.is_empty() {
         let mut config = serde_json::Map::new();
         let mut table = serde_json::Map::new();
         for m in &spec.mcp_servers {
@@ -1382,6 +1385,19 @@ mod tests {
             (&p["approvalPolicy"], &p["sandbox"]),
             (&"never".into(), &"read-only".into())
         );
+    }
+
+    #[test]
+    fn a_review_session_is_ephemeral() {
+        let mut spec = crate::SessionSpec::new("codex", crate::AccountEnv::default());
+        assert!(super::thread_start_params(&spec).get("ephemeral").is_none());
+        spec.ephemeral = true;
+        assert_eq!(super::thread_start_params(&spec)["ephemeral"], true);
+        spec.mcp_strict = true;
+        spec.codes_elsewhere = true;
+        let p = super::thread_start_params(&spec);
+        assert_eq!(p["sandbox"], "read-only");
+        assert_eq!(p["config"]["mcp_servers"], serde_json::json!({}));
     }
 
     /// Codex and the approval hub judge writes by one list: a setup list naming any write the hub refuses a run that

@@ -478,7 +478,6 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
   const last = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const reading = useRef<"no" | "yes" | "again">("no");
-  const overtaken = useRef(0);
   const away = () => hidden || document.hidden;
   const read = useCallback(async () => {
     clearTimeout(timer.current);
@@ -492,15 +491,6 @@ function ThreadPanel({ thread, hidden }: { thread?: string; hidden: boolean }) {
       watch: { watching: false, verdict: null, fixes: 0, head: "", tries: 0, limit: 3, log: [] },
     }));
     if (started !== generation.current || away()) return;
-    // A newer read of the thread overtook this one in the engine: it is never drawn. Read again at once a few times,
-    // then at the poll interval, keeping what the panel shows.
-    if (got.superseded) {
-      reading.current = "no";
-      if (overtaken.current++ < 3) return void read();
-      if (!away()) timer.current = setTimeout(() => void read(), wait.current);
-      return;
-    }
-    overtaken.current = 0;
     // Set by a read asked for while this one was out.
     const again = (reading.current as string) === "again";
     reading.current = "no";

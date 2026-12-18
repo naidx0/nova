@@ -159,7 +159,7 @@ pub fn run_bounded_input(
     timeout: std::time::Duration,
     max_out: usize,
 ) -> std::io::Result<BoundedOutput> {
-    run(command, input, timeout, max_out, None)
+    run(command, input, timeout, max_out, None, None)
 }
 
 /// [`run_bounded`], stopped with everything it started once `stop` is set, as at its deadline: a read whose asker is
@@ -170,7 +170,28 @@ pub fn run_bounded_until(
     max_out: usize,
     stop: &std::sync::atomic::AtomicBool,
 ) -> std::io::Result<BoundedOutput> {
-    run(command, None, timeout, max_out, Some(stop))
+    run(command, None, timeout, max_out, Some(stop), None)
+}
+
+/// Keep only the start of stdout but drain the rest to learn the command's exit status.
+/// Stderr and the deadline still stop the command as in [`run_bounded`].
+pub(crate) fn run_with_stdout_prefix(
+    command: std::process::Command,
+    timeout: std::time::Duration,
+    prefix: usize,
+    max_err: usize,
+) -> std::io::Result<BoundedOutput> {
+    run(command, None, timeout, max_err, None, Some(prefix))
+}
+
+tokio::task_local! {
+    static CANCEL: tokio::sync::watch::Receiver<bool>;
+}
+
+/// Cancel all bounded commands in a synchronous operation, including the command in flight.
+/// The scope ends before the blocking worker can be reused.
+pub fn cancellable<T>(stop: tokio::sync::watch::Receiver<bool>, work: impl FnOnce() -> T) -> T {
+    CANCEL.sync_scope(stop, work)
 }
 
 fn run(
@@ -179,12 +200,21 @@ fn run(
     timeout: std::time::Duration,
     max_out: usize,
     stop: Option<&std::sync::atomic::AtomicBool>,
+    stdout_prefix: Option<usize>,
 ) -> std::io::Result<BoundedOutput> {
     use crate::sync::Mutex;
     use process_wrap::std::CommandWrap;
     use std::io::{Read, Write};
     use std::process::Stdio;
     use std::sync::Arc;
+    let cancel = CANCEL.try_with(Clone::clone).ok();
+    let stopped = || {
+        stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst))
+            || cancel.as_ref().is_some_and(|rx| *rx.borrow())
+    };
+    if stopped() {
+        return Err(std::io::ErrorKind::Interrupted.into());
+    }
     hide_console(&mut command);
     command
         .stdin(if input.is_some() {
@@ -219,7 +249,7 @@ fn run(
         child.stdout().take().map(|p| Box::new(p) as _),
         child.stderr().take().map(|p| Box::new(p) as _),
     ];
-    for pipe in pipes {
+    for (pipe, prefix) in pipes.into_iter().zip([stdout_prefix, None]) {
         let sink = Arc::new(Mutex::new(Vec::new()));
         sinks.push(sink.clone());
         let tx = tx.clone();
@@ -229,9 +259,9 @@ fn run(
                 let mut chunk = [0u8; 16 * 1024];
                 while let Ok(n @ 1..) = p.read(&mut chunk) {
                     let mut s = sink.lock().unwrap_or_else(|e| e.into_inner());
-                    let room = max_out.saturating_sub(s.len());
+                    let room = prefix.unwrap_or(max_out).saturating_sub(s.len());
                     s.extend_from_slice(&chunk[..n.min(room)]);
-                    if n > room {
+                    if n > room && prefix.is_none() {
                         over = true;
                         break;
                     }
@@ -270,8 +300,7 @@ fn run(
                 break;
             }
         }
-        let stopped = stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst));
-        if out.truncated || stopped || start.elapsed() >= timeout {
+        if out.truncated || stopped() || start.elapsed() >= timeout {
             out.timed_out = !out.truncated;
             let _ = child.start_kill();
             if !exited {
@@ -286,7 +315,7 @@ fn run(
         let mut wait = timeout.saturating_sub(start.elapsed());
         if let Some(drained) = gone_at {
             wait = wait.min(GONE_DRAIN.saturating_sub(drained.elapsed()));
-        } else if exited || poll || stop.is_some() {
+        } else if exited || poll || stop.is_some() || cancel.is_some() {
             wait = wait.min(TICK);
         }
         match rx.recv_timeout(wait) {

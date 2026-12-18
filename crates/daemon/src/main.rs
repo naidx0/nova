@@ -59,6 +59,8 @@ async fn main() {
         println!("seqd {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+    // Connector launch specs live in the credential store; every store this process opens reads them from there.
+    sequence_core::connectors::use_keychain(std::sync::Arc::new(connector::Keychain));
     if args.first().map(String::as_str) == Some("mcp-approve") {
         let get = |k: &str| {
             args.iter()

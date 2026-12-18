@@ -33,6 +33,7 @@ import {
   Play,
   Phone,
   Tablet,
+  ScanSearch,
   toolIcons,
 } from "./icons";
 import { SelectPill } from "./select_pill";
@@ -57,7 +58,7 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
-import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notify, toastTime, errorTime, type Span } from "./message";
+import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
 import { osNotice } from "./notice";
 import { fileKind } from "./file_kind";
 const DiffEditor = lazy(() => import("./editor"));
@@ -69,6 +70,9 @@ const FileCard = lazy(() => filePreview().then((m) => ({ default: m.FileCard }))
 const TeachPanel = lazy(async () => (await Promise.all([import("./teach_panel"), import("./teach.css")]))[0]);
 // The artifact pane's actions load with the first artifact, not at launch (the inline visuals' chunk shares them).
 const ArtifactActions = lazy(() => import("./artifact_actions").then((m) => ({ default: m.ArtifactActions })));
+// The Review tool and its stylesheet load the first time it opens.
+const ReviewPanel = lazy(() =>
+  Promise.all([import("./review_panel"), import("./review_panel.css")]).then(([m]) => ({ default: m.ReviewPanel })));
 const PrPanel = lazy(() => import("./pr_panel"));
 function Editor(props: React.ComponentProps<typeof DiffEditor>) {
   return (
@@ -802,6 +806,7 @@ export function SharedPreview({ thread, hidden }: { thread: string; hidden: bool
 }
 export function Workbench({
   scope,
+  working,
   teachProject,
   panel,
   open,
@@ -815,6 +820,7 @@ export function Workbench({
   error,
 }: {
   scope: Data;
+  working: boolean;
   teachProject?: string;
   panel: Panel;
   open: (p?: Panel) => void;
@@ -830,6 +836,8 @@ export function Workbench({
   const { tool, name } = panel;
   const artifact = panel.html != null || panel.markdown != null || tool === "Preview";
   const sideThread = tool === "Side thread";
+  // A thread this computer runs can be reviewed; a guest of a shared thread reads the host's and has none here.
+  const reviewable = !!scope.thread && !scope.session;
   const kit = tools.includes(tool) && !artifact;
   // The open tool tabs, each with the panel it last showed (a file, a diff, a page). A tab stays mounted while
   // another is in front, so a terminal keeps its session and a page its place.
@@ -864,12 +872,20 @@ export function Workbench({
               <span>
                 Working tree <Stats add={sum("add")} del={sum("del")} />
               </span>
-              <SelectPill
-                label="Diff layout"
-                value={prefs.split ? "Split" : "Unified"}
-                options={["Unified", "Split"]}
-                onChange={(v) => save({ split: v === "Split" })}
-              />
+              <span className="flex items-center gap-2">
+                {reviewable && (
+                  <button className="sq row" title="Review these changes before you merge" onClick={() => open({ tool: "Review" })}>
+                    <ScanSearch />
+                    Code review
+                  </button>
+                )}
+                <SelectPill
+                  label="Diff layout"
+                  value={prefs.split ? "Split" : "Unified"}
+                  options={["Unified", "Split"]}
+                  onChange={(v) => save({ split: v === "Split" })}
+                />
+              </span>
             </div>
             <div className="seg diffOptions">
               <button title="Wrap long lines" aria-pressed={prefs.wrap} onClick={() => save({ wrap: !prefs.wrap })}>
@@ -922,6 +938,14 @@ export function Workbench({
               )}
             </div>
           </>
+        );
+      case "Review":
+        return reviewable ? (
+          <Suspense fallback={<small>Opening review...</small>}>
+            <ReviewPanel working={working} thread={scope.thread} open={open} prefs={prefs} />
+          </Suspense>
+        ) : (
+          <p>Open a thread on this computer to review its changes.</p>
         );
       case "Files":
         return <Files {...{ scope, prefs, rev, changes }} name={p.name} line={p.line} request={p} select={(n) => open({ tool: "Files", name: n })} hidden={hidden || !front} />;
@@ -981,9 +1005,7 @@ export function Workbench({
               copy={panel.source ?? panel.markdown ?? panel.html ?? panel.path ?? ""}
               source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
-                notify((toast) => toast.error("Could not open the page", {
-                  description: reason(e), duration: errorTime("Could not open the page", reason(e)),
-                })))} />
+                notice.background("fail", "Could not open the page: " + reason(e)))} />
           </Suspense>
         )}
         <button title={artifact ? "Close preview" : sideThread ? "Close side thread" : "Close tools"}
@@ -1106,12 +1128,13 @@ const stateIcon: Record<string, React.ComponentType> = {
 export function SideThreads({ agents, pending, open }: { agents: Data[]; pending: Data[]; open: (p: Panel) => void }) {
   const [at, aim] = useState<Point>();
   if (!agents.length) return null;
+  const label = agents.length + " side " + (agents.length === 1 ? "thread" : "threads");
   return (
     <>
-      <button className="tb" data-trigger aria-expanded={!!at}
+      <button className="tb" title={label} data-trigger aria-expanded={!!at}
         onClick={(e) => aim(at ? undefined : under(e.currentTarget))}>
         <MessageSquare />
-        {agents.length} side {agents.length === 1 ? "thread" : "threads"}
+        {label}
       </button>
       {at && (
         <Menu label="Side threads" at={at} close={() => aim(undefined)}>
@@ -1269,14 +1292,17 @@ export function Overview({
   );
 }
 export type News = { title: string; note: string; page: string; thread: string; kind: "ask" | "done" | "failed" | "message" };
-// What moved between two reads of home out of the person's sight (`open`: the thread in front of them), one toast
-// each: a coding thread that stopped to ask, finished or failed, and a channel or Pilot with a message not yet seen.
+// What moved between two reads of home out of the person's sight (`open`: the thread in front of them): a coding
+// thread that stopped to ask, finished or failed, and a channel or Pilot with a message not yet seen.
+// A thread asks when its status says so or a question waits on it, as its row reads it (main.tsx rowState).
+const asking = (h: Home, t: { id: string; status: string }) =>
+  t.status === "NeedsYou" || !!h.pending?.some((q) => String(q.item?.thread_id) === t.id);
 export function news(was: Home, now: Home, open?: string | false, who: Record<string, string> = {}) {
   const out: News[] = [];
   for (const t of now.workbench.threads) {
     const b = was.workbench.threads.find((r) => r.id === t.id);
-    const ask = t.status === "NeedsYou", end = t.status === "Done" || t.status === "Failed";
-    if (b && t.id !== open && (ask || end) && (b.status !== t.status || (end && t.last_at_ms! > b.last_at_ms!)))
+    const ask = asking(now, t), end = !ask && (t.status === "Done" || t.status === "Failed");
+    if (b && t.id !== open && ((ask && !asking(was, b)) || (end && (b.status !== t.status || t.last_at_ms! > b.last_at_ms!))))
       out.push({
         title: ask ? "Needs you" : (who[t.id] || "Agent") + (t.status === "Done" ? " finished" : " failed"),
         note: t.title, page: "Thread", thread: t.id, kind: ask ? "ask" : t.status === "Done" ? "done" : "failed",
@@ -1293,29 +1319,26 @@ export function news(was: Home, now: Home, open?: string | false, who: Record<st
       out.push({ title, note: said(l), page, thread: String(l.thread_id), kind: "message" });
   return out;
 }
-// How each kind of news looks in the toaster: a person needed wears the Needs you glyph in violet, as everywhere; a
-// message its bubble; the rest their kind's own glyph.
-const newsLook = {
-  ask: ["info", AlertCircle, "needsYou"],
-  done: ["success", undefined, undefined],
-  failed: ["error", undefined, undefined],
-  message: ["info", MessageSquare, undefined],
-} as const;
-// Each move `news` finds as one toast, with Open going straight to it, and as an OS notification the main process
-// raises only while the window is away. Both read the same plain line.
+// Asks that land within the notice gap of the last are one burst, counted by thread.
+export type Burst = { at: number; threads: Set<string> };
+export function gather(burst: Burst | undefined, thread: string, at: number): Burst {
+  const threads = new Set(burst && at - burst.at < noticeGap ? burst.threads : []);
+  threads.add(thread);
+  return { at, threads };
+}
+export const askLine = (burst: Burst, title: string) =>
+  burst.threads.size > 1 ? burst.threads.size + " threads need you" : "Needs you: " + title;
+let asks: Burst | undefined;
+// Each move `news` finds is an OS notification the main process raises only while the window is away. In the window
+// only a person needed is a notice, with Open going straight to it: a finished or failed thread and a new message show
+// on their own rows.
 export function tell(was: Home, now: Home, open: string | false | undefined, who: Record<string, string>,
   go: (page: string, thread: string) => void) {
   for (const n of news(was, now, open, who)) {
-    const said = osNotice(n);
-    const [type, Icon, className] = newsLook[n.kind];
-    notify((toast) => toast[type](said.title, {
-      description: said.body,
-      duration: (type === "error" ? errorTime : toastTime)(said.title, said.body),
-      icon: Icon && <Icon />,
-      className,
-      action: { label: "Open", onClick: () => go(n.page, n.thread) },
-    }));
-    window.nova.notify?.(said).catch(() => {});
+    window.nova.notify?.(osNotice(n)).catch(() => {});
+    if (n.kind !== "ask") continue;
+    asks = gather(asks, n.thread, Date.now());
+    notice.needsYou("needs-you", askLine(asks, n.note), () => go(n.page, n.thread));
   }
 }
 // Secondary dialogs and the command palette are never drawn at launch, so they ride the after-first-paint bench chunk.

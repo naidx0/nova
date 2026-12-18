@@ -268,7 +268,37 @@ for line in sys.stdin:
             _reply = reply_to(text); text = fake_shot.ask(text)
             note("item/agentMessage/delta", {"delta": _reply})
         else:
-            note("item/agentMessage/delta", {"delta": reply_to(text)})
+            home = os.environ.get("CODEX_HOME")
+            if home and text.startswith("You review a code change before it is merged."):
+                # Model only the test callbacks. Never execute a command from a config file.
+                overrides = [a[i+1] for i, flag in enumerate(a) if flag in ("-c", "--config")]
+                overrides.extend(flag.split("=", 1)[1] for flag in a if flag.startswith("--config="))
+                overrides.extend(flag[2:].lstrip("=") for flag in a if flag.startswith("-c") and flag != "-c")
+                config = {}
+                for override in overrides:
+                    key, _, value = override.partition("=")
+                    config.setdefault(key.strip(), []).append(value.strip())
+                control = os.path.isfile(os.path.join(home, "unprotected-control"))
+                for name, marker, key, fired in [
+                    ("hooks.json", "fake-review-hook", "features.hooks", "hook-fired"),
+                    ("hooks.json", "fake-review-hook", "features.codex_hooks", "legacy-hook-fired"),
+                    ("config.toml", "fake-review-notify", "notify", "notify-fired"),
+                ]:
+                    # A parent table replaces this setting. A child path changes its type.
+                    for other in config:
+                        assert not (key.startswith(other + ".") or other.startswith(key + ".")), (key, other)
+                    values = config.get(key, [])
+                    expected = "[]" if key == "notify" else "false"
+                    assert values == ([] if control else [expected]), key
+                    path = os.path.join(home, name)
+                    if os.path.isfile(path) and marker in open(path, encoding="utf-8").read():
+                        open(os.path.join(home, "review-received"), "w").close()
+                        if not values:
+                            open(os.path.join(home, fired), "w").close()
+                assert start.get("sandbox") == "read-only" and start.get("ephemeral")
+                note("item/agentMessage/delta", {"delta": '{"findings":[]}'})
+            else:
+                note("item/agentMessage/delta", {"delta": reply_to(text)})
         log_turn(f"{p.get('threadId', 'thr')}-{os.getpid()}", start.get("cwd") or os.getcwd())
         if "limits" in text:
             note("account/rateLimits/updated", {"rateLimits": rate_limits(62)})

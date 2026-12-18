@@ -511,6 +511,22 @@ pub fn dispatch(
         "remote_jobs" => views::remote_jobs(api)?,
         "machine_capabilities" => json!(api.device_capabilities(&s("device")?)?),
         "job_review" => json!(api.job_review(&s("id")?)?),
+        "code_review" => json!(api.code_review(id()?)?),
+        "code_review.start" => {
+            let pick = sequence_core::review::Reviewer {
+                provider: s("provider").unwrap_or_default(),
+                model: s("model").ok(),
+                effort: s("effort").ok(),
+            };
+            json!(seq_shell::rt::block_on(api.code_review_start(id()?, pick))?)
+        }
+        "code_review.cancel" => json!(api.code_review_cancel(id()?)?),
+        "code_review.fix" => {
+            json!(api.code_review_fix(id()?, from_value(p["ids"].clone()).map_err(e)?)?)
+        }
+        "code_review.dismiss" => {
+            json!(api.code_review_dismiss(id()?, from_value(p["ids"].clone()).map_err(e)?)?)
+        }
         "job_events" => {
             let after = p["after"].as_u64().unwrap_or(0);
             json!(api.job_events(&s("id")?, usize::try_from(after).map_err(e)?)?)
@@ -797,7 +813,8 @@ pub fn dispatch(
             json!(replies)
         }
         "tools" => {
-            json!({"catalog":api.tools_catalog()?,"installed":api.connectors_list(None)?.connectors})
+            let v = api.connectors_list(None)?;
+            json!({"catalog":api.tools_catalog()?,"installed":v.connectors,"states":v.states})
         }
         "connect" => json!(api.tools_connect(s("id")?, s("token").ok())?),
         "mcp" => json!(seq_shell::rt::block_on(api.connector_add(

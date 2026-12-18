@@ -752,6 +752,9 @@ pub struct Store {
     /// When true (default in standalone core tests), local threads backfill into sync oplogs automatically.
     /// Peer mode sets this to false so linked machines do not duplicate local threads unasked.
     pub(crate) auto_thread_backfill: bool,
+    /// Where connector launch specs are kept ([`crate::connectors::Spec`]): `None` is this process's credential store
+    /// ([`crate::connectors::use_keychain`]); an in-memory store has a map of its own.
+    pub(crate) specs: Option<std::sync::Arc<dyn crate::connectors::Secrets + Send + Sync>>,
 }
 
 /// Who made artifact `a` (a row of `artifacts a`), as two columns: the member that posted last before it was made (a
@@ -991,6 +994,8 @@ BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT N
 CREATE TRIGGER IF NOT EXISTS routine_runs_kept_ended AFTER INSERT ON routine_runs WHEN new.ended_at IS NOT NULL
 BEGIN DELETE FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL AND id NOT IN (
   SELECT id FROM routine_runs WHERE teammate=new.teammate AND ended_at IS NOT NULL ORDER BY id DESC LIMIT 50); END;
+CREATE TABLE IF NOT EXISTS code_reviews(
+  thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, findings TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- The uid a message written here is logged under, bound when it is written (a streamed reply's to its first row), so
 -- its live event carries it before the log takes it (`memlayers::oplog::THREADS_SCHEMA` binds it, a reply's fold moves
@@ -2759,6 +2764,7 @@ impl Store {
             message_tell: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
+            specs: None,
         };
         // Linking a device must not copy every local thread into the op log. Persist the flag before any
         // import so a rebuild on this connection sees the same answer as `mem_ops_since`.
@@ -2794,6 +2800,7 @@ impl Store {
             message_tell: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
+            specs: None,
         })
     }
     pub fn memory_db() -> Result<Self> {
@@ -2808,6 +2815,7 @@ impl Store {
             message_tell: Default::default(),
             pending_text: Default::default(),
             workers: Default::default(),
+            specs: Some(std::sync::Arc::new(crate::connectors::MemSecrets::default())),
         };
         s.set_auto_thread_backfill(false);
         Ok(s)
@@ -3951,6 +3959,8 @@ impl Store {
             crate::memlayers::oplog::msg_pending(&tx)?;
         }
         tx.commit()?;
+        // A failed review write must never roll back recovery of interrupted chats.
+        self.fail_running_reviews(None, crate::review::STOPPED)?;
         Ok(orphans.len())
     }
     /// The `app_kv` key a `seqd brief` run keeps its process id under while it drives `thread`.
@@ -5499,6 +5509,35 @@ impl Store {
                 r.get(0)
             })
             .optional()
+    }
+
+    pub(crate) fn review_record(&self, id: i64) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT findings FROM code_reviews WHERE thread_id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    pub(crate) fn review_save(&self, id: i64, data: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO code_reviews(thread_id,findings) VALUES(?1,?2)
+            ON CONFLICT(thread_id) DO UPDATE SET findings=excluded.findings",
+            params![id, data],
+        )?;
+        Ok(())
+    }
+
+    /// Only update the status, preserving the previous findings even if publishing new ones failed.
+    pub(crate) fn fail_running_reviews(&self, thread: Option<i64>, reason: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE code_reviews SET findings=json_set(findings,'$.state','failed','$.error',?2)
+             WHERE (?1 IS NULL OR thread_id=?1) AND json_valid(findings) AND json_extract(findings,'$.state')='running'",
+            params![thread,reason],
+        )?;
+        Ok(())
     }
 
     pub fn thread(&self, id: i64) -> Result<Option<Thread>> {

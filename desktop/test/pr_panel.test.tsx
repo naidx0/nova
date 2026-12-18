@@ -590,24 +590,6 @@ test("a repository that deletes merged branches says so, and a required queue of
   })();
 });
 
-test("a superseded read is dropped and read again", async () => {
-  const view = await mount({ status: status(), detail, watch, merge: merge() });
-  const answers: PrPanelData[] = [
-    { status: status({ title: "Overtaken" }), detail, watch, merge: merge(), superseded: true },
-    { status: status({ title: "Newest" }), detail, watch, merge: merge() },
-  ];
-  let reads = 0;
-  g.novaCall = async () => answers[Math.min(reads++, 1)];
-  try {
-    await view.panel("4");
-    assert.ok(!view.host.textContent.includes("Overtaken"));
-    assert.ok(view.host.textContent.includes("Newest"));
-    assert.equal(reads, 2);
-  } finally {
-    await view.done();
-  }
-});
-
 test("during an outage, an event for another request's same head changes nothing", () => {
   const down: PrPanelData = { status: { state: "unknown", why: "HTTP 502" }, detail: null, watch, merge: merge({ state: "merging", can_merge: false }) };
   const other = "https://github.com/acme/shop/pull/22";
@@ -628,25 +610,6 @@ test("the confirmation and the details notice are flat, with no edge", async () 
   assert.ok(rule, "one rule for both cards");
   assert.doesNotMatch(rule, /box-shadow|border:/);
   assert.match(rule, /background: var\(--s1\)/);
-});
-
-test("reads that keep coming back superseded are retried a few times, then at the poll interval, and never drawn", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const view = await mount({ status: status(), detail, watch, merge: merge() });
-  let reads = 0;
-  g.novaCall = async () => (reads++, { status: status({ title: "Overtaken" }), detail, watch, merge: merge(), superseded: true });
-  try {
-    await view.panel("4");
-    assert.equal(reads, 4, "the first read and three at once");
-    assert.ok(!view.host.textContent.includes("Overtaken"));
-    await React.act(async () => t.mock.timers.tick(POLL_MIN));
-    assert.equal(reads, 5, "then one more at the poll interval");
-    await React.act(async () => t.mock.timers.tick(POLL_MIN));
-    assert.equal(reads, 6, "and polling never stops");
-    assert.ok(!view.host.textContent.includes("Overtaken"));
-  } finally {
-    await view.done();
-  }
 });
 
 test("the merge request carries the method its confirmation named", async () => {

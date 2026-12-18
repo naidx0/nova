@@ -163,6 +163,37 @@ export type Home = {
   pilots: Pilot[];
 };
 export type Change = { name: string; add: number | null; del: number | null };
+// A thread's code review (docs/CORE-API.md "Code review"): findings kept with the thread, P1 first.
+export type Severity = "P1" | "P2" | "P3";
+export type FindingStatus = "open" | "fixing" | "fixed" | "dismissed";
+export type ReviewFinding = {
+  id: string;
+  severity: Severity;
+  title: string;
+  why: string;
+  file: string;
+  start: number;
+  end: number;
+  fix?: string;
+  status: FindingStatus;
+  round: number;
+};
+export type Reviewer = { provider: string; model: string | null; effort?: string };
+export type CodeReview = {
+  state: "idle" | "running" | "done" | "failed" | "cancelled";
+  error?: string;
+  reviewer: Reviewer | null;
+  scope: string | null;
+  round: number;
+  next: number;
+  findings: ReviewFinding[];
+  at_ms: number;
+  // Where the thread's folder sits in its repository ("packages/app"); absent at its top.
+  within?: string;
+  reviewers: string[];
+  // The reviewer a new review starts on unless one is picked; null when no agent here can review.
+  suggested: Reviewer | null;
+};
 export type OutputRef = { thread: string } & ({ artifact_id: number } | { message_id: number });
 export type OutputAction = "apps" | "open" | "with" | "look" | "show" | "copy" | "path" | "share";
 export type OutputApp = { name: string; id: string };
@@ -286,7 +317,7 @@ const names: Record<string, string> = {
   monitor: "Desktop",
 };
 export const label = (s: string) => names[s] || s.charAt(0).toUpperCase() + s.slice(1);
-export const tools = ["Files", "Changes", "Terminal", "Browser", "Traces", "Pull request"];
+export const tools = ["Files", "Changes", "Review", "Terminal", "Browser", "Traces", "Pull request"];
 
 // A thread's pull request as the PR panel reads it (`thread_pr_panel`, docs/CORE-API.md, "The PR panel").
 export type Mergeability = "ready" | "conflicts" | "checks_failing" | "waiting" | "blocked" | "draft" | "merged" | "closed";
@@ -352,8 +383,6 @@ export type PrPanelData = {
   watch: PrWatch;
   /** Absent from a read made before the engine held merges. */
   merge?: PrMerge | null;
-  /** A newer read of the thread overtook this one: it changed nothing and the panel drops it. */
-  superseded?: boolean;
 };
 
 export type ProjectScope = { thread?: string; project?: string };
@@ -613,7 +642,19 @@ export type Artifact = {
   language: string;
   path?: string;
 };
+/** What a connector's server last answered (`connectors_list` `states`). */
+export type ServerState = { answer: "ok" | "needs_sign_in" | "broken" | "not_asked"; error?: string };
+/** How a connector's server starts (`connector_launch`, Show command): read from the credential store when asked. */
+export type Spec = { command?: string; args?: string[]; url?: string };
 export type Connector = {
+  instance?: string;
+  /** The command's file name, or the address's scheme and host: all the list keeps of how it starts. */
+  program?: string;
+  host?: string;
+  /** Which save of how it starts the row names (the wrapper's `--rev`). */
+  launch_rev?: string;
+  /** Why it cannot start: the credential store did not give how it starts. */
+  keychain?: string;
   id: string;
   name: string;
   providers: Record<string, boolean>;
@@ -1087,6 +1128,11 @@ export interface DesktopRpc {
   remote_jobs: [NoArgs, { available: boolean; jobs: RemoteJob[] }];
   machine_capabilities: [{ device: string }, CapabilityCard];
   job_review: [{ id: string }, JobReview];
+  code_review: [{ thread: string }, CodeReview];
+  "code_review.start": [{ thread: string; provider?: string; model?: string; effort?: string }, CodeReview];
+  "code_review.cancel": [{ thread: string }, CodeReview];
+  "code_review.fix": [{ thread: string; ids: string[] }, CodeReview];
+  "code_review.dismiss": [{ thread: string; ids: string[] }, CodeReview];
   job_events: [{ id: string; after?: number }, JobState[]];
   audit: [{ limit?: number }, AuditRow[]];
   skills: [{ project?: string }, Skill[]];
@@ -1132,7 +1178,7 @@ export interface DesktopRpc {
       prs: PullRequest[];
     },
   ];
-  tools: [NoArgs, { catalog: Data[]; installed: Connector[] }];
+  tools: [NoArgs, { catalog: Data[]; installed: Connector[]; states: Record<string, ServerState> }];
   connect: [{ id: string; token?: string }, Connector];
   mcp: [
     {
@@ -1270,13 +1316,28 @@ export interface DesktopRpc {
   computer_state: [NoArgs, unknown];
   connector_sign_in_cancel: [{ id: string }, boolean];
   connector_test: [{ id: string }, Data];
+  connector_try: [
+    {
+      draft: { name: string; kind: "stdio" | "http"; command: string; args: string[]; url: string };
+      secrets: Array<{ key: string; place: "env" | "header"; value: string }>;
+    },
+    { tools: string[]; error?: string | null; sign_in: boolean },
+  ];
+  connector_launch: [{ id: string }, Spec];
   mcp_inspect_tools: [{ id: string }, { id: string; name: string; tools: McpTool[] }];
   mcp_test_tool: [{ id: string; tool: string; arguments?: Data }, McpToolRun];
   connectors_import: [
-    { source: string; names: Array<string>; agents: Array<string> },
+    {
+      source: string;
+      names: Array<string>;
+      digests: Record<string, string>;
+      values?: Record<string, Record<string, string>>;
+      agents: Array<string>;
+    },
     Data,
   ];
   connectors_import_scan: [NoArgs, Array<Data>];
+  connectors_import_show: [{ source: string; name: string; digest: string }, Spec];
   connectors_strict_set: [{ on: boolean }, boolean];
   control_list: [{ kind: string; project?: string | null }, Array<ControlItem>];
   control_run_mate: [{ project: string; item_id: string; by: string }, unknown];

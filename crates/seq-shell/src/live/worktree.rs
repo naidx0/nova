@@ -16,9 +16,6 @@ pub(crate) struct EventsPollCounts {
     pub(crate) parked: AtomicU64,
 }
 
-/// How much of a worktree's patch the `worktree` tool's diff returns to a lead.
-pub const WORKTREE_PATCH_MAX: usize = 16 * 1024;
-
 /// A writing side thread's worktree as the UI shows it (`thread://spawned`, `thread://report`, `thread://worktree`):
 /// its branch, and while it is there its folder and the lines it adds and removes against the merge base.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -151,7 +148,7 @@ impl Live {
     }
 
     /// Side thread `tid`'s worktree as recorded, while it is still there.
-    pub(super) fn worktree_of(&self, tid: i64) -> Result<worktree::Worktree, String> {
+    pub(crate) fn worktree_of(&self, tid: i64) -> Result<worktree::Worktree, String> {
         let (dir, from) = self
             .store
             .guard()
@@ -363,55 +360,68 @@ impl Live {
     /// good read lands in `threads.pr_state` (and back-fills `pr` when gh names a URL we had not stored) so the
     /// session row stays truthful between reads.
     pub async fn thread_pr_status(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        self.read_pr(tid, path, None, None).await
+        self.pr_read(tid, crate::pr_read::Ask::Status, path)
+            .await
+            .status
     }
 
-    async fn read_pr(
+    /// One read of thread `tid`'s request and everything it changes; only the thread's reader runs it
+    /// (`crate::pr_read`). With `link`, it reads the request a turn's reply named instead of the stored or branch's
+    /// one. Writes are checked and set under the store's lock: a link is stored only when no request is (the same
+    /// request answers its status, another answers none), and a read of the stored or branch's request writes only
+    /// while the stored request is still the one it read, else it reads again, three reads at most, then answers
+    /// unknown. A store that cannot say which request is stored writes nothing and answers unknown.
+    pub(crate) async fn read_pr(
+        &self,
+        tid: i64,
+        path: std::ffi::OsString,
+        mut panel: Option<&mut Value>,
+        link: Option<crate::pr_read::Candidate>,
+    ) -> Value {
+        for _ in 0..3 {
+            let read = self.read_pr_once(tid, path.clone(), panel.as_deref_mut(), link.clone());
+            if let Some(v) = read.await {
+                return v;
+            }
+        }
+        json!({ "state": "unknown", "why": "The pull request changed while Nova read it. Try again." })
+    }
+
+    /// One attempt of [`Self::read_pr`]: `None` when the stored request changed under it and it wrote nothing.
+    async fn read_pr_once(
         &self,
         tid: i64,
         path: std::ffi::OsString,
         panel: Option<&mut Value>,
-        reply: Option<(String, std::ops::RangeInclusive<i64>)>,
-    ) -> Value {
+        link: Option<crate::pr_read::Candidate>,
+    ) -> Option<Value> {
         let (dir, url) = {
             let s = self.store.guard();
-            let Some(t) = s.thread(tid).ok().flatten() else {
-                return json!({ "state": "none" });
-            };
-            let dir = s
-                .thread_worktree(tid)
-                .ok()
-                .flatten()
-                .map(|(w, _)| w)
-                .filter(|w| std::path::Path::new(w).is_dir())
-                .or(t.project);
-            let Some(dir) = dir else {
-                return json!({ "state": "none" });
-            };
-            (
-                std::path::PathBuf::from(dir),
-                s.session_pr(tid).ok().flatten(),
-            )
+            let target = read_target(
+                s.thread(tid)
+                    .map(|t| t.map(|t| t.project))
+                    .map_err(crate::e),
+                s.thread_worktree(tid)
+                    .map(|w| w.map(|(w, _)| w))
+                    .map_err(crate::e),
+                s.session_pr(tid).map_err(crate::e),
+            );
+            match target {
+                Ok(Some((dir, url))) => (std::path::PathBuf::from(dir), url),
+                Ok(None) => return Some(json!({ "state": "none" })),
+                Err(why) => return Some(json!({ "state": "unknown", "why": why })),
+            }
         };
         let off = self.gh_off();
         let (at, gh_path) = (dir.clone(), path.clone());
-        let discovering = reply.is_some();
-        // This thread's read generation: a read that a newer one overtook leaves no trace (no store write, event,
-        // watch step, merge book entry or settle) and answers `superseded`.
-        let generation = {
-            let mut reads = self.pr_reads.guard();
-            let g = reads.entry(tid).or_default();
-            *g += 1;
-            *g
-        };
-        let current = || self.pr_reads.guard().get(&tid) == Some(&generation);
-        // A panel read feeds the merge book: its ticket is taken before GitHub is asked, so a slower read lands nothing.
-        // A good read lands under the URL GitHub names (a request found by its branch has none stored yet).
+        let (discovering, read_url) = (link.is_some(), url.clone());
+        // A panel read feeds the merge book: its ticket is taken before GitHub is asked, so a slower read of the same
+        // request (another thread's) lands nothing. A good read lands under the URL GitHub names.
         let merge_read = panel
             .is_some()
             .then(|| (url.clone(), self.pr_merges.guard().ticket()));
         let read = crate::rt::spawn_blocking(move || {
-            if let Some((reply, turn)) = reply {
+            if let Some((reply, turn)) = link {
                 let (target, number) =
                     worktree::linked_pr(&dir, &reply).ok_or("no pull request")?;
                 let st = worktree::pr_status(&dir, Some(&target), &path, &off)?;
@@ -429,42 +439,21 @@ impl Live {
                 }
                 return Ok(st);
             }
-            worktree::pr_status(&dir, url.as_deref(), &path, &off)
+            worktree::pr_status(&dir, read_url.as_deref(), &path, &off)
         })
         .await;
-        match read {
+        Some(match read {
             Ok(Ok(st)) => {
-                if discovering && !matches!(self.store.guard().session_pr(tid), Ok(None)) {
-                    return json!({"state":"none"});
-                }
-                let detail = if let Some(panel) = panel.filter(|_| !st.url.is_empty()) {
-                    let url = st.url.clone();
-                    let read = self
-                        .gh_read(&at, &gh_path, move |d, p, o| {
-                            worktree::pr_detail(d, &url, p, o)
-                        })
-                        .await;
-                    *panel = match &read {
-                        Ok(d) => json!(d),
-                        Err(e) => json!({"error": e}),
-                    };
-                    Some(read)
-                } else {
-                    None
-                };
-                let mut v =
-                    serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }));
-                v["mergeability"] = json!(st.mergeability());
-                if !current() {
-                    v["superseded"] = json!(true);
-                    return v;
-                }
                 // A state that changed since the last read is worktree news: emit once, so the pane and the session
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
-                let (changed, was_eligible) = {
+                let kept = 'store: {
                     let s = self.store.guard();
+                    let stored = match may_write(discovering, &url, s.session_pr(tid), &st.url) {
+                        Ok(Some(now)) => now.unwrap_or_default(),
+                        Ok(None) => break 'store Ok(None),
+                        Err(e) => break 'store Err(e),
+                    };
                     let was = s.session_pr_state(tid).ok().flatten();
-                    let stored = s.session_pr(tid).ok().flatten().unwrap_or_default();
                     let _ = s.set_session_pr_state(tid, Some(&st.state));
                     if !st.url.is_empty() {
                         let _ = s.set_session_pr(tid, &st.url);
@@ -472,10 +461,18 @@ impl Live {
                     let eligible = |pr: &str, state: Option<&str>| {
                         !pr.is_empty() && !matches!(state, Some("merged" | "closed"))
                     };
-                    (
+                    Ok(Some((
                         was.as_deref() != Some(st.state.as_str()),
                         eligible(&stored, was.as_deref()),
-                    )
+                    )))
+                };
+                // Another request is stored now (`worktree_ship`): a link is not stored over it, and a read of the
+                // old one writes nothing and reads again. A store that cannot say writes nothing (fail closed).
+                let (changed, was_eligible) = match kept {
+                    Ok(Some(kept)) => kept,
+                    Ok(None) if discovering => return Some(json!({ "state": "none" })),
+                    Ok(None) => return None,
+                    Err(e) => return Some(json!({ "state": "unknown", "why": e })),
                 };
                 // Wake the poll only when this read made the thread newly eligible for it: this read runs
                 // inside the poll's own pass, so a notify on every open request would spin the loop.
@@ -494,6 +491,21 @@ impl Live {
                         self.emit_worktree(tid, "ship", &view, json!({ "pr_state": st.state }));
                     }
                 }
+                let detail = if let Some(panel) = panel.filter(|_| !st.url.is_empty()) {
+                    let url = st.url.clone();
+                    let read = self
+                        .gh_read(&at, &gh_path, move |d, p, o| {
+                            worktree::pr_detail(d, &url, p, o)
+                        })
+                        .await;
+                    *panel = match &read {
+                        Ok(d) => json!(d),
+                        Err(e) => json!({"error": e}),
+                    };
+                    Some(read)
+                } else {
+                    None
+                };
                 if let Some((_, ticket)) = merge_read.as_ref().filter(|_| !st.url.is_empty()) {
                     let seen = detail.as_ref().and_then(|d| d.as_ref().ok()).map(|d| {
                         crate::pr_merge::Seen {
@@ -510,37 +522,27 @@ impl Live {
                     });
                     self.pr_merge_read(tid, &st.url, *ticket, seen);
                 }
-                let post = crate::pr_watch::Post {
-                    generation,
-                    st: st.clone(),
-                    dir: at.clone(),
-                    path: gh_path.clone(),
-                    detail,
-                };
-                self.pr_watch_post(tid, post).await;
-                // The watch may have waited on GitHub: a read overtaken meanwhile wakes no routine. A merged or closed
-                // request settles all the same, since no newer read can unmerge it.
-                if !current() {
-                    if matches!(st.state.as_str(), "merged" | "closed") {
-                        self.pr_settle(tid, &st.state);
-                    }
-                    v["superseded"] = json!(true);
-                    return v;
-                }
+                self.pr_watch_step(tid, &st, &at, &gh_path, detail).await;
                 // Item 11: checks that went from none failing to some wake the routines on `ci_failed`.
                 crate::routines::note_checks(tid, st.checks.1);
                 if matches!(st.state.as_str(), "merged" | "closed") {
                     self.pr_settle(tid, &st.state);
                 }
+                let mut v =
+                    serde_json::to_value(&st).unwrap_or_else(|_| json!({ "state": "unknown" }));
+                v["mergeability"] = json!(st.mergeability());
                 v
             }
-            Ok(Err(e)) if e == "no pull request" && !current() => {
-                json!({ "state": "none", "superseded": true })
-            }
-            Ok(Err(e)) if e == "no pull request" => json!({ "state": "none" }),
-            Ok(Err(e)) if !current() => json!({ "state": "unknown", "why": e, "superseded": true }),
-            Err(e) if !current() => {
-                json!({ "state": "unknown", "why": e.to_string(), "superseded": true })
+            Ok(Err(e)) if e == "no pull request" => {
+                // No request for the branch, but one was shipped meanwhile: read that one.
+                if !discovering {
+                    match self.store.guard().session_pr(tid) {
+                        Err(e) => return Some(json!({ "state": "unknown", "why": crate::e(e) })),
+                        Ok(now) if now != url => return None,
+                        Ok(_) => {}
+                    }
+                }
+                json!({ "state": "none" })
             }
             Ok(Err(e)) => {
                 self.pr_watch_unread(tid);
@@ -556,7 +558,7 @@ impl Live {
                 }
                 json!({ "state": "unknown", "why": e.to_string() })
             }
-        }
+        })
     }
 
     /// Land one panel read in the merge book, and tell the panel (`thread://pr_merge`) when what it draws changed.
@@ -579,11 +581,11 @@ impl Live {
         );
     }
 
-    /// Everything thread `tid`'s PR panel draws: `{status, detail, watch}` (docs/CORE-API.md, "The PR panel"). Past a
-    /// status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
+    /// Everything thread `tid`'s PR panel draws: `{status, detail, watch, merge}` (docs/CORE-API.md, "The PR panel").
+    /// Past a status that names no request nothing more is read, so an unreachable GitHub shows no stale comments.
     pub async fn thread_pr_panel(&self, tid: i64, path: std::ffi::OsString) -> Value {
-        let mut detail = Value::Null;
-        let status = self.read_pr(tid, path, Some(&mut detail), None).await;
+        let read = self.pr_read(tid, crate::pr_read::Ask::Panel, path).await;
+        let status = read.status;
         let merge = match status["state"].as_str() {
             Some("none") => Value::Null,
             Some("unknown") => {
@@ -595,11 +597,7 @@ impl Live {
                 status["head_sha"].as_str(),
             ),
         };
-        let mut v = json!({ "status": status, "detail": detail, "watch": self.pr_watch_state(tid), "merge": merge });
-        if status["superseded"] == true {
-            v["superseded"] = json!(true);
-        }
-        v
+        json!({ "status": status, "detail": read.detail, "watch": self.pr_watch_state(tid), "merge": merge })
     }
 
     /// Merge thread `tid`'s pull request at the head and base the panel showed, deleting its branch on GitHub with
@@ -641,7 +639,9 @@ impl Live {
     }
 
     /// Run one started merge to its end. Its attempt stays held in the book until gh ends, even past the wait, so no
-    /// second merge of the head can start while this one may still land; the answer then lands with a fresh read.
+    /// second merge of the head can start while this one may still land. GitHub's answer is confirmed by a fresh read
+    /// through the thread's reader, and only a read of this merge's own request counts: a thread linked to another
+    /// request since, or a read that cannot say, leaves the attempt unconfirmed (`unknown`), never merged.
     async fn pr_merge_run(
         &self,
         tid: i64,
@@ -670,18 +670,11 @@ impl Live {
             }
         };
         let answer = match done {
-            // GitHub took it: a fresh read says whether it landed or waits in a queue (and settles the thread). A read
-            // another one overtook says nothing, so it reads again, a few times at most.
             Ok(Ok(())) => {
-                let mut state = None;
-                for _ in 0..3 {
-                    let read = self.thread_pr_panel(tid, path.clone()).await;
-                    if read["superseded"] != true {
-                        state = read["status"]["state"].as_str().map(String::from);
-                        break;
-                    }
-                }
-                Ok(match state.as_deref() {
+                let read = self.thread_pr_panel(tid, path).await;
+                let status = &read["status"];
+                let ours = status["url"].as_str().is_some_and(|u| same_pr(u, &url));
+                Ok(match status["state"].as_str().filter(|_| ours) {
                     Some("merged") => Some(true),
                     Some("open" | "draft") => Some(false),
                     _ => None,
@@ -707,8 +700,12 @@ impl Live {
         path: std::ffi::OsString,
     ) {
         if reply.contains("/pull/") && matches!(self.store.guard().session_pr(tid), Ok(None)) {
-            self.read_pr(tid, path, None, Some((reply.into(), turn)))
-                .await;
+            self.pr_read(
+                tid,
+                crate::pr_read::Ask::Discover((reply.into(), turn)),
+                path,
+            )
+            .await;
         }
     }
 
@@ -1302,7 +1299,7 @@ impl Live {
         }
     }
 
-    /// One action on side thread `tid`'s worktree, for its lead's `worktree` tool and the app's commands: `diff` (the
+    /// One action on side thread `tid`'s worktree, for the desktop and the lead's `worktree` tool: `diff` (desktop only, the
     /// patch cut at `patch_max`), `commit` (`message`), `merge` (the project's push and merge gates on the result, each
     /// run kept in the gate history; merged, the worktree and its branch are removed) or `discard` (over uncommitted
     /// changes only with `force`, the person's). Refused while the thread is still working, except a diff. Blocking.
@@ -1396,4 +1393,47 @@ impl Live {
         .map_err(|e| e.to_string())?;
         Ok(out)
     }
+}
+
+/// Whether a read may write the request GitHub answered, `read`, while the thread stores `now`: a turn's link (`link`)
+/// only over no request or the same one, a read of the stored or branch's request only while what it `began` with is
+/// still stored. `Some` with the URL it checked when the read may write, so the write never looks the store up again;
+/// `None` when the read lost to another request; an error when the store cannot say what is stored: nothing is written
+/// (fail closed).
+pub(super) fn may_write<E: std::fmt::Display>(
+    link: bool,
+    began: &Option<String>,
+    now: Result<Option<String>, E>,
+    read: &str,
+) -> Result<Option<Option<String>>, String> {
+    let now = now.map_err(crate::e)?;
+    let ours = match &now {
+        Some(now) if link => same_pr(now, read),
+        now => link || now == began,
+    };
+    Ok(ours.then_some(now))
+}
+
+/// Where a read runs and the request stored for it: `Ok(None)` when the thread is gone or has no folder (the answer is
+/// none), an error when the store cannot say any of the three, checked before anything else (the answer is unknown:
+/// fail closed). A worktree no longer on disk falls back to the project folder.
+pub(super) fn read_target(
+    project: Result<Option<Option<String>>, String>,
+    worktree: Result<Option<String>, String>,
+    pr: Result<Option<String>, String>,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let (project, worktree, pr) = (project?, worktree?, pr?);
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    let dir = worktree
+        .filter(|w| std::path::Path::new(w).is_dir())
+        .or(project);
+    Ok(dir.map(|dir| (dir, pr)))
+}
+
+/// Whether two request links name the same request: case and a trailing slash aside.
+fn same_pr(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/')
+        .eq_ignore_ascii_case(b.trim_end_matches('/'))
 }

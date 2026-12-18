@@ -50,9 +50,24 @@ function png(width, height) {
   ]);
 }
 const reply = join(world, "reply.md");
+// What the reviewer finds in the coding thread's change below: one finding of each severity on its two files.
+const reviewReply = join(world, "review.md");
+writeFileSync(reviewReply, "I read the diff and both files it touches.\n\n```json\n" + JSON.stringify({
+  findings: [
+    { severity: "P1", title: "A missing section throws before it is checked",
+      why: "pageTitle() calls section.trim() first, so a caller that passes no section crashes instead of getting Studio.",
+      file: "navigation.ts", start: 2, end: 2, fix: "Trim section ?? '' so a missing section falls back to Studio." },
+    { severity: "P2", title: "The workspace name is fixed to Studio",
+      why: "Every title ends in Studio, so pages in any other workspace show the wrong name.",
+      file: "navigation.ts", start: 3, end: 3, fix: "Take the workspace name as a second argument." },
+    { severity: "P3", title: "The test covers only the empty title",
+      why: "navigation.test.ts checks the fallback but not a named section, so a broken separator would still pass.",
+      file: "navigation.test.ts", start: 3, end: 3 },
+  ],
+}) + "\n```\n");
 const env = makeWorld(
   { world, evidence },
-  { env: ["FAKE_REPLY_MS=50"], reply },
+  { env: ["FAKE_REPLY_MS=50", "FAKE_REVIEW_FILE=" + reviewReply], reply },
   fileURLToPath(import.meta.url),
 );
 env.PATH +=
@@ -547,8 +562,10 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), "440");
   await dragEdge(-130);
   assert.equal(await sideWidth(), 304, "310px settles on 304");
-  // Settle slides the row out and says so in the one toaster, dressed as the update sheet's glass above the composer;
-  // Undo puts it back.
+  // Settle slides the row out and says so in one quiet line in place of the thread's title in the top bar, the update
+  // sheet's glass, covering no control and nothing in the sidebar; Undo puts it back. The person clicked: the window is theirs, whatever the
+  // desktop's focus is while this runs (in-app notices wait for a window in front).
+  await page.evaluate(() => (Document.prototype.hasFocus = () => true));
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
     const mine = page.locator(".threadRow[data-current=true]");
@@ -556,7 +573,7 @@ try {
     await mine.getByTitle("Settle", { exact: true }).click();
     const toast = page.locator(".toast").filter({ hasText: "Settled" });
     await toast.waitFor();
-    // A pointer on the stack holds it.
+    // A pointer on it holds it.
     await toast.hover();
     // The Settled shelf starts shut, so the row leaves the list.
     await mine.waitFor({ state: "detached" });
@@ -567,21 +584,42 @@ try {
       probe.remove();
       const card = getComputedStyle(el);
       const title = el.querySelector(".toastTitle");
-      const composer = document.querySelector(".composerArea")?.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const slotEl = el.closest(".noticeSlot");
+      const bar = el.closest("header")?.getBoundingClientRect();
+      const slot = slotEl?.getBoundingClientRect();
+      const reachable = [...document.querySelectorAll("main > header button, .sidebar > .line button")].filter((b) => !el.contains(b))
+        .every((b) => {
+          const r = b.getBoundingClientRect();
+          return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+        });
+      const clear = (sel) => [...document.querySelectorAll(sel)].every((n) => {
+        const r = n.getBoundingClientRect();
+        return r.right <= box.left || r.left >= box.right || r.bottom <= box.top || r.top >= box.bottom;
+      });
       return {
         glass: card.backgroundColor === glass && card.backdropFilter.includes("blur(40px)"),
-        eyebrow: !!title && getComputedStyle(title).textTransform === "uppercase",
-        icon: !!el.querySelector(".toastIcon svg"),
+        line: !!title && getComputedStyle(title).whiteSpace === "nowrap" && box.height <= 30,
+        // Undo is the plain line: no glyph of its kind (its action wears the undo shape only as a glyph).
+        icon: [...el.querySelectorAll(".toastIcon")].some((n) => getComputedStyle(n).display !== "none"),
         // The close button is the kit's ghost action: no fill at rest, in either theme.
         close: getComputedStyle(el.querySelector(".toastClose")).backgroundColor,
-        above: composer ? composer.top - el.getBoundingClientRect().bottom : null,
+        // In the title's box, where the title starts, level with the bar's middle; the title's text alone hidden.
+        bar: !!bar && !!slot && box.left >= slot.left && box.right <= slot.right && box.top >= bar.top && box.bottom <= bar.bottom
+          && Math.abs(box.left - slot.left) <= 1
+          && Math.abs(box.top + box.height / 2 - (bar.top + bar.height / 2)) <= 1
+          && getComputedStyle(slotEl.querySelector(":scope > b")).visibility === "hidden",
+        clear: clear(".transcript") && clear(".composer") && clear(".sidebar") && reachable,
+        count: document.querySelectorAll("[data-sonner-toast]").length,
       };
     });
-    assert.ok(look.glass, "the toast wears the update sheet's glass");
-    assert.ok(look.eyebrow, "its title is the sheet's eyebrow over the thread's title");
-    assert.ok(look.icon, "its icon says what kind of notice it is");
+    assert.ok(look.glass, "the notice wears the update sheet's glass");
+    assert.ok(look.line, "it is one line");
+    assert.ok(!look.icon, "Undo is the plain line: no glyph");
     assert.equal(look.close, "rgba(0, 0, 0, 0)", "its close button has no fill at rest in " + theme);
-    assert.ok(look.above !== null && look.above >= 12, "it stands clear above the composer: " + look.above);
+    assert.ok(look.bar, "it stands in for the thread's title in the top bar");
+    assert.ok(look.clear, "it covers no control, nothing in the sidebar, the transcript nor the composer");
+    assert.equal(look.count, 1, "one notice at a time");
     assert.ok(await toast.getByRole("button", { name: "Dismiss", exact: true }).isVisible(), "it has a close button");
     await page.waitForTimeout(450);
     await page.screenshot({ path: join(evidence, "shots", "toast-" + theme + ".png") });
@@ -757,6 +795,91 @@ try {
   await page.waitForFunction(() =>
     document.activeElement?.classList.contains("xterm-helper-textarea"),
   );
+  await click("Close tools");
+  // Code review: the reviewer the person picks reads the thread's changes and lists findings, P1 first; Fix selected
+  // sends the chosen ones to the thread's own agent as one message.
+  await btn("Tools");
+  await btn("Changes");
+  await click("Review these changes before you merge");
+  const review = page.locator(".benchPane[data-tool=Review] .review");
+  await review.getByRole("button", { name: "Review changes" }).waitFor();
+  // The suggested reviewer is another agent than the writer's (Claude here); this review picks Claude's own model.
+  assert.notEqual(await review.locator(".model").innerText(), "No reviewer");
+  await snap("review-idle");
+  // With no available reviewer the panel cannot send a request, even with a saved suggestion.
+  const toggleReviewers = async () => {
+    await click("Settings");
+    await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
+    for (const id of ["claude", "codex"]) {
+      await page.locator(`.sheet .providerCard[data-provider="${id}"]`).click();
+      await page.locator(`.sheet .providerPanel[data-provider="${id}"]`).getByLabel(/ in the model picker$/).first().click();
+    }
+    await click("Close settings");
+  };
+  await toggleReviewers();
+  await review.getByText("No reviewer", { exact: true }).waitFor();
+  assert.ok(await review.getByRole("button", { name: "Review changes" }).isDisabled());
+  await snap("review-offline");
+  await toggleReviewers();
+  await review.locator(".model").click();
+  if (await page.locator(".picker .pickModel").count()) await page.locator(".picker .pickModel").click();
+  await page.locator(".picker .pickProvider").filter({ has: page.locator("h4", { hasText: "Claude" }) })
+    .locator(".modelRow button.grow").first().click();
+  // The picker stays open for the effort; its trigger closes it.
+  await review.locator(".model").click();
+  await page.locator(".picker").waitFor({ state: "detached" });
+  const findingsReply = readFileSync(reviewReply, "utf8");
+  const again = review.getByRole("button", { name: "Review again" });
+  writeFileSync(reviewReply, "I could not finish the review.");
+  writeFileSync(reviewReply + ".hold", "");
+  await review.getByRole("button", { name: "Review changes" }).click();
+  await review.locator(".reviewState").waitFor();
+  assert.ok(await again.isDisabled());
+  await snap("review-running");
+  rmSync(reviewReply + ".hold");
+  await review.locator(".reviewError").waitFor();
+  await snap("review-failed");
+  writeFileSync(reviewReply, JSON.stringify({ findings: [] }));
+  await again.click();
+  await review.locator(".reviewClean").waitFor();
+  await snap("review-nothing-left");
+  writeFileSync(reviewReply, findingsReply);
+  await again.click();
+  await review.locator(".finding").nth(2).waitFor();
+  assert.deepEqual(await review.locator(".finding > .sev").allInnerTexts(), ["P1", "P2", "P3"]);
+  // The scope is the folder's uncommitted change against HEAD, the files the earlier steps left included.
+  assert.match(await review.locator(".reviewScope").innerText(), /^\d+ files changed, \+\d+ -\d+, \d+ uncommitted on \S+$/);
+  await review.getByRole("checkbox", { name: "Choose A missing section throws before it is checked" }).check();
+  await review.getByRole("checkbox", { name: "Choose The workspace name is fixed to Studio" }).check();
+  await review.getByRole("button", { name: "Fix selected (2)" }).waitFor();
+  await snap("review");
+  const answered = await page.locator(".transcript article").count();
+  await review.getByRole("button", { name: "Fix selected (2)" }).click();
+  await review.locator(".finding[data-status=fixing]").nth(1).waitFor();
+  assert.equal(await review.locator(".finding[data-status=open]").count(), 1);
+  await page.locator(".transcript").getByText("Fix these findings", { exact: false }).first().waitFor();
+  // The thread's agent answers the fix message, then settles.
+  await page.locator(".transcript article").nth(answered).waitFor();
+  await page.locator(".working").waitFor({ state: "detached" });
+  await snap("review-fixing");
+  const longPath = "src/navigation/" + "workspace-navigation-section-with-an-optional-title-".repeat(3) + "fallback.ts";
+  writeFileSync(reviewReply, JSON.stringify({
+    findings: [{
+      severity: "P2", title: "A section with no title drops the workspace name from the navigation bar after a refresh",
+      why: "The fallback runs when the section is empty, but a section made of spaces reaches the title formatter first. The next refresh then replaces the workspace name with a blank label.",
+      file: longPath, start: 108, end: 114, fix: "Trim the section before choosing the fallback and cover a title made of spaces in the navigation test.",
+    }],
+    resolved: ["f1", "f2", "f3"],
+  }));
+  await again.click();
+  const longPlace = review.getByRole("button", { name: longPath + ":108-114" });
+  await longPlace.waitFor();
+  assert.ok(await longPlace.evaluate(el => getComputedStyle(el).overflowWrap === "anywhere" && el.scrollWidth <= el.clientWidth));
+  assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await snap("review-long-text");
+  // A finding's place opens its file at that line in Files.
+  await review.getByRole("button", { name: "navigation.test.ts:3" }).click();
+  await page.locator(".benchPane[data-tool=Files] .cm-content").waitFor();
   await click("Close tools");
   // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
   // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.

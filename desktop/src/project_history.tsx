@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { reason, rpc, subscribe, type Data, type HistoryItem, type Imported } from "./api";
+import { notice } from "./message_base";
 
 export function seenKeys(items: HistoryItem[]) {
   return [...new Set(items.flatMap(i => [i.key, i.key.split(":")[0] + ":" + i.file]))];
@@ -101,6 +102,8 @@ export default function HistorySheet({ first, visible, ready, background, backgr
       const open = dialog.current?.open;
       await dismiss();
       const note = added ? `Imported ${added} ${added === 1 ? "thread" : "threads"}` : "No new threads";
+      // Nothing came in and some of it failed: say so wherever the person is; Settings keeps its own line too.
+      if (!added && failed) notice.background("import-fail", `Couldn’t import ${failed}`);
       if (!open && failed) {
         backgroundFailure(added ? note + ". Couldn’t read " + failed + "." : "Import failed. Check your folders and try again.");
         return;

@@ -61,12 +61,14 @@ pub mod peers;
 #[cfg(test)]
 mod pilot_morning_tests;
 pub mod pr_merge;
+pub(crate) mod pr_read;
 pub mod pr_watch;
 pub mod provider_env;
 pub mod provider_install;
 pub mod provider_status;
 pub mod providers;
 pub mod receipt;
+pub mod review;
 pub mod routines;
 pub mod savelog;
 pub mod services;

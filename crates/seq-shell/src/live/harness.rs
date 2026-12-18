@@ -853,6 +853,11 @@ impl Harness for AppHarness {
             .await
     }
 
+    fn connector_current(&self, connector: &str, rev: &str) -> bool {
+        let row = self.0.store.guard().connector_launch_rev(connector);
+        !rev.is_empty() && row.ok().flatten().as_deref() == Some(rev)
+    }
+
     async fn connector_run_authorize(
         &self,
         caller: &Caller,
@@ -866,14 +871,26 @@ impl Harness for AppHarness {
             .get(&caller.run_id)
             .cloned()
             .unwrap_or_default();
-        Ok(registered.iter().any(|argv| {
+        let registered = registered.iter().any(|argv| {
             argv == args
                 && argv
                     .iter()
                     .position(|a| a == "--id")
                     .and_then(|i| argv.get(i + 1))
                     .is_some_and(|id| id == connector)
-        }))
+        });
+        // The run was launched from one save of the row: once it is removed and added again, or its command line
+        // changes, that save is gone and its wrapper starts nothing.
+        let rev = sequence_core::connectors::wrapper_opt(args, "--rev").unwrap_or_default();
+        let current = self
+            .0
+            .store
+            .guard()
+            .connector(connector)
+            .ok()
+            .flatten()
+            .is_some_and(|c| !rev.is_empty() && c.launch_rev == rev);
+        Ok(registered && current)
     }
 
     async fn connector_http(
@@ -1747,6 +1764,11 @@ impl Harness for AppHarness {
         // The check above is repeated with the claim, in one call under the store lock: of two calls that race, one
         // runs the turn and the other is told the thread is working (security review of ux-w17, M1).
         let (noted, prompt_id) = {
+            // A review holds this reservation until its snapshot is complete. The claim then marks the turn queued.
+            let _start = live
+                .run_ids
+                .reserve_start(thread_id)
+                .map_err(|why| HarnessError::NoTeam(why.into()))?;
             let s = live.store.guard();
             let (_, prompt_id) =
                 sequence_core::team::claim_turn_for_run(&s, parent, thread_id, prompt, &run_id)
@@ -2457,24 +2479,23 @@ impl Harness for AppHarness {
         let lead = self.lead_within_depth(caller)?;
         sequence_core::team::owned(&self.0.store.guard(), lead, args.thread_id)
             .map_err(HarnessError::NoTeam)?;
-        if args.action != "diff" {
-            self.owner_allows(caller, || {
-                let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;
-                ask["prompt"] = json!(args.message);
-                Ok(ask)
-            })
-            .await?;
+        // Socket callers can bypass the MCP descriptor. Only worktree writes reach the desktop handler.
+        if !matches!(args.action.as_str(), "commit" | "merge" | "discard") {
+            return Err(HarnessError::Failed(format!(
+                "worktree has no action {:?}",
+                args.action
+            )));
         }
+        self.owner_allows(caller, || {
+            let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;
+            ask["prompt"] = json!(args.message);
+            Ok(ask)
+        })
+        .await?;
         let live = self.0.clone();
         let a = args.clone();
         crate::rt::spawn_blocking(move || {
-            live.worktree_action(
-                a.thread_id,
-                &a.action,
-                a.message.as_deref(),
-                false,
-                WORKTREE_PATCH_MAX,
-            )
+            live.worktree_action(a.thread_id, &a.action, a.message.as_deref(), false, 0)
         })
         .await
         .map_err(|e| HarnessError::Failed(e.to_string()))?

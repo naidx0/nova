@@ -318,6 +318,9 @@ pub struct Live {
     pub worktree_made: std::sync::OnceLock<WorktreeMade>,
     /// Side threads whose turn runs on another of the person's computers (17d), by task id.
     remote: Mutex<HashMap<String, RemoteSide>>,
+    pub(crate) review_slots: Arc<sequence_core::agent_slots::AgentSlots>,
+    /// Cancellation handles by parent, held from the snapshot through publication.
+    pub(crate) reviews: Mutex<HashMap<i64, crate::review::ActiveReview>>,
     /// The agent CLIs on this computer (`seq_clis::detect`); a test names the fake ones here, so no real
     /// CLI is ever started or asked for its status.
     detect: Box<dyn Fn() -> Vec<DetectedCli> + Send + Sync>,
@@ -347,14 +350,14 @@ pub struct Live {
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
     pub(crate) switch_checked: Mutex<HashMap<i64, SwitchBinding>>,
     pub(crate) pr_wake: Arc<Notify>,
-    /// Each watched thread's watch worker: the newest read posted, stepped one at a time (`crate::pr_watch`).
-    pub(crate) pr_watchers: Mutex<HashMap<i64, crate::pr_watch::Mailbox>>,
     /// Every in-app merge of a pull request, by URL and head commit (`crate::pr_merge`).
     pub(crate) pr_merges: Mutex<crate::pr_merge::Book>,
-    /// Each thread's newest pull request read, by generation: a read another overtook leaves no trace.
-    pub(crate) pr_reads: Mutex<HashMap<i64, u64>>,
-    /// Empty in the app: a test's hook that runs once a watch step has its follow-up ready, just before it decides.
-    pub(crate) pr_watch_before_send: Mutex<Option<crate::pr_watch::BeforeSend>>,
+    /// Each thread's pull request reader (`crate::pr_read`): one read at a time per thread.
+    pub(crate) pr_readers: Mutex<HashMap<i64, crate::pr_read::Slot>>,
+    /// Called as each pull request read begins; empty in the app.
+    pub(crate) pr_read_hook: Mutex<Option<crate::pr_read::Hook>>,
+    /// This app, for the tasks it starts on its own (`crate::pr_read`).
+    pub(crate) me: std::sync::Weak<Live>,
     pub(crate) events_wake: Arc<Notify>,
     pub(crate) automations_wake: Arc<Notify>,
     pub(crate) teammates_wake: Arc<Notify>,
@@ -853,7 +856,8 @@ impl Live {
         {
             eprintln!("could not recover Pilot task results: {e}");
         }
-        let live = Arc::new(Live {
+        let live = Arc::new_cyclic(|me| Live {
+            me: me.clone(),
             card_waiters: Mutex::default(),
             browser: crate::browser::BrowserHub::new(data.clone(), hub.clone()),
             store,
@@ -892,6 +896,12 @@ impl Live {
             guest_preview: Default::default(),
             actions: Default::default(),
             worktree_made: Default::default(),
+            review_slots: if cfg!(test) {
+                sequence_core::agent_slots::AgentSlots::new(sequence_core::agent_slots::MIN_CAP)
+            } else {
+                sequence_core::agent_slots::global().clone()
+            },
+            reviews: Mutex::default(),
             remote: Mutex::default(),
             detect,
             unattended_hold_ms: AtomicU64::new(crate::UNATTENDED_HOLD_MS),
@@ -902,10 +912,9 @@ impl Live {
             tails_done: Notify::new(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
-            pr_watchers: Mutex::default(),
             pr_merges: Mutex::default(),
-            pr_reads: Mutex::default(),
-            pr_watch_before_send: Mutex::default(),
+            pr_readers: Mutex::default(),
+            pr_read_hook: Mutex::default(),
             events_wake: Arc::new(Notify::new()),
             automations_wake: Arc::new(Notify::new()),
             teammates_wake: Arc::new(Notify::new()),

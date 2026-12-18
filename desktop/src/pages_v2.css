@@ -1334,3 +1334,35 @@ button.connectCopy {
   flex: 1;
   min-width: 0;
 }
+.serverAddress {
+  font-family: var(--mono);
+}
+/* A server's state on its Connectors row (pages.tsx serverStatus): its tone's colour, a dot before it. */
+.serverStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+.serverStatus::before {
+  content: "";
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: 50%;
+  background: currentColor;
+}
+.serverStatus[data-tone="ok"] {
+  color: var(--add-text);
+}
+.serverStatus[data-tone="ask"] {
+  color: var(--plan);
+}
+.serverStatus[data-tone="err"] {
+  color: var(--del-text);
+}
+.serverStatus[data-tone="off"],
+.serverStatus[data-tone="idle"] {
+  color: var(--quiet);
+}
+.serverStatus[data-tone="busy"]::before {
+  display: none;
+}

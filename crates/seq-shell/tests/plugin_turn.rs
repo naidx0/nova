@@ -159,7 +159,10 @@ struct Rig {
 /// served by `AppHarness`, and fake-claude as the only detected CLI.
 fn rig(dir: &std::path::Path, data: &std::path::Path, home: &std::path::Path) -> Rig {
     let (hub, asks) = ApprovalHub::new(Mode::Ask);
-    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    // Launch specs in the debug profile's credential store, where the seqd wrappers read them.
+    let mut store = Store::memory_db().unwrap();
+    store.set_connector_specs(Arc::new(seq_shell::connectors::Vault));
+    let store = Arc::new(Mutex::new(store));
     let runs = Arc::new(RunRegistry::default());
     let socket = dir.join("approvals.sock");
     let live = Live::new_in(

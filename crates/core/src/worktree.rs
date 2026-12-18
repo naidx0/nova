@@ -159,6 +159,20 @@ pub(crate) fn git_with_input(
     env: &[(&str, &Path)],
     max_out: usize,
 ) -> Result<BoundedOutput, String> {
+    let c = git_command(dir, args, env);
+    let out = run_bounded_input(c, input, timeout, max_out)
+        .map_err(|e| format!("git is not available: {e}"))?;
+    if out.timed_out {
+        return Err(format!(
+            "git {} took longer than {} seconds and was stopped",
+            args.first().copied().unwrap_or_default(),
+            timeout.as_secs()
+        ));
+    }
+    Ok(out)
+}
+
+fn git_command(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command {
     let mut c = Command::new("git");
     hide_console(&mut c);
     // The repository is the folder named here, never one an inherited variable points at.
@@ -184,16 +198,7 @@ pub(crate) fn git_with_input(
         .arg(dir)
         .args(["-c", "core.longpaths=true", "-c", "core.quotepath=false"])
         .args(args);
-    let out = run_bounded_input(c, input, timeout, max_out)
-        .map_err(|e| format!("git is not available: {e}"))?;
-    if out.timed_out {
-        return Err(format!(
-            "git {} took longer than {} seconds and was stopped",
-            args.first().copied().unwrap_or_default(),
-            timeout.as_secs()
-        ));
-    }
-    Ok(out)
+    c
 }
 
 fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<BoundedOutput, String> {
@@ -496,7 +501,7 @@ fn is_link(m: &std::fs::Metadata) -> bool {
 
 /// Refuse `path` when a folder between `root` (not included) and it is a symbolic link or a junction (a reparse point),
 /// so a worktree is never made in, or removed through, a folder that points somewhere else.
-fn refuse_links(root: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn refuse_links(root: &Path, path: &Path) -> Result<(), String> {
     let rel = path
         .strip_prefix(root)
         .map_err(|_| format!("{} is outside the data folder", path.display()))?;
@@ -545,7 +550,7 @@ fn hold(lock: &Mutex<()>) -> std::sync::MutexGuard<'_, ()> {
 // ---- repository facts ---------------------------------------------------------------------------------------------
 
 /// The top level of the work tree `dir` is in.
-fn toplevel(dir: &Path) -> Result<PathBuf, String> {
+pub fn toplevel(dir: &Path) -> Result<PathBuf, String> {
     let out = git(dir, &["rev-parse", "--show-toplevel"], QUICK)?;
     if !out.success() {
         return Err(format!("{} is not in a git repository", dir.display()));
@@ -647,7 +652,11 @@ fn changed(dir: &Path, untracked: bool) -> Result<Vec<String>, String> {
     } else {
         "--untracked-files=no"
     };
-    let out = git(dir, &["status", "--porcelain=v1", "-z", which], SLOW)?;
+    let out = git(
+        dir,
+        &["status", "--porcelain=v1", "-z", which, "--", "."],
+        SLOW,
+    )?;
     if !out.success() {
         return Err(format!("git status failed: {}", said(&out)));
     }
@@ -1038,7 +1047,7 @@ fn status_word(letter: char) -> &'static str {
     }
 }
 
-/// A copy of a worktree's index, deleted when dropped: [`diff`] marks untracked files in it (intent to add, which writes
+/// A copy of a checkout's index, deleted when dropped: [`changes_since`] marks untracked files in it (intent to add, which writes
 /// no file content), so `git diff` counts them, and the real index is never touched.
 struct TempIndex(PathBuf);
 impl Drop for TempIndex {
@@ -1047,15 +1056,15 @@ impl Drop for TempIndex {
     }
 }
 
-fn temp_index(wt: &Worktree) -> Result<TempIndex, String> {
+fn temp_index(dir: &Path) -> Result<TempIndex, String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let index = run(&wt.path, &["rev-parse", "--git-path", "index"], QUICK)?;
+    let index = run(dir, &["rev-parse", "--git-path", "index"], QUICK)?;
     let index = PathBuf::from(index);
     let index = if index.is_absolute() {
         index
     } else {
-        wt.path.join(index)
+        dir.join(index)
     };
     let copy = std::env::temp_dir().join(format!(
         "seq-wt-index-{}-{}",
@@ -1067,8 +1076,8 @@ fn temp_index(wt: &Worktree) -> Result<TempIndex, String> {
         std::fs::copy(&index, &copy).map_err(|e| format!("Could not read the index: {e}"))?;
     }
     let out = git_with(
-        &wt.path,
-        &["add", "-A", "-N"],
+        dir,
+        &["add", "-A", "-N", "--", "."],
         SLOW,
         &[("GIT_INDEX_FILE", &copy)],
         OUT_MAX,
@@ -1095,23 +1104,57 @@ pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
     )?
     .parse()
     .unwrap_or(0);
-    let open: HashSet<String> = uncommitted(&wt.path)?.into_iter().collect();
-    let index = temp_index(wt)?;
+    let (files, stat, patch, patch_truncated) = changes_since(&wt.path, &base, patch_max)?;
+    Ok(Diff {
+        branch: wt.branch.clone(),
+        into,
+        base,
+        commits,
+        files,
+        stat,
+        patch,
+        patch_truncated,
+    })
+}
+
+/// What `dir`, a checkout worked in with no worktree of its own, changed against its `HEAD`: uncommitted and new files,
+/// with the patch cut at `patch_max` bytes. Its branch is both `branch` and `into`, with no commits since `base`.
+pub fn folder_diff(dir: &Path, patch_max: usize) -> Result<Diff, String> {
+    let base = sha_of(dir, "HEAD")?;
+    let branch = current_branch(dir).unwrap_or_else(|_| "HEAD".into());
+    let (files, stat, patch, patch_truncated) = changes_since(dir, &base, patch_max)?;
+    Ok(Diff {
+        into: branch.clone(),
+        branch,
+        base,
+        commits: 0,
+        files,
+        stat,
+        patch,
+        patch_truncated,
+    })
+}
+
+type Changes = (Vec<FileChange>, String, String, bool);
+
+/// What `dir` changed since commit `base`, uncommitted and untracked files included: its files, the stat line, and the
+/// patch cut at `patch_max` bytes (0: no patch) with whether it was cut.
+fn changes_since(dir: &Path, base: &str, patch_max: usize) -> Result<Changes, String> {
+    let open: HashSet<String> = uncommitted(dir)?.into_iter().collect();
+    let index = temp_index(dir)?;
     let env: [(&str, &Path); 1] = [("GIT_INDEX_FILE", &index.0)];
-    let numstat = git_with(
-        &wt.path,
-        &["diff", "--numstat", "-z", "-M", &base],
-        SLOW,
-        &env,
-        OUT_MAX,
-    )?;
-    let status = git_with(
-        &wt.path,
-        &["diff", "--name-status", "-z", "-M", &base],
-        SLOW,
-        &env,
-        OUT_MAX,
-    )?;
+    // Keep repository-relative names even when diff.relative is set, but only inspect this folder.
+    let stat = |kind: &str| {
+        git_with(
+            dir,
+            &["diff", kind, "-z", "-M", "--no-relative", base, "--", "."],
+            SLOW,
+            &env,
+            OUT_MAX,
+        )
+    };
+    let numstat = stat("--numstat")?;
+    let status = stat("--name-status")?;
     if !numstat.success() || !status.success() {
         return Err(format!("git diff failed: {}", said(&numstat)));
     }
@@ -1159,11 +1202,28 @@ pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
     let (patch, patch_truncated) = if patch_max == 0 {
         (String::new(), false)
     } else {
-        let out = git_with(&wt.path, &["diff", "-M", &base], SLOW, &env, patch_max)?;
-        (
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            out.truncated,
+        let command = git_command(dir, &["diff", "-M", "--no-relative", base, "--", "."], &env);
+        // Keep one extra byte to distinguish a cut patch from an exact fit. Git must still finish successfully.
+        let mut out = crate::process::run_with_stdout_prefix(
+            command,
+            SLOW,
+            patch_max.saturating_add(1),
+            OUT_MAX,
         )
+        .map_err(|e| format!("git is not available: {e}"))?;
+        if out.timed_out {
+            return Err(format!(
+                "git diff took longer than {} seconds and was stopped",
+                SLOW.as_secs()
+            ));
+        }
+        if !out.success() {
+            out.stdout.clear();
+            return Err(format!("git diff failed: {}", said(&out)));
+        }
+        let cut = out.stdout.len() > patch_max;
+        out.stdout.truncate(patch_max);
+        (String::from_utf8_lossy(&out.stdout).into_owned(), cut)
     };
     let added: u64 = files.iter().filter_map(|f| f.added).sum();
     let removed: u64 = files.iter().filter_map(|f| f.removed).sum();
@@ -1176,16 +1236,7 @@ pub fn diff(wt: &Worktree, patch_max: usize) -> Result<Diff, String> {
     if pending > 0 {
         stat.push_str(&format!(", {pending} uncommitted"));
     }
-    Ok(Diff {
-        branch: wt.branch.clone(),
-        into,
-        base,
-        commits,
-        files,
-        stat,
-        patch,
-        patch_truncated,
-    })
+    Ok((files, stat, patch, patch_truncated))
 }
 
 /// Stage everything in the worktree and commit it on its branch, through the repository's hooks; the author is the

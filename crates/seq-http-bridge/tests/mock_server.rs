@@ -261,7 +261,8 @@ async fn a_server_that_is_not_there_fails_cleanly() {
     let err = list_tools(&url, &[], Duration::from_secs(5))
         .await
         .unwrap_err();
-    assert_eq!(err, format!("nothing answered at {at}"));
+    // Changed contract: the address by its scheme and host, never its port.
+    assert_eq!(err, "nothing answered at http://127.0.0.1");
 }
 
 /// A server that reads each request and answers `reply` (raw bytes), then hangs up; its address.
@@ -300,21 +301,25 @@ async fn each_common_failure_is_one_plain_reason_naming_the_address() {
         }
     });
     let err = ask(format!("http://{at}/mcp"), 300).await;
-    assert_eq!(err, format!("{at} took too long to answer"));
+    // Changed contract: the address by its scheme and host, never its port.
+    assert_eq!(err, "http://127.0.0.1 took too long to answer");
     // https:// to a server that speaks plain HTTP.
     let at = says("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n").await;
     let err = ask(format!("https://{at}/mcp"), 5000).await;
-    assert_eq!(err, format!("the secure connection to {at} failed"));
+    assert_eq!(err, "the secure connection to https://127.0.0.1 failed");
     // It reads the request and hangs up.
     let at = says("").await;
     let err = ask(format!("http://{at}/mcp"), 5000).await;
-    assert_eq!(err, format!("{at} closed the connection without answering"));
+    assert_eq!(
+        err,
+        "http://127.0.0.1 closed the connection without answering"
+    );
     // A server error.
     let at =
         says("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
     let err = ask(format!("http://{at}/mcp"), 5000).await;
-    assert_eq!(err, format!("{at} had a problem on its side (HTTP 503)"));
+    assert_eq!(err, "http://127.0.0.1 had a problem on its side (HTTP 503)");
 }
 
 #[test]

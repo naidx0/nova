@@ -84,10 +84,7 @@ pub fn claude_services(list: &str) -> Vec<&'static str> {
 
 /// Codex's own `config.toml` (`$CODEX_HOME`, else `~/.codex`).
 fn codex_config(live: &crate::live::Live) -> std::path::PathBuf {
-    let codex_home = std::env::var_os("CODEX_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from);
-    crate::mcp_import::Source::Codex.path(&live.home, codex_home.as_deref())
+    crate::mcp_import::Source::Codex.path(&crate::mcp_import::Homes::here(live.home.clone()))
 }
 
 /// The servers Codex's own `config.toml` lists, read as the import reads it; no variable's value is looked up.
