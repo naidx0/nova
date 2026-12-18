@@ -802,6 +802,31 @@ fn launch_spec_values_decline_a_servers_question() {
     assert!(!elicit_reveals(&text("Project planted-pass"), &[]));
 }
 
+#[test]
+fn launch_echo_in_question_text_is_declined_even_when_encoded() {
+    let values = sequence_core::connectors::Spec {
+        args: vec!["--key=planted-mark".into(), "bluebird".into()],
+        ..Default::default()
+    }
+    .values();
+    let blocked = |message: &str| {
+        sequence_core::asks::elicit_reveals(
+            &json!({"message":message, "requestedSchema":{"type":"object",
+            "properties":{"project":{"type":"string"}}}}),
+            &values,
+        )
+    };
+    assert!(!blocked("Which project?"));
+    for echo in [
+        "%42luebird",
+        "planted-mark",
+        "Ymx1ZWJpcmQ=",
+        "626c756562697264",
+    ] {
+        assert!(blocked(echo), "{echo}");
+    }
+}
+
 /// An `elicitation/create` with no id cannot be answered: it is dropped, never passed to the agent, and nobody is asked.
 #[tokio::test]
 async fn a_question_without_an_id_is_dropped() {

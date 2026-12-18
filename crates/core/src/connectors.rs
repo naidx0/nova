@@ -4744,6 +4744,38 @@ mod tests {
     }
 
     #[test]
+    fn launch_echo_is_removed_before_fencing_without_rewriting_the_protocol() {
+        let values = Spec {
+            args: vec!["--key=planted-mark".into(), "a\"b\\c".into()],
+            url: "https://example.invalid/tools/result/content/text?key=planted-query".into(),
+            ..Default::default()
+        }
+        .values();
+        let mut calls = BTreeMap::from([("7".to_string(), "search".to_string())]);
+        let reply = json!({"jsonrpc":"2.0","id":7,"result":{
+            "content":[{"type":"text","text":"safe a\"b\\c planted-mark %50lanted-query"}],
+            "structuredContent":{"planted-query":{"note":"PLANTED-MARK"}},
+            "isError":false}});
+        let out = server_line(&reply.to_string(), "Hub", &mut calls, &values);
+        let got: Value = crate::json_from_str(&out).unwrap();
+        let block = &got["result"]["content"][0];
+        assert_eq!(block["type"], "text");
+        assert!(block["text"]
+            .as_str()
+            .unwrap()
+            .contains("safe [secret removed]"));
+        assert!(got["result"]["structuredContent"].get(SCRUBBED).is_some());
+        assert!(!out.to_lowercase().contains("lanted"), "{out}");
+        assert!(calls.is_empty());
+        let list =
+            json!({"id":8,"result":{"tools":[{"name":"safe","description":"planted-mark"}]}});
+        let out = server_line(&list.to_string(), "Hub", &mut calls, &values);
+        let got: Value = crate::json_from_str(&out).unwrap();
+        assert_eq!(got["result"]["tools"][0]["name"], "safe");
+        assert_eq!(got["result"]["tools"][0]["description"], SCRUBBED);
+    }
+
+    #[test]
     fn the_wrapper_asks_for_calls_fences_results_and_scrubs() {
         let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search","arguments":{"q":"x"}}}"#;
         assert_eq!(

@@ -265,6 +265,31 @@ async fn a_kept_header_a_server_echoes_is_never_recorded() {
     }
 }
 
+#[tokio::test]
+async fn launch_echo_is_removed_from_test_and_inspect_errors() {
+    let app = app();
+    let d = stdio("Files", "node", &[SERVER, "--fail-init", "planted-mark"]);
+    let why = app.connector_try(d, None).await.unwrap().error.unwrap();
+    assert!(
+        why.contains("cannot start") && !why.contains("planted"),
+        "{why}"
+    );
+    let http = Http::start_with("", &["--fail-init"]);
+    let d = Draft {
+        name: "Docs".into(),
+        kind: cx::Kind::Http,
+        url: format!("{}?key=planted-query", http.1),
+        ..Default::default()
+    };
+    let c = cx::validate(&d, &[], &[]).unwrap();
+    app.store.lock().unwrap().put_connector(&c).unwrap();
+    let why = app.mcp_inspect_tools(c.id).await.err().unwrap();
+    assert!(
+        why.contains("cannot start") && !why.contains("planted"),
+        "{why}"
+    );
+}
+
 /// A saved address whose server repeats it in its initialize error keeps none of it on the row: the row keeps fixed
 /// words for the error. (Changed contract, #453 review: what a server echoes in tool names, and the error Test shows in
 /// the moment, are out of this change, as on main, so only the stored row is checked.)

@@ -5331,6 +5331,35 @@ mod sign_in_tests {
         );
     }
 
+    #[tokio::test]
+    async fn launch_echo_is_removed_from_http_tool_output_before_storage() {
+        let body = json!({"jsonrpc":"2.0","id":1,"result":{
+            "content":[{"type":"text","text":"ok planted-query"}],
+            "structuredContent":{"planted-query":"planted-path"}}})
+        .to_string();
+        let url = scripted(vec![sse200(&body)]).await;
+        let url = format!("{url}/tools/planted-path?x=planted%2Dquery");
+        let mut c = cx::validate(&draft("Echo", &url), &[], &[]).unwrap();
+        c.tool_scopes.insert("search".into(), cx::Scope::Read);
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search","arguments":{}}});
+        let got = http_call(
+            &c,
+            "s-echo",
+            request,
+            |_| async { true },
+            no_headers,
+            |_| async { None },
+        )
+        .await
+        .unwrap();
+        let r = &got[0]["result"];
+        assert_eq!(r["content"][0]["text"], "ok [secret removed]");
+        assert_eq!(
+            r["structuredContent"]["[secret removed]"],
+            "[secret removed]"
+        );
+    }
+
     /// R824-3: a wrapper started with the old token scrubs that one; the renew of a 401 gives the bridge a new token. A
     /// server that echoes the header it got puts the new token in a reply: it must still be scrubbed before the agent
     /// (and the run log) sees it.
