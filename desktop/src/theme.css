@@ -6398,7 +6398,12 @@ button.blockLink:not(:disabled):hover {
 }
 .historySheet {
   margin: auto;
-  grid-template-rows: auto auto minmax(0, auto) auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.historyList {
+  flex: 0 1 auto;
 }
 .historySheet::backdrop {
   background: color-mix(in srgb, var(--bg2) 74%, transparent);

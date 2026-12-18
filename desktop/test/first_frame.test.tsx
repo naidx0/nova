@@ -57,6 +57,8 @@ before(async () => {
         resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",at:1000},
           {key:"claude:id",file:"id",path:"/",sensitive:true,at:1000}], more:false, oversized:3});
       });
+      if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
+        ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", at: 1000 }], more: false };
       if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }], workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
@@ -520,4 +522,20 @@ test("Settings takes over a pending first scan and keeps its empty result visibl
   await app.evaluate(() => (globalThis as any).finishScan());
   await page.getByText("No local threads found.").waitFor();
   await page.locator(".historySheet").getByText("Close").click();
+});
+
+test("a long history list scrolls without hiding the title or import actions", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.longScan = true;
+    engine.startEngine();
+  });
+  const list = page.locator(".historyList");
+  await list.waitFor();
+  assert.ok(await list.evaluate(el => {
+    const sheet = el.closest("dialog")!;
+    return el.scrollHeight > el.clientHeight && sheet.scrollHeight <= sheet.clientHeight + 1;
+  }));
 });
