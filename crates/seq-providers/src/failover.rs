@@ -1626,7 +1626,10 @@ mod continuation_stop_tests {
                 .unwrap();
                 Some(tx)
             }
-            ApprovalEnd::Disconnect => None,
+            ApprovalEnd::Disconnect => {
+                drop(tx);
+                None
+            }
             ApprovalEnd::Stop => {
                 stop_tx.send(()).unwrap();
                 Some(tx)
