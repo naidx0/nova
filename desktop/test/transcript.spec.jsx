@@ -459,3 +459,18 @@ test("Review again waits for the thread's turn", async () => {
     expect(host.querySelector(".reviewBar .sq").disabled).toBe(working);
   }
 });
+
+test("an offline review keeps the findings visible and stops offering actions", async () => {
+  const listen = vi.spyOn(window.nova, "listen");
+  const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
+  const finding = { id: "f1", severity: "P1", status: "open", title: "Wrong total", why: "Double discount", file: "src/cart.rs", start: 1, end: 1 };
+  const review = { state: "done", findings: [finding], reviewers: ["claude"], suggested: { provider: "claude" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
+  await act(async () => host.querySelector(".finding input").click());
+  expect(host.querySelectorAll(".review button:enabled").length).toBeGreaterThan(3);
+  await act(async () => listen.mock.calls.forEach(([notify]) => notify({ topic: "offline" })));
+  expect(host.querySelector(".finding").textContent).toContain("Wrong total");
+  expect(host.querySelectorAll(".review button:enabled, .review input:enabled")).toHaveLength(0);
+  expect(host.querySelector('[role="alert"]').textContent).toContain("Restart Nova");
+});

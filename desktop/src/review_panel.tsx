@@ -57,9 +57,11 @@ export function ReviewPanel({ thread, open, prefs, working }: {
   prefs: Prefs;
   working?: boolean;
 }) {
+  const [offline, setOffline] = useState(false);
   const [rev, bump] = useState(0);
   useEffect(
     () => window.nova.listen(({ topic, payload }) => {
+      if (topic === "offline") setOffline(true);
       if (topic === "review://changed" && payload?.thread === thread) bump((n) => n + 1);
     }),
     [thread],
@@ -82,6 +84,8 @@ export function ReviewPanel({ thread, open, prefs, working }: {
     choose((c) => (([...c].every((id) => can.has(id))) ? c : new Set([...c].filter((id) => can.has(id)))));
   }, [data]);
 
+  const disconnected = <p className="reviewError" role="alert">Engine disconnected. Restart Nova to review changes.</p>;
+  if (offline && !data) return disconnected;
   if (error && !data) return <p role="alert">{error}</p>;
   if (!data) return <small>Opening review...</small>;
   const preferred = picked || data.suggested;
@@ -152,26 +156,28 @@ export function ReviewPanel({ thread, open, prefs, working }: {
           </span>
         ))}
       </div>
-      <div className="reviewBar">
-        <button
-          ref={pickButton}
-          className="model"
-          title="The agent and model that review"
-          disabled={running || !providers.length}
-          aria-expanded={!!picking}
-          data-trigger
-          onClick={() => showPicker(picking ? undefined : under(pickButton.current!))}
-        >
-          <b className="truncate">{named(reviewer, providers)}</b>
-          {reviewer?.effort && levels.length > 0 && <span className="meLevel">{effortName(levels, reviewer.effort)}</span>}
-          <ChevronDown />
-        </button>
-        <button className="sq row" disabled={running || working || busy || !reviewer} onClick={() => void start()}>
-          <ScanSearch />
-          {data.state === "idle" ? "Review changes" : "Review again"}
-        </button>
-      </div>
-      {picking && (
+      {offline ? disconnected : (
+        <div className="reviewBar">
+          <button
+            ref={pickButton}
+            className="model"
+            title="The agent and model that review"
+            disabled={running || !providers.length}
+            aria-expanded={!!picking}
+            data-trigger
+            onClick={() => showPicker(picking ? undefined : under(pickButton.current!))}
+          >
+            <b className="truncate">{named(reviewer, providers)}</b>
+            {reviewer?.effort && levels.length > 0 && <span className="meLevel">{effortName(levels, reviewer.effort)}</span>}
+            <ChevronDown />
+          </button>
+          <button className="sq row" disabled={running || working || busy || !reviewer} onClick={() => void start()}>
+            <ScanSearch />
+            {data.state === "idle" ? "Review changes" : "Review again"}
+          </button>
+        </div>
+      )}
+      {!offline && picking && (
         <ModelPicker
           at={picking}
           provider={provider}
@@ -183,7 +189,7 @@ export function ReviewPanel({ thread, open, prefs, working }: {
         />
       )}
       {data.scope && <p className="reviewScope">{data.scope}</p>}
-      {running && (
+      {!offline && running && (
         <div className="reviewState" role="status">
           <Ring />
           <span className="shimmer">Reviewing on {named(data.reviewer, providers)}</span>
@@ -195,10 +201,10 @@ export function ReviewPanel({ thread, open, prefs, working }: {
         </div>
       )}
       {data.state === "failed" && data.error && <p className="reviewError" role="alert">{data.error}</p>}
-      {!reviewer && models.data && !running && (
+      {!offline && !reviewer && models.data && !running && (
         <p className="reviewEmpty">Show or add Claude Code or Codex in Settings to review changes.</p>
       )}
-      {data.state === "idle" && reviewer && (
+      {!offline && data.state === "idle" && reviewer && (
         <p className="reviewEmpty">
           A reviewer reads this thread's changes and the files they touch, changes nothing, and lists what to fix
           before you merge.
@@ -212,14 +218,14 @@ export function ReviewPanel({ thread, open, prefs, working }: {
       )}
       <ul className="findings scroll" aria-label="Findings">
         {left.map((f) => (
-          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} within={data.within} />
+          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} within={data.within} offline={offline} />
         ))}
         {settled.length > 0 && <li className="findingsDone">Fixed and dismissed</li>}
         {settled.map((f) => (
-          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} within={data.within} />
+          <Row key={f.id} f={f} chosen={chosen.has(f.id)} toggle={toggle} open={open} within={data.within} offline={offline} />
         ))}
       </ul>
-      {findings.length > 0 && (
+      {!offline && findings.length > 0 && (
         <div className="reviewFoot">
           <label className="selectAll">
             <input
@@ -242,12 +248,13 @@ export function ReviewPanel({ thread, open, prefs, working }: {
   );
 }
 
-export function Row({ f, chosen, toggle, open, within = "" }: {
+export function Row({ f, chosen, toggle, open, within = "", offline }: {
   f: ReviewFinding;
   chosen: boolean;
   toggle: (id: string) => void;
   open: (p: Panel) => void;
   within?: string;
+  offline?: boolean;
 }) {
   const fixed = f.status === "fixed";
   const name = inFolder(within, f.file);
@@ -256,7 +263,7 @@ export function Row({ f, chosen, toggle, open, within = "" }: {
       <input
         type="checkbox"
         checked={chosen}
-        disabled={fixed}
+        disabled={fixed || offline}
         aria-label={"Choose " + f.title}
         onChange={() => toggle(f.id)}
       />
@@ -266,7 +273,7 @@ export function Row({ f, chosen, toggle, open, within = "" }: {
       <div className="findingText">
         <b>{f.title}</b>
         <p>{f.why}</p>
-        {name === undefined ? (
+        {offline || name === undefined ? (
           <span className="findingPlace">{place(f)}</span>
         ) : (
           <button
