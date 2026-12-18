@@ -77,8 +77,9 @@ test("the panel draws the branches, lines, checks, comments, people and the watc
     detail,
     watch: { ...watch, watching: true, head: "a1b2c3d4e5", tries: 1, log: [{ at: 1, text: "Asked the agent to fix the failing check (build)." }] },
   });
+  // Only code uses the mono face, and the live watch label no longer ends in dots.
   for (const part of ["seq/4", "main", "+40", "−3", "Add the order form", "#9", "1 of 2 passed", "src/form.ts:12",
-    "Off by one here.", "1 unresolved comment", "Approved", "ana", "rui", "Watching PR...", "1 of 3 on a1b2c3d",
+    "Off by one here.", "1 unresolved comment", "Approved", "ana", "rui", 'Watching PR</span>', '1 of 3 on <span class="mono">a1b2c3d</span>',
     "Asked the agent to fix the failing check (build).", "Squash and merge"]) {
     assert.ok(html.includes(part), part);
   }
@@ -91,10 +92,10 @@ test("no request, an unreachable GitHub and a landed request say so and offer no
   const none = draw({ status: { state: "none" }, detail: null, watch });
   assert.ok(none.includes("No pull request yet") && !none.includes("Merge pull request"));
   const down = draw({ status: { state: "unknown", why: "gh is not signed in" }, detail: null, watch });
-  assert.ok(down.includes("GitHub could not be read") && down.includes("gh is not signed in"));
+  assert.ok(down.includes("GitHub could not be read") && down.includes("GitHub CLI isn&#x27;t signed in."));
   assert.ok(!down.includes("Merge pull request"), "fail closed: no merge without a read");
   const merged = draw({ status: status({ state: "merged", mergeability: "merged" }), detail, watch });
-  assert.ok(merged.includes("<b>Merged</b>") && merged.includes("Merged into main"));
+  assert.ok(merged.includes("<b>Merged</b>") && merged.includes('Merged into <span class="mono">main</span>'));
   assert.ok(!merged.includes("Merge pull request") && !merged.includes("Watch this PR"));
 });
 

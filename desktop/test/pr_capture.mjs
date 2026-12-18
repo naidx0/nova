@@ -216,11 +216,11 @@ try {
   });
   await showing("Checks failing");
   await panel.getByRole("switch", { name: "Watch this PR and fix" }).click();
-  await panel.getByText("Watching PR...").waitFor();
+  await panel.getByText("Watching PR").waitFor();
   await panel.getByText(/^Asked the agent to fix .*and 1 review comment/).waitFor();
   for (const theme of ["light", "dark"]) {
     await setTheme(theme);
-    await showing("Watching PR...");
+    await showing("Watching PR");
     await panel.locator(".prWatching").scrollIntoViewIfNeeded();
     await page.waitForTimeout(250);
     await shot(`watching-${theme}`);
