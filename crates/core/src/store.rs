@@ -4152,11 +4152,15 @@ impl Store {
             params![run_id, thread_id, msg_id],
         )?;
         if let ("user", "text", PromptOrigin::Composer(chips)) = (role, kind, origin) {
+            // Pilot DMs and threads converted to group chats can still have kind 'chat'.
             for chip in chips {
                 tx.execute(
                     "INSERT OR IGNORE INTO thread_chips(thread_id,thread_uid,msg_id)
-                     SELECT c.id, r.room_uid, ?3 FROM threads c, rooms r
-                     WHERE c.id=?1 AND c.parent_id IS NULL AND r.room_uid=?2 AND r.thread_id IS NOT NULL",
+                     SELECT ?1, r.room_uid, ?3 FROM rooms r JOIN threads t ON t.id=r.thread_id
+                     WHERE r.room_uid=?2 AND t.id<>?1 AND t.kind='chat' AND t.parent_id IS NULL AND t.archived=0
+                       AND EXISTS (SELECT 1 FROM threads WHERE id=?1 AND parent_id IS NULL)
+                       AND NOT EXISTS (SELECT 1 FROM chats WHERE id='n'||t.id)
+                       AND NOT EXISTS (SELECT 1 FROM app_kv WHERE key='dm.thread.'||t.id)",
                     params![thread_id, chip.thread_uid, msg_id],
                 )?;
             }

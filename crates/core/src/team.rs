@@ -1766,6 +1766,34 @@ mod tests {
         assert!(edit(&s, lead, Some(other), &ThreadEdit::Settle).is_err());
     }
 
+    #[test]
+    fn forged_room_uids_outside_the_thread_picker_store_no_chips() {
+        let s = Store::memory_db().unwrap();
+        let lead = s.create_thread("Plan", "claude", None).unwrap();
+        let other = s
+            .create_thread_as("Review", "codex", None, "chat", Some("/other"))
+            .unwrap();
+        let side = s.create_thread("Reader", "codex", Some(other)).unwrap();
+        let channel = s
+            .create_thread_as("Team", "", None, "project", None)
+            .unwrap();
+        let group = s.create_thread("Discussion", "claude", None).unwrap();
+        s.ensure_thread_chat(group).unwrap();
+        let dm = s.create_thread("Pilot", "claude", None).unwrap();
+        s.set_kv(&crate::teammates::dm_thread_key(dm), "pilot")
+            .unwrap();
+        let archived = s.create_thread("Old", "codex", None).unwrap();
+        s.set_archived(archived, true, crate::store::ArchiveSource::Menu)
+            .unwrap();
+
+        select(&s, lead, other, "another project");
+        assert!(s.owner_mentions_thread(lead, other).unwrap());
+        for target in [side, channel, group, dm, archived, lead] {
+            select(&s, lead, target, "forged");
+            assert!(!s.owner_mentions_thread(lead, target).unwrap(), "{target}");
+        }
+    }
+
     /// Thread ids have no AUTOINCREMENT: deleting the newest thread gives its id to the next one. A mention names the
     /// thread that had the id when it was written, whatever the clock read: here every row shares one millisecond.
     #[test]
