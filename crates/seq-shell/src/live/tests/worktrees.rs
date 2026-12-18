@@ -330,7 +330,7 @@ fn fake_gh_view(
     std::fs::write(
         &gh,
         format!(
-            "#!/bin/sh\n{mark}[ \"$1\" = auth ] && exit 0\n[ \"$1 $2\" = 'pr view' ] && printf '%s' '{json}'\nexit 0\n"
+            "#!/bin/sh\n{mark}[ \"$1\" = auth ] && exit 0\n[ \"$1 $2\" = 'pr view' ] && printf '%s' '{json}'\n[ \"$1 $2\" = 'api graphql' ] && printf '%s' '{{\"data\":{{\"repository\":{{\"pullRequest\":{{\"reviewThreads\":{{\"nodes\":[]}},\"reviews\":{{\"nodes\":[]}},\"participants\":{{\"nodes\":[]}}}}}}}}}}'\nexit 0\n"
         ),
     )
     .unwrap();
@@ -520,8 +520,9 @@ async fn a_pr_watch_fix_turn_is_refused_computer_use_and_runs_everything_else() 
         )
         .unwrap();
     assert_eq!(
+        // A failed dispatch now returns None, so require a confirmed start.
         live.send_fix_turn(tid, "fix the checks".into(), crate::pr_watch::WHO),
-        "started"
+        Some("started")
     );
     let said = || -> String {
         let s = live.store.lock().unwrap();
@@ -553,9 +554,10 @@ async fn a_pr_watch_fix_turn_is_refused_computer_use_and_runs_everything_else() 
 async fn a_watched_pr_is_told_once_per_verdict_and_fixed_at_most_three_times() {
     let dir = scratch("pr-watch");
     let project = wt_project(&dir);
+    // These verdict changes all exercise the retry limit on one known commit.
     let view = |state: &str, mergeable: &str, test: &str| {
         format!(
-            r#"{{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"{state}","isDraft":false,"mergeable":"{mergeable}","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"","body":"","statusCheckRollup":[{{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}},{{"name":"test","status":"COMPLETED","conclusion":"{test}"}}]}}"#
+            r#"{{"number":9,"title":"Add the form","url":"https://example.test/o/r/pull/9","state":"{state}","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","isCrossRepository":false,"headRepositoryOwner":{{"login":"o"}},"headRepository":{{"name":"r"}},"isDraft":false,"mergeable":"{mergeable}","createdAt":"2026-11-17T10:00:00Z","headRefName":"seq/4","baseRefName":"main","reviewDecision":"","body":"","statusCheckRollup":[{{"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}},{{"name":"test","status":"COMPLETED","conclusion":"{test}"}}]}}"#
         )
     };
     let (_bin, path) = fake_gh_view(&dir, &view("OPEN", "MERGEABLE", "FAILURE"), None);
@@ -596,7 +598,17 @@ async fn a_watched_pr_is_told_once_per_verdict_and_fixed_at_most_three_times() {
     let queued = |t: i64| live.store.lock().unwrap().queue_list(t).unwrap();
 
     let w = live.pr_watch_set(tid, true, path.clone()).await.unwrap();
-    assert_eq!(w, json!({ "watching": true, "verdict": "red", "fixes": 1 }));
+    // The watch's state also says the head its count is for, that count, the cap and what it did (the PR panel).
+    assert_eq!(
+        (
+            &w["watching"],
+            &w["verdict"],
+            &w["fixes"],
+            &w["tries"],
+            &w["limit"]
+        ),
+        (&json!(true), &json!("red"), &json!(1), &json!(1), &json!(3))
+    );
     assert_eq!(notes(tid), ["PR #9: checks failed: test."]);
     let q = queued(tid);
     assert_eq!(q.len(), 1, "one fix turn waits behind the running turn");

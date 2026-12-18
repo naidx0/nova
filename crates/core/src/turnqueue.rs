@@ -41,6 +41,20 @@ fn clean(text: &str) -> Result<String, ApiError> {
 }
 
 impl Store {
+    /// Commit a queued turn and the sender's bookkeeping together, or neither.
+    pub fn queue_transaction<T>(
+        &self,
+        write: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let result = write()?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(result)
+    }
+
     fn thread_or_refuse(&self, thread_id: i64) -> Result<crate::store::Thread, ApiError> {
         self.thread(thread_id)?
             .ok_or_else(|| ApiError::not_found(format!("There is no thread {thread_id}.")))
@@ -326,9 +340,22 @@ impl Store {
         if working(&t) || self.goal_paused(thread_id)? {
             return Ok(None);
         }
-        let Some(head) = self.queue_rows(thread_id)?.into_iter().next() else {
-            return Ok(None);
+        // Discard expired fixes before transferring a mode or origin to the next turn.
+        let mut rows = self.queue_rows(thread_id)?.into_iter();
+        let mut head = loop {
+            let Some(item) = rows.next() else {
+                return Ok(None);
+            };
+            if item.who.as_deref() != Some(crate::sessions::PR_WATCH_WHO)
+                || self.pr_fix_wanted(thread_id)
+            {
+                break item;
+            }
+            self.queue_remove(item.id)?;
+            self.delete_kv(&queue_mode_key(item.id))?;
+            self.delete_kv(&queue_origin_key(item.id))?;
         };
+        head.order = 1;
         // Only the live session consumer can recheck the signed grant before dequeue.
         if head
             .who

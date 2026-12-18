@@ -39,8 +39,21 @@ The sidebar holds your **Pilots**, **Channels**, **Threads** and **People**. **N
 
 **A thread** is one piece of work. Choose a project folder and where it runs: **This computer**, or **New worktree** to
 keep the work on its own branch. The code pane beside the conversation has **Changes** (the diff), **Files**,
-**Terminal**, **Preview** and **Browser**. The model and its effort sit at the end of the chat box. While a Pilot works,
+**Terminal**, **Preview**, **Browser** and **Pull request**. The model and its effort sit at the end of the chat box. While a Pilot works,
 you see its steps as they happen, and they fold into one line when it's done.
+
+**Pull request** shows the request a thread's agent opened: its title, branch into base, lines added and removed,
+one word for whether it can merge (**Ready to merge**, **Checks failing**, **Waiting on checks**, **Conflicts**,
+**Blocked**), each check with its page and, for a failing GitHub Actions job, the end of its log under **Log**, the
+review decision, the unresolved comments with the file and line each points at, and who took part. It reads again on
+its own while you look and stops once the request is merged or closed. When the request is ready, **Merge on GitHub**
+opens the pull request in your browser. Choose the merge method and confirm on GitHub. You can open the request
+at any time by selecting its title.
+
+**Watch this PR and fix** sends the thread's agent a failing check's log, a conflict or new review comments from people
+with push access. It sends up to three follow-ups per commit and records each in its log. Turning it off cancels waiting
+fixes. Forks are visible with auto-fix disabled. The watch never merges or force-pushes. It needs `gh` signed in (see
+GitHub sign-in). When GitHub can't be read, nothing merges and the watch sends nothing.
 
 **Browser** is where you watch the app you're building. **Run preview** starts the project's dev script (`dev`,
 `preview` or `start` in `package.json`, or the one `.nova/preview.json` names) and opens its local address when the
