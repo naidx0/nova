@@ -1710,7 +1710,7 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
   reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
   [login], methods: ["merge"|"squash"|"rebase"] (what the repository allows), default_method, delete_branch (the
-  repository deletes merged branches)}`; threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
+  repository deletes merged branches), queued (GitHub reports a merge queue entry or auto-merge request)}`; threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
   GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
   when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,
   doubling to 2 min while nothing changes, never while the window or the panel is hidden, and not at all once the
@@ -1721,7 +1721,7 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   `squash` or `rebase`; it refuses a request that is no longer ready or whose URL, base or head commit changed (re-read first, then
   `gh pr merge --match-head-commit <head>`, so GitHub refuses a push made in between too), and with `delete_branch` it
   deletes the branch on GitHub only (`--delete-branch --repo <host/owner/name>`: gh never touches the local checkout).
-  It answers the fresh `thread_pr_status`. Only `merged` triggers cleanup (otherwise the panel says Queued) and adds `worktree: {removed, left?}`
+  It answers the fresh `thread_pr_status`. Only `merged` triggers cleanup and adds `worktree: {removed, left?}`
   when the thread has a worktree and is not working: the worktree is wrapped up as a finished writer's is (removed with
   its branch only when clean and merged into the branch it was made from, else left with the reason). Local
   `worktree_merge` stays separate.

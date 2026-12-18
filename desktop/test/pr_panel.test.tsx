@@ -33,7 +33,7 @@ const detail: PrDetail = {
   threads: [{ path: "src/form.ts", line: 12, outdated: false, comments: [
     { id: "comment:1", author: "rui", body: "Off by one here.", url: "", association: "MEMBER" }] }],
   reviews: [], participants: ["ana", "rui"], methods: ["merge", "squash"], default_method: "squash",
-  delete_branch: false,
+  queued: false, delete_branch: false,
 };
 const draw = (data: PrPanelData) =>
   renderToStaticMarkup(<PrView data={data} thread={4} refresh={() => {}} />);
@@ -238,4 +238,15 @@ test("polling sees a new entry even when the watch log is full", async () => {
     watch: { ...watch, log: Array.from({ length: 10 }, (_, i) => ({ at: start + i, text: "event" })) },
   });
   assert.notEqual(read(1), read(2));
+});
+
+test("queue membership survives reopening and a fresh read clears an ejection", () => {
+  const data = { status: status(), detail: { ...detail, queued: true }, watch };
+  assert.ok(draw(data).includes("<b>Queued</b>"));
+  for (const update of [{}, { head_sha: "next" }, { mergeability: "blocked" as const }]) {
+    const html = renderToStaticMarkup(
+      <PrView data={{ status: status(update), detail, watch }} thread={4} note="Queued" refresh={() => {}} />,
+    );
+    assert.ok(!html.includes("<b>Queued</b>") && html.includes("Merge pull request"));
+  }
 });

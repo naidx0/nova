@@ -306,6 +306,7 @@ export type PrDetail = {
   participants: string[];
   methods: MergeMethod[];
   default_method: MergeMethod;
+  queued: boolean;
   delete_branch: boolean;
 };
 export type PrWatch = {

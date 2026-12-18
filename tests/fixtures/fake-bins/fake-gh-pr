@@ -77,10 +77,13 @@ def main():
         if refusal:
             print(refusal, file=sys.stderr)
             return 1
-        if not world.get("merge_queue"):
+        if world.get("merge_queue"):
+            if world.get("graphql"):
+                world["graphql"]["data"]["repository"]["pullRequest"]["mergeQueueEntry"] = {"id": "queued"}
+        else:
             world["view"]["state"] = "MERGED"
-            with open(world_path, "w", encoding="utf-8") as f:
-                json.dump(world, f)
+        with open(world_path, "w", encoding="utf-8") as f:
+            json.dump(world, f)
         return 0
     print("fake gh: unsupported " + " ".join(args), file=sys.stderr)
     return 2

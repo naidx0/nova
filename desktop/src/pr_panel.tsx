@@ -33,7 +33,7 @@ export function print(d: PrPanelData) {
   const detail = d.detail && "threads" in d.detail ? d.detail : undefined;
   return JSON.stringify([
     s.state, s.head_sha, s.mergeability, s.review, s.check_rows?.map((c) => c.state),
-    detail?.threads.map((t) => t.comments.length), detail?.reviews.length, d.watch.watching, d.watch.log.at(-1),
+    detail?.threads.map((t) => t.comments.length), detail?.reviews.length, detail?.queued, d.watch.watching, d.watch.log.at(-1),
   ]);
 }
 
@@ -340,7 +340,7 @@ export function PrView({ data, thread, refresh, note }: {
   const [word, tone] = stateWord(s);
   const detail = data.detail && "threads" in data.detail ? data.detail : undefined;
   const live = s.state === "open" || s.state === "draft";
-  const queued = live && note === "Queued";
+  const queued = live && detail?.queued;
   return (
     <>
       <div className="prHead">

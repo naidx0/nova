@@ -1131,3 +1131,16 @@ async fn another_branch_mentioned_in_a_reply_is_not_linked() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn the_panel_reads_queue_membership_and_ejection() {
+    let (dir, app, tid, gh) = pr_thread("pr-ejection");
+    for field in ["mergeQueueEntry", "autoMergeRequest", "none"] {
+        let mut g = graphql(&[]);
+        g["data"]["repository"]["pullRequest"][field] = json!({"id":"q"});
+        gh.set(world(view(HEAD_A, "MERGEABLE", &[]), g));
+        let data = app.live.thread_pr_panel(tid, gh.path.clone()).await;
+        assert_eq!(data["detail"]["queued"], field != "none");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
