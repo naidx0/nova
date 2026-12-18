@@ -394,7 +394,7 @@ fn merge(thread_id: i64, action: &str) -> WorktreeArgs {
 }
 
 /// The same rule for the guest's other writes into the channel's work: a handoff into a coding thread, a delegate that
-/// starts a new one and a worktree's merge or discard each wait on the owner's named card; only the owner may read a worktree diff.
+/// starts a new one and a worktree's merge or discard each wait on the owner's named card.
 #[tokio::test]
 async fn a_guests_run_asks_the_owner_before_it_hands_off_delegates_or_merges() {
     let dir = scratch("guest-writes");
@@ -468,7 +468,7 @@ async fn a_guests_run_asks_the_owner_before_it_hands_off_delegates_or_merges() {
         .await
         .expect("a review tool asked");
         let why = result.unwrap_err().to_string();
-        assert!(why.contains("Only the owner"), "{action}: {why}");
+        assert!(why.contains("no action"), "{action}: {why}");
         assert!(app._asks.try_recv().is_err(), "{action} asked");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -862,4 +862,23 @@ async fn a_read_only_run_cannot_rename_settle_archive_or_stop_through_the_host()
     let own = seat("own-run");
     h.thread_edit(&own, None, &rename).await.unwrap();
     h.thread_archive(&own, side, true).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_app_harness_rejects_removed_review_actions_even_from_an_attended_run() {
+    let dir = scratch("no-agent-review");
+    let app = live_app(&dir, vec![]);
+    let live = app.live.clone();
+    let ch = channel(&live);
+    let guest = caller(&live, "attended", ch.id);
+    live.hub.set_run_mode("attended", Mode::Auto);
+    for action in ["review_read", "review", "diff"] {
+        let why = AppHarness(live.clone())
+            .worktree(&guest, &merge(ch.done, action))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("no action"), "{action}: {why}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

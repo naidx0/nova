@@ -18,7 +18,7 @@
 //! - `artifact`: publish a page or document (html, markdown, svg, csv, json) to Sequence's artifacts pane, with
 //!   versions, whatever the agent's own sandbox allows. `show`: a generated-UI card in the chat (`kind: "help"` gives the
 //!   card shapes).
-//! - `worktree {action: diff|commit|merge|discard}`: a lead in a git project lands a writing sub-agent's work, done in
+//! - `worktree {action: commit|merge|discard}`: a lead in a git project lands a writing sub-agent's work, done in
 //!   its own git worktree (`sequence_core::worktree`); merge runs the project's gates first.
 //! - `query_user_brain`: the person's past words on a choice, from their imported history (`sequence_core::brain`),
 //!   read-only, for the lead of the person's own seat only ([`Caps::brain`]).
@@ -326,7 +326,7 @@ pub struct Caps {
     pub computer: bool,
     #[serde(default)]
     pub teammate: bool,
-    /// The run's project is a git repository: a lead reviews and merges its writing sub-agents' worktrees
+    /// The run's project is a git repository: a lead merges its writing sub-agents' worktrees
     /// (`worktree`, polish 3.1).
     #[serde(default)]
     pub worktree: bool,
@@ -1115,11 +1115,7 @@ pub trait Harness: Send + Sync {
             "this harness has no connectors".into(),
         ))
     }
-    /// One of the caller's writing sub-agents' git worktree (`sequence_core::worktree`, polish 3.1): `diff`, `commit`
-    /// (`message`), `merge` (the project's gates first, then the worktree is removed) or `discard`, which never drops
-    /// uncommitted changes (only the person can force that, outside this tool); `review` starts a read only code review
-    /// of its changes on another agent and `review_read` answers it (docs/CORE-API.md "Code review"). A harness with
-    /// no worktrees refuses.
+    /// Land a writing sub-agent's work: commit with a message, merge after gates or discard a clean worktree.
     async fn worktree(&self, caller: &Caller, args: &WorktreeArgs) -> Result<Value, HarnessError> {
         let _ = (caller, args);
         Err(HarnessError::Failed(
@@ -1387,7 +1383,7 @@ pub struct RequestToolsArgs {
 /// `worktree`: a writing sub-agent's own git worktree, by action. No field forces a discard: only the person can.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct WorktreeArgs {
-    // diff, commit, merge, discard, review or review_read (the tool description says what each takes).
+    // commit, merge or discard (the tool description says what each takes).
     pub action: String,
     pub thread_id: i64,
     // commit: the message.
@@ -1949,11 +1945,6 @@ fn read_only_descriptor(t: &mut rmcp::model::Tool) {
             "Your sub-agent threads. list: [{thread_id, agent, model, title, status}]; read {thread_id, limit?}: newest lines; message {thread_id, prompt}: new turn, {task_id} for await.",
             &["list", "read", "message"],
             &["action", "thread_id", "prompt", "limit"],
-        ),
-        "worktree" => (
-            "A writing sub-agent's own git worktree (await gives its branch): diff: its changes; review_read: its code review.",
-            &["diff", "review_read"],
-            &["action", "thread_id"],
         ),
         // `affected` runs the checkout's own script — a write's trust — so a read only run is told of
         // `commands` alone (paths is its argument, dropped with it).
@@ -2952,7 +2943,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Child: diff, commit {message}, merge (runs gates), discard (clean only), review, review_read."
+        description = "Child worktree: commit {message}, merge (runs gates), discard (clean only)."
     )]
     async fn worktree(
         &self,
@@ -2962,12 +2953,12 @@ impl HarnessServer {
             return err_text(HarnessError::DepthCap(self.max_depth).to_string());
         }
         match a.action.trim() {
-            "diff" | "merge" | "discard" | "review" | "review_read" => {}
+            "merge" | "discard" => {}
             "commit" if a.message.as_deref().is_some_and(|m| !m.trim().is_empty()) => {}
             "commit" => return err_text("worktree commit needs message".into()),
             other => {
                 return err_text(format!(
-                    "worktree has no action {other:?}: use diff, commit, merge, discard, review or review_read"
+                    "worktree has no action {other:?}: use commit, merge or discard"
                 ))
             }
         }

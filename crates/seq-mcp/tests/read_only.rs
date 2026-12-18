@@ -188,6 +188,7 @@ async fn a_read_only_run_lists_only_reads_and_delegation() {
         ..Caps::default()
     };
     for t in [
+        "worktree",
         "handoff",
         "bot_create",
         "request_tools",
@@ -210,7 +211,6 @@ async fn a_read_only_run_lists_only_reads_and_delegation() {
         "inbox",
         "memory",
         "teammate_memory",
-        "worktree",
         "team",
         "artifact",
         "show",
@@ -236,14 +236,20 @@ async fn a_read_only_run_lists_only_reads_and_delegation() {
         .into_iter()
         .map(|t| t.name.to_string())
         .collect();
-    for t in ["handoff", "bot_create", "request_tools", "computer"] {
+    for t in [
+        "handoff",
+        "bot_create",
+        "request_tools",
+        "computer",
+        "worktree",
+    ] {
         assert!(!names.iter().any(|n| n == t), "{t} listed");
     }
     assert!(
         !names.iter().any(|n| n.starts_with("browser_")),
         "a browser tool listed: {names:?}"
     );
-    for t in ["delegate", "thread", "memory", "worktree", "team", "show"] {
+    for t in ["delegate", "thread", "memory", "team", "show"] {
         assert!(names.iter().any(|n| n == t), "{t} not listed");
     }
     // The deferred browser pair goes with them: a read only run neither lists nor calls `find_tools` or `use_tool`
@@ -290,7 +296,8 @@ async fn a_read_only_runs_writes_are_refused_and_its_reads_reach_the_host() {
         ),
         ("worktree", json!({"action": "merge", "thread_id": 1})),
         ("worktree", json!({"action": "discard", "thread_id": 1})),
-        // Starting a review starts a run: not a read.
+        ("worktree", json!({"action": "diff", "thread_id": 1})),
+        ("worktree", json!({"action": "review_read", "thread_id": 1})),
         ("worktree", json!({"action": "review", "thread_id": 1})),
         ("thread", json!({"action": "archive", "thread_id": 1})),
         ("thread", json!({"action": "stop", "thread_id": 1})),
@@ -324,16 +331,6 @@ async fn a_read_only_runs_writes_are_refused_and_its_reads_reach_the_host() {
             "teammate_memory",
             json!({"action": "list"}),
             "teammate_memory:list",
-        ),
-        (
-            "worktree",
-            json!({"action": "diff", "thread_id": 1}),
-            "worktree:diff",
-        ),
-        (
-            "worktree",
-            json!({"action": "review_read", "thread_id": 1}),
-            "worktree:review_read",
         ),
         ("thread", json!({"action": "list"}), "threads"),
         (
@@ -563,17 +560,7 @@ async fn a_read_only_run_lists_mixed_tools_with_only_their_read_actions() {
     assert_eq!(actions(teammate_memory), ["list"]);
     // text is an add's and id a remove's.
     assert_eq!(props(teammate_memory), ["action", "scope"]);
-    let worktree = find("worktree");
-    assert!(
-        !desc(worktree).contains("commit")
-            && !desc(worktree).contains("merge")
-            && !desc(worktree).contains("discard"),
-        "worktree: {}",
-        desc(worktree)
-    );
-    assert_eq!(actions(worktree), ["diff", "review_read"]);
-    // message is a commit's alone.
-    assert_eq!(props(worktree), ["action", "thread_id"]);
+    assert!(!tools.iter().any(|t| t.name == "worktree"));
     let thread = find("thread");
     assert!(
         !desc(thread).contains("archive") && !desc(thread).contains("stop"),

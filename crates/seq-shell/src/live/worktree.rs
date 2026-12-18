@@ -16,9 +16,6 @@ pub(crate) struct EventsPollCounts {
     pub(crate) parked: AtomicU64,
 }
 
-/// How much of a worktree's patch the `worktree` tool's diff returns to a lead.
-pub const WORKTREE_PATCH_MAX: usize = 16 * 1024;
-
 /// A writing side thread's worktree as the UI shows it (`thread://spawned`, `thread://report`, `thread://worktree`):
 /// its branch, and while it is there its folder and the lines it adds and removes against the merge base.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]

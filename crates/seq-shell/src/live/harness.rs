@@ -2462,47 +2462,23 @@ impl Harness for AppHarness {
         let lead = self.lead_within_depth(caller)?;
         sequence_core::team::owned(&self.0.store.guard(), lead, args.thread_id)
             .map_err(HarnessError::NoTeam)?;
-        // A patch exposes the same files as a review. Findings can also predate a change of folder.
-        if matches!(args.action.as_str(), "review" | "review_read" | "diff")
-            && self.0.hub.whose_run(&caller.run_id) != Some(sequence_core::approval::Whose::Yours)
-        {
-            return Err(HarnessError::Failed(
-                "Only the owner can review changes or read reviews and worktree diffs.".into(),
-            ));
+        // Socket callers can bypass the MCP descriptor. Only worktree writes reach the desktop handler.
+        if !matches!(args.action.as_str(), "commit" | "merge" | "discard") {
+            return Err(HarnessError::Failed(format!(
+                "worktree has no action {:?}",
+                args.action
+            )));
         }
-        let review = match args.action.as_str() {
-            "review_read" => Some(self.0.review_view(args.thread_id)),
-            "review" => {
-                let anyone = sequence_core::review::Reviewer {
-                    provider: String::new(),
-                    model: None,
-                    effort: None,
-                };
-                Some(self.0.review_start(args.thread_id, anyone).await)
-            }
-            _ => None,
-        };
-        if let Some(view) = review {
-            return view.map(|v| json!(v)).map_err(HarnessError::Failed);
-        }
-        if args.action != "diff" {
-            self.owner_allows(caller, || {
-                let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;
-                ask["prompt"] = json!(args.message);
-                Ok(ask)
-            })
-            .await?;
-        }
+        self.owner_allows(caller, || {
+            let mut ask = self.side_ask(lead, args.thread_id, &args.action)?;
+            ask["prompt"] = json!(args.message);
+            Ok(ask)
+        })
+        .await?;
         let live = self.0.clone();
         let a = args.clone();
         crate::rt::spawn_blocking(move || {
-            live.worktree_action(
-                a.thread_id,
-                &a.action,
-                a.message.as_deref(),
-                false,
-                WORKTREE_PATCH_MAX,
-            )
+            live.worktree_action(a.thread_id, &a.action, a.message.as_deref(), false, 0)
         })
         .await
         .map_err(|e| HarnessError::Failed(e.to_string()))?

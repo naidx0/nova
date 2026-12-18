@@ -293,6 +293,7 @@ pub const SEQ_ONLY_WRITES: &[&str] = &[
     "memory_write",
     "request_tools",
     "thread_archive",
+    "worktree",
 ];
 
 /// Whether a `seq` call is one a read only run may make: every read, the run's own output (`show`, `artifact`,
@@ -317,8 +318,6 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
         "teammate_memory" => action().eq_ignore_ascii_case("list"),
         "team" => ["who", "board"].contains(&action()),
         "thread" => ["list", "read", "message"].contains(&action()),
-        // A code review's findings only read; starting one starts a run.
-        "worktree" => ["diff", "review_read"].contains(&action()),
         // `commands` is a file read; `affected` runs the checkout's own scripts/touched.mjs, code the
         // run's question may have changed — too much trust for a read only run.
         "repo" => action() == "commands",
@@ -2362,6 +2361,8 @@ mod tests {
             ("mcp__seq__worktree", json!({"action": "commit"})),
             ("mcp__seq__worktree", json!({"action": "merge"})),
             ("mcp__seq__worktree", json!({"action": "discard"})),
+            ("mcp__seq__worktree", json!({"action": "diff"})),
+            ("mcp__seq__worktree", json!({"action": "review_read"})),
             ("mcp__seq__worktree", json!({"action": "review"})),
             ("mcp__seq__thread", json!({"action": "archive"})),
             ("mcp__seq__thread", json!({"action": "stop"})),
@@ -2397,8 +2398,6 @@ mod tests {
             ("mcp__seq__memory", json!({"action": "search"})),
             ("mcp__seq__memory_read", json!({})),
             ("mcp__seq__teammate_memory", json!({"action": "list"})),
-            ("mcp__seq__worktree", json!({"action": "diff"})),
-            ("mcp__seq__worktree", json!({"action": "review_read"})),
             ("mcp__seq__thread", json!({"action": "list"})),
             ("mcp__seq__thread", json!({"action": "read"})),
             ("mcp__seq__thread", json!({"action": "message"})),
