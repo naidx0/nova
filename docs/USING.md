@@ -16,9 +16,6 @@ your home folder and the CLI home folders unchecked. The sheet counts skipped tr
 If you start typing or switch views while Nova looks for projects, the sheet stays closed. Choose
 **Import your Claude Code and Codex threads** when you're ready.
 
-![Choose projects to import](images/import-projects.png#gh-light-mode-only)
-![Choose projects to import in dark mode](images/import-projects-dark.png#gh-dark-mode-only)
-
 Choose **Skip** to start fresh. You can return to **Settings > General > Project history** at any time.
 Choose **Import projects** to scan again or check an import running in the background. Nova leaves out its
 own sessions, its worktrees and threads you've already imported.
@@ -27,29 +24,9 @@ Choose **Undo** in the notification or **Undo import** beside the import in Sett
 Nova also removes any projects that import added if they have no other threads. Your folders, the original
 transcripts and any new conversations you started stay in place.
 
-<details>
-<summary>View the import steps in light and dark mode</summary>
-
-- Project history in Settings ([light](images/history-settings-light.png), [dark](images/history-settings-dark.png))
-- Finding local threads ([light](images/history-loading-light.png), [dark](images/history-loading-dark.png))
-- No local threads found ([light](images/history-empty-light.png), [dark](images/history-empty-dark.png))
-- Retry a failed scan ([light](images/history-error-light.png), [dark](images/history-error-dark.png))
-- Choose from a long list ([light](images/history-long-light.png), [dark](images/history-long-dark.png))
-- Run an import in the background ([light](images/history-progress-light.png), [dark](images/history-progress-dark.png))
-- Undo the import from the notification ([light](images/history-undo-light.png), [dark](images/history-undo-dark.png))
-- Undo an earlier import in Settings ([light](images/history-batch-light.png), [dark](images/history-batch-dark.png))
-
-</details>
-
-![Start fresh in a new thread](images/new-thread.png#gh-light-mode-only)
-![Start fresh in a new thread in dark mode](images/new-thread-dark.png#gh-dark-mode-only)
-
 Open a thread to read its messages, source and model. Nova keeps a local, read-only copy. **Continue in a new
 thread** puts the last question and answer in an editable draft in the project. Review the text and choose a
 model before sending.
-
-![Read an imported conversation](images/import-thread.png#gh-light-mode-only)
-![Read an imported conversation in dark mode](images/import-thread-dark.png#gh-dark-mode-only)
 
 In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
