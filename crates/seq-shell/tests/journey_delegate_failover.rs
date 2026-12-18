@@ -231,10 +231,10 @@ fn messages(api: &Api, thread: i64) -> Vec<Message> {
         .unwrap()
 }
 
-/// Whether one turn's agent text says `said`: its text rows joined in order. A row another task writes while the turn
-/// streams (a card from the harness) splits the turn's text into rows, so no single row need hold the phrase. Two
-/// turns' text, or the person's words, never make it up.
-fn turn_said(msgs: &[Message], said: &str) -> bool {
+/// Each turn's agent text: its text rows joined in order. A row another task writes while the turn streams (a card from
+/// the harness) splits the turn's text into rows, so no single row need hold a phrase. Two turns' text, or the person's
+/// words, never make one up.
+pub(crate) fn turn_texts(msgs: &[Message]) -> Vec<String> {
     let mut turns: Vec<(Option<&str>, String)> = vec![];
     for m in msgs
         .iter()
@@ -255,7 +255,12 @@ fn turn_said(msgs: &[Message], said: &str) -> bool {
             None => turns.push((m.run_id.as_deref(), text)),
         }
     }
-    turns.iter().any(|(_, text)| text.contains(said))
+    turns.into_iter().map(|(_, text)| text).collect()
+}
+
+/// Whether one turn's agent text says `said` ([`turn_texts`]).
+pub(crate) fn turn_said(msgs: &[Message], said: &str) -> bool {
+    turn_texts(msgs).iter().any(|text| text.contains(said))
 }
 
 #[test]
@@ -299,6 +304,29 @@ fn a_turns_phrase_split_by_a_card_is_still_found_and_never_made_of_two_turns() {
     assert!(!turn_said(&persons, "wake tool deny"));
     let other = [row("agent", "text", "wake tool allow", "r1")];
     assert!(!turn_said(&other, "wake tool deny"));
+}
+
+#[test]
+fn the_await_reply_streamed_a_word_at_a_time_is_read_whole() {
+    // As fake-claude streams " Codex reported back: " + the result with partial messages on: one delta per word.
+    let rows: Vec<Message> = [" ", "Codex ", "reported ", "back: ", "done: ", "ok"]
+        .iter()
+        .map(|d| Message {
+            id: 0,
+            thread_id: 1,
+            role: "agent".into(),
+            kind: "text".into(),
+            body: json!({"type": "text", "delta": d}).to_string(),
+            created_at: 0,
+            run_id: Some("r1".into()),
+        })
+        .collect();
+    assert!(turn_said(&rows, "Codex reported back: done:"));
+    let joined: String = rows.iter().map(|m| m.body.as_str()).collect();
+    assert!(
+        !joined.contains("Codex reported back: done:"),
+        "the raw bodies joined miss it"
+    );
 }
 
 #[test]
@@ -488,14 +516,9 @@ async fn a_leads_delegate_is_a_child_run_whose_result_returns_to_the_turn() {
     // The child's result came back inside the lead's own turn: the await text says so, and the
     // run's report is recorded under the parent thread.
     let msgs = messages(&api, lead);
-    let text: String = msgs
-        .iter()
-        .filter(|m| m.kind == "text")
-        .map(|m| m.body.as_str())
-        .collect();
     assert!(
-        text.contains("Codex reported back: done:"),
-        "the child's result returns to the lead's turn: {text}"
+        turn_said(&msgs, "Codex reported back: done:"),
+        "the child's result returns to the lead's turn: {msgs:?}"
     );
     let reports: Vec<&Message> = msgs.iter().filter(|m| m.kind == "report").collect();
     assert_eq!(reports.len(), 1, "one child report under the parent");
@@ -607,14 +630,10 @@ async fn a_leads_delegate_starts_a_titled_child_on_the_asked_model_and_effort() 
         }),
         "the child CLI got the asked flags: {spawns:?}"
     );
-    let text: String = messages(&api, lead)
-        .iter()
-        .filter(|m| m.kind == "text")
-        .map(|m| m.body.as_str())
-        .collect();
+    let msgs = messages(&api, lead);
     assert!(
-        text.contains("done:"),
-        "the child result returned to the lead: {text}"
+        turn_said(&msgs, "done:"),
+        "the child result returned to the lead: {msgs:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1159,19 +1178,13 @@ async fn assert_pilot_dm_delegate(api: &Api, provider: &str, project: &Path) -> 
     .unwrap();
     wait_idle(api, dm).await;
     wait_outcome(api, dm, "finished").await;
-    let text: String = messages(api, dm)
-        .iter()
-        .filter(|m| m.kind == "text")
-        .filter_map(|m| {
-            serde_json::from_str::<serde_json::Value>(&m.body)
-                .ok()
-                .and_then(|v| v["delta"].as_str().map(String::from))
-                .or_else(|| Some(m.body.clone()))
-        })
-        .collect();
+    let msgs = messages(api, dm);
     assert!(
-        text.contains("tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"),
-        "the {provider} DM's actual harness tools: {text}"
+        turn_said(
+            &msgs,
+            "tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"
+        ),
+        "the {provider} DM's actual harness tools: {msgs:?}"
     );
     wait_for("the child thread", || {
         api.store
@@ -1194,8 +1207,8 @@ async fn assert_pilot_dm_delegate(api: &Api, provider: &str, project: &Path) -> 
         .unwrap();
     wait_outcome(api, child.id, "finished").await;
     assert!(
-        text.contains("\"status\": \"done\"") || text.contains("\"status\":\"done\""),
-        "the child's result returns to the {provider} DM: {text}"
+        turn_said(&msgs, "\"status\": \"done\"") || turn_said(&msgs, "\"status\":\"done\""),
+        "the child's result returns to the {provider} DM: {msgs:?}"
     );
     assert!(
         api.approvals_pending().is_empty(),
@@ -1253,22 +1266,14 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
 
     wait_idle(&api, dm).await;
     wait_outcome(&api, dm, "finished").await;
-    let text: String = messages(&api, dm)
-        .iter()
-        .filter(|m| m.kind == "text")
-        .filter_map(|m| {
-            serde_json::from_str::<serde_json::Value>(&m.body)
-                .ok()
-                .and_then(|v| v["delta"].as_str().map(String::from))
-        })
-        .collect();
+    let msgs = messages(&api, dm);
     assert!(
-        text.contains("\"delegate\""),
-        "the ACP run's own tool list includes delegate: {text}"
+        turn_said(&msgs, "\"delegate\""),
+        "the ACP run's own tool list includes delegate: {msgs:?}"
     );
     assert!(
-        text.contains("\"await\""),
-        "the ACP run's own tool list includes await: {text}"
+        turn_said(&msgs, "\"await\""),
+        "the ACP run's own tool list includes await: {msgs:?}"
     );
 
     wait_for("the child thread", || {
@@ -1292,12 +1297,15 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
         .unwrap();
     wait_outcome(&api, child.id, "finished").await;
     assert!(
-        text.contains("tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"),
-        "the DM lists the one work-start path: {text}"
+        turn_said(
+            &msgs,
+            "tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"
+        ),
+        "the DM lists the one work-start path: {msgs:?}"
     );
     assert!(
-        text.contains("\"status\": \"done\""),
-        "the child's result returns to the DM: {text}"
+        turn_said(&msgs, "\"status\": \"done\""),
+        "the child's result returns to the DM: {msgs:?}"
     );
     assert!(
         api.approvals_pending().is_empty(),
@@ -1474,18 +1482,10 @@ async fn a_pilot_dm_reports_an_unknown_model_without_starting_a_child() {
     .await
     .unwrap();
     wait_idle(&api, dm).await;
-    let text: String = messages(&api, dm)
-        .iter()
-        .filter(|m| m.kind == "text")
-        .filter_map(|m| {
-            serde_json::from_str::<serde_json::Value>(&m.body)
-                .ok()
-                .and_then(|v| v["delta"].as_str().map(String::from))
-        })
-        .collect();
+    let msgs = messages(&api, dm);
     assert!(
-        text.contains("has no model") && text.contains("Use one of:"),
-        "{text}"
+        turn_said(&msgs, "has no model") && turn_said(&msgs, "Use one of:"),
+        "{msgs:?}"
     );
     assert!(!api
         .store
@@ -1561,13 +1561,12 @@ async fn a_lead_whose_reply_ends_waits_idle_and_its_threads_result_comes_back_as
         api.store.lock().unwrap().turn_outcomes(lead).unwrap().len() == 3
     })
     .await;
-    let said: String = messages(&api, lead)
-        .iter()
-        .map(|m| m.body.as_str())
-        .collect();
+    // The app writes the wake prompt as one row; nothing streams it.
+    let msgs = messages(&api, lead);
     assert!(
-        said.contains("The tasks you delegated have ended"),
-        "{said}"
+        msgs.iter()
+            .any(|m| m.body.contains("The tasks you delegated have ended")),
+        "{msgs:?}"
     );
     // The owner's own lead's thread holds the owner's words: Retry there still works.
     assert!(
