@@ -1389,14 +1389,6 @@ impl Api {
             .map(|s| (s.key.clone(), s.value.clone()))
             .collect();
         let mut values: Vec<String> = secrets.into_iter().map(|s| s.value).collect();
-        // A server can repeat what it was started with too: every part of the draft's command line or address.
-        let said = cx::Spec {
-            command: c.command.clone(),
-            args: c.args.clone(),
-            url: c.url.clone(),
-            rev: String::new(),
-        }
-        .values();
         let got: Result<Vec<String>, String> = if c.kind == cx::Kind::Http {
             match Bridge::new(&c.url, &pairs, cx::PROBE_TIMEOUT) {
                 Ok(b) => {
@@ -1411,7 +1403,6 @@ impl Api {
                 .await
                 .map(|p| p.tools.into_iter().map(|(n, _)| n).collect())
         };
-        values.extend(said);
         Ok(match got {
             Ok(tools) => TryResult {
                 tools: tools.iter().map(|t| cx::scrub(t, &values)).collect(),
@@ -2636,14 +2627,6 @@ where
         .connector(id)
         .map_err(e)?
         .ok_or("That connector is gone.")?;
-    // Every part of how it starts, which a server can repeat: none of it is returned or kept.
-    let said = cx::Spec {
-        command: c.command.clone(),
-        args: c.args.clone(),
-        url: c.url.clone(),
-        rev: String::new(),
-    }
-    .values();
     let got = if let Some(why) = &c.keychain {
         // Its launch spec is not in the credential store: nothing is started or asked.
         Err(why.clone())
@@ -2692,9 +2675,7 @@ where
     let kept = cx::record_tools(&app.store.lock().unwrap(), id, &got)?;
     changed(app);
     // What was recorded: a row with a list counts only the tools on it.
-    Ok(got
-        .map(|_| kept.tools)
-        .map_err(|why| cx::scrub(&why, &said)))
+    Ok(got.map(|_| kept.tools))
 }
 
 /// [`http_call`] with no Denied card, for the tests that are not about one.

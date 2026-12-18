@@ -154,7 +154,6 @@ impl ConnectorSource {
             env.push((s.key.clone(), value));
         }
         let spec = cx::read_spec(secrets, &c.id, &c.launch_rev)?;
-        values.extend(spec.values());
         Ok(Self {
             c,
             spec,
@@ -256,9 +255,7 @@ impl Adapter for ConnectorSource {
                 })
         })
         .join()
-        .map_err(|_| "the connector call thread panicked".to_string())?
-        // What the server said is kept as the source's last error: nothing it was given goes with it.
-        .map_err(|e| cx::scrub(&e, &secrets))?;
+        .map_err(|_| "the connector call thread panicked".to_string())??;
         if result["isError"] == json!(true) {
             return Err(format!("{} reported an error", self.tool));
         }

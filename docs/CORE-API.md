@@ -3190,11 +3190,10 @@ hold them: Windows caps an item at 2,560 bytes, and a sign-in renews its own ite
 
 **What a server says.** A row's `last_error` is one of fixed words (`connectors::FAULTS`: "Could not start.", "The server
 answered with an error.", "Could not reach the server.", "Needs the keychain.", the 401 sign-in request, GitHub's
-sign-in request), never a server's or a program's own text. Tool names, a corpus sync's error and every message the
-wrapper relays have every value of the connector's spec scrubbed out (`connectors::Spec::values`: the command, each
-argument, the address and its user, password, path segments and query values, as written and decoded; values of 4 bytes
-or more), as its secrets are. What Test (`connector_try`, `connector_test`) shows in the moment is scrubbed the same way.
-The HTTP bridge names an address by scheme and host only, without port, on stderr and in its errors.
+sign-in request), never a server's or a program's own text. What a server sends back (tool names, tool results, what
+Test shows in the moment) has its secrets scrubbed, not its launch spec: a server that repeats its own command line or
+address can still show it there. The HTTP bridge names an address by scheme and host only, without port, on stderr and
+in its errors.
 
 ```jsonc
 // Connector (connectors_list, connector_add, connector_set)

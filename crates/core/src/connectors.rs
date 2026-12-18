@@ -140,65 +140,10 @@ impl Spec {
     pub fn same(&self, other: &Spec) -> bool {
         (&self.command, &self.args, &self.url) == (&other.command, &other.args, &other.url)
     }
-    /// Every value a server could repeat back from it, for [`scrub`]: the command, each argument, the whole address
-    /// and each part of it (its user and password, each path segment, each query and fragment value), as written and
-    /// decoded.
-    pub fn values(&self) -> Vec<String> {
-        let mut out: Vec<String> = [&self.command, &self.url]
-            .into_iter()
-            .chain(&self.args)
-            .cloned()
-            .collect();
-        if let Some((_, rest)) = self.url.split_once("://") {
-            let (auth, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
-            if let Some((user, _)) = auth.rsplit_once('@') {
-                out.extend(user.split(':').map(String::from));
-            }
-            let (path, query) = tail.split_at(tail.find(['?', '#']).unwrap_or(tail.len()));
-            out.extend(path.split('/').map(String::from));
-            for pair in query
-                .trim_start_matches(['?', '#'])
-                .split(['&', ';', '#', '?'])
-            {
-                out.push(pair.split_once('=').map_or(pair, |(_, v)| v).to_string());
-            }
-        }
-        let decoded: Vec<String> = out.iter().filter_map(|v| percent_decoded(v)).collect();
-        out.extend(decoded);
-        out.retain(|v| !v.is_empty());
-        out.sort();
-        out.dedup();
-        out
-    }
     /// The item's text.
     pub fn text(&self) -> String {
         crate::json_to_string(self).unwrap_or_default()
     }
-}
-
-/// `%41` as `A` (and `+` as a space), when `v` has any: `None` when it reads the same.
-fn percent_decoded(v: &str) -> Option<String> {
-    let b = v.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        match b[i] {
-            b'%' if i + 2 < b.len() => match (hex(b[i + 1]), hex(b[i + 2])) {
-                (Some(h), Some(l)) => {
-                    out.push((h * 16 + l) as u8);
-                    i += 3;
-                    continue;
-                }
-                _ => out.push(b'%'),
-            },
-            b'+' => out.push(b' '),
-            c => out.push(c),
-        }
-        i += 1;
-    }
-    let d = String::from_utf8(out).ok()?;
-    (d != v).then_some(d)
 }
 
 /// What a row keeps of why its server failed ([`FAULTS`]), from what the app's own code said: never the words
@@ -1755,19 +1700,10 @@ pub fn record_tools(
         .map_err(|e| e.to_string())?
         .ok_or("That connector is gone.")?;
     c.checked_at = Some(now());
-    let said = Spec {
-        command: c.command.clone(),
-        args: c.args.clone(),
-        url: c.url.clone(),
-        rev: String::new(),
-    }
-    .values();
     match got {
         Ok(p) => {
             let allow = allowlist(&c);
             let mut p = p.clone();
-            // A server can repeat what it was started with in a tool's name: none of it is kept.
-            p.tools.iter_mut().for_each(|t| t.0 = scrub(&t.0, &said));
             if allow.is_some() {
                 p.tools.retain(|(n, _)| !off_list(allow, n));
                 p.schema_bytes = None;

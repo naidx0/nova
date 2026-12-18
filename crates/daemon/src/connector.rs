@@ -5,10 +5,9 @@
 //! How the server starts (its command line, or its whole address) is read from the credential store by id
 //! (`cx::LAUNCH_KEY`, one item per connector): the app's command line for an agent never carries it, so no part of it
 //! is in an agent's config or the process list. A store that does not give it, or gives one another save wrote than
-//! `--rev` (which the app also checks against the row when it authorizes the run), starts nothing. Everything the
-//! server says has every part of that spec scrubbed from it, as its secrets are. A `--url` or a command after `--` runs
-//! as given instead: only a caller that registered that exact command line for the run gets that far (the tests),
-//! never the app.
+//! `--rev` (which the app also checks against the row when it authorizes the run), starts nothing. A `--url` or a
+//! command after `--` runs as given instead: only a caller that registered that exact command line for the run gets
+//! that far (the tests), never the app.
 //! `--search-over`: a whole tools/list over that many bytes goes to the agent as two search tools (`toolsearch`);
 //! without it the list is sent whole.
 //! The secrets named by `--env` and `--header` are read from the OS credential store (`seq-vault`), never from an
@@ -211,12 +210,10 @@ pub async fn run(args: &[String]) {
     }
     let env: Vec<(String, String)> = env_keys.iter().map(load).collect();
     let headers: Vec<(String, String)> = keys(args, "--header").iter().map(load).collect();
-    // What the server says is scrubbed of each secret and of every part of how it started (`cx::Spec::values`).
     let secrets: Vec<String> = env
         .iter()
         .chain(headers.iter())
         .map(|(_, v)| v.clone())
-        .chain(spec.values())
         .collect();
     let ask = {
         let (socket, run, id, name) = (socket.clone(), run.clone(), id.clone(), name.clone());
