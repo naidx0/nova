@@ -1416,37 +1416,32 @@ async fn a_request_that_keeps_changing_answers_unknown_after_three_reads() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A store that cannot say which request is stored when a link is confirmed writes nothing and answers unknown.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_store_that_cannot_say_what_is_stored_writes_nothing() {
-    let dir = scratch("pr-store-error");
-    let project = wt_project(&dir);
-    let gh = FakeGh::new(&dir);
-    let db = dir.join("store.db");
-    let app = live_app_on(
-        &dir,
-        Arc::new(Mutex::new(Store::open(&db).unwrap())),
-        vec![],
+/// A read writes only over what it may: a link over no request or the same one, a read of the stored request while it
+/// is still stored; a store that cannot say what is stored lets nothing write.
+#[test]
+fn a_store_that_cannot_say_what_is_stored_lets_no_read_write() {
+    use crate::live::worktree::may_write;
+    let (began, ten) = (
+        Some(URL.to_string()),
+        "https://github.com/acme/shop/pull/10",
     );
-    let live = app.live.clone();
-    let bare = unlinked_thread(&dir, &live);
-    gh.set(slow_view());
-    let reply = format!("Opened {URL} for review.");
-    let link = crate::pr_read::Ask::Discover((reply, 0..=i64::MAX));
-    let found = live.pr_read(bare, link, gh.path.clone());
-    tokio::pin!(found);
-    ask_now(found.as_mut()).await;
-    until_called(&gh, "pr view", 1).await;
-    let raw = rusqlite::Connection::open(&db).unwrap();
-    raw.execute_batch("ALTER TABLE threads RENAME COLUMN pr TO pr_moved;")
-        .unwrap();
-    let v = found.await;
-    raw.execute_batch("ALTER TABLE threads RENAME COLUMN pr_moved TO pr;")
-        .unwrap();
-    assert_eq!(v.status["state"], "unknown", "{}", v.status);
-    assert_eq!(stored(&live, bare), None);
-    drop((raw, project));
-    let _ = std::fs::remove_dir_all(&dir);
+    let stored = |u: &str| Ok::<_, String>(Some(u.to_string()));
+    let lost = || Err::<Option<String>, _>("disk I/O error".to_string());
+    assert!(may_write(true, &None, lost(), URL).is_err());
+    assert!(may_write(false, &began, lost(), URL).is_err());
+    assert_eq!(may_write(true, &None, Ok::<_, String>(None), URL), Ok(true));
+    assert_eq!(
+        may_write(
+            true,
+            &None,
+            stored(&format!("{}/", URL.to_uppercase())),
+            URL
+        ),
+        Ok(true)
+    );
+    assert_eq!(may_write(true, &None, stored(ten), URL), Ok(false));
+    assert_eq!(may_write(false, &began, stored(URL), URL), Ok(true));
+    assert_eq!(may_write(false, &began, stored(ten), URL), Ok(false));
 }
 
 /// A branch read that finds no request after a ship stored one reads the shipped request instead of answering none.

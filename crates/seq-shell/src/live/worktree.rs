@@ -446,13 +446,9 @@ impl Live {
                 // row draw it. The same read answering the same state emits nothing — no read/emit/read loop.
                 let kept = 'store: {
                     let s = self.store.guard();
-                    let now = match s.session_pr(tid) {
-                        Ok(now) => now,
-                        Err(e) => break 'store Err(crate::e(e)),
-                    };
-                    let ours = match &now {
-                        Some(now) if discovering => same_pr(now, &st.url),
-                        _ => discovering || now == url,
+                    let ours = match may_write(discovering, &url, s.session_pr(tid), &st.url) {
+                        Ok(ours) => ours,
+                        Err(e) => break 'store Err(e),
                     };
                     if !ours {
                         break 'store Ok(None);
@@ -1249,6 +1245,21 @@ impl Live {
         .map_err(|e| e.to_string())?;
         Ok(out)
     }
+}
+
+/// Whether a read may write the request GitHub answered, `read`, while the thread stores `now`: a turn's link (`link`)
+/// only over no request or the same one, a read of the stored or branch's request only while what it `began` with is
+/// still stored. An error when the store cannot say what is stored: nothing is written (fail closed).
+pub(super) fn may_write<E: std::fmt::Display>(
+    link: bool,
+    began: &Option<String>,
+    now: Result<Option<String>, E>,
+    read: &str,
+) -> Result<bool, String> {
+    Ok(match now.map_err(crate::e)? {
+        Some(now) if link => same_pr(&now, read),
+        now => link || now == *began,
+    })
 }
 
 /// Whether two request links name the same request: case and a trailing slash aside.
