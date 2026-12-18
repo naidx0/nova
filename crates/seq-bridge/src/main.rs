@@ -7,6 +7,7 @@ mod device_tests;
 mod engine;
 mod files;
 mod preview;
+mod project_history;
 #[cfg(test)]
 mod room_tests;
 mod rpc;

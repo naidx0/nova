@@ -85,7 +85,7 @@ pub fn session_count(source: Source, root: &Path) -> usize {
 }
 
 fn nova_rollout(root: &Path, path: &Path, never: &[(u64, u64)]) -> bool {
-    let Ok(file) = open_listed(root, path, never, FILE_MAX) else {
+    let Ok(file) = open_listed(root, path, never, FILE_MAX, "link") else {
         return false;
     };
     let mut raw = Vec::new();
@@ -242,6 +242,11 @@ impl Never {
         Never(credential_ids(root))
     }
 
+    /// A caller with an explicit home (including an isolated profile) keeps both default CLI homes protected.
+    pub fn for_home(root: &Path, home: &Path) -> Never {
+        Never(credential_ids_in(root, Some(home)))
+    }
+
     /// [`open_session`] with the list already made.
     pub fn open(&self, path: &Path, max: u64) -> Result<std::fs::File, &'static str> {
         open_checked(path, &self.0, max)
@@ -265,7 +270,10 @@ pub fn read_selected(path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
     }
     let root = path.ancestors().last().ok_or("unreadable")?;
     let never = credential_ids(root);
-    let f = open_listed(root, path, &never, max)?;
+    #[cfg(not(windows))]
+    let f = open_listed(root, path, &never, max, "link")?;
+    #[cfg(windows)]
+    let f = open_checked(path, &never, max)?;
     #[cfg(windows)]
     {
         // Check the opened handle too. A parent can become a junction between lookup and open.
@@ -341,10 +349,11 @@ fn open_listed(
     path: &Path,
     never: &[(u64, u64)],
     max: u64,
+    invalid_path: &'static str,
 ) -> Result<std::fs::File, &'static str> {
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
-    let rel = path.strip_prefix(root).map_err(|_| "link")?;
+    let rel = path.strip_prefix(root).map_err(|_| invalid_path)?;
     // The agent's folder itself may be a link (a dotfiles setup), so no O_NOFOLLOW here; but it must be a folder, and the
     // open must not wait: a FIFO put in its place mid-import would otherwise hang the import for ever (PR 1022 review).
     let mut at = {
@@ -358,7 +367,7 @@ fn open_listed(
     let mut parts = rel.components().peekable();
     while let Some(part) = parts.next() {
         let std::path::Component::Normal(name) = part else {
-            return Err("link");
+            return Err(invalid_path);
         };
         let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| "unreadable")?;
         let kind = match parts.peek() {
@@ -370,7 +379,7 @@ fn open_listed(
         if fd < 0 {
             let e = std::io::Error::last_os_error().raw_os_error();
             let link = matches!(e, Some(libc::ELOOP | libc::ENOTDIR));
-            return Err(if link { "link" } else { "unreadable" });
+            return Err(if link { invalid_path } else { "unreadable" });
         }
         at = unsafe { std::fs::File::from_raw_fd(fd) };
     }
@@ -379,12 +388,57 @@ fn open_listed(
 
 #[cfg(not(unix))]
 fn open_listed(
-    _: &Path,
+    root: &Path,
     path: &Path,
     never: &[(u64, u64)],
     max: u64,
+    invalid_path: &'static str,
 ) -> Result<std::fs::File, &'static str> {
-    open_checked(path, never, max)
+    // Resolve only the CLI home. Resolving any child would bless a junction in the transcript tree.
+    let rel = path.strip_prefix(root).map_err(|_| invalid_path)?;
+    if !rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(invalid_path);
+    }
+    let expected = crate::envapi::real(root).ok_or("unreadable")?.join(rel);
+    let file = open_checked(path, never, max)?;
+    check_transcript_target(
+        cfg!(windows),
+        &expected,
+        crate::envapi::opened_path(&file).as_deref(),
+    )
+    .map_err(|_| invalid_path)?;
+    Ok(file)
+}
+
+#[cfg(any(not(unix), test))]
+fn check_transcript_target(
+    windows: bool,
+    expected: &Path,
+    actual: Option<&Path>,
+) -> Result<(), &'static str> {
+    if !windows {
+        return Ok(());
+    }
+    fn local(path: &Path) -> Result<String, &'static str> {
+        let s = path.to_str().ok_or("unreadable")?;
+        let mut name = s.strip_prefix(r"\\?\").unwrap_or(s).replace('/', r"\");
+        if !matches!(
+            name.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
+        ) {
+            return Err("link");
+        }
+        // Only the drive letter is always case insensitive.
+        name[..1].make_ascii_uppercase();
+        Ok(name)
+    }
+    if local(expected)? != local(actual.ok_or("unreadable")?)? {
+        return Err("link");
+    }
+    Ok(())
 }
 
 /// The opened file is the session's own: a regular file of at most `max` bytes with one name only (a hard link is
@@ -458,7 +512,48 @@ fn read_in(
     path: &Path,
     never: &[(u64, u64)],
 ) -> Result<Option<Session>, &'static str> {
-    let file = open_listed(root, path, never, FILE_MAX)?;
+    let file = open_listed(root, path, never, FILE_MAX, "link")?;
+    parse(source, path, file, false, |_| {})
+}
+
+impl Never {
+    /// Read a candidate from log discovery. Validate its full relative layout here, before opening anything.
+    /// A preview stops at the first visible message. Metadata shares the same decoded records as the text reader.
+    pub fn read_project_session(
+        &self,
+        source: Source,
+        root: &Path,
+        path: &Path,
+        preview: bool,
+        observe: impl FnMut(&Value),
+    ) -> Result<Option<Session>, &'static str> {
+        let rel = path.strip_prefix(root).map_err(|_| "outside root")?;
+        let parts: Vec<_> = rel.iter().map(|s| s.to_str().unwrap_or("")).collect();
+        let date = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+        let valid = match (source, parts.as_slice()) {
+            (Source::Claude, ["projects", dir, name]) => {
+                !is_nova_cwd(dir) && is_session_name(source, name)
+            }
+            (Source::Codex, ["sessions", y, m, d, name]) => {
+                date(y, 4) && date(m, 2) && date(d, 2) && is_session_name(source, name)
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err("not a transcript");
+        }
+        let file = open_listed(root, path, &self.0, FILE_MAX, "not a transcript")?;
+        parse(source, path, file, preview, observe)
+    }
+}
+
+fn parse(
+    source: Source,
+    path: &Path,
+    file: std::fs::File,
+    preview: bool,
+    mut observe: impl FnMut(&Value),
+) -> Result<Option<Session>, &'static str> {
     let id = path.file_stem().unwrap_or_default().to_string_lossy();
     let key = format!("{}:{id}", source_id(source));
     let mut acc = Acc::default();
@@ -475,7 +570,11 @@ fn read_in(
                 Source::Claude => acc.claude(&rec),
                 Source::Codex => acc.codex(&rec)?,
             }
+            observe(&rec);
             acc.records += 1;
+            if preview && !acc.lines.is_empty() {
+                break;
+            }
         }
     }
     match (acc.records, acc.long_lines) {
@@ -794,5 +893,32 @@ mod hardlink_tests {
         std::fs::hard_link(&outside, &linked).unwrap();
         assert_eq!(read_whole(dir.path(), &linked, FILE_MAX), Err("link"));
         assert_eq!(read_whole(dir.path(), &outside, FILE_MAX), Err("link"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn project_history_windows_final_path_refuses_parent_junctions() {
+    let expected = Path::new(r"C:\Users\demo\.codex\sessions\2026\12\09\rollout-1.jsonl");
+    let check = |windows, actual: Option<&str>| {
+        check_transcript_target(windows, expected, actual.map(Path::new))
+    };
+    assert!(
+        check(false, None).is_ok(),
+        "openat already walked the Unix components"
+    );
+    assert!(check(
+        true,
+        Some(r"\\?\c:\Users\demo\.codex\sessions\2026\12\09\rollout-1.jsonl")
+    )
+    .is_ok());
+    for actual in [
+        None,
+        Some(r"C:\Users\demo\.codex\sessions-other\2026\12\09\rollout-1.jsonl"),
+        Some(r"C:\Users\demo\.codex\sessions\other\rollout-1.jsonl"),
+        Some(r"D:\Users\demo\.codex\sessions\2026\12\09\rollout-1.jsonl"),
+        Some(r"\\server\share\rollout-1.jsonl"),
+    ] {
+        assert!(check(true, actual).is_err(), "{actual:?}");
     }
 }

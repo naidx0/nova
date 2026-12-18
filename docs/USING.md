@@ -8,23 +8,25 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 
 ## First run and adding a provider
 
-The first screen asks **What do you want to do first?**: **Start coding**, **Hire a Pilot** or **Set up your team**.
-It only picks your first screen; everything stays one tap away.
+Nova opens on **New thread**. If Claude Code or Codex has conversations in folders that still exist, Nova offers
+**Bring in your work from Claude Code and Codex**. Uncheck any projects you want to leave out. The list starts
+with up to 200 recent threads per provider. Choose **Load older threads** for more. Nova leaves the root folder,
+your home folder and the CLI home folders unchecked. The sheet counts skipped transcripts over 32 MB.
 
-![Pick a provider: Anthropic, OpenAI, Antigravity and xAI, with Continue, Try a demo and Skip](images/first-run.png#gh-light-mode-only)
-![Pick a provider: Anthropic, OpenAI, Antigravity and xAI, with Continue, Try a demo and Skip](images/first-run-dark.png#gh-dark-mode-only)
+If you start typing or switch views while Nova looks for projects, the sheet stays closed. Choose
+**Import your Claude Code and Codex threads** when you're ready.
 
-Then **Pick a provider**. Your first Pilot runs on it. Each tile shows whether the CLI is signed in, signed out or not
-installed, and the main button follows:
+Choose **Skip** to start fresh. You can return to **Settings > General > Project history** at any time.
+Choose **Import projects** to scan again or check an import running in the background. Nova leaves out its
+own sessions, its worktrees and threads you've already imported.
 
-- **Install** installs the CLI (with winget, Homebrew or npm).
-- **Sign in** runs the CLI's own login, in a Terminal window on a Mac or a console on Windows. Nova never sees your
-  password or token.
-- **Get** opens the provider's install page when Nova can't install the CLI itself.
-- **Continue** makes your first Pilot and opens a chat with it.
+Choose **Undo** in the notification or **Undo import** beside the import in Settings to remove those copies.
+Nova also removes any projects that import added if they have no other threads. Your folders, the original
+transcripts and any new conversations you started stay in place.
 
-**Try a demo** opens a sample thread where nothing runs. **Skip** goes straight to the app. Without a provider, the
-chat box offers **Connect a provider**.
+Open a thread to read its messages, source and model. Nova keeps a local, read-only copy. **Continue in a new
+thread** puts the last question and answer in an editable draft in the project. Review the text and choose a
+model before sending.
 
 In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring

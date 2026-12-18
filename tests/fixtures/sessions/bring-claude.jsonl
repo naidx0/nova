@@ -1,0 +1,5 @@
+{"type":"user","sessionId":"a1223344-5566-7788-9900-aabbccddeeff","cwd":"FOLDER","timestamp":"2026-12-10T10:00:00Z","message":{"role":"user","content":"How should we handle empty search results?"}}
+{"type":"assistant","timestamp":"2026-12-10T10:02:00Z","message":{"model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"Keep the query in place and offer to clear the filters. That way people can adjust one thing at a time."},{"type":"tool_use","name":"Bash","input":{"command":"echo ignored"}}]}}
+{"type":"user","timestamp":"2026-12-10T10:03:00Z","message":{"role":"user","content":"What if the search box is empty?"}}
+{"type":"assistant","timestamp":"2026-12-10T10:04:00Z","message":{"model":"claude-sonnet-4-5","content":[{"type":"text","text":"Show recent searches until the first keystroke. Use the empty state only after a search returns no matches."}]}}
+{"type":"custom-title","customTitle":"Search empty states"}

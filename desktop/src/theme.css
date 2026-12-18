@@ -6412,6 +6412,71 @@ button.blockLink:not(:disabled):hover {
   font-size: var(--f12);
   color: var(--t2);
 }
+
+.historySheet:not([open]) {
+  display: none;
+}
+.historySheet {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.historyList {
+  flex: 0 1 auto;
+}
+.historySheet::backdrop {
+  background: color-mix(in srgb, var(--bg2) 74%, transparent);
+  backdrop-filter: blur(var(--space-4));
+}
+.historySheet p,
+.historyList small,
+.historyList code,
+.historyFoot small {
+  color: var(--t2);
+  font-weight: 400;
+}
+.historyList label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-12);
+  padding-block: var(--space-12);
+  cursor: pointer;
+}
+.historyList code {
+  display: block;
+  padding: 0;
+  background: none;
+  font: var(--f11)/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+.historyList input {
+  accent-color: var(--t1);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+.historyList strong,
+.historyFoot strong {
+  font-size: var(--f14);
+  font-weight: 550;
+}
+.historyList small,
+.historyFoot small {
+  font-size: var(--f12);
+}
+.historyLimit {
+  display: block;
+  font-size: var(--f12);
+  color: var(--t2);
+  margin-bottom: var(--space-12);
+}
+.imported article {
+  white-space: pre-wrap;
+}
+.historyFoot {
+  padding-block: var(--space-12);
+}
 .artifactChipGroup > .artAct:not(:last-child) {
   border-radius: 0;
 }

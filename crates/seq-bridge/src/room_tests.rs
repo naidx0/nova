@@ -336,6 +336,19 @@ fn coding_snapshot_survives_a_slow_host_and_a_lost_read_during_reconnect() {
         .create_thread("Review", "codex", None)
         .unwrap();
     let guest = join_session(&a, &b, &tid.to_string());
+    for op in [
+        "history.list",
+        "history.import",
+        "history.batches",
+        "history.undo",
+    ] {
+        let id = guest.as_str().unwrap().parse().unwrap();
+        let result = seq_shell::peers::session::dispatch(&b.api, id, op, json!({}));
+        assert_eq!(
+            result.unwrap_err(),
+            "Project history is local to this computer"
+        );
+    }
     let snapshot = || call(&b, "session.snapshot", json!({"thread":guest}));
 
     // Simulate a cold store taking longer than a signed control frame stays valid.

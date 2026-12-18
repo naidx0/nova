@@ -798,6 +798,11 @@ CREATE TABLE IF NOT EXISTS threads(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle',
   parent_id INTEGER REFERENCES threads(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id);
+-- A receipt survives manual discard. Undo checks the vendor key too, since thread ids can be reused.
+CREATE TABLE IF NOT EXISTS import_receipts(
+  key TEXT PRIMARY KEY, batch TEXT NOT NULL, file_key TEXT NOT NULL, thread INTEGER NOT NULL,
+  project TEXT NOT NULL, created_project INTEGER, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS import_batch ON import_receipts(batch);
 CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
   role TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, uid TEXT);
@@ -1210,7 +1215,14 @@ macro_rules! read_only {
         "This thread is an imported session: it is read-only."
     };
 }
-pub(crate) const READ_ONLY: &str = read_only!();
+#[derive(serde::Serialize)]
+pub struct ImportBatch {
+    pub batch: String,
+    pub count: usize,
+    pub at: i64,
+}
+
+pub const READ_ONLY: &str = read_only!();
 
 /// The guards' refusal, from a function that must refuse before the store is touched.
 fn read_only() -> rusqlite::Error {
@@ -2990,16 +3002,60 @@ impl Store {
     /// the session's own times, so it sorts where it belongs; it is idle and seen already (never unread). Naming its
     /// key last seals it: `imported_read_only` refuses every later message.
     pub fn import_session(&self, agent: &str, s: &crate::history_import::Session) -> Result<bool> {
+        Ok(self
+            .import_project_session(agent, s, &s.key, "", "", None)?
+            .is_some())
+    }
+
+    /// Keep the old filename key too, so a session imported through either entry point stays imported.
+    pub fn import_project_session(
+        &self,
+        agent: &str,
+        s: &crate::history_import::Session,
+        file_key: &str,
+        folder: &str,
+        model: &str,
+        batch: Option<&str>,
+    ) -> Result<Option<i64>> {
         let tx = self.conn.unchecked_transaction()?;
-        let known = "SELECT 1 FROM imported_keys WHERE key=?1";
-        if tx.prepare_cached(known)?.exists([&s.key])? {
-            return Ok(false);
+        let known = "SELECT 1 FROM imported_keys WHERE key IN (?1,?2)";
+        if tx.prepare_cached(known)?.exists([&s.key, file_key])? {
+            return Ok(None);
         }
+        let project = (!folder.is_empty()).then_some(folder);
+        let last = s
+            .lines
+            .iter()
+            .map(|l| l.at)
+            .max()
+            .unwrap_or_default()
+            .max(s.at);
         tx.execute(
-            "INSERT INTO threads(title,agent,created_at,updated_at) VALUES(?1,?2,?3,?3)",
-            params![s.title, agent, s.at],
+            "INSERT INTO threads(title,agent,created_at,updated_at,project) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                s.title,
+                agent,
+                s.at,
+                if project.is_some() { last } else { s.at },
+                project
+            ],
         )?;
         let id = tx.last_insert_rowid();
+        if let Some(path) = project {
+            let name = std::path::Path::new(path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(path);
+            let created = self.add_project(path, name, path)?;
+            if let Some(batch) = batch {
+                tx.execute(
+                    "INSERT INTO import_receipts(key,batch,file_key,thread,project,created_project,at)
+                     VALUES(?1,?2,?3,?4,?5,(SELECT created_at FROM projects WHERE id=?5 AND ?6),?7)",
+                    params![s.key,batch,file_key,id,path,created,now()],
+                )?;
+            }
+            self.set_kv(&Self::turn_identity_key(id), &format!("{agent}\t{model}"))?;
+        }
         for l in &s.lines {
             let at = if l.at == 0 { s.at } else { l.at };
             tx.execute(
@@ -3017,10 +3073,79 @@ impl Store {
             "UPDATE threads SET imported=?2 WHERE id=?1",
             params![id, s.key],
         )?;
-        tx.execute("INSERT INTO imported_keys(key) VALUES(?1)", [&s.key])?;
+        tx.execute(
+            "INSERT OR IGNORE INTO imported_keys(key) VALUES(?1),(?2)",
+            [&s.key, file_key],
+        )?;
         tx.commit()?;
-        Ok(true)
+        Ok(Some(id))
     }
+    pub fn import_batches(&self) -> Result<Vec<ImportBatch>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT batch, COUNT(*), MAX(at) FROM import_receipts GROUP BY batch ORDER BY MAX(rowid) DESC"
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ImportBatch {
+                batch: r.get(0)?,
+                count: r.get(1)?,
+                at: r.get(2)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn undo_import(&self, batch: &str) -> Result<Vec<String>> {
+        let tx = self.conn.unchecked_transaction()?;
+        let ids = tx.prepare("SELECT t.id FROM import_receipts r JOIN threads t ON t.id=r.thread AND t.imported=r.key WHERE r.batch=?1")?
+            .query_map([batch], |r| r.get::<_,i64>(0))?.collect::<Result<Vec<_>>>()?;
+        for id in &ids {
+            // A continuation or other independently created thread must survive.
+            tx.execute("UPDATE threads SET parent_id=NULL WHERE parent_id=?1", [id])?;
+            Self::discard_in(&tx, *id)?;
+        }
+        tx.execute("DELETE FROM imported_keys WHERE key IN (
+          SELECT key FROM import_receipts WHERE batch=?1 UNION ALL SELECT file_key FROM import_receipts WHERE batch=?1)",[batch])?;
+        tx.execute("DELETE FROM projects WHERE (id,created_at) IN (
+          SELECT project,created_project FROM import_receipts WHERE batch=?1 AND created_project IS NOT NULL)
+          AND NOT EXISTS(SELECT 1 FROM threads WHERE project=projects.id)",[batch])?;
+        // If another batch still uses this folder, its last undo can remove the empty project.
+        tx.execute("UPDATE import_receipts AS r SET created_project=(
+          SELECT created_project FROM import_receipts WHERE batch=?1 AND project=r.project AND created_project IS NOT NULL)
+          WHERE r.batch<>?1 AND r.created_project IS NULL AND r.rowid IN (
+          SELECT MIN(rowid) FROM import_receipts WHERE batch<>?1 GROUP BY project)",[batch])?;
+        tx.execute("DELETE FROM import_receipts WHERE batch=?1", [batch])?;
+        tx.commit()?;
+        Ok(ids.iter().map(ToString::to_string).collect())
+    }
+
+    /// An observed session is already represented locally, even if its run fails or its resume record expires.
+    pub(crate) fn remember_session(&self, agent: &str, session: &str) -> Result<()> {
+        if matches!(agent, "claude" | "codex") && !session.is_empty() {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO imported_keys(key) VALUES(?1)",
+                [format!("{agent}:{session}")],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Snapshot the keys once for discovery, including discarded threads.
+    pub fn imported_keys(&self) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT key FROM imported_keys")?;
+        let keys = stmt.query_map([], |row| row.get(0))?;
+        let mut seen = keys.collect::<Result<_>>()?;
+        self.include_saved_sessions(&mut seen)?;
+        Ok(seen)
+    }
+
+    pub fn imported_thread_ids(&self) -> Result<std::collections::HashSet<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM threads WHERE imported IS NOT NULL")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
     /// The key of the past session a thread was imported from (`claude:<session id>`); `None` for a thread made here.
     pub fn imported_key(&self, thread_id: i64) -> Result<Option<String>> {
         let key = "SELECT imported FROM threads WHERE id=?1";
@@ -3383,6 +3508,11 @@ impl Store {
     /// not be deleted at all.
     pub fn discard_thread(&self, id: i64) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;
+        let removed = Self::discard_in(&tx, id)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+    fn discard_in(tx: &Connection, id: i64) -> Result<bool> {
         tx.execute("DELETE FROM drafts WHERE route=?1", [format!("t{id}")])?;
         let own: Option<Option<String>> = tx
             .query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
@@ -3390,7 +3520,6 @@ impl Store {
             })
             .optional()?;
         let Some(project) = own else {
-            tx.commit()?;
             return Ok(false);
         };
         // The thread and the sub-threads that go with it, parents first, each with the project it works in.
@@ -3467,7 +3596,6 @@ impl Store {
             )?;
             tx.execute("DELETE FROM threads WHERE id=?1", [g])?;
         }
-        tx.commit()?;
         Ok(true)
     }
     /// Turn a thread into another kind ("Make this a project"). `false` when there is no such thread.
@@ -5584,6 +5712,9 @@ impl Store {
             self.fold_reply(thread_id);
         }
         match ev {
+            AgentEvent::Session { session_id, .. } => {
+                self.remember_session(agent, session_id).map(|_| None)
+            }
             AgentEvent::Artifact {
                 key,
                 title,
@@ -6577,6 +6708,9 @@ impl Store {
             self.fold_reply(thread_id);
         }
         match ev {
+            AgentEvent::Session { session_id, .. } => {
+                self.remember_session(agent, session_id).map(|_| None)
+            }
             AgentEvent::Text { .. }
             | AgentEvent::Thinking { .. }
             | AgentEvent::Step { .. }

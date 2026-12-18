@@ -5958,6 +5958,27 @@ use a string `thread` while shell operations take numeric `thread_id`.
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
   so one invalid key writes nothing, and answers with the settings as stored.
+- `history.list({seen?: string[]})` discovers up to 200 more readable sessions per provider, newest transcript
+  writes first. It returns `{items: {key, file, path, resolved, at, sensitive}[], more: boolean, oversized: number}`. The key is provider and vendor session
+  id, file is the transcript stem, path is the original folder label and at is the last write in epoch milliseconds.
+  The canonical folder (resolved) identifies the project across aliases and pages, including its selection and warning.
+  Pass both session keys and provider-prefixed file stems as seen. Sensitive folders (the volume root, home
+  and CLI homes) start unchecked. Oversized counts transcripts over 32 MiB skipped while finding this page.
+  Discovery omits previous imports, Nova sessions and Nova worktrees. It returns no message content.
+  All `history.*` calls are local to the desktop, unavailable through Connect or shared sessions.
+- `history.import({items})` accepts selected rows from that list. The engine discovers files again, checks the
+  session, original path and resolved target, and stores only the canonical project folder. A changed target or a
+  folder that became sensitive since discovery requires a fresh selection. It emits `history://progress {done, total}` and returns
+  `{added, skipped, failed, thread: string | null, batch: string | null}` with the newest new thread and an undo
+  handle when any were added. Duplicate selections count once. An imported thread's `detail`
+  includes `imported: {provider, model, folder: string | null, truncated?: true}`. The saved canonical folder stays
+  available after archiving. Older imports without a project have a null folder. The flag means earlier messages
+  precede the newest 2,000.
+  Workbench rows carry `imported: boolean`. Imported threads cannot be shared or handed off. Their messages are inert text. External sessions lack Nova's account and
+  configuration fingerprint, so continuing quotes the last reply with its preceding question in an unsent draft, or starts empty when no pair is available.
+- `history.batches()` lists undoable imports newest first as `{batch: string, count: number, at: number}[]` (epoch ms).
+- `history.undo({batch})` returns `{removed: number, threads: string[]}`. Remove only this batch's imported threads,
+  their import keys and newly added projects still unused. An unknown batch removes nothing. No folder is deleted.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
