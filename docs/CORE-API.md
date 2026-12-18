@@ -3920,7 +3920,8 @@ Claude receives only `Read,Glob,Grep` through `--tools` with user hooks and auto
 read-only sandbox with `features.hooks=false`, `features.codex_hooks=false` for older versions and `notify=[]`.
 These per-run settings leave the CLI config files alone.
 An explicit reviewer model replaces the account default while retaining the account's endpoint and routing.
-If the vault cannot supply a required key, the session fails before launch.
+Review skips pins for other providers before accessing the vault. If the selected account's required key is absent
+from the launch environment, the review fails before starting the CLI.
 The session takes an agent slot, resolves the parent's account and checks that the parent still exists and runs
 locally in the same project before launching. It creates no thread, messages, run log or sync identity.
 Nova holds the prompt, patch and reply in memory. It reads the thread's diff against its merge base (`worktree::diff`: the worktree's branch with its

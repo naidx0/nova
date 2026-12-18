@@ -1375,6 +1375,38 @@ async fn a_codex_review_skips_a_locked_claude_pin_without_opening_its_key() {
     assert_eq!(result.review.state, State::Done);
 }
 
+#[test]
+fn review_requires_a_key_only_for_endpoints_that_have_one() {
+    let a = boot("endpoint-keys", None, None);
+    for provider in ["claude", "codex"] {
+        let t = a.thread();
+        let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home"))
+            .unwrap()
+            .with_store(Box::new(seq_vault::MemStore::default()));
+        let base = "https://review.example";
+        let open = db.add_endpoint(provider, "Open", base, None).unwrap();
+        let keyed = db
+            .add_endpoint(provider, "Keyed", base, Some("placeholder".into()))
+            .unwrap();
+        db.pin_thread(t, &keyed.id).unwrap();
+        a.live.use_test_accounts(db);
+        let selected = || {
+            a.live
+                .review_account(t, provider, false)
+                .map(|(env, _)| env.account_id)
+        };
+        assert_eq!(selected().unwrap(), keyed.id);
+        let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home"))
+            .unwrap()
+            .with_store(Box::new(seq_vault::MemStore::default()));
+        a.live.use_test_accounts(db);
+        assert!(selected().is_err());
+        let db = seq_accounts::Accounts::open(a.dir.join("data"), a.dir.join("home")).unwrap();
+        db.switch_thread(t, &open.id).unwrap();
+        assert_eq!(selected().unwrap(), open.id);
+    }
+}
+
 #[tokio::test]
 async fn review_locked_key_account_cannot_spawn() {
     let (a, t) = changed_app("locked");

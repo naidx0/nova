@@ -73,8 +73,8 @@ impl Live {
     /// The account a thread runs on: its pin (manual switch), else its lead's pin (a side thread works on the account
     /// of the thread that started it), else the person's default for the nearest scope (project, workspace, global),
     /// else the provider's first account, else, with no account of the provider added, the CLI's default home. An
-    /// account that cannot be read is an error, never a reason to run on another one. CLI logins pass the config
-    /// directory. A required account key must come from the vault.
+    /// account that cannot be read is an error, never a reason to run on another one. Never reads credentials: only
+    /// the config dir is passed.
     pub fn try_account_for(&self, thread_id: i64, provider: &str) -> crate::R<AccountEnv> {
         let lineage = self.lineage(thread_id);
         let scopes = self.default_scopes(&lineage);
@@ -82,37 +82,80 @@ impl Live {
             .accounts
             .with(|accounts| lineage_account(accounts, &lineage, &scopes, provider))
             .unwrap_or_else(|| Err("Accounts could not be opened".into()))?;
-        if let Some(env) = found {
-            return Ok(env);
-        }
+        Ok(found.unwrap_or_else(|| self.default_cli_home(provider)))
+    }
+
+    fn default_cli_home(&self, provider: &str) -> AccountEnv {
         // The CLI still uses its own default home. Naming HOME explicitly keeps a test boot's thrown-away home from
         // leaking the real user's sign-in into a probe; in the app this is the same path the child would inherit.
         let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        Ok(AccountEnv {
+        AccountEnv {
             account_id: format!("default-{provider}"),
             provider: provider.into(),
             config_dir: seq_accounts::default_home(provider, &self.home),
             env: vec![(home_key.to_string(), self.home.display().to_string())].into(),
-        })
+        }
     }
 
-    /// A direct session needs the selected account's CLI overrides too (including proxy routing).
+    /// Reviews use the same pin, scope and provider order as try_account_for. Check a pin's
+    /// provider before opening its vault entry, since the writer can use a different CLI.
     pub(crate) fn review_account(
         &self,
         parent: i64,
         provider: &str,
         model_selected: bool,
     ) -> crate::R<(AccountEnv, Vec<String>)> {
-        let account = self.try_account_for(parent, provider)?;
-        let args = if account.account_id == format!("default-{provider}") {
-            Vec::new()
-        } else {
-            self.accounts
-                .with(|db| db.cli_args_for_model(&account.account_id, model_selected))
-                .ok_or("Accounts could not be opened")?
-                .map_err(crate::e)?
-        };
-        Ok((account, args))
+        use seq_accounts::AccountKind;
+        use sequence_core::accounts::{ANTHROPIC_KEY_VAR, ANTHROPIC_TOKEN_VAR, ENDPOINT_KEY_VAR};
+
+        let lineage = self.lineage(parent);
+        let scopes = self.default_scopes(&lineage);
+        self.accounts
+            .with(|db| {
+                let mut pinned = None;
+                for thread in lineage {
+                    let Some(pin) = db.pin(thread).map_err(crate::e)? else {
+                        continue;
+                    };
+                    if db.get(&pin.account_id).map_err(crate::e)?.provider == provider {
+                        pinned = Some(
+                            db.run_env(&pin.account_id)
+                                .map_err(crate::e)?
+                                .into_account(),
+                        );
+                        break;
+                    }
+                }
+                let account = match pinned {
+                    Some(account) => account,
+                    None => match lineage_account(db, &[], &scopes, provider)? {
+                        Some(account) => account,
+                        None => return Ok((self.default_cli_home(provider), vec![])),
+                    },
+                };
+                // run_env omits an unavailable key. Inspect only what actually goes to this
+                // spawn, never inherited variables or a second read of the vault.
+                let row = db.get(&account.account_id).map_err(crate::e)?;
+                if row.kind == AccountKind::Key || row.has_key {
+                    let key = match (provider, row.kind) {
+                        ("claude", AccountKind::Key) => ANTHROPIC_KEY_VAR,
+                        ("claude", _) => ANTHROPIC_TOKEN_VAR,
+                        _ => ENDPOINT_KEY_VAR,
+                    };
+                    if !account
+                        .env
+                        .iter()
+                        .any(|(name, value)| name == key && !value.is_empty())
+                    {
+                        return Err("The review account key is unavailable.".into());
+                    }
+                }
+                let args = db
+                    .cli_args_for_model(&account.account_id, model_selected)
+                    .map_err(crate::e)?;
+                Ok((account, args))
+            })
+            .ok_or("Accounts could not be opened")?
     }
 
     /// [`Self::try_account_for`] for naming the account (usage, display): one that cannot be read is named as the CLI's

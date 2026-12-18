@@ -1521,11 +1521,6 @@ impl Accounts {
 
     pub fn run_env(&self, id: &str) -> Result<RunEnv> {
         let a = self.get(id)?;
-        // Omitting a required key could silently switch the CLI to inherited credentials.
-        let required_key = || {
-            self.endpoint_key(id)
-                .ok_or_else(|| Error::Vault("The account key is unavailable.".into()))
-        };
         // A wiping list from the start: a key pushed below is never held by a plain one.
         let mut env: seq_providers::EnvVars = env_for(&a, &self.user_home).into();
         if a.kind == AccountKind::Key {
@@ -1534,10 +1529,16 @@ impl Accounts {
                 "gemini" => GEMINI_KEY_VAR,
                 _ => ENDPOINT_KEY_VAR,
             };
-            env.push((var.into(), into_env(required_key()?)));
+            if let Some(k) = self.endpoint_key(id) {
+                env.push((var.into(), into_env(k)));
+            }
         }
         if let (AccountKind::Endpoint, Some(base)) = (a.kind, &a.base_url) {
-            let key = a.has_key.then(required_key).transpose()?;
+            let key = if a.has_key {
+                self.endpoint_key(id)
+            } else {
+                None
+            };
             match a.provider.as_str() {
                 "claude" => {
                     env.push(("ANTHROPIC_BASE_URL".into(), base.clone()));
