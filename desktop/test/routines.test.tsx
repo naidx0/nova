@@ -15,7 +15,16 @@ register(
 const g = globalThis as any;
 g.window = g;
 g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-g.nova = { call: async () => null, listen: () => () => {}, folder: async () => undefined, preview: async () => {} };
+const unavailable = "no such table: routine_runs";
+g.nova = {
+  call: async (method: string) => {
+    if (method === "routines") throw new Error(unavailable);
+    return null;
+  },
+  listen: () => () => {},
+  folder: async () => undefined,
+  preview: async () => {},
+};
 
 const r = await import("../src/routines");
 type Routine = import("../src/api").Routine;
@@ -293,4 +302,23 @@ test("the routines list uses theme spacing for row gaps and indents", async () =
   const spacing = [...list.matchAll(/^\s*(?:gap|margin|padding):\s*([^;]+);/gm)].map((m) => m[1]);
   assert.ok(spacing.some((s) => s.includes("var(--space-")));
   for (const value of spacing) assert.doesNotMatch(value, /\dpx/);
+});
+
+test("a failed routines query offers a retry without exposing storage details", async () => {
+  const { queries } = await import("../src/api");
+  const query = queries.query("routines");
+  let stop!: () => void;
+  const ready = new Promise<void>((resolve) => { stop = query.subscribe(resolve); });
+  try {
+    await ready;
+    assert.equal(query.getSnapshot()?.error, unavailable);
+    const html = renderToStaticMarkup(
+      <r.RoutinesPage home={{ pilots: [] } as any} rev={0} refresh={() => {}} go={() => {}} form={() => {}} />,
+    );
+    assert.match(html, /role="alert"[^>]*>.*Couldn’t load routines/);
+    assert.match(html, />Try again<\/button>/);
+    assert.doesNotMatch(html, /no such table|Loading routines|Start from a template/);
+  } finally {
+    stop();
+  }
 });

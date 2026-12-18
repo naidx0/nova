@@ -471,9 +471,10 @@ export function RoutinesPage({ home, rev, refresh, go, form, project }: PageProp
         {data && !free.length && " Each Pilot runs one routine, so another routine needs a new Pilot."}
       </p>
       {error && (
-        <p role="alert" className="red">
-          {error}
-        </p>
+        <div className="flex items-center gap-3">
+          <p role="alert" className="red">Couldn’t load routines.</p>
+          <button type="button" className="sq row" onClick={refresh}>Try again</button>
+        </div>
       )}
       {!data && !error && (
         <p role="status" className="muted routineLoading"><Ring /> Loading routines…</p>
