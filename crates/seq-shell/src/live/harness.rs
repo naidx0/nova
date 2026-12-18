@@ -1697,6 +1697,82 @@ impl Harness for AppHarness {
         Ok(json!({"id": t.id, "name": t.name, "agent": t.agent}))
     }
 
+    /// A Pilot sets its own routine from its chat, the way Details' Add routine does: an interval and a prompt, saved
+    /// on the Pilot whose chat this is and no other. The person's yes comes first in every mode, Skip included
+    /// (`ask_person`); the routine only looks (its access is left unset), so an agent cannot start unattended work
+    /// that writes. An invalid one (under the interval floor) and a second one are refused before anyone is asked.
+    async fn routine_set(
+        &self,
+        caller: &Caller,
+        a: &seq_mcp::RoutineSetArgs,
+    ) -> Result<Value, HarnessError> {
+        use sequence_core::teammates as tm;
+        let caller = &self.at(caller);
+        self.require_seated_caller(caller)?;
+        let thread = self.lead_of(caller)?;
+        let fail = |m: &str| HarnessError::Failed(m.into());
+        // Read before the store is held below: the lock is not re-entrant.
+        let folder = thread_project(&self.0.store.guard(), thread);
+        let draft = |t: &tm::Teammate| -> Result<tm::Routine, HarnessError> {
+            if t.routine.is_some() {
+                return Err(fail(
+                    "This Pilot already has a routine. Change it in its Details.",
+                ));
+            }
+            if t.device.is_some() {
+                return Err(fail(crate::routines::READ_ONLY_HERE));
+            }
+            let r = tm::Routine {
+                every_minutes: Some(a.every_minutes),
+                prompt: a.prompt.clone(),
+                enabled: true,
+                name: a.name.clone(),
+                project: folder.clone(),
+                ..Default::default()
+            };
+            tm::check_routine_at(None, &r, crate::routines::now_ms()).map_err(|m| fail(&m))
+        };
+        let (id, name) = {
+            let s = self.0.store.guard();
+            let id = crate::dm::teammate_of(&s, thread)
+                .ok_or_else(|| fail("routine_set is for a Pilot's own chat"))?;
+            let t = s
+                .teammate(&id)
+                .map_err(|e| fail(&e.to_string()))?
+                .ok_or_else(|| fail("That Pilot is gone."))?;
+            draft(&t)?;
+            (id, t.name)
+        };
+        let ask = json!({
+            "pilot": name, "prompt": a.prompt, "every_minutes": a.every_minutes, "access": "read"
+        });
+        if !self
+            .0
+            .hub
+            .ask_person(&caller.run_id, "routine_set", ask)
+            .await
+            .allowed()
+        {
+            return Err(fail("the person did not set this routine"));
+        }
+        // Read again under the lock that saves: a second call that was answered first, or a routine the person
+        // added by hand while the card was open, is never overwritten.
+        let saved = {
+            let s = self.0.store.guard();
+            let mut t = s
+                .teammate(&id)
+                .map_err(|e| fail(&e.to_string()))?
+                .ok_or_else(|| fail("That Pilot is gone."))?;
+            t.routine = Some(draft(&t)?);
+            s.put_teammate(&t).map_err(|e| fail(&e.to_string()))?;
+            t
+        };
+        let _ = self.0.events.send("teammates://changed", json!({}));
+        self.0.teammates_wake.notify_one();
+        let r = saved.routine.unwrap_or_default();
+        Ok(json!({"pilot": saved.id, "every_minutes": r.every_minutes, "enabled": r.enabled}))
+    }
+
     /// Stop a side thread or a selected chat, including its running turn and delegated work.
     async fn thread_stop(
         &self,

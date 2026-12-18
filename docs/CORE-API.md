@@ -1104,6 +1104,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 |---|---|
 | `artifact`, `memory`, `repo`, `run_read`, `run_search`, `show` | always (also at the depth cap) |
 | `bot_create` | the lead run only (depth 0); refused below it; not direct-message runs |
+| `routine_set` | the lead run only (depth 0); a Pilot's own chat only. Deferred behind `find_tools`/`use_tool` where a run has the pair (the lead lists it directly where it has none), so it adds nothing to the count |
 | `delegate`, `await`, `thread`, `handoff`, `inbox` | depth below the cap |
 | `worktree` | git project and depth below the cap |
 | `request_tools` | a browser or screen is switched off and depth below the cap |
@@ -1139,6 +1140,17 @@ moved `HARNESS_CONTRACT_VERSION` to 3. Over the socket `thread_read` carries `of
 **`team` contract.** Input `{action, id?, title?, blocked_by?, to?, body?}`. The chat and the agent come from the run's store thread, never from an argument; any other run is refused with "team works only in an agent's turn in a chat shared with other people". `who` answers `{you, people: [{id, name, online}], agents: [{id, name, owner, role}]}` (`you` is the calling agent's id; no key, fingerprint or access setting is shown). `board` answers the `BoardItem` list of `peer_board`. `add {id, title, blocked_by?}`, `claim {id}`, `release {id}` and `done {id}` are the `BoardOp`s of `peer_board_op`, signed by this machine's person; a claim is always for the calling agent, and `release` and `done` are refused ("you do not hold this task: claim it first") unless the calling agent itself holds the task, so an agent never lets go of or finishes a task its person holds. A change answers `{ok: true}` once the chat's host has ordered it, or the host's refusal in the words of `peer_board_op`; on a member's machine the call waits up to 10 seconds for that answer and then says `{sent: true, note}`. The approval class is a read in every mode: the roster and the board are the chat's, on every member's machine already. `handoff {to, body}` asks another agent of the chat (`to` is its id from `who`; never the caller itself, a person or someone not in the chat) to do `body`: the calling agent posts the chat message `@<to> <body>` that mentions it, with the hops and the people of the prompt its own run answers, so it is ordered by the chat's host like any message, runs once on the machine of the agent's owner one hop on, and the loop guard, every mode cap, holds and grants apply as they do to any prompt. It is refused ("a handoff needs your turn to be running") outside a running turn. The answer is `{ok: true}` once the host ordered the message, which is not a promise that the other agent ran: its owner's machine may hold or refuse the prompt, and its answer comes into the chat, not back to the caller. The `tools/list` entry is under 950 B (`crates/seq-mcp/tests/team_tool.rs`).
 
 **`inbox` response.** `{thread_id, pending, delivered, outgoing, team}`; `outgoing` contains only the caller thread's 10 newest sent local handoffs, in ascending id order. Each handoff is `{id, from_thread, to_thread, stage, body, depth, state}`, with state `pending`, `inflight`, or `delivered`. `delivered` means the durable delivery record was made; it does not prove the recipient ran or replied. Peer transport receipts are separate.
+
+**`routine_set` contract.** Input: `{prompt: string, every_minutes: integer, name?: string}`. Values are trimmed; the prompt must
+be nonblank and `every_minutes` positive (the 5 minute floor and the 4000 character limit are `check_routine_at`'s, the
+same check Details' Add routine saves through). The server forwards valid arguments to the harness (socket op
+`routine_set` `{caller, args}`). It saves a routine on the Pilot whose chat the run is, never another: a chat that is no
+Pilot's, a Pilot that already has a routine (replacing one is done in its Details) and an invalid one are refused before
+anyone is asked. Then the person is asked on an approval card (tool `routine_set`, input `{pilot, prompt, every_minutes,
+access: "read"}`) in every mode, Skip included, and only a yes saves it; the answer is `{pilot, every_minutes, enabled}`.
+The routine runs enabled, on that interval, only looking (its `access` is left unset, never `work`), in the chat's
+folder. A read only run may call it, because of that and the card. `seqd`'s own harness answers that routines are
+unavailable.
 
 **`bot_create` contract.** Input: `{name: string, instructions: string, provider?: string, model?: string}`.
 Values are trimmed; name and instructions must be present and nonblank, optional fields must be nonblank when supplied,
