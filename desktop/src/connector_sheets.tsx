@@ -415,7 +415,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
         </p>
       )}
       {failed && <p className="red" role="alert">{failed}</p>}
-      {scans && !present.length && <p>No config file of Claude Code, Claude Desktop, Codex, Cursor or VS Code is on this computer.</p>}
+      {scans && !present.length && <p>No config files found{absent.length ? " for " + absent.join(", ") : ""}.</p>}
       {present.map((s) => (
         <section className="connSource" key={s.source} aria-label={s.label}>
           <h3>{s.label}</h3>
@@ -450,7 +450,7 @@ export function ImportServers({ close, imported }: { close: () => void; imported
           })}
         </section>
       ))}
-      {absent.length > 0 && scans && <small className="muted">Not on this computer: {absent.join(", ")}.</small>}
+      {present.length > 0 && absent.length > 0 && <small className="muted">Not on this computer: {absent.join(", ")}.</small>}
       {present.length > 0 && (
         <label className="connPick">
           <input type="checkbox" checked={everyone} disabled={busy} onChange={() => share(!everyone)} />

@@ -46,6 +46,15 @@ test("a Test connection answer for an address changed since is never shown", asy
   expect(host.textContent).toContain("from_two");
 });
 
+test("an empty scan names each missing app once and offers no access switch", async () => {
+  window.nova.call.mockResolvedValue([{ source: "claude", label: "Claude Code", found: false, servers: [] }]);
+  await act(async () => root.render(<ImportServers close={() => {}} imported={vi.fn()} />));
+  expect(host.textContent).toContain("No config file");
+  expect(host.textContent.match(/Claude Code/g)).toHaveLength(1);
+  expect(host.querySelector("input[type=checkbox]")).toBeNull();
+  expect(button("Import").disabled).toBe(true);
+});
+
 test("a server listed twice goes once, and the copy left out asks for nothing", async () => {
   const scan = [{ source: "claude", label: "Claude Code", found: true, servers: [
     { name: "notes", kind: "stdio", command: "node", args: ["notes.js"], secrets: [], skip: null, digest: "d1" },
