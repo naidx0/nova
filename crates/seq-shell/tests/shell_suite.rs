@@ -21,6 +21,9 @@ mod control_run_mate_session;
 #[path = "cross_device_bench.rs"]
 mod cross_device_bench;
 
+#[path = "gh_path.rs"]
+mod gh_path;
+
 #[path = "gates_plain_folder.rs"]
 mod gates_plain_folder;
 

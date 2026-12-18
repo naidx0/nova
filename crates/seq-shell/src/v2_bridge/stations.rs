@@ -182,7 +182,7 @@ impl Api {
     /// The GitHub and PRs station: the open pull requests of the person's project folders, read through `gh` on
     /// `PATH`, which keeps its own sign-in.
     pub fn v2_github_snapshot(&self) -> R<V2GithubSnapshot> {
-        self.github_with(std::env::var_os("PATH").unwrap_or_default())
+        self.github_with(std::ffi::OsString::from(seq_clis::app_path()))
     }
 
     /// Forgets what the PRs station keeps of repositories and `gh`'s sign-in, so its next read asks again: the

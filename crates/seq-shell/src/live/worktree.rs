@@ -1000,7 +1000,7 @@ impl Live {
         static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
         ONCE.get_or_init(|| {
             let live = self.clone();
-            let path = std::env::var_os("PATH").unwrap_or_default();
+            let path = std::ffi::OsString::from(seq_clis::app_path());
             let (stop_tx, stop_rx) = watch::channel(false);
             crate::rt::spawn(async move {
                 let _keep = stop_tx;
