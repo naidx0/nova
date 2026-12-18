@@ -1744,8 +1744,9 @@ commit, gates and merge end to end, and a worktree is removed only when it is cl
   a failed status), else `{error}` when gh cannot answer, else a paged `gh api graphql` read `{threads: [{path, line,
   outdated, comments: [{id, author, body, url}]}] (the unresolved review threads, `line` null on an outdated one),
   reviews: [{id, author, state, body, url}] (reviews that asked for changes or commented with words), participants:
-  [login], method: "merge"|"squash"|"rebase" (the person's default merge method on the repository, else the first it
-  allows), delete_branch (the repository deletes merged branches), queued (GitHub reports a merge queue entry or an
+  [login], method: "merge"|"squash"|"rebase"|null (the person's default merge method on the repository when it allows it,
+  else the first it allows; `null` when GitHub reported no allowed method or no settings, so nothing is merged on a
+  guessed method), methods: ["merge"|"squash"|"rebase"] (every method the repository allows, as GitHub reported them), delete_branch (the repository deletes merged branches), queued (GitHub reports a merge queue entry or an
   auto-merge request), merge_queue (the base branch requires a merge queue, `isMergeQueueEnabled`)}`. The threads, comments and reviews are paged independently and deduplicated by GraphQL node `id`. Each comment also carries `association`, the author's tie to the repository as
   GitHub states it (shown, never trusted), `edited_by` when someone other than its author last edited it, and `bot`
   when an app wrote it. The panel re-reads on a backoff: 15 s after a read that changed something,

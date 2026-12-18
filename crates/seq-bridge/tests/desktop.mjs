@@ -748,9 +748,10 @@ test("PR panel and job log round trip through desktop IPC without a hosted merge
   assert.equal(panel.status.cross_repo, false);
   assert.equal(panel.status.mergeability, "ready");
   assert.deepEqual(panel.status.check_rows, [{ name: "build", state: "pass", url: job }]);
-  // A repository that states no merge settings: GitHub's own defaults (merge commits, branches kept, no queue).
+  // A repository whose merge settings did not come back: no method is known, so none is offered (fail closed).
   assert.deepEqual(panel.detail, {
-    threads: [], reviews: [], participants: [], method: "merge", delete_branch: false, queued: false, merge_queue: false,
+    threads: [], reviews: [], participants: [], method: null, methods: [], delete_branch: false, queued: false,
+    merge_queue: false,
   });
   assert.equal(panel.watch.watching, false);
   assert.deepEqual(await call("pr_check_log", { thread_id, url: job }), { log: "build complete" });
