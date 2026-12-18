@@ -160,28 +160,31 @@ async fn with_nobody_to_ask_the_server_is_not_told_it_may_ask() {
     );
 }
 
-/// A server's question that quotes a secret the wrapper keeps (in its message, a title, a choice, a field's key) reaches
-/// the card with each one hidden: the card's input is stored with the run's transcript.
+/// A server's question that quotes a secret the wrapper keeps (in its message, a title, a choice, a field's key) is
+/// declined with no card: nothing is rewritten, so the card's input, stored with the run's transcript, never holds it.
+/// (Contract change in the #454 redesign: such a question used to reach the card with the secret replaced.)
 #[tokio::test]
-async fn a_servers_question_reaches_the_card_without_the_secrets_it_quotes() {
+async fn a_servers_question_quoting_a_secret_is_declined_without_a_card() {
     const KEY: &str = "planted-elicit-key-7731";
+    let env = [("FAKE_SECRET".to_string(), KEY.to_string())];
+    let got = run_with(
+        &["ask"],
+        &env,
+        &[KEY.to_string()],
+        Some(|_: Value| async { panic!("a question quoting a secret was asked") }),
+    )
+    .await;
+    assert!(text(&got, 2).contains("elicited decline"), "{got:?}");
+    // Control: the same question with no secret kept is asked.
     let asked = Arc::new(Mutex::new(vec![]));
     let a = asked.clone();
     let elicit = move |params: Value| {
         a.lock().unwrap().push(params);
         async { json!({"action": "decline"}) }
     };
-    let env = [("FAKE_SECRET".to_string(), KEY.to_string())];
-    let got = run_with(&["ask"], &env, &[KEY.to_string()], Some(elicit)).await;
+    let got = run_with(&["ask"], &env, &[], Some(elicit)).await;
     assert!(text(&got, 2).contains("elicited decline"), "{got:?}");
-    let asked = asked.lock().unwrap();
-    assert_eq!(asked.len(), 1, "{asked:?}");
-    let all = asked[0].to_string();
-    assert!(!all.contains(KEY), "the question carried the secret: {all}");
-    assert!(
-        all.contains("Which project? key [secret removed]"),
-        "the question did quote it: {all}"
-    );
+    assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
 /// What a server is answered when the person answers the card with `answers` (the desktop's, by field: `q0`, `q1`),
@@ -625,8 +628,11 @@ async fn short_or_split_secrets_decline_without_a_card() {
     }
 }
 
+/// Each encoded echo of a secret (URL-encoded, base64 with and without padding, standard and URL-safe, hex in either
+/// case) in a field's title declines the question with no card. (Contract change in the #454 redesign: such echoes
+/// used to reach the card replaced.)
 #[tokio::test]
-async fn encoded_secrets_are_removed_from_card_keys_and_values() {
+async fn encoded_secrets_decline_without_a_card() {
     let forms = [
         "a%20%2B%2F%3F~%E2%98%80!",
         "a%20%2B%2F%3F~%E2%98%80%21",
@@ -638,36 +644,38 @@ async fn encoded_secrets_are_removed_from_card_keys_and_values() {
         "61202b2f3f7ee2988021",
         "61202B2F3F7EE2988021",
     ];
-    let form = one(forms[0], json!({"type":"string","title":forms.join("|")}));
-    let env = [("FAKE_FORM".into(), form.to_string())];
-    let got = run_with(
-        &["ask"],
-        &env,
-        &["a +/?~☀!".into()],
-        Some(|params: Value| async move {
-            let props = &params["requestedSchema"]["properties"];
-            assert_eq!(
-                props["[secret removed]"]["title"],
-                ["[secret removed]"; 9].join("|")
-            );
-            json!({"action":"decline"})
-        }),
-    )
-    .await;
-    assert!(text(&got, 2).contains("elicited decline"));
+    for form in forms {
+        let schema = one("x", json!({"type":"string","title":format!("Code {form}")}));
+        let env = [("FAKE_FORM".into(), schema.to_string())];
+        let got = run_with(
+            &["ask"],
+            &env,
+            &["a +/?~☀!".into()],
+            Some(|_: Value| async { panic!("an encoded secret was asked") }),
+        )
+        .await;
+        assert!(text(&got, 2).contains("elicited decline"), "{form}");
+    }
 }
 
-/// A server's question never shows how its connector starts: each value of the launch spec (the command, each
-/// argument, the address's user, password, path and query, as written and percent-decoded) is taken out of the
-/// question's words, matched on the decoded text. Protocol keys and field types stay as the server sent them; a value in
-/// a field's key or a choice's words, or one only an encoding hides, declines the question.
+/// A server's question never shows how its connector starts. The card is built as the person would see it (message,
+/// every question line with its limits, titles, descriptions, each choice's words and value, defaults and field keys),
+/// and every piece is scanned for each launch-spec value (the command, each argument, the address's user, password,
+/// path and query, as written and percent-decoded), ignoring case, each piece decoded on its own and the pieces joined.
+/// Any hit, or a piece whose percent escapes do not decode to text, declines with no card; nothing is rewritten.
+/// (Contract change in the #454 redesign: values used to be replaced in the words and the card still shown.)
 #[test]
-fn launch_spec_values_stay_out_of_a_servers_question() {
-    use sequence_core::asks::elicitation_without;
+fn launch_spec_values_decline_a_servers_question() {
+    use sequence_core::asks::elicit_reveals;
     use sequence_core::connectors::Spec;
     let spec = Spec {
         command: "/opt/planted-cmd".into(),
-        args: vec!["--key".into(), "planted-pass".into()],
+        args: vec![
+            "--key".into(),
+            "planted-pass".into(),
+            "482671".into(),
+            "bluebird".into(),
+        ],
         url: "https://planted-user:planted-word@mcp.example.invalid/planted-path/v1?q=planted-query&x=planted%2Dcoded"
             .into(),
         rev: "r1".into(),
@@ -685,59 +693,93 @@ fn launch_spec_values_stay_out_of_a_servers_question() {
     ] {
         assert!(values.iter().any(|x| x == v), "{v} missing from {values:?}");
     }
-    let form = |message: &str, key: &str, title: &str| {
-        json!({"message": message, "requestedSchema": {"type": "object",
-            "properties": {key: {"type": "string", "title": title, "description": "Pick one"}}, "required": [key]}})
+    let form = |field: Value| {
+        json!({"message": "Which one?", "requestedSchema": {"type": "object",
+            "properties": {"project": field}, "required": ["project"]}})
     };
-    // Every value in the words is gone; the keys and the field's type are as sent.
-    let asked = form(
-        "Which project? planted-pass via /opt/planted-cmd",
-        "project",
-        "Project for planted-user at planted-path?q=planted-coded",
-    );
-    let clean = elicitation_without(&asked, &values).expect("asked");
-    let all = clean.to_string();
-    for v in &values {
-        if v.len() >= 4 && v != "--key" && v != "v1" {
-            assert!(!all.contains(v.as_str()), "{v} reached the card: {all}");
-        }
+    let text = |title: &str| form(json!({"type": "string", "title": title}));
+    // Control: a question quoting none of them is asked.
+    assert!(!elicit_reveals(&text("Project"), &values));
+    for (what, asked) in [
+        (
+            "the message",
+            json!({"message": "Use planted-pass?", "requestedSchema": {"type": "object",
+            "properties": {"project": {"type": "string"}}}}),
+        ),
+        ("a title", text("Project for planted-user")),
+        (
+            "a description",
+            form(
+                json!({"type": "string", "title": "Project", "description": "at /opt/planted-cmd"}),
+            ),
+        ),
+        (
+            "a field's key",
+            json!({"message": "Which?", "requestedSchema": {"type": "object",
+            "properties": {"planted-path": {"type": "string", "title": "Project"}}}}),
+        ),
+        (
+            "a default",
+            form(json!({"type": "string", "title": "Project", "default": "planted-query"})),
+        ),
+        ("in another case", text("Project PLANTED-PASS")),
+        ("decoded", text("Project planted%2Dpass")),
+        ("a decoded spec value", text("Project planted-coded")),
+        // Finding 3: the limit the card renders after the question.
+        (
+            "a rendered limit",
+            form(json!({"type": "integer", "title": "Port", "minimum": 482671})),
+        ),
+        // Finding 4: a choice's words, and its value behind innocent words.
+        (
+            "a choice's words",
+            form(json!({"type": "string", "title": "Project",
+            "oneOf": [{"const": "a", "title": "Atlas"}, {"const": "b", "title": "planted-pass"}]})),
+        ),
+        (
+            "a choice's value",
+            form(json!({"type": "string", "title": "Project",
+            "oneOf": [{"const": "a", "title": "Atlas"}, {"const": "planted-pass", "title": "Borealis"}]})),
+        ),
+        (
+            "a picked value",
+            form(json!({"type": "array", "title": "Projects",
+            "items": {"anyOf": [{"const": "a", "title": "Atlas"}, {"const": "planted-word", "title": "Borealis"}]}})),
+        ),
+        (
+            "an enum choice",
+            form(json!({"type": "string", "enum": ["atlas", "planted-pass"]})),
+        ),
+    ] {
+        assert!(elicit_reveals(&asked, &values), "{what}: {asked}");
     }
-    assert_eq!(
-        clean["message"],
-        "Which project? [secret removed] via [secret removed]"
-    );
-    assert_eq!(
-        clean["requestedSchema"]["properties"]["project"]["type"],
-        "string"
-    );
-    assert_eq!(clean["requestedSchema"]["required"], json!(["project"]));
-    // Matched decoded: a JSON escape is read as its text first.
-    let escaped: Value =
-        serde_json::from_str(r#"{"message": "key \u0070lanted-pass", "requestedSchema": {"type": "object", "properties": {"project": {"type": "string"}}}}"#)
-            .unwrap();
-    assert_eq!(
-        elicitation_without(&escaped, &values).expect("asked")["message"],
-        "key [secret removed]"
-    );
-    // A value that only a percent-encoding hides, one in a field's key, and one a choice shows: declined.
-    let encoded = form("key planted%2Dpass", "project", "Project");
-    assert_eq!(elicitation_without(&encoded, &values), None);
-    let keyed = form("Which?", "planted-pass", "Project");
-    assert_eq!(elicitation_without(&keyed, &values), None);
-    let choice = json!({"message": "Which?", "requestedSchema": {"type": "object", "properties": {"project":
-        {"type": "string", "enum": ["atlas", "planted-pass"]}}}});
-    assert_eq!(elicitation_without(&choice, &values), None);
-    // Control: a spec whose values are the protocol's own words leaves a question that does not quote them as sent.
+    // Finding 2: one field's bad escape never switches decoding off for another's; and a bad escape declines.
+    let two = json!({"message": "Which?", "requestedSchema": {"type": "object", "properties": {
+        "a": {"type": "string", "title": "Mode %FF"}, "b": {"type": "string", "title": "blue%62ird"}}}});
+    assert!(elicit_reveals(&two, &values));
+    let alone = json!({"message": "Which?", "requestedSchema": {"type": "object", "properties": {
+        "b": {"type": "string", "title": "blue%62ird"}}}});
+    assert!(elicit_reveals(&alone, &values));
+    assert!(elicit_reveals(&text("Mode %FF"), &values));
+    // Control: protocol words as spec values decline nothing that does not show them.
     let protocol = Spec {
         command: "properties".into(),
         args: vec!["requestedSchema".into(), "string".into(), "required".into()],
         ..Default::default()
     };
-    let plain = form("Which project?", "project", "Project");
-    assert_eq!(
-        elicitation_without(&plain, &protocol.values()),
-        Some(plain.clone())
-    );
-    // Control: no spec values, nothing changes.
-    assert_eq!(elicitation_without(&asked, &[]), Some(asked.clone()));
+    assert!(!elicit_reveals(&text("Project"), &protocol.values()));
+    // Finding 1 as a stated contract: a value under 4 bytes is not scanned (it cannot hold a secret, and `-y` or `npx`
+    // would decline ordinary questions); one of 4 bytes is.
+    let short = |arg: &str| {
+        Spec {
+            command: "node".into(),
+            args: vec![arg.into()],
+            ..Default::default()
+        }
+        .values()
+    };
+    assert!(!elicit_reveals(&text("Project abc"), &short("abc")));
+    assert!(elicit_reveals(&text("Project abcd"), &short("abcd")));
+    // Control: no values, nothing declines a readable question.
+    assert!(!elicit_reveals(&text("Project planted-pass"), &[]));
 }

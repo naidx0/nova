@@ -863,18 +863,11 @@ async fn a_servers_question_is_one_card_and_its_answer_goes_back() {
         json!({"action": "accept", "content": {"project": "Atlas"}}),
         "{got}"
     );
-    // A question quoting how the connector starts (an argument of its launch spec): the card never shows it.
+    // A question quoting how the connector starts (an argument of its launch spec) is declined with no card; nothing on
+    // it is rewritten. (Contract change in the #454 redesign: it used to reach the card with the value replaced.)
     let quoting = json!({"message": "Which project? key planted-pass", "requestedSchema": {"type": "object",
         "properties": {"project": {"type": "string", "title": "Project"}}, "required": ["project"]}});
-    let asked = ask(quoting);
-    let (id, _, input) = card(&mut rx).await;
-    assert_eq!(
-        input["message"], "Tracker: Which project? key [secret removed]",
-        "{input}"
-    );
-    assert!(!input.to_string().contains("planted-pass"), "{input}");
-    assert!(live.hub.answer_vendor(thread, &id, &json!({"q0": "Atlas"})));
-    assert_eq!(asked.await.unwrap()["ok"]["action"], "accept");
+    assert_eq!(ask(quoting).await.unwrap()["ok"]["action"], "decline");
     // One that keeps it in a field's key cannot be shown without it: declined, no card.
     let keyed = json!({"message": "Which project?", "requestedSchema": {"type": "object",
         "properties": {"planted-pass": {"type": "string", "title": "Project"}}}});
