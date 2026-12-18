@@ -168,7 +168,7 @@ function fixSummary(text: string) {
       fence = line.slice(0, -4);
       if (reviewing) comments++;
     } else if (line === "These checks failed, each with its page:") check = true;
-    else if (line === "Address these review comments:") reviewing = true;
+    else if (line === "Address these review comments:" || line.startsWith("Review comments to address,")) reviewing = true;
     else if (line.startsWith("It conflicts with its base branch:")) pieces.push("merge conflict");
   }
   if (comments) pieces.push(comments + (comments === 1 ? " comment" : " comments"));

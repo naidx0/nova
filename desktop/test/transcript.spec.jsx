@@ -421,9 +421,9 @@ test("an expanded prompt stays expanded when the next turn begins", async () => 
   expect(prompt.dataset.fold).toBe("open");
 });
 
-test("only a PR watch turn folds its full instructions behind an auto-fix chip", async () => {
+test.each(["Address these review comments:", "Review comments to address, each with where it points, who wrote it and what they said:"])("only a PR watch turn folds its full instructions behind an auto-fix chip", async (heading) => {
   const body = "These checks failed, each with its page:\n```text\nunit tests\nhttps://example.test/job\n```\n" +
-    "\nAddress these review comments:\n```text\nat: cart.ts:3\nfrom: reviewer\n\nFix the total\n```\n";
+    "\n" + heading + "\n```text\nat: cart.ts:3\nfrom: reviewer\n\nFix the total\n```\n";
   const draw = author => act(async () => root.render(<Transcript
     messages={[{ id: 1, role: "user", author, kind: "text", body, created_at: 1 }]}
     thread="7" working={false} live="" changes={[]} artifacts={[]} open={vi.fn()} />));
