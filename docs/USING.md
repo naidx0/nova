@@ -47,8 +47,9 @@ review decision, the unresolved comments with the file and line each points at, 
 its own while you look and stops once the request is merged or closed. Choose a merge method and select **Merge pull
 request** to review the merge. **Delete branch** starts at the repository default each time you open the confirmation.
 If the default changes, Nova closes the confirmation so you can review the new choice. Nova checks the head and
-readiness again before merging. **Queued** means GitHub accepted the merge request. A failed refresh keeps that
-status until GitHub reports a change. Nova leaves the worktree alone until GitHub confirms the merge.
+readiness again before merging. **Merging...** stays disabled until GitHub returns details for the same commit and
+base branch. **Queued** appears when GitHub reports queue membership and stays through failed refreshes. Nova leaves
+the worktree alone until GitHub confirms the merge.
 
 **Watch this PR and fix** sends the thread's agent a failing check's log, a conflict or new review comments from people
 with push access. It sends up to three follow-ups per commit and records each in its log. Turning it off cancels waiting
