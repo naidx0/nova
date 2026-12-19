@@ -70,6 +70,7 @@ export class QueryStore {
   private listeners = new Map<string, Set<Listener>>();
   private pending = new Map<string, Stream>();
   private frame = false;
+  private stepCalls = new Map<string, Set<string>>();
   private turns = new Map<string, symbol>();
   private authors = new Map<string, string>();
   private offline = false;
@@ -285,11 +286,13 @@ export class QueryStore {
       this.turns.delete(id);
       this.publish(id);
       this.authors.delete(id);
+      this.stepCalls.delete(id);
     } else {
       this.authors.clear();
       if (active) {
         this.pending.clear();
         this.turns.clear();
+        this.stepCalls.clear();
         this.streams.forEach((_, key) => this.publish(key));
       }
     }
@@ -344,6 +347,7 @@ export class QueryStore {
   finish(id: string, turn?: symbol) {
     if (turn && turn !== this.turns.get(id)) return false;
     this.turns.delete(id);
+    this.stepCalls.delete(id);
     const stream = this.pending.get(id) ?? this.streams.get(id);
     this.pending.delete(id);
     if (stream) this.publish(id, this.listeners.has(id) ? { ...stream, finished: true } : undefined);
@@ -384,9 +388,17 @@ export class QueryStore {
         }
         return;
       }
+      // Like mergeSteps, keep a tool's completion with its start even if text came between them.
+      let newStep = event?.type === "step";
+      if (newStep && event.id && !this.paused) {
+        const seen = this.stepCalls.get(id) ?? new Set<string>();
+        newStep = !seen.has(event.id);
+        seen.add(event.id);
+        this.stepCalls.set(id, seen);
+      }
       // The tool event can beat its stored row by several frames. Keep the boundary even if both
       // text chunks arrive in the same frame. Repeated updates of one step share a boundary.
-      if (event?.type === "step" || event?.type === "widget" || event?.type === "thinking") {
+      if (newStep || event?.type === "widget" || event?.type === "thinking") {
         const prior = this.pending.get(id) ?? this.streams.get(id);
         if (prior?.text && !prior.finished && prior.breaks?.at(-1) !== prior.text.length) {
           const next = { ...prior, breaks: [...(prior.breaks ?? []), prior.text.length] };

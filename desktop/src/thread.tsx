@@ -25,6 +25,7 @@ import {
   VisualBoundary,
   WaitingOn,
   waitingOn,
+  turnReply,
   workLog,
   Working,
 } from "./message";
@@ -495,10 +496,10 @@ export const Transcript = memo(function Transcript({
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
         )}
-        {!groups.length && live && (
-          <Message {...byline(conversation, conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
-            rise={!!conversation} />
-        )}
+        {!groups.length && live && turnReply([], live, breaks).map((text, i, runs) => (
+          <Message key={i} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text} user={false}
+            inline={!conversation} streaming={working && i === runs.length - 1} rise={!!conversation} />
+        ))}
         {(working || leaving) && conversation?.pilot ? (
           <PilotLive
             turn={now}
