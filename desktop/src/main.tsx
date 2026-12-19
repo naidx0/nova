@@ -593,8 +593,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const [details, showDetails] = useState(true);
   const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
-  // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
-  // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
+  // The sidebar keeps the dragged width. Pull it under 58px to fold it away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
   const [, arrive] = useState(false);
   useEffect(() => { void loadLogo().then(() => arrive(true), () => {}); }, []);
@@ -603,7 +602,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const split = useRef<HTMLDivElement>(null);
   const sideWidth = useRef(launch?.width ?? 304);
   // The spring runs only for a drag's release, a key or the toggle: never while the edge follows the pointer, and
-  // never while the window itself resizes. A release switches it on before the panes apply their snap.
+  // never while the window itself resizes. A release switches it on before the sidebar folds.
   const settling = useRef(0);
   const snapping = (when: "now" | "on release") => {
     const el = split.current;
@@ -698,7 +697,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // Enter confirms one revision, including any clipboard reads already started.
   const draftVersion = useRef(0);
-  const queued = useRef<number | undefined>(undefined);
+  const queued = useRef<symbol | undefined>(undefined);
   function editDraft() {
     draftVersion.current++;
     queued.current = undefined;
@@ -762,8 +761,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   useEffect(() => {
     if (!view) void loadThread().then(() => viewIn(true), () => report("Conversations did not load. Restart Nova."));
   }, []);
-  const [busy, working] = useState(false),
+  const [sendingVisit, working] = useState<number>(),
     [stopping, setStopping] = useState<string>();
+  const busy = sendingVisit !== undefined;
   // A message to a Pilot's DM or a channel is in flight from its send, by when it was sent, until its run shows in the
   // thread's detail, ends, fails or is stopped: the call returns as soon as the run starts, before any of that is read.
   const [asking, ask] = useState<Record<string, number>>({});
@@ -987,6 +987,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // Stop: the button turns to a spinner until the turn has ended. Once Stop is taken the live reply ends here too, so
   // the thread unlocks even if its last event never arrives; a refused Stop is said and the button comes back.
   function stop() {
+    queued.current = undefined;
     const id = thread!;
     setStopping(id);
     const turn = queries.turn(id);
@@ -1207,6 +1208,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       void takeLink();
       void takeConnect();
     });
+    const swipe = places.swipeGate();
+    const wheel = (e: WheelEvent) => {
+      const by = swipe(performance.now(), e, e.target instanceof Element ? e.target : null);
+      if (by) now.current.travel(by);
+    };
+    // On Mac the window sends native swipes without a target. Elsewhere it sends app commands.
+    const nativeNav = (by: unknown) => {
+      if (by !== -1 && by !== 1) return 0;
+      if (!mac) return by;
+      const hovered = document.querySelectorAll(":hover");
+      return swipe(performance.now(), by, hovered[hovered.length - 1] ?? document.activeElement);
+    };
     const unlisten = window.nova.listen(({ topic, payload }) => {
       if (topic === "room-link") return void restored.then(takeLink);
       if (topic === "connect-link") return void restored.then(takeConnect);
@@ -1226,11 +1239,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       // A run's output and state are the Actions menu's and the Terminal's alone.
       if (topic.startsWith("terminal://") || topic.startsWith("actions.")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
-      if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
+      if (topic === "nav") return now.current.travel(nativeNav(payload?.by));
       if (topic === "offline") {
         queued.current = undefined;
         report("Engine disconnected. Restart Nova.");
       }
+      if (topic === "thread://archived" && payload?.archived !== false &&
+        String(payload?.thread_id) === opened.current) queries.cancelSubmissions();
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1266,6 +1281,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     window.addEventListener("unhandledrejection", onError);
     window.addEventListener("keydown", key);
     window.addEventListener("mouseup", mouse);
+    if (mac) window.addEventListener("wheel", wheel, { passive: true });
     return () => {
       unlisten();
       cancelAnimationFrame(frame);
@@ -1273,6 +1289,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       window.removeEventListener("unhandledrejection", onError);
       window.removeEventListener("keydown", key);
       window.removeEventListener("mouseup", mouse);
+      if (mac) window.removeEventListener("wheel", wheel);
     };
   }, []);
   function command(t: string) {
@@ -1379,19 +1396,24 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
-  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes;
-  const canSend = !detail.data?.imported && (text.trim() || selected.length || pictures.length) && !busy && model && (!thread || detail.data) && !unoffered;
+  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
+  const failed = snapshots.error || models.error || detail.error;
+  const hasDraft = !!(text.trim() || selected.length || pictures.length);
+  const writable = starter && !guest && !detail.data?.imported && !busy && !(thread && queries.paused);
+  const submitting = sendingVisit === place.current.visit;
+  const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
+  const canSend = writable && ready && hasDraft && model && !unoffered &&
+    (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
-    if (snapshots.error || models.error) queued.current = undefined;
+    if (failed || !writable) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
-    if (newThread && queued.current === draftVersion.current && canSend) void send();
+    if (queued.current === queries.submissionSession && canSend) void send();
     queued.current = undefined;
-  }, [ready, snapshots.error, models.error]);
+  }, [ready, failed, writable]);
   async function send() {
-    if (!ready && newThread) {
-      if (snapshots.error || models.error) return;
-      if (text.trim() || selected.length || pictures.length || pendingPastes) queued.current = draftVersion.current;
+    if (canQueue) {
+      queued.current = queries.submissionSession;
       return;
     }
     if (!canSend || !model) return;
@@ -1402,11 +1424,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       setCaret(undefined);
       return;
     }
+    const session = queries.submissionSession;
     const version = draftVersion.current;
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
     const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
-    working(true);
+    working(visit);
     try {
       let path: string | undefined = scope.project;
       if (!thread && !path) {
@@ -1427,6 +1450,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
+      if (session !== queries.submissionSession || place.current.visit !== visit) return;
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
@@ -1487,7 +1511,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       say(reason(err));
     } finally {
       if (draftVersion.current === version) setCaret(undefined);
-      working(false);
+      working(undefined);
     }
   }
   const shelves = ["Pinned", "Active", "Settled"];
@@ -1840,7 +1864,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (!launch.events.signal.aborted) {
       launch.events.abort();
       type(box.value);
-      if (launch.send) queued.current = draftVersion.current;
+      if (launch.send) queued.current = queries.submissionSession;
       setCaret(box.selectionStart);
       if (launch.pastes.length) {
         countPastes(1);
@@ -2061,7 +2085,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <P.Group className="split" elementRef={split} snapBehavior="on-release">
           {sidebar && (
             <P.Panel key="side" id="side" className="pane" panelRef={sidePanel} style={{ overflow: "hidden" }}
-              defaultSize={sideStart} minSize={232} maxSize={440} snapSizes={[232, 304, 440]}
+              defaultSize={sideStart} minSize={232} maxSize={440}
               collapsible collapsedSize={0} collapsedThreshold={174} groupResizeBehavior="preserve-pixel-size"
               onResize={keepSideWidth}>
               <Slot host={hosts.side} />
@@ -2736,11 +2760,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ) : (
                       <button
                         className="primary send"
-                        disabled={!canSend && !(newThread && !ready && text.trim())}
-                        title="Send"
+                        disabled={!canSend && !canQueue}
+                        aria-busy={submitting}
+                        title={submitting ? "Sending" : "Send"}
                         onClick={send}
                       >
-                        <ArrowUp />
+                        {submitting ? <Ring /> : <ArrowUp />}
                       </button>
                     )}
                   </div>
