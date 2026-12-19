@@ -698,7 +698,8 @@ async fn routine_set_over_mcp_requires_the_local_dm_lead_and_a_person() {
             }
             let saved = routine("atlas").unwrap();
             assert_eq!(saved.prompt, "Check notes");
-            assert_eq!(saved.access, None);
+            // check_routine_at normalizes the draft's unset access to an explicit read.
+            assert_eq!(saved.access, Some(sequence_core::teammates::Access::Read));
             let mut atlas = live.store.guard().teammate("atlas").unwrap().unwrap();
             atlas.routine = None;
             live.store.guard().put_teammate(&atlas).unwrap();

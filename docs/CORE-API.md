@@ -1190,7 +1190,7 @@ same check Details' Add routine saves through). The server forwards valid argume
 Pilot's, a Pilot that already has a routine (replacing one is done in its Details) and an invalid one are refused before
 anyone is asked. Then the person is asked on an approval card (tool `routine_set`, input `{pilot, prompt, every_minutes,
 access: "read"}`) in every mode, Skip included, and only a yes saves it; the answer is `{pilot, every_minutes, enabled}`.
-The routine runs enabled, on that interval, only looking (its `access` is left unset, never `work`), in the chat's
+The routine runs enabled, on that interval, only looking (the validator saves `access: "read"`, never `work`), in the chat's
 folder. The DM's read-only thread scope still allows this proposal. Only an attended local run bound to the DM's
 Pilot without an existing routine can propose one. Plan turns, explicitly read-only Pilots, children, shared chats,
 remote seats and Pilots on other computers cannot. The host rechecks eligibility before saving. The standalone
