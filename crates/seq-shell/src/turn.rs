@@ -1745,13 +1745,19 @@ async fn start_checked_turn(
     // Real CLIs (Claude, Codex, and the ACP agents Sequence can start): provider sessions + harness MCP.
     if let (Some(lv), Some(prog)) = (app.live.get().cloned(), path_of(&agent)) {
         if seq_providers::chat_runnable(&agent) {
-            let extra = match (
+            let mut extra = match (
                 sequence_core::providers::registry().provider(&agent),
                 &model,
             ) {
                 (Some(p), Some(m)) => p.args(m, effort.as_deref()),
                 _ => vec![],
             };
+            // The speed picked for this model on this computer, while its CLI still advertises it.
+            if let Some(m) = &model {
+                let reg = crate::Api::models_for(Some(&lv));
+                let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
+                extra.extend(crate::v2_bridge::defaults::speed_args(&s, &reg, &agent, m));
+            }
             let folder = work.clone().filter(|p| !p.is_empty()).map(PathBuf::from);
             // A new turn on a thread that was stopped may delegate again.
             lv.children.restart(thread_id);

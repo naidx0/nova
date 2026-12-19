@@ -1,5 +1,5 @@
-//! The model and effort new threads start on, and the effort last chosen for each model: kept on this computer only,
-//! in `app_kv` (never Settings' Main document, which joins the device log and keeps no effort).
+//! The model and effort new threads start on, and the effort and speed last chosen for each model: kept on this
+//! computer only, in `app_kv` (never Settings' Main document, which joins the device log and keeps neither).
 use super::off_ui;
 use crate::{Api, R};
 use sequence_core::providers::Registry;
@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 const DEFAULT_KEY: &str = "v2.default_model";
 const EFFORTS_KEY: &str = "v2.model_efforts";
+const SPEEDS_KEY: &str = "v2.model_speeds";
 
 /// A model as a provider lists it, at an effort (`None`: the model lists no effort and none was kept).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +27,10 @@ pub struct V2ModelDefaults {
     pub default: Option<V2ModelPick>,
     /// The effort last chosen for each model, keyed `provider/model`.
     pub efforts: BTreeMap<String, String>,
+    /// The speed picked for each model, keyed `provider/model`: only a speed the model advertises now. A model with
+    /// none runs at its CLI's own default.
+    #[serde(default)]
+    pub speeds: BTreeMap<String, String>,
 }
 
 fn effort_key(provider: &str, model: &str) -> String {
@@ -85,12 +90,66 @@ fn remember_effort(s: &Store, provider: &str, model: &str, effort: &str) -> R<()
     s.set_kv(EFFORTS_KEY, &body).map_err(crate::e)
 }
 
+fn kept_speeds(s: &Store) -> BTreeMap<String, String> {
+    (s.kv(SPEEDS_KEY).ok().flatten())
+        .and_then(|raw| crate::json_from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// The kept speeds `reg` still offers. One whose model stopped advertising it is left kept, not deleted: a CLI not
+/// discovered yet lists no speeds, and the person's pick holds again once it does.
+fn live_speeds(reg: &Registry, mut kept: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    kept.retain(|key, speed| {
+        reg.providers.iter().any(|p| {
+            (p.models.iter()).any(|m| {
+                effort_key(&p.id, &m.id) == *key && m.speeds.iter().any(|x| x.id == *speed)
+            })
+        })
+    });
+    kept
+}
+
 /// Read what `s` keeps against `reg`.
 pub fn read_defaults(s: &Store, reg: &Registry) -> V2ModelDefaults {
     V2ModelDefaults {
         default: kept_default(s).and_then(|k| resolve_default(reg, &k)),
         efforts: kept_efforts(s),
+        speeds: live_speeds(reg, kept_speeds(s)),
     }
+}
+
+/// Keep `speed` as `provider`'s `model`'s speed on this computer: one the model advertises, or blank for the CLI's
+/// own default. Anything else is refused and nothing is written.
+pub(crate) fn set_speed(
+    s: &Store,
+    reg: &Registry,
+    provider: &str,
+    model: &str,
+    speed: &str,
+) -> R<()> {
+    let m = reg
+        .provider(provider)
+        .and_then(|p| p.model(model))
+        .ok_or_else(|| format!("{provider} offers no model called {model}."))?;
+    let mut all = kept_speeds(s);
+    if speed.is_empty() {
+        all.remove(&effort_key(provider, model));
+    } else if m.speeds.iter().any(|x| x.id == speed) {
+        all.insert(effort_key(provider, model), speed.to_string());
+    } else {
+        return Err(format!("{model} has no speed called {speed}."));
+    }
+    let body = serde_json::to_string(&all).map_err(crate::e)?;
+    s.set_kv(SPEEDS_KEY, &body).map_err(crate::e)
+}
+
+/// The speed ask a run of `provider`'s `model` carries: the one picked on this computer while the model still
+/// advertises it, else none (the CLI's own default, at no extra cost).
+pub(crate) fn speed_args(s: &Store, reg: &Registry, provider: &str, model: &str) -> Vec<String> {
+    (live_speeds(reg, kept_speeds(s)).remove(&effort_key(provider, model)))
+        .map(|id| seq_providers::speed_arg(&id))
+        .into_iter()
+        .collect()
 }
 
 /// What a prompt runs on when it leaves something out: with no `model`, the default (`None`: none is kept, and the
@@ -159,6 +218,18 @@ impl Api {
                 pick.effort.as_deref().unwrap_or(""),
             )?;
             Ok(read_defaults(&s, &reg))
+        })?
+    }
+
+    /// Keep `speed` for `provider`'s `model` on this computer, off the UI thread; blank goes back to the CLI's own
+    /// default. A speed the model does not advertise is refused and nothing is written.
+    pub fn v2_set_model_speed(&self, provider: String, model: String, speed: String) -> R<()> {
+        let store = std::sync::Arc::clone(&self.store);
+        let live = self.live.get().cloned();
+        off_ui(move || {
+            let reg = Api::models_for(live.as_deref());
+            let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            set_speed(&s, &reg, &provider, &model, &speed)
         })?
     }
 
@@ -247,6 +318,78 @@ mod tests {
         assert!(
             s.app_settings(None).unwrap().values["default_model"].is_null(),
             "Settings' synced default is untouched"
+        );
+    }
+
+    /// A speed is kept per model on this computer, and only one the model advertises; blank goes back to the CLI's own
+    /// default. A run carries the pick only while the model still advertises it, and the picker never shows a stale one.
+    #[test]
+    fn a_models_speed_is_one_it_advertises_and_blank_inherits() {
+        use sequence_core::providers::Speed;
+        let s = Store::memory_db().unwrap();
+        let mut reg = builtin_registry();
+        let advertise = |reg: &mut Registry, p: &str, m: &str, ids: &[&str]| {
+            let p = reg.providers.iter_mut().find(|x| x.id == p).unwrap();
+            let m = p.models.iter_mut().find(|x| x.id == m).unwrap();
+            m.speeds = (ids.iter())
+                .map(|id| Speed {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    desc: String::new(),
+                })
+                .collect();
+        };
+        advertise(&mut reg, "claude", "opus", &["fast"]);
+        advertise(&mut reg, "codex", "gpt-6.1-sol", &["priority"]);
+        for (p, m, sp) in [
+            ("claude", "opus", "priority"),
+            ("claude", "opus", "FAST"),
+            ("claude", "sonnet", "fast"),
+            ("claude", "opus-1999", "fast"),
+            ("nobody", "x", "fast"),
+        ] {
+            assert!(set_speed(&s, &reg, p, m, sp).is_err(), "{p} {m} {sp}");
+        }
+        assert!(read_defaults(&s, &reg).speeds.is_empty(), "nothing kept");
+        set_speed(&s, &reg, "claude", "opus", "fast").unwrap();
+        set_speed(&s, &reg, "codex", "gpt-6.1-sol", "priority").unwrap();
+        assert_eq!(
+            read_defaults(&s, &reg).speeds,
+            BTreeMap::from([
+                ("claude/opus".to_string(), "fast".to_string()),
+                ("codex/gpt-6.1-sol".to_string(), "priority".to_string()),
+            ])
+        );
+        assert_eq!(speed_args(&s, &reg, "claude", "opus"), ["seq-speed:fast"]);
+        assert_eq!(
+            speed_args(&s, &reg, "codex", "gpt-6.1-sol"),
+            ["seq-speed:priority"]
+        );
+        assert!(
+            speed_args(&s, &reg, "claude", "sonnet").is_empty(),
+            "control: no pick"
+        );
+        assert!(
+            speed_args(&s, &reg, "codex", "opus").is_empty(),
+            "another provider's model"
+        );
+        // Blank: the CLI's own default again.
+        set_speed(&s, &reg, "codex", "gpt-6.1-sol", "").unwrap();
+        assert!(speed_args(&s, &reg, "codex", "gpt-6.1-sol").is_empty());
+        assert!(!read_defaults(&s, &reg)
+            .speeds
+            .contains_key("codex/gpt-6.1-sol"));
+        // The CLI stops advertising it: no run asks, and the picker shows none.
+        advertise(&mut reg, "claude", "opus", &[]);
+        assert!(speed_args(&s, &reg, "claude", "opus").is_empty());
+        assert!(read_defaults(&s, &reg).speeds.is_empty());
+        assert!(
+            s.app_settings(None)
+                .unwrap()
+                .values
+                .get("model_speeds")
+                .is_none(),
+            "never Settings' synced document"
         );
     }
 

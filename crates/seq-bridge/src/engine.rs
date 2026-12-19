@@ -796,6 +796,10 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             api.v2_set_model_effort(get(p, "provider")?, get(p, "model")?, get(p, "effort")?)?;
             Value::Null
         }
+        "v2_set_model_speed" => {
+            api.v2_set_model_speed(get(p, "provider")?, get(p, "model")?, get(p, "speed")?)?;
+            Value::Null
+        }
         "workspace_link_project" => json!(api.workspace_link_project(
             get(p, "workspace")?,
             get(p, "by")?,

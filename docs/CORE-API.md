@@ -654,14 +654,15 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 
 ### Default model for new threads (`v2_bridge::defaults`)
 
-Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`): never in Settings' Main
-`default_model`, which joins the device log and keeps no effort. Every call runs off the UI thread and resolves against
+Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`, `v2.model_speeds`): never in Settings'
+Main `default_model`, which joins the device log and keeps no effort or speed. Every call runs off the UI thread and resolves against
 `Api::list_models()`, the list the picker shows.
 
 ```jsonc
 // V2ModelDefaults: v2_model_defaults() -> V2ModelDefaults
 { "default": { "provider": "claude", "model": "opus", "effort": "high" } | null,  // null: none made here
-  "efforts": { "claude/opus": "high", "codex/gpt-6-sol": "low" } }              // last effort per provider/model
+  "efforts": { "claude/opus": "high", "codex/gpt-6-sol": "low" },               // last effort per provider/model
+  "speeds": { "claude/opus": "fast" } }                                          // picked speed per provider/model
 ```
 
 - `v2_model_defaults()`: a kept default whose model the provider no longer offers reads as that provider's first model
@@ -672,6 +673,16 @@ Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`)
   not name, or one the model does not list when it lists any, is `<model> has no effort called <effort>.`; nothing is
   written.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
+- `v2_set_model_speed(provider, model, speed) -> ()`: keeps `speed`, one of that model's `speeds` ids, for that model; a
+  blank `speed` removes the pick (the CLI's own default). A model the provider does not offer is `<provider> offers no
+  model called <model>.`, a speed it does not advertise `<model> has no speed called <speed>.`; nothing is written.
+- `speeds` lists only picks whose model advertises them now. A pick whose model stopped advertising it stays kept (a CLI
+  not discovered yet lists none) and holds again when it does.
+- A chat turn on this computer (`turn.rs`) of a model with a pick that model advertises now carries the ask
+  `seq-speed:<id>` in its session args (`seq_providers::SPEED_MARK`): Claude Code gets `"fastMode": true` in its one
+  `--settings` (never a friend's run, never written to the person's settings), Codex `serviceTier: <id>` on `thread/start`
+  and `thread/resume`. No CLI sees the ask as an argument. No pick, no ask: the CLI's own default, at no extra cost. A turn
+  on a linked computer runs that computer's own picks.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
   the one last remembered for it. An open thread naming no model keeps its own.
@@ -2264,8 +2275,11 @@ App commands (app shell, not `seqd`). Models are discovered from the installed C
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
 - `models_refresh { force? }` asks each installed CLI (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
-  - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`. Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
-  - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`. More than five levels drop `ultra` first.
+  - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`, `supportsFastMode` (true: `speeds` is its one Fast,
+    `{id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate"}`). Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
+  - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`, `serviceTiers[] {id, name,
+    description}` (the model's `speeds`; the deprecated `additionalSpeedTiers[]`, named by id, only when `serviceTiers` is
+    absent; an id that is not a safe value is dropped). More than five levels drop `ultra` first.
   - Pi: a short-lived `pi --mode rpc --no-session --offline` answers `get_state` and `get_available_models`. Slugs are Pi's `provider/model` ids; `default` means Pi's configured model. `reasoning` gates the effort levels, with `xhigh` and `max` only when the model's `thinkingLevelMap` opts in; the active model's `thinkingLevel` is the recommended one.
   - ACP agents (Gemini CLI `--experimental-acp`): `session/new` result `models.availableModels[]` (`modelId`, `name`, `description`). An agent that advertises none keeps its static list.
 - `Registry::model_rows()` is the model menu as rows, one per model of each shown runner, in registry
@@ -2275,6 +2289,9 @@ App commands (app shell, not `seqd`). Models are discovered from the installed C
   models with none, `hasLevels: false`, whose menu row reads "No reasoning levels"). The same model through two runners
   is two rows. A hidden provider (`providers::HIDDEN`, Gemini CLI) has no rows; it is also left out of provider status,
   accounts, the usage set, adoption and `first_run`, while runs still resolve it.
+- `Model.speeds` (omitted when empty) is `[{id, name, desc}]`, the speeds the CLI advertises for that model beyond its own
+  default, never a tier Nova names itself. Pi and the ACP agents advertise none (ACP has no speed category), so their
+  models have none.
 - `Model.label` (optional) is the short pill label when `name` is generic ("Opus 5.5" for `default`). `Provider.version` is the detected CLI version: it never shows on a tile, the UI compares it with `clis_latest` to offer an update. A `Provider` row also carries `bin` (the names the CLI installs on PATH), `acp` (the argv that starts it as an ACP server) and `login` (the headless sign-in argv); detection, ACP start and one-click sign-in read them (558). Vendor text with a middle dot is rewritten to commas.
 - `<data>/agents.json` (#1238) lists the agents the person added, read after the `providers.json` rows into the same
   `Registry` (`sequence_core::providers::with_local_agents`), each row a provider `local-<name>` with `local: true`, `bin`

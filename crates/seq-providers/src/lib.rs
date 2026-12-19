@@ -792,6 +792,23 @@ pub fn acp_args(provider: &str) -> Option<&'static [String]> {
     acp_args_in(sequence_core::providers::registry(), provider)
 }
 
+/// A run's speed ask travels in [`SessionSpec::args`] as `seq-speed:<id>`, one of the ids the model advertises
+/// ([`sequence_core::providers::Model::speeds`]). The Claude driver turns it into `fastMode` in its `--settings`, the
+/// Codex driver into `serviceTier` on `thread/start`; no CLI ever sees it as an argument (`proc::spawn_with`).
+pub const SPEED_MARK: &str = "seq-speed:";
+
+/// The argument that asks a run for speed `id`.
+pub fn speed_arg(id: &str) -> String {
+    format!("{SPEED_MARK}{id}")
+}
+
+/// The speed `args` ask for, if any.
+pub fn speed_ask(args: &[String]) -> Option<&str> {
+    args.iter()
+        .find_map(|a| a.strip_prefix(SPEED_MARK))
+        .filter(|s| !s.is_empty())
+}
+
 /// The arguments an agent's session starts with: an ACP agent's own ACP switch ([`acp_args`], Gemini CLI
 /// `--experimental-acp`, `devin acp`) first, then `extra` (model and effort flags). Every path that starts a session
 /// (the app, `seqd brief` and its helpers) uses this, so none starts an ACP agent as its terminal UI.
