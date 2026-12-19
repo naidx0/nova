@@ -90,7 +90,7 @@ Sky means needs you, and only that.
 ## Rules that carry over
 
 No middle dot characters anywhere (separators render as a gap). Every value is a token from
-`docs/brand/concepts/good-company/tokens.json`. Light and dark are both checked for every screen. Fake binaries only in
+`desktop/src/theme.css` (`docs/brand/v2/tokens.json`). Light and dark are both checked for every screen. Fake binaries only in
 tests. Backend behaviour follows `docs/plans/NOVA-V2-MASTER-PLAN.md`.
 
 ## Rebuilding the study

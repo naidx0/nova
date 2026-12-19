@@ -205,8 +205,8 @@ test("pathRefs finds repo paths in literals", () => {
 });
 
 test("pathRefs reads a folder named with its trailing slash, the bare roots too, as a walk of it (#1758)", () => {
-  const refs = pathRefs(`const WALKED = ["crates/", "desktop/src/", "scripts/"]; read("docs/brand/pilot/states/")`);
-  for (const d of ["crates", "desktop/src", "scripts", "docs/brand/pilot/states"]) assert.ok(refs.has(d), d);
+  const refs = pathRefs(`const WALKED = ["crates/", "desktop/src/", "scripts/"]; read("docs/brand/v2/")`);
+  for (const d of ["crates", "desktop/src", "scripts", "docs/brand/v2"]) assert.ok(refs.has(d), d);
   assert.ok(![...refs].some((p) => p.endsWith("/")), "no ref keeps its slash");
   assert.deepEqual([...pathRefs(`format!("tools/{}", name)`)], [], "a format string's folder prefix names no folder");
 });

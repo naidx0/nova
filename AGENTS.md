@@ -94,8 +94,8 @@ npm start --prefix desktop                                            # Windows 
 11. **UI work** follows the v2 brand book, `docs/brand/v2/BRAND.md` (Geist and Geist Mono, neutral light and dark
     surfaces, violet only for what needs a person, the ten Pilot shapes and three colours, motion and spacing), and
     `.claude/skills/nova-design/SKILL.md`. Use the CSS tokens in `desktop/src/theme.css`, never a raw value;
-    `docs/brand/v2/tokens.json` mirrors them (`scripts/brand-v2.test.mjs`). The site keeps its own book in
-    `docs/brand/concepts/good-company/`.
+    `docs/brand/v2/tokens.json` mirrors them (`scripts/brand-v2.test.mjs`). The site follows the same v2 brand; its
+    own tokens are `site/src/brand/brand.css`, whose neutral steps `site/tests/brand.test.mjs` keeps equal to the app's.
     Shoot every touched scene light and dark and look at both. No middle dot characters (U+00B7) in code, docs or
     copy; separators render as a gap.
 12. **Real-app runs** use `SEQUENCE_DEBUG_PROFILE=<dir>` and an isolated `SEQUENCE_DATA`, never your own data.

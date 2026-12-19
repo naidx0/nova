@@ -77,7 +77,7 @@ test("control: dropping a renderer dependency is visible", () => {
   assert.deepEqual(uncovered(screens,f=>plan(f===omitted?[]:[f],ctx)),[omitted]);
 });
 test("the launcher's external dependencies select the same gate", () => {
-  for(const f of ["Nova-Electron.cmd","scripts/desktop-check.mjs","docs/design/v2/GPUI-CONTRACT.md","docs/brand/concepts/good-company/BRAND.md",".claude/skills/verify-nova/verify-nova.mjs"]) {
+  for(const f of ["Nova-Electron.cmd","scripts/desktop-check.mjs","docs/design/v2/GPUI-CONTRACT.md","docs/brand/v2/BRAND.md",".claude/skills/verify-nova/verify-nova.mjs"]) {
     assert.ok(fs.existsSync(path.join(ROOT,f)),f);
     assert.ok(plan([f],ctx).selected["desktop tests"],f);
   }

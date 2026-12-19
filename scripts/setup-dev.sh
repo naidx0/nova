@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run: sh scripts/setup-dev.sh   (macOS and Linux; Windows uses scripts/setup-windows.ps1)
 # Gets a fresh checkout to a green tier 1 of the touched gate: a project-local venv .venv-dev (it ignores itself) with exactly the two
-# packages the script tests import (PyYAML for ci-workflow, Pillow for make-icon.py --check), and one built seqd for bench-agents.
+# packages the script tests import (PyYAML for ci-workflow, Pillow for the image tools), and one built seqd for bench-agents.
 # The gate puts .venv-dev/bin first on PATH by itself; for a bare `node --test`, `. .venv-dev/bin/activate` first.
 # Safe to run again: an existing venv is kept, the pins are re-applied, cargo rebuilds only what changed.
 set -eu

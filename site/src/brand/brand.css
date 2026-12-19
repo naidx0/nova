@@ -1,7 +1,7 @@
 /*
- * Good Company on the web: the values every page of the site shares. Every colour, size, gap and
- * corner here is a value from docs/brand/concepts/good-company/tokens.json (tests/brand.test.mjs
- * reads the built stylesheet back against that file). Nothing is invented in this file.
+ * The site's own tokens: the values every page of the site shares. The app's tokens are
+ * desktop/src/theme.css (mirrored in docs/brand/v2/tokens.json); the neutral steps here match them
+ * (tests/brand.test.mjs). The site does not import the app's properties, and the app never imports these.
  */
 @font-face {
   font-family: 'Geist';

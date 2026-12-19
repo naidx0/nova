@@ -80,7 +80,7 @@ Funnel Display (The Funnel Project Authors), Inter Tight (The Inter Project Auth
 
 The site's icons (`site/src/brand/icons.gen.ts`) are path data from
 [@hugeicons/core-free-icons](https://www.npmjs.com/package/@hugeicons/core-free-icons) 4.4.0, the
-free stroke-rounded set, under the names `docs/brand/concepts/good-company/icons.json` allows.
+free stroke-rounded set, vendored by hand (no longer generated).
 
 ```text
 MIT License

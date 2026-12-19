@@ -1,100 +1,81 @@
 /**
- * THE SITE FOLLOWS THE BOOK. The brand book in docs/brand/concepts/good-company is the source: the logo
- * files are the book's files byte for byte, the live wordmark's geometry is read out of them, icons carry
- * the names icons.json allows, every colour in the source is a colour the book names, the type is the
- * book's four faces served from this origin, and the twelve Pilots are the book's twelve.
+ * THE SITE KEEPS ITS OWN TOKENS, IN STEP WITH THE APP. site/src/brand/brand.css holds every colour the
+ * pages use; its neutral steps are the app's (docs/brand/v2/tokens.json, equal to desktop/src/theme.css).
+ * Icons are a vendored Hugeicons set, the type is four faces served from this origin, and every outside
+ * address is a known one.
  *
- * What it reads: site/src, the three html pages, public/brand and public/fonts, against the book's json
- * and logo folder. It does not look at pixels; tests/browser.test.mjs drives the built pages.
+ * What it reads: site/src, the three html pages, public/brand and public/fonts. It does not look at
+ * pixels; tests/browser.test.mjs drives the built pages.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ICONS, LOGO_FILES, logoModule } from '../scripts/make-brand.mjs';
-import { BOOK, SITE, load, walk } from './support.mjs';
+import { ROOT, SITE, load, walk } from './support.mjs';
 
 const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const json = (...p) => JSON.parse(read(...p));
 
-/** The source the brand rules cover: everything under src except the native mirror, plus the html pages. */
+/** The source the brand rules cover: everything under src, plus the html pages. */
 const SOURCES = [
   ...walk(path.join(SITE, 'src'))
-    .filter((f) => /\.(css|ts|tsx)$/.test(f) && !f.startsWith('nova/'))
+    .filter((f) => /\.(css|ts|tsx)$/.test(f))
     .map((f) => `src/${f}`),
   'index.html',
   'install.html',
   'join.html',
-  'public/manifest.webmanifest',
 ];
 const HAND_WRITTEN = SOURCES.filter((f) => !f.endsWith('.gen.ts'));
 
-test('the source set is real: brand, landing, hello, meadow, sky, app and pages are all in it', () => {
-  for (const dir of ['src/brand/', 'src/landing/', 'src/hello/', 'src/meadow/', 'src/sky/', 'src/app/', 'src/pages/']) assert.ok(SOURCES.some((f) => f.startsWith(dir)), dir);
-  assert.ok(!SOURCES.some((f) => f.startsWith('src/nova/')), 'src/nova is the native mirror, pinned by its own tests');
+test('the source set is real: brand, landing, app and pages are all in it', () => {
+  for (const dir of ['src/brand/', 'src/landing/', 'src/app/', 'src/pages/']) assert.ok(SOURCES.some((f) => f.startsWith(dir)), dir);
 });
 
-test('every logo file the site ships is the book’s file, byte for byte', () => {
-  const shipped = fs.readdirSync(path.join(SITE, 'public/brand')).filter((f) => f.endsWith('.svg'));
-  assert.deepEqual(shipped.sort(), [...LOGO_FILES].sort(), 'public/brand holds exactly the logo files make-brand installs');
-  for (const f of LOGO_FILES) {
-    assert.ok(fs.readFileSync(path.join(SITE, 'public/brand', f)).equals(fs.readFileSync(path.join(BOOK, 'logo', f))), `${f} differs from the book: run node scripts/make-brand.mjs`);
-  }
-});
-
-test('the live wordmark’s geometry is generated from the logo files, not edited by hand', () => {
-  assert.equal(read(SITE, 'src/brand/logo.gen.ts'), logoModule(), 'logo.gen.ts is stale: run node scripts/make-brand.mjs');
-});
-
-test('every icon carries a name icons.json allows, and the generated set is the listed set', async () => {
-  const allowed = new Set(json(BOOK, 'icons.json').groups.flatMap((g) => g.icons.map((i) => i.name)));
-  for (const name of ICONS) assert.ok(allowed.has(name), `"${name}" is not in the book's icons.json`);
+test('every icon a page draws is in the vendored set, each a path on the 24 grid', async () => {
   const { ICON_PATHS } = await load('@/brand/icons.gen');
-  assert.deepEqual(Object.keys(ICON_PATHS).sort(), [...ICONS].sort(), 'icons.gen.ts is stale: run node scripts/make-brand.mjs --icons <package>');
   for (const [name, paths] of Object.entries(ICON_PATHS)) {
     assert.ok(paths.length > 0, name);
     for (const d of paths) assert.match(d, /^M[\d\s.,MmLlHhVvCcSsQqTtAaZzeE-]+$/, `${name}: a path on the 24 grid`);
   }
-  // Each use in the source names a generated icon (tsc checks the same; this catches a name built at run time).
+  // Each use in the source names a vendored icon (tsc checks the same; this catches a name built at run time).
   const used = new Set();
   for (const f of HAND_WRITTEN.filter((x) => x.endsWith('.tsx'))) {
     for (const m of read(SITE, f).matchAll(/<Icon\s+name="([\w-]+)"/g)) used.add(m[1]);
   }
-  assert.ok(used.size > 5, 'the icon scan found the icons the pages draw');
-  for (const name of used) assert.ok(name in ICON_PATHS, `<Icon name="${name}"> is not generated`);
+  assert.ok(used.size >= 2, 'the icon scan found the icons the pages draw');
+  for (const name of used) assert.ok(name in ICON_PATHS, `<Icon name="${name}"> is not in icons.gen.ts`);
 });
-
-/** Colours outside the book, each with the reason it is allowed. Anything else fails. */
-const COLOUR_EXCEPTIONS = {
-  '#bfe1ff': 'the middle of the day sky plate, painted behind it while the plate loads',
-  '#b9b9b9': 'the silhouette grey a Pilot is shown in before it is given a colour',
-};
 
 /** Every hex colour written in `text`, lower-case. */
 const hexes = (text) => [...text.matchAll(/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_-])/g)].map((m) => m[0].toLowerCase());
+/** The custom properties a block of CSS declares. */
+const props = (block) => Object.fromEntries([...block.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 
-test('every colour in the source is one the book names', () => {
-  const book = new Set();
-  const collect = (v) => {
-    if (typeof v === 'string') hexes(v).forEach((h) => book.add(h));
-    else if (v && typeof v === 'object') Object.values(v).forEach(collect);
-  };
-  collect(json(BOOK, 'tokens.json'));
-  collect(json(BOOK, 'pilots.json'));
-  assert.ok(book.has('#7cc4ff') && book.has('#141414'), 'the book’s sky and ink were read');
-
-  const seen = new Set();
-  for (const f of HAND_WRITTEN) {
+test('every colour outside brand.css is one brand.css declares', () => {
+  const declared = new Set(hexes(read(SITE, 'src/brand/brand.css')));
+  assert.ok(declared.has('#141414') && declared.has('#ffffff'), 'brand.css was read');
+  let seen = 0;
+  for (const f of HAND_WRITTEN.filter((x) => x !== 'src/brand/brand.css')) {
     for (const h of hexes(read(SITE, f))) {
-      seen.add(h);
-      assert.ok(book.has(h) || h in COLOUR_EXCEPTIONS, `${f}: ${h} is not a colour in tokens.json or pilots.json`);
+      seen += 1;
+      assert.ok(declared.has(h), `${f}: ${h} is not a colour brand.css declares`);
     }
   }
-  assert.ok(seen.size >= 10, 'the scan read the colours the pages use');
-  for (const h of Object.keys(COLOUR_EXCEPTIONS)) assert.ok(seen.has(h), `${h} is listed as an exception and no longer used: remove it`);
-  // The scan does catch a colour from outside the book.
+  assert.ok(seen >= 4, 'the scan read the colours the html pages paint before the script runs');
   assert.deepEqual(hexes('a { color: #8B5CF6; border: 1px solid #fff }'), ['#8b5cf6', '#fff']);
-  assert.ok(!book.has('#8b5cf6'), 'purple is not in the book');
+});
+
+test('the site’s neutral steps are the app’s, in light and in dark', () => {
+  const css = read(SITE, 'src/brand/brand.css');
+  const light = props(css.match(/:root \{([\s\S]*?)\n\}/)[1]);
+  const dark = props(css.match(/:root\[data-mode='dark'\] \{([\s\S]*?)\n\}/)[1]);
+  const app = json(ROOT, 'docs/brand/v2/tokens.json');
+  const same = { '--ground': '--bg', '--grey': '--s1', '--selected': '--s2', '--text': '--t1', '--text2': '--t2', '--text3': '--t3', '--bad': '--del-text' };
+  for (const [site, token] of Object.entries(same)) {
+    assert.equal(light[site], app.light[token], `light ${site} is the app's ${token}`);
+    assert.equal(dark[site], app.dark[token], `dark ${site} is the app's ${token}`);
+  }
+  assert.equal(light['--sidebar'], app.light['--bg2'], "light --sidebar is the app's --bg2");
 });
 
 test('four typefaces, served from this origin, used only through tokens', () => {
@@ -139,19 +120,6 @@ test('nothing is loaded from another origin, and every outside link is a known o
   assert.deepEqual([...seen].sort(), Object.keys(OUTSIDE).sort(), 'an address in the list is no longer used: remove it');
 });
 
-test('the twelve Pilots are the book’s twelve, each drawn by the engine from its definition', async () => {
-  const { PILOTS, WEAR } = await load('@/brand/pilots');
-  const book = json(BOOK, 'pilots.json').pilots;
-  assert.equal(PILOTS.length, book.length);
-  assert.deepEqual(PILOTS.map((p) => [p.name, p.hex]), book.map((p) => [p.name, p.hex]));
-  assert.equal(new Set(PILOTS.map((p) => p.key)).size, PILOTS.length, 'every Pilot has its own key');
-  for (const p of PILOTS) assert.ok(p.definition && typeof p.definition === 'object', `${p.name} carries its definition`);
-  assert.deepEqual(WEAR.map((w) => w.hex).sort(), Object.values(json(BOOK, 'tokens.json').colour.pilotDefaults).sort(), 'the colours a Pilot can wear are the book’s defaults');
-  // No Pilot is a traced file: the site holds no Pilot drawings of its own.
-  const drawn = walk(path.join(SITE, 'public')).filter((f) => /pilot/i.test(f));
-  assert.deepEqual(drawn, [], 'Pilots are drawn by open-bot-avatar, never shipped as files');
-});
-
 test('every other company’s logo on the page is a vendored file with its source written down', () => {
   const used = new Set();
   for (const f of HAND_WRITTEN) for (const m of read(SITE, f).matchAll(/\/logos\/([\w-]+\.svg)/g)) used.add(m[1]);
@@ -161,14 +129,11 @@ test('every other company’s logo on the page is a vendored file with its sourc
   assert.deepEqual(shipped.sort(), [...used].sort(), 'public/logos holds the logos the pages show, and no others');
   const provenance = read(SITE, 'public/logos/README.md');
   for (const f of used) assert.ok(provenance.includes(`| ${f} |`), `${f} has no source in public/logos/README.md`);
-  assert.match(read(SITE, 'src/meadow/Meadow.tsx'), /logos belong to their owners/, 'the footer says whose they are');
 });
 
-test('the sky plates and the link-preview picture are there and small enough to load fast', () => {
-  for (const [f, max] of [['sky-day.jpg', 320_000], ['sky-night.jpg', 320_000], ['sky-day-s.jpg', 80_000], ['sky-night-s.jpg', 80_000], ['og-nova.png', 700_000]]) {
-    const size = fs.statSync(path.join(SITE, 'public/brand', f)).size;
-    assert.ok(size > 10_000 && size < max, `${f} is ${size} bytes`);
-  }
+test('the link-preview picture is there and small enough to load fast', () => {
+  const size = fs.statSync(path.join(SITE, 'public/brand/desktop/og-nova.png')).size;
+  assert.ok(size > 10_000 && size < 700_000, `og-nova.png is ${size} bytes`);
 });
 
 /** What is wrong with a page's link preview, as a list of sentences. Empty when a post of its link will draw the card. */

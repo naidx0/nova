@@ -1,5 +1,9 @@
 # Design tokens
 
+> Superseded. This page describes the retired native app's tokens. The app's tokens are `desktop/src/theme.css`,
+> mirrored in `docs/brand/v2/tokens.json` and explained in `docs/brand/v2/BRAND.md`. The Good Company book it names
+> below was removed.
+
 A token is a value with a name: a colour, a text style, a gap, a corner, a duration. Every screen is drawn from the
 same few, so a row in Settings and a row in a chat look like the same app. This page lists every token: its name, its
 value, and what it is for.
@@ -12,9 +16,9 @@ that test fails until this page says the same; add or remove one and it fails un
 1. **The Rust is the source of truth for a value.** The app draws from it and the tests assert it. The files are in
    `native/kit/src`: `theme.rs` (colour, shadow), `typeface.rs` (type), `units.rs` (space, corners, layout) and
    `motion.rs` (durations, curves, springs).
-2. **`docs/brand/concepts/good-company/BRAND.md` says why**, and gives the rules a value alone cannot hold (sky
+2. **The Good Company `BRAND.md` (removed) said why**, and gives the rules a value alone cannot hold (sky
    means "needs you"; one filled button per area). The spacing, type, icon and motion guards read their lists from it.
-3. **`docs/brand/concepts/good-company/tokens.json` is the same values for tools outside the app** (the site, a
+3. **The Good Company `tokens.json` (removed) was the same values for tools outside the app** (the site, a
    design file). Where it differs from the Rust, the json is the one that is wrong; the known differences are at the
    end of this page. Its colours and text styles have none: the same test file reads `colour.core`, `colour.roles`
    and `type.product` against the code.

@@ -1,4 +1,5 @@
-import type { PilotKey } from '@/brand/pilots';
+/** The Pilot seats the homepage names. */
+export type PilotKey = 'nova' | 'lead' | 'scout' | 'planner' | 'maker' | 'writer' | 'shipper' | 'reviewer' | 'guard' | 'auditor' | 'messenger' | 'night-shift';
 
 /**
  * The coding tools a Pilot can run on, in the product's own order (`crates/core/src/providers.json`).

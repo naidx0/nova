@@ -115,7 +115,7 @@ test("the desktop whole-gate key closes over the linked crates, brand files, fix
   write("crates/d/Cargo.toml", '[package]\nname = "sequence-daemon"\nversion = "0.1.0"\nedition = "2021"\n');
   write("crates/d/src/main.rs", "fn main() {}\n");
   write("desktop/src/app.tsx", "export {};\n");
-  write("docs/brand/concepts/good-company/tokens.json", "{}\n");
+  write("docs/brand/v2/tokens.json", "{}\n");
   write("tests/fixtures/fake-bins/fake-claude", "#!/bin/sh\n");
   write("scripts/helper.mjs", "export const x = 1;\n");
   write("scripts/x.test.mjs", 'import { x } from "./helper.mjs";\n');
@@ -165,7 +165,7 @@ test("the desktop whole-gate key closes over the linked crates, brand files, fix
   keyAfter("crates/c/src/lib.rs", "pub fn c() { let _ = 2; }\n", desktopPlan, desktopKey);
   keyAfter("crates/d/src/main.rs", "fn main() { let _ = 1; }\n", desktopPlan, desktopKey);
   keyAfter("desktop/src/app.tsx", "export const x = 1;\n", desktopPlan, desktopKey);
-  keyAfter("docs/brand/concepts/good-company/tokens.json", '{"x":1}\n', desktopPlan, desktopKey);
+  keyAfter("docs/brand/v2/tokens.json", '{"x":1}\n', desktopPlan, desktopKey);
   keyAfter("tests/fixtures/fake-bins/fake-claude", "#!/bin/sh\nexit 1\n", desktopPlan, desktopKey);
   keyAfter("scripts/helper.mjs", "export const x = 2;\n", scriptPlan, scriptKey);
   keyAfter("AGENTS.md", "agents changed\n", guardPlan, guardKey);

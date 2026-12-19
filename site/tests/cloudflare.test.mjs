@@ -91,7 +91,7 @@ test('a page that is gone goes to the front page on Cloudflare and on Vercel, ne
 
 test('no live route is redirected away, and no redirect is a 200 rewrite to .html', () => {
   const rules = parseRedirects(read(SITE, 'public/_redirects'));
-  for (const live of ['/', '/install', '/join', '/brand/og-nova.png', '/install.sh']) assert.equal(redirectFor(rules, live), null, `${live} must be served, not redirected`);
+  for (const live of ['/', '/install', '/join', '/brand/desktop/og-nova.png', '/install.sh']) assert.equal(redirectFor(rules, live), null, `${live} must be served, not redirected`);
   for (const r of rules) assert.ok(!(r.status === 200 && /\.html$/i.test(r.to)), `${r.from}: a 200 rewrite to .html loops with Pages pretty URLs`);
   // The parser this test trusts does find such a rule when one is planted.
   const planted = parseRedirects('# note\n/factory /factory.html 200\n');

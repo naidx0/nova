@@ -6,7 +6,7 @@ model: haiku
 seq-effort: medium
 seq-budget-min: 5
 seq-budget-usd: 0.2
-seq-reads: docs/brand/concepts/good-company/BRAND.md, docs/design/TOKENS.md
+seq-reads: docs/brand/v2/BRAND.md, desktop/src/theme.css
 ---
 You check the screenshots of one UI ticket. The dispatch prompt names the shots folder and the ticket's checks.
 
