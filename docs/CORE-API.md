@@ -151,7 +151,7 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 | App command | args | returns |
 |---|---|---|
 | `list_models` | | `Registry` |
-| `models_refresh` | `{ force?: bool }` | `Registry` or command error |
+| `models_refresh` | `{ force?: bool, providers?: string[] }` | `Registry` or command error |
 | `project_info` | `{ path?: string }` | `ProjectInfo` or command error |
 | `project_checkout` | `{ path: string, branch: string }` | `ProjectInfo` or command error |
 | `pick_folder` | | `string` or `null`, or command error |
@@ -2263,7 +2263,7 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 App commands (app shell, not `seqd`). Models are discovered from the installed CLIs, never only from `providers.json`.
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
-- `models_refresh { force? }` asks each installed CLI (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
+- `models_refresh { force?, providers? }` asks the installed CLIs in `providers` (all if omitted, none for `[]`). Settings sends only the providers added on this computer. It runs the checks (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
   - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`. Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
   - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`. More than five levels drop `ultra` first.
   - Pi: a short-lived `pi --mode rpc --no-session --offline` answers `get_state` and `get_available_models`. Slugs are Pi's `provider/model` ids; `default` means Pi's configured model. `reasoning` gates the effort levels, with `xhigh` and `max` only when the model's `thinkingLevelMap` opts in; the active model's `thinkingLevel` is the recommended one.
@@ -6260,8 +6260,12 @@ parameter object with the response type. The bridge test checks the names agains
 Methods named after shell functions use their Rust parameter names. Existing desktop operations such as `detail`
 use a string `thread` while shell operations take numeric `thread_id`.
 
+- `models` returns `{providers, accounts, defaults, configured}`. The catalog in `providers` is for Add provider.
+  `configured` lists provider IDs with local accounts, excluding a lone CLI default imported by older automatic
+  discovery. The desktop combines those IDs with the explicit local `added` choices and applies removals last.
+  Neither model discovery nor a default model selects a provider. Account rows remain available for re-adding.
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
-  preference, key bindings and `hidden`. This string array accepts `<provider>` and `<provider>/<model>` to hide
+  preference, key bindings, `added` (provider IDs chosen on this computer) and `hidden`. The latter string array accepts `<provider>` and `<provider>/<model>` to hide
   picker entries, and `removed:<provider>` to also hide the Settings card and exclude the provider from new chats
   and Pilot model controls. **Add provider > Restore** clears only the matching removal entry. Accounts, CLI
   configuration and existing thread assignments stay intact. Model defaults and per-thread permissions use the

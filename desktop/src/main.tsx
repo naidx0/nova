@@ -82,6 +82,7 @@ import {
   tools,
   olderModels,
   effortLabel,
+  localProviders,
   removedProvider,
   visibleProviders,
   said,
@@ -346,7 +347,7 @@ export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: Project
   child.parent_folder ? files : null;
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
-export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
+export const threadPick = (seat?: Data, kept?: Data, fallback?: Data | null) =>
   kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
     ? fallback
     : { provider: seat.agent, model: seat.model, effort: seat.effort });
@@ -712,6 +713,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
     ...stored(localStorage.getItem("appearance")),
+    // Only this machine's settings can enable a provider.
+    added: undefined,
   }));
   function save(patch: Partial<Prefs>) {
     const next = { ...prefs, ...patch };
@@ -826,8 +829,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
-  const models = useQuery("models");
-  const providers: Provider[] = models.data?.providers || [];
+  const models = useQuery<DesktopRpc["models"][1]>("models");
+  const catalog = models.data?.providers || [];
+  const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
   const accounts: Data[] = models.data?.accounts || [];
   const workspace = JSON.stringify([space?.id, project || home.projects[0]?.path]);
   useEffect(() => queries.forget(), [workspace]);
@@ -846,17 +850,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
   // An existing thread keeps its assignment. New chats can only start on a model the picker offers.
   const choices = useMemo(
-    () => lands === "thread" ? providers : visibleProviders(providers, prefs.hidden).filter((p) => p.models.length),
-    [lands, providers, prefs.hidden],
+    () => visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model).filter(p => p.models.length),
+    [providers, prefs.hidden, seat?.agent, seat?.model],
   );
   const preferred = choices.find((p) => p.id === defaults?.provider);
+  // A follow-up may not silently send an existing conversation to a different provider.
+  const needsPick = !!seat?.agent && !preferred && choices.length > 0;
   const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
   const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
-  const model = preferredModel || provider?.models[0];
-  const allHidden = !provider && providers.some((p) => p.models.length);
-  const modelName = allHidden ? "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
+  const model = needsPick ? undefined : preferredModel || provider?.models[0];
+  const allHidden = configured && !!models.data && !choices.length;
+  const modelName = needsPick ? "Select model" : allHidden ? "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
   const effort = preferredModel?.efforts.includes(defaults?.effort)
-    ? defaults.effort
+    ? defaults?.effort
     : model?.recommended || model?.efforts[0] || "";
   const sub = (id?: string) =>
     accounts
@@ -1082,7 +1088,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     await messagePilot(id);
     if (action !== "Message") form(action);
   }
+  const selection = {
+    added: [...(models.data?.configured || []), ...(prefs.added || [])],
+    hidden: prefs.hidden,
+    include: (id: string) => save({
+      added: [...new Set([...(prefs.added || []), id])],
+      hidden: prefs.hidden.filter(key => key !== removedProvider(id)),
+    }),
+  };
   const station = {
+    selection,
     page,
     go,
     rev,
@@ -1386,7 +1401,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
   const failed = snapshots.error || models.error || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
-  const writable = starter && !guest && !detail.data?.imported && !busy && !(thread && queries.paused);
+  const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
   const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
   const canSend = writable && ready && hasDraft && model && !unoffered &&
@@ -2367,11 +2382,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     className="mark"
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
-                  <h1>{allHidden ? "All models are hidden" : "What should we build?"}</h1>
+                  <h1>{allHidden ? providers.length ? "All models are hidden" : "Add a provider to start" : "What should we build?"}</h1>
                   {allHidden ? (
-                    <p>{providers.some((p) => prefs.hidden.includes(removedProvider(p.id)))
+                    <p>{catalog.some((p) => prefs.hidden.includes(removedProvider(p.id)))
                       ? "Go to Settings > Providers > Add provider and choose Restore."
-                      : "Turn on a provider or model in Settings > Providers."}</p>
+                      : providers.length ? "Turn on a provider or model in Settings > Providers."
+                      : "Go to Settings > Providers > Add provider."}</p>
                   ) : (
                     <p>Pick a repo and computer, or just describe the change.</p>
                   )}
@@ -2491,9 +2507,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       ))}
                   </Menu>
                 )}
-                {popup === "Models" && provider && model && (
+                {popup === "Models" && provider && (model || needsPick) && (
                   <ModelPicker
-                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
+                    provider={needsPick ? undefined : provider} providers={offered(visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model), chosen?.providers)} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     close={() => {
@@ -2722,7 +2738,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {coding && (
                       <button
                         className="model"
-                        disabled={!allHidden && !model}
+                        disabled={!allHidden && !model && !needsPick}
                         data-trigger
                         aria-expanded={allHidden ? undefined : popup === "Models"}
                         onClick={() => {
@@ -2732,7 +2748,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         }}
                       >
                         {modelName}{" "}
-                        {effort && <span>{effortLabel(effort, model.efforts)}</span>}
+                        {effort && model && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
                     )}
                     {running && !text && !selected.length ? (
@@ -2906,7 +2922,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               thread,
               model: model?.id || "",
               provider: provider?.id,
-              providers,
+              providers: catalog,
+              selection,
               accounts,
               defaults: models.data?.defaults,
               home,

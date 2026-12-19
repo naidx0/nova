@@ -261,9 +261,7 @@ pub fn dispatch(
                 "pending":pending
             })
         }
-        "models" => {
-            json!({"providers":Api::list_models().providers,"defaults":api.v2_model_defaults()?,"accounts":api.accounts_list()?})
-        }
+        "models" => views::models(api)?,
         "default" => json!(api.v2_set_default_model(s("provider")?, s("model")?, s("effort")?)?),
         "account" => {
             let a = api.accounts_use_default(&s("provider")?, &s("label")?, &s("model")?)?;

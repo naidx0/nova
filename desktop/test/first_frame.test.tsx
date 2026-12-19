@@ -81,6 +81,9 @@ before(async () => {
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
+      if (op === "models_refresh") { global.refreshed = args.providers; return global.catalog; }
+      if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
+      if (op === "account") return "work";
       if (op === "cli_updates") return [];
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }] };
       if (op === "models" && global.catalog) return global.catalog;
@@ -242,6 +245,54 @@ test("an early Model click cannot open the picker until models arrive", async t 
   await app.evaluate(() => (globalThis as any).startEngine());
   await model.click();
   await page.locator(".picker").waitFor();
+});
+
+test("a discovered default cannot start a chat until Add succeeds on this computer", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = {
+      providers: [
+        { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
+        { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: [] }] },
+      ],
+      configured: [], accounts: [],
+      defaults: { default: { provider: "codex", model: "two" }, efforts: {} },
+    };
+    engine.startEngine();
+  });
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("Keep this draft");
+  const send = page.getByTitle("Send", { exact: true });
+  assert.ok(await send.isDisabled());
+  await box.press("Enter");
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  const button = (name: string) => sheet.getByRole("button", { name, exact: true });
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  assert.ok(await button("Refresh models").isDisabled());
+  await button("Add provider").click();
+  const choices = sheet.locator("section").filter({ hasText: "Choose a provider" });
+  assert.equal(await choices.locator(".wide").count(), 2);
+  assert.equal(await choices.locator(":checked, [aria-checked=true], [aria-selected=true]").count(), 0);
+  await button("Claude").click();
+  await button("Cancel").click();
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  await button("Add provider").click();
+  await button("Claude").click();
+  await button("Use CLI account").click();
+  await sheet.locator('.providerCard[data-provider="claude"]').waitFor();
+  assert.equal(await sheet.locator(".providerCard").count(), 1);
+  await button("Refresh models").click();
+  await button("Refresh models").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).refreshed), ["claude"]);
+  assert.equal(await sheet.locator(".providerCard").count(), 1);
+  await page.getByTitle("Close settings").click();
+  assert.equal(await page.locator(".composeBar .model").innerText(), "One");
+  assert.ok(await send.isEnabled());
+  assert.equal(await box.inputValue(), "Keep this draft");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });
 
 async function hideDefault(t: TestContext) {
@@ -453,7 +504,7 @@ async function threadPair(t: TestContext, delayDetail = false, working = false) 
   await app.evaluate((_, { delay, working }) => {
     const engine = globalThis as any;
     if (delay) {
-      engine.catalog = { providers: [{ id: "claude", name: "Test", models: [
+      engine.catalog = { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] }, { id: "two", name: "Two", efforts: [] },
       ] }], defaults: {} };
       engine.detailGate = new Promise((resolve, reject) => {
@@ -490,6 +541,28 @@ async function loadingThread(t: TestContext, steer = false) {
   };
   return { ...pair, release };
 }
+
+test("a thread cannot silently switch from a missing provider to a configured default", async t => {
+  const { app, page, box, visit } = await threadPair(t, true);
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog.providers.push({ id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] });
+    engine.catalog.configured = ["codex"];
+    engine.catalog.defaults.efforts = {};
+  });
+  await page.getByTitle("Refresh", { exact: true }).click();
+  await page.locator(".composeBar .model").filter({ hasText: "Other" }).waitFor();
+  await visit("1");
+  await box.fill("Keep this draft");
+  await box.press("Enter");
+  await app.evaluate(() => (globalThis as any).releaseDetail());
+  await page.locator(".composeBar .model").filter({ hasText: "Select model" }).waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  await page.locator(".composeBar .model").click();
+  await page.locator(".picker .modelRow button.grow").click();
+  assert.ok(await page.locator(".composer .send").isEnabled());
+});
 
 test("a loading thread sends once on its own model and accepts an intentional repeat", async t => {
   const { app, page, box, release } = await loadingThread(t);

@@ -195,6 +195,25 @@ const withEfforts = [
   { ...providers[2], models: [model("kiro-1", "Kiro 1")] },
 ];
 
+test("only local choices reach cards and pickers, even with a retained CLI account and a refreshed catalog", () => {
+  const machines = [{ this: true, providers: withEfforts }];
+  const check = (configured: string[], extra: string[], hidden: string[], ids: string[]) => {
+    const catalog = { providers: withEfforts, configured, accounts, defaults: { default: null, efforts: {} } };
+    const local = api.localProviders(catalog, { ...api.initial, added: extra, hidden });
+    assert.deepEqual(api.visibleProviders(local, hidden, "claude").map(p => p.id), ids);
+    assert.deepEqual(roster.pilotProviders(local, machines, hidden).map(p => p.id), ids);
+    const props = { providers: withEfforts, added: [...configured, ...extra], hidden, accounts, refresh() {} };
+    const html = renderToStaticMarkup(<pages.ProviderSettings {...props} />);
+    assert.deepEqual(grid(html), ids);
+    assert.match(html, ids.includes("claude") ? /2 signed in/ : /0 signed in/);
+    return renderToStaticMarkup(<pages.ProviderSettings {...props} startAdding />);
+  };
+  assert.match(check([], [], [], []), /aria-label="Add Claude Code"/);
+  check(["codex"], ["claude"], [], ["claude", "codex"]);
+  assert.match(check(["codex"], ["claude"], ["removed:claude"], ["codex"]), /aria-label="Restore Claude Code"/);
+  check([], [], [], []);
+});
+
 test("Settings > Providers draws every provider as a card in a two-column grid, none open at first", () => {
   const html = renderToStaticMarkup(
     <pages.ProviderSettings added={added}
@@ -421,7 +440,11 @@ test("a provider card's account count follows its accounts as they are removed",
   // A custom provider is listed by its accounts alone: with its last one removed, its card goes. The engine groups
   // accounts from their rows (crates/core/src/accounts.rs by_provider), so a provider with none sends no group at all.
   const lab = [{ provider: "custom:lab", accounts: [{ id: "acc_lab", provider: "custom:lab", name: "Lab", sign_in: "signed_in", connected_as: "api_key" }] }];
-  const listed = (groups: any[]) => grid(renderToStaticMarkup(<pages.ProviderSettings added={[...added, ...groups.map(g => g.provider)]} providers={providers} accounts={groups} refresh={() => {}} />));
+  // Only the providers with models are selected in this fixture, plus the account-only custom provider.
+  const listed = (groups: any[]) => {
+    const ids = [...providers.filter(p => p.models.length).map(p => p.id), ...groups.map(g => g.provider)];
+    return grid(renderToStaticMarkup(<pages.ProviderSettings added={ids} providers={providers} accounts={groups} refresh={() => {}} />));
+  };
   assert.deepEqual(listed(lab), ["claude", "codex", "custom:lab"]);
   assert.deepEqual(listed([]), ["claude", "codex"]);
 });

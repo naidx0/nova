@@ -123,6 +123,11 @@ export const samePick = (provider: { id: string } | undefined, model: { id: stri
   provider?.id === p.id && model?.id === m.id;
 // Bare ids hide only picker rows. Removing the card also hides the provider when it is the current pick.
 export const removedProvider = (id: string) => "removed:" + id;
+// The catalog is for Add. A saved removal wins over both explicit additions and older account records.
+export function localProviders(models: DesktopRpc["models"][1] | undefined, prefs: Prefs) {
+  const added = new Set([...(models?.configured || []), ...(prefs.added || [])]);
+  return (models?.providers || []).filter(p => added.has(p.id) && !prefs.hidden?.includes(removedProvider(p.id)));
+}
 // The providers the model picker lists: every one the person has not hidden, and the one the thread runs on. A model
 // is hidden as "<provider>/<model>" (Settings > Providers), except the one the thread runs on.
 export function visibleProviders<P extends { id: string; models?: Model[] }>(
@@ -239,6 +244,7 @@ export const initial = {
   hidden: [] as string[],
 };
 export type Prefs = typeof initial & {
+  added?: string[];
   profile?: Profile;
   lowPower?: boolean;
   keybinds?: Record<string, string>;
@@ -1082,6 +1088,7 @@ export interface DesktopRpc {
     NoArgs,
     {
       providers: Provider[];
+      configured: string[];
       defaults: Defaults;
       accounts: { provider: string; accounts: Data[] }[];
     },
@@ -1476,7 +1483,7 @@ export interface DesktopRpc {
   memory_recalled: [{ thread_id: number }, Array<Data>];
   memory_restore: [{ id: number }, MemoryNote | null];
   memory_scan_secrets: [{ body: string }, Data];
-  models_refresh: [{ force?: boolean | null }, { providers: Provider[] }];
+  models_refresh: [{ force?: boolean | null; providers?: string[] }, { providers: Provider[] }];
   name_thread: [
     { thread_id: number; prompt: string; reply: string },
     { title: string | null; topic: string },

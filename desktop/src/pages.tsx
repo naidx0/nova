@@ -763,7 +763,7 @@ function Breakdown({ view }: { view: UsageView }) {
   );
 }
 
-export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh?: () => void }) {
+export function Limits({ limits, refresh = () => {}, selection }: { limits: Data[]; refresh?: () => void; selection?: ProviderSelection }) {
   const [adding, add] = useState(false);
   const models = useQuery(adding ? "models" : "");
   const account = (
@@ -773,7 +773,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
       </button>
       {adding && (models.data ? (
         <ProviderSettings providers={models.data.providers} accounts={models.data.accounts}
-          startAdding refresh={refresh} />
+          startAdding refresh={refresh} added={models.data.configured} {...selection} />
       ) : <p>{models.error || "Loading providers…"}</p>)}
     </div>
   );
@@ -880,7 +880,7 @@ export function ContinuityView({
   );
 }
 
-export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
+export function Usage({ usage, refresh, selection }: { usage?: Data; refresh?: () => void; selection?: ProviderSelection }) {
   const [days, pick] = useState(7);
   const [chosen, show] = useState<UsageTab>();
   if (!usage) return null;
@@ -912,7 +912,7 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
         </div>
       </div>
       {tab === "Limits" ? (
-        <Limits limits={limits} refresh={refresh} />
+        <Limits limits={limits} refresh={refresh} selection={selection} />
       ) : (
         <>
           <UsageTop view={view} />
@@ -924,6 +924,7 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
   );
 }
 type PageProps = {
+  selection?: ProviderSelection;
   home: Home;
   providers: Provider[];
   hidden?: string[];
@@ -3558,7 +3559,7 @@ export function Station(props: PageProps) {
             {page === "Skills" && skills.data && (
               <Skills {...props} items={skills.data} />
             )}
-            {page === "Usage" && <Usage usage={usage} refresh={refresh} />}
+            {page === "Usage" && <Usage usage={usage} refresh={refresh} selection={props.selection} />}
             {!compact && ["Activity", "Pilots"].includes(page) && (
               <div className="roster">
                 <div className="rosterHead">
@@ -4681,7 +4682,15 @@ export function CliUpdateRows({
   );
 }
 
+type ProviderSelection = {
+  added: string[];
+  include?: (id: string) => void;
+  hidden?: string[];
+};
+
 export function ProviderSettings({
+  added,
+  include,
   startAdding = false,
   startOpen = "",
   providers,
@@ -4690,13 +4699,12 @@ export function ProviderSettings({
   hidden = [],
   hide,
   defaults,
-}: {
+}: ProviderSelection & {
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
   startOpen?: string;
   refresh: () => void;
-  hidden?: string[];
   hide?: (hidden: string[]) => void;
   defaults?: Defaults;
 }) {
@@ -4717,7 +4725,10 @@ export function ProviderSettings({
   const active = providers.find((p) => p.id === selected);
   const canSignIn = !!active?.login?.length;
   const saved = accounts.flatMap((group) => group.accounts);
-  const accountCount = saved.filter((a) => a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
+  const removed = (id: string) => hidden.includes(removedProvider(id));
+  const cards = [...new Set([...providers.map(p => p.id), ...accounts.map(g => g.provider as string)])];
+  const listed = cards.filter(id => added.includes(id) && !removed(id));
+  const accountCount = saved.filter(a => listed.includes(a.provider) && a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
   const clear = () => {
     add(false);
     pick("");
@@ -4748,6 +4759,7 @@ export function ProviderSettings({
         fail(reason(err));
       }
     }
+    include?.(selected);
     clear();
     show("Account connected");
     refresh();
@@ -4769,7 +4781,7 @@ export function ProviderSettings({
           update(undefined);
         } else update(step);
       }),
-    [refresh],
+    [refresh, selected, include],
   );
   function connect(provider: string, account_id?: string, own = false) {
     pick(provider);
@@ -4811,13 +4823,8 @@ export function ProviderSettings({
       recheck((n) => n + 1);
     });
   }
-  // Every provider the model picker can list, and any other that holds an account.
-  const cards = [
-    ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
-    ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
-  ];
-  const removed = (id: string) => hidden.includes(removedProvider(id));
-  const listed = cards.filter((id) => !removed(id));
+  // A previous sign-in can be chosen without duplicating its account or probing the CLI again.
+  const retained = cards.filter(id => removed(id) || (!added.includes(id) && saved.some(a => a.provider === id)));
   const open = listed.includes(opened) ? opened : "";
   const accountsOf = (id: string): Data[] => accounts.find((g) => g.provider === id)?.accounts || [];
   const nameOf = (id: string) => providers.find((p) => p.id === id)?.name || label(id);
@@ -4840,13 +4847,13 @@ export function ProviderSettings({
         <b className="grow">{accountCount} signed in</b>
         <button
           className="sq row"
-          disabled={!!busy || adding}
+          disabled={!!busy || adding || !listed.length}
           onClick={() =>
             run("Refreshing", async () => {
-              const result = await rpc("models_refresh", { force: true });
+              const result = await rpc("models_refresh", { force: true, providers: listed });
               refresh();
               const live = result.providers.filter(
-                (p) => p.source === "cli",
+                (p) => listed.includes(p.id) && p.source === "cli",
               );
               show(
                 live.length
@@ -4897,22 +4904,23 @@ export function ProviderSettings({
                   Close
                 </button>
               </div>
-              {cards.filter(removed).map((id) => (
+              {retained.map((id) => (
                 <button
                   className="wide py-3!"
                   key={id}
-                  aria-label={"Restore " + nameOf(id)}
+                  aria-label={(removed(id) ? "Restore " : "Add ") + nameOf(id)}
                   onClick={() => {
-                    hide?.(hidden.filter((key) => key !== removedProvider(id)));
+                    if (include) include(id);
+                    else hide?.(hidden.filter((key) => key !== removedProvider(id)));
                     clear();
                   }}
                 >
                   <ProviderLogo id={id} />
                   {nameOf(id)}
-                  <span className="ml-auto">Restore</span>
+                  <span className="ml-auto">{removed(id) ? "Restore" : "Add"}</span>
                 </button>
               ))}
-              {providers.filter((p) => !removed(p.id) || !cards.includes(p.id)).map((p) => (
+              {providers.filter((p) => !retained.includes(p.id)).map((p) => (
                 <button
                   className="wide py-3!"
                   key={p.id}
@@ -5118,6 +5126,7 @@ export function Settings({
   model,
   provider,
   providers,
+  selection,
   accounts,
   defaults,
   refresh,
@@ -5129,6 +5138,7 @@ export function Settings({
   start = "Appearance",
 }: {
   prefs: Prefs;
+  selection: ProviderSelection;
   save: SetPref;
   close: () => void;
   thread?: string;
@@ -5373,14 +5383,14 @@ export function Settings({
               providers={providers}
               accounts={accounts}
               refresh={refresh}
-              hidden={prefs.hidden}
+              {...selection}
               hide={(hidden) => save({ hidden })}
               defaults={defaults}
             />
           )}
           {/* Failover is between providers, so it is set where they are. */}
           {tab === "Providers" && (
-            <ContinuityView prefs={prefs} providers={providers.map((p) => p.id)} save={save} />
+            <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
           {tab === "Computers & Mesh" && (
             <>

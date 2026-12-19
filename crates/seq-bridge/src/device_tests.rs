@@ -3,6 +3,58 @@ use seq_shell::peers::{net::MemNetwork, testing::MemVault};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[test]
+fn provider_choices_survive_restart_on_this_computer_only() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let boot = |path: &std::path::Path| start(path, &MemNetwork::new(), Arc::default(), "Aster");
+    let models = |app: &crate::boot::Booted| call(app, "models", json!({})).unwrap();
+    let prefs = |app: &crate::boot::Booted| call(app, "settings", json!({})).unwrap();
+    let a = boot(root.path());
+    assert_eq!(models(&a)["configured"], json!([]));
+    assert!(!models(&a)["providers"].as_array().unwrap().is_empty());
+    // Older versions silently imported the CLI's own sign-in. Keep the row without granting consent.
+    call(
+        &a,
+        "account",
+        json!({"provider":"codex","label":"CLI","model":"default"}),
+    )
+    .unwrap();
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("accounts.adopted", "codex")
+        .unwrap();
+    assert_eq!(models(&a)["configured"], json!([]));
+    for label in ["Work", "Home"] {
+        call(
+            &a,
+            "accounts_add",
+            json!({"provider":"claude","label":label,"kind":"cli"}),
+        )
+        .unwrap();
+    }
+    assert_eq!(models(&a)["configured"], json!(["claude"]));
+    let accounts = models(&a)["accounts"].clone();
+    call(
+        &a,
+        "settings.save",
+        json!({"patch":{"added":["codex"],"hidden":["removed:claude"]}}),
+    )
+    .unwrap();
+    stop(a);
+    let a = boot(root.path());
+    assert_eq!(prefs(&a)["added"], json!(["codex"]));
+    assert_eq!(prefs(&a)["hidden"], json!(["removed:claude"]));
+    assert_eq!(models(&a)["accounts"], accounts);
+    let b = boot(other.path());
+    assert!(prefs(&b)["added"].is_null());
+    assert_eq!(models(&b)["configured"], json!([]));
+    stop(b);
+    stop(a);
+}
+
 fn devices(app: &crate::boot::Booted) -> Value {
     call(app, "devices_list", json!({})).unwrap()
 }
