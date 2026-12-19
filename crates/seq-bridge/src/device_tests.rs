@@ -1181,6 +1181,19 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
         send(&key, "claude-sonnet-4-6[1m]", "to claude")
     });
 
+    // Check offline refusal before an accepted turn can leave sync frames queued across the cut.
+    let id = |app: &crate::boot::Booted| {
+        let peers = app.api.live.get().unwrap().peers.get().unwrap();
+        peers.with(|m| Ok(m.key())).unwrap()
+    };
+    net.cut(id(&a), id(&b));
+    wait(|| birch()["online"] == false);
+    refused("offline", "while it sleeps", &|| {
+        send(&key, "gpt-6-sol", "while it sleeps")
+    });
+    assert!(net.mend(id(&a), id(&b)));
+    wait(|| birch()["online"] == true);
+
     // This computer's record of a task it sent: the new thread's one child, and the task that child carries.
     let task_of = |tid: i64| {
         let kids: Vec<_> = threads(&a)
@@ -1282,20 +1295,7 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
     // Naming is the sender's own chat, never work Birch runs.
     assert_eq!(turns_with(&turns_b, said).naming, 0);
 
-    // Offline: the link drops, as a network fault would, and Birch keeps running.
-    let id = |app: &crate::boot::Booted| {
-        let peers = app.api.live.get().unwrap().peers.get().unwrap();
-        peers.with(|m| Ok(m.key())).unwrap()
-    };
-    net.cut(id(&a), id(&b));
-    wait(|| birch()["online"] == false);
-    refused("offline", "while it sleeps", &|| {
-        send(&key, "gpt-6-sol", "while it sleeps")
-    });
-
     // Recovery: the link drops while Birch runs a turn, so its receipt cannot cross; it settles once the link is back.
-    assert!(net.mend(id(&a), id(&b)));
-    wait(|| birch()["online"] == true);
     std::fs::write(root.join("b-bin").join("hold"), "1.5").unwrap();
     let again = "Your task: say bye from Birch";
     let before: Vec<i64> = members().iter().map(|t| t.id).collect();
