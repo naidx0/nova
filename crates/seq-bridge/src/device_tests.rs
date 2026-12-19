@@ -307,3 +307,192 @@ fn a_room_or_friend_code_under_computers_is_refused_and_never_joins() {
     stop(b);
     stop(a);
 }
+
+/// The fake codex that engine `dir` runs, through a wrapper that logs each turn it is given to `dir/turns.jsonl`: a
+/// log of its own, so two engines in one test process tell apart which of them ran a turn.
+fn logged_codex(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins/fake-codex")
+        .canonicalize()
+        .unwrap();
+    let fake = seq_clis::strip_verbatim(&fake);
+    std::fs::create_dir_all(dir).unwrap();
+    let log = dir.join("turns.jsonl");
+    let (cli, body) = if cfg!(windows) {
+        (
+            dir.join("codex.cmd"),
+            format!(
+                "@echo off\r\nset \"FAKE_PROMPT_LOG={}\"\r\npython \"{}\" %*\r\n",
+                log.display(),
+                fake.display()
+            ),
+        )
+    } else {
+        (
+            dir.join("codex"),
+            format!(
+                "#!/bin/sh\nFAKE_PROMPT_LOG='{}' exec '{}' \"$@\"\n",
+                log.display(),
+                fake.display()
+            ),
+        )
+    };
+    std::fs::write(&cli, body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (cli, log)
+}
+
+/// The turns an engine's codex was given that carry `text`, leaving out the chat-naming ask that quotes it.
+fn turns_with(log: &std::path::Path, text: &str) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|v| v["text"].as_str().map(str::to_owned))
+        .filter(|t| t.contains(text) && !t.starts_with("Name this chat"))
+        .count()
+}
+
+/// The composer's `send` with `machine` set (`v2_send_prompt` under it) starts a new thread's turn on that linked
+/// computer and nowhere else. An unknown key, a computer that does not offer the agent and an offline computer are
+/// refused with no thread made on either side and no turn run; a linked, online computer that offers it runs the turn
+/// with its own codex, and this computer's codex never gets it.
+#[test]
+fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
+    let root = tempfile::tempdir().unwrap();
+    // Canonical, so the folder Birch picks and the one Aster names are one spelling (macOS `/var` is `/private/var`).
+    let root = seq_clis::strip_verbatim(&root.path().canonicalize().unwrap());
+    let net = MemNetwork::new();
+    let (codex_a, turns_a) = logged_codex(&root.join("a-bin"));
+    let (codex_b, turns_b) = logged_codex(&root.join("b-bin"));
+    let a = crate::room_tests::start_with_codex(
+        &root.join("a"),
+        &net,
+        Arc::default(),
+        "Aster",
+        codex_a,
+    );
+    let b = crate::room_tests::start_with_codex(
+        &root.join("b"),
+        &net,
+        Arc::default(),
+        "Birch",
+        codex_b,
+    );
+    // What a computer offers its links comes from the CLIs on PATH: pin it to codex, never this machine's own.
+    for app in [&a, &b] {
+        call(app, "devices_pair", json!({})).unwrap();
+        let peers = app.api.live.get().unwrap().peers.get().unwrap();
+        peers
+            .with(|m| {
+                m.set_device_agents(vec![("codex".into(), "codex".into(), "codex".into())]);
+                Ok(())
+            })
+            .unwrap();
+    }
+    link(&a, &b);
+    // Birch runs what its links send in a folder it picked: without one it holds the prompt.
+    let work = root.join("b").join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    call(
+        &b,
+        "devices_set_folder",
+        json!({ "folder": work.to_string_lossy() }),
+    )
+    .unwrap();
+    let birch = || {
+        devices(&a)["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["this"] == false)
+            .cloned()
+            .unwrap()
+    };
+    wait(|| {
+        let row = birch();
+        row["online"] == true
+            && row["pair_number"].is_null()
+            && row["agents"].as_array().is_some_and(|a| !a.is_empty())
+    });
+    let key = birch()["key"].as_str().unwrap().to_owned();
+    let send = |machine: &str, model: &str, text: &str| {
+        call(
+            &a,
+            "send",
+            json!({
+                "project": work.to_string_lossy(),
+                "machine": machine,
+                "model": model,
+                "effort": "high",
+                "text": text,
+                "worktree": false,
+            }),
+        )
+    };
+    let threads = |app: &crate::boot::Booted| app.api.list_threads().unwrap().len();
+    let refused = |r: Result<Value, String>, why: &str, text: &str| {
+        let (here, there) = (threads(&a), threads(&b));
+        assert!(r.as_ref().is_err_and(|e| e.contains(why)), "{why}: {r:?}");
+        assert_eq!(threads(&a), here, "{why}: a thread was made here");
+        assert_eq!(threads(&b), there, "{why}: a thread was made there");
+        assert_eq!(
+            turns_with(&turns_a, text) + turns_with(&turns_b, text),
+            0,
+            "{why}: a turn ran"
+        );
+    };
+    let (here, there) = (threads(&a), threads(&b));
+    refused(
+        send(&"ab".repeat(32), "gpt-6-sol", "to nobody"),
+        "unlinked",
+        "to nobody",
+    );
+    refused(
+        send(&key, "claude-sonnet-4-6[1m]", "to claude"),
+        "does not offer claude",
+        "to claude",
+    );
+    assert_eq!((threads(&a), threads(&b)), (here, there));
+
+    // Positive control: the same send to a computer that is linked, online and offers codex runs there.
+    let said = "Your task: say hi from Birch";
+    let tid: i64 = send(&key, "gpt-6-sol", said)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        matches!(
+            a.api.run_route(tid),
+            seq_shell::peers::devices::RunRoute::Machine(d) if d.key == key
+        ),
+        "the new thread is not pinned to Birch"
+    );
+    // Whichever codex gets the turn first: it is Birch's, once, and never this computer's.
+    wait(|| turns_with(&turns_a, said) + turns_with(&turns_b, said) > 0);
+    assert_eq!(turns_with(&turns_a, said), 0, "this computer ran the turn");
+    assert_eq!(turns_with(&turns_b, said), 1);
+    assert!(threads(&b) > there, "Birch made the thread it ran");
+
+    // Offline: the link drops, as a network fault would, and Birch keeps running.
+    let id = |app: &crate::boot::Booted| {
+        let peers = app.api.live.get().unwrap().peers.get().unwrap();
+        peers.with(|m| Ok(m.key())).unwrap()
+    };
+    net.cut(id(&a), id(&b));
+    wait(|| birch()["online"] == false);
+    refused(
+        send(&key, "gpt-6-sol", "while it sleeps"),
+        "offline",
+        "while it sleeps",
+    );
+    assert_eq!(turns_with(&turns_a, said), 0);
+    stop(b);
+    stop(a);
+}
