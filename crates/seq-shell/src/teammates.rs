@@ -674,6 +674,12 @@ impl Api {
             }
         }
         let braked = tm::braked(s.seen_at(), now_ms, s.brake_hours());
+        // Resolve the roster once. Run now requires the built-in placement, even for a local sandbox.
+        let mut local_by_pilot = HashMap::new();
+        for sandbox in s.sandboxes_list().map_err(e)? {
+            let local = sandbox.id == sequence_core::sandboxes::LOCAL;
+            local_by_pilot.extend(sandbox.pilots.into_iter().map(|id| (id, local)));
+        }
         let mut rows = Vec::new();
         for t in s.teammates_in_workspace(workspace.as_deref()).map_err(e)? {
             let looks = t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r));
@@ -710,6 +716,7 @@ impl Api {
                 needs_you,
                 looks,
                 pilot_reads_only,
+                pilot_local: local_by_pilot.get(&t.id).copied(),
                 id: t.id,
                 pilot: t.name,
                 agent: t.agent,
@@ -753,6 +760,7 @@ pub struct RoutineRow {
     pub looks: bool,
     /// Its Pilot is Read only, so the routine cannot make changes whatever it was saved with.
     pub pilot_reads_only: bool,
+    pub pilot_local: Option<bool>,
 }
 
 pub fn state(s: &Store) -> Value {

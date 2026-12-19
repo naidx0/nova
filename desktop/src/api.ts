@@ -747,6 +747,7 @@ export type RoutineRow = {
   looks: boolean;
   /** Its Pilot is Read only, so the routine cannot make changes. */
   pilot_reads_only: boolean;
+  pilot_local: boolean | null;
 };
 export type RoutineTemplate = { id: string; name: string; blurb: string; routine: Routine };
 export type TurnChanges = {

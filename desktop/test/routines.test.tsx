@@ -453,10 +453,10 @@ for (const control of ["Run now", "Can make changes"]) {
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(host);
     const button = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === control)!;
-    const render = (state: "off" | "running" | "elsewhere" | "available") => React.act(async () => {
+    const render = (state: "off" | "running" | "elsewhere" | "unknown" | "available") => React.act(async () => {
       const pilot = { id: "atlas", name: "Atlas", permission: state === "available" ? "ask_first" : "read_only",
         routine: routine({ enabled: state !== "off", every_minutes: 60, access: "read" }) };
-      const row = { ...pilot, pilot: "Atlas", title: "Checks", pilot_local: state !== "elsewhere",
+      const row = { ...pilot, pilot: "Atlas", title: "Checks", pilot_local: state === "unknown" ? null : state !== "elsewhere",
         runs: state === "running" ? [run({ status: "running" })] : [] };
       root.render(control === "Run now"
         ? <r.RoutineItem row={row as any} now={0} open={false} toggle={() => {}} edit={() => {}} refresh={() => {}} go={() => {}} />
@@ -480,6 +480,11 @@ for (const control of ["Run now", "Can make changes"]) {
         assert.match(description.textContent || "", reason);
         await React.act(async () => action.click());
         assert.ok(!calls.includes("routine_run_now"));
+      }
+      if (control === "Run now") {
+        await render("unknown");
+        assert.notEqual(button().getAttribute("aria-disabled"), "true");
+        assert.equal(button().hasAttribute("aria-describedby"), false);
       }
       // Unlock the same draft to reveal any change hidden by the Pilot's restriction.
       await render("available");
