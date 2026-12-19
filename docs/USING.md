@@ -266,9 +266,12 @@ To link two of your computers directly, with no account, open **Settings > Compu
 second computer shows the same number. Then select **Confirm** on the second computer. A code works once, for 10
 minutes.
 
-To reply from a synced copy, open **Command Center > Machines** on the computer that owns the thread. Under
-**This computer**, select **Choose work folder** or **Change work folder** and pick the original project folder.
-This sets one work folder for all linked computers. If the host refused a reply, send it again after choosing the folder.
+To reply from a synced copy, send a message while the computer that owns the thread is online. It runs the reply
+in the thread’s original project folder. If the folder is missing or the repository has changed, Nova refuses the
+reply. Continue worktree threads on their own computer.
+
+For requests without a project, open **Command Center > Machines** on the computer that will run them. Under
+**This computer**, select **Choose work folder** or **Change work folder**. All linked computers can see this path.
 
 Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online
 computer. The original stays here. Files, git changes and provider sessions stay on the source computer.

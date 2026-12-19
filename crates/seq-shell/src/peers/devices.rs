@@ -13187,14 +13187,12 @@ mod tests {
         make(&base.join("missing"));
         make(base.ancestors().last().unwrap());
         make(&base);
-        make(
-            if cfg!(windows) {
-                Path::new(&std::env::var_os("SystemRoot").unwrap()).to_path_buf()
-            } else {
-                PathBuf::from("/etc")
-            }
-            .as_path(),
-        );
+        let system = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        } else {
+            PathBuf::from("/etc")
+        };
+        make(&system);
         let fork = base.join("fork");
         std::fs::create_dir_all(fork.join(".git")).unwrap();
         let change = |user: &str| {
@@ -13280,6 +13278,11 @@ mod tests {
                 })
                 .collect();
             assert_eq!(starts, &projects[..(i + 1).min(projects.len())]);
+            if i < projects.len() {
+                use super::super::commands::vet_placed_open;
+                assert!(vet_placed_open(&desktop.store, id, &projects[i]).is_ok());
+                assert!(vet_placed_open(&desktop.store, id, &projects[1 - i]).is_err());
+            }
         }
     }
 

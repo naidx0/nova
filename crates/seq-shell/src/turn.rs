@@ -1104,7 +1104,8 @@ pub(crate) async fn start_checked_turn(
     if listed {
         match app.run_route(thread_id) {
             route
-                if resume.is_some() && !matches!(route, crate::peers::devices::RunRoute::Local) =>
+                if (resume.is_some() || remote.and_then(|r| r.continuation()).is_some())
+                    && !matches!(route, crate::peers::devices::RunRoute::Local) =>
             {
                 return Err("Continue this run on its own computer.".into());
             }
@@ -1810,7 +1811,7 @@ pub(crate) async fn start_checked_turn(
                 let reg = crate::Api::models_for(Some(&lv));
                 let key = defaults::local_key(Some(&lv));
                 let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
-                if defaults::local_speed_thread(&s, thread_id, key.as_deref()).unwrap_or(false) {
+                if defaults::local_coding_thread(&s, thread_id, key.as_deref()).unwrap_or(false) {
                     extra.extend(defaults::speed_args(&s, &reg, &agent, m));
                 }
             }
