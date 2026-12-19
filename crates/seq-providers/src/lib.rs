@@ -792,10 +792,11 @@ pub fn acp_args(provider: &str) -> Option<&'static [String]> {
     acp_args_in(sequence_core::providers::registry(), provider)
 }
 
-/// A run's speed ask travels in [`SessionSpec::args`] as `seq-speed:<id>`, one of the ids the model advertises
+/// A run's speed ask travels in [`SessionSpec::args`] as `seq-speed=<id>`, one of the ids the model advertises
 /// ([`sequence_core::providers::Model::speeds`]). The Claude driver turns it into `fastMode` in its `--settings`, the
 /// Codex driver into `serviceTier` on `thread/start`; no CLI ever sees it as an argument (`proc::spawn_with`).
-pub const SPEED_MARK: &str = "seq-speed:";
+// '=' is not allowed by safe_model_id, so a model can never opt a turn into a paid tier.
+pub const SPEED_MARK: &str = "seq-speed=";
 
 /// The argument that asks a run for speed `id`.
 pub fn speed_arg(id: &str) -> String {

@@ -171,7 +171,7 @@ async fn a_model_named_like_a_speed_is_passed_intact_without_enabling_fast_mode(
 }
 
 /// A picked speed reaches each CLI the way it takes one: Claude Code as `fastMode` in its one `--settings`, Codex as
-/// `serviceTier` on `thread/start`. The `seq-speed:` ask is never an argument either CLI sees. Control: with no ask,
+/// `serviceTier` on `thread/start`. The `seq-speed=` ask is never an argument either CLI sees. Control: with no ask,
 /// neither carries a speed, so the CLI keeps its own default and nothing costs more.
 #[tokio::test]
 async fn a_picked_speed_reaches_claude_as_fast_mode_and_codex_as_its_service_tier() {

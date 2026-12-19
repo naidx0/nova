@@ -128,7 +128,7 @@ async fn a_session_off_a_lead_starts_on_settings_default() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The newest run's `fastMode` in its `--settings`, `None` when it asked for no speed; and whether a `seq-speed:` ask
+/// The newest run's `fastMode` in its `--settings`, `None` when it asked for no speed; and whether a `seq-speed=` ask
 /// ever reached the CLI as an argument.
 fn last_fast(dir: &std::path::Path) -> (Option<serde_json::Value>, bool) {
     let argv = last_run(dir).expect("a run");

@@ -691,7 +691,7 @@ Main `default_model`, which joins the device log and keeps no effort or speed. E
 - `speeds` lists only picks whose model advertises them now. A pick whose model stopped advertising it stays kept (a CLI
   not discovered yet lists none) and holds again when it does.
 - An ordinary local chat turn (`turn.rs`) on the selected model carries its still-advertised pick as
-  `seq-speed:<id>` in its session args (`seq_providers::SPEED_MARK`): Claude Code gets `"fastMode": true` in its one
+  `seq-speed=<id>` in its session args (`seq_providers::SPEED_MARK`): Claude Code gets `"fastMode": true` in its one
   `--settings` (never a friend's run, never written to the person's settings), Codex `serviceTier: <id>` on `thread/start`
   and `thread/resume`. No CLI sees the ask as an argument.
 - All Pilot turns (DM, @-mention, aside, Home ticket and automation) use the CLI default. Pilot caps use Standard
