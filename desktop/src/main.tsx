@@ -831,7 +831,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const markOf = useMemo(() => projectMarks(home.workbench.threads, home.projects, marks),
     [home.workbench.threads, home.projects, marks]);
   const [historyFailure, setHistoryFailure] = useState("");
-  const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "visible" | "background">();
+  const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "setup" | "visible" | "background">();
   const popupOpen = useRef(false);
   popupOpen.current = !!popup;
   useEffect(() => {
@@ -3046,7 +3046,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       )}
       {historySheet && (historySheet !== "scan" || (configured && models.data)) && (
         <Suspense fallback={null}>
-          <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
+          <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first" || historySheet === "setup"}
+            setup={historySheet === "setup" ? {
+              needsProvider,
+              open: tab => { showHistory(undefined); openSettings(tab); },
+            } : undefined}
             addProvider={needsProvider && (historySheet === "scan" || historySheet === "first") ? () => openSettings("Add provider") : undefined}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
             backgroundFailure={message => {
@@ -3084,6 +3088,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               machines,
               start: settingsAt,
               historyFailure,
+              runSetup: historySheet === "background" ? undefined : () => { menu(""); showHistory("setup"); },
               importProjects: () => { menu(""); setHistoryFailure(""); showHistory("visible"); },
               undoImport,
               close: () => menu(""),

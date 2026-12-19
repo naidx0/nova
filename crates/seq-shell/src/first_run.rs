@@ -1,8 +1,4 @@
-//! First run's back end (a Nova chat in the real app, one question at a time). The
-//! plans question shows what is on this computer, already picked ("Found on this computer"); the sign-in question runs
-//! the CLI's own login (`Api::accounts_connect`, ToS rule 4: nothing here reads or copies a token); the folder question
-//! shows the default workspace (`nova_data::default_folder_path`); the run is shown once (`first-run.json`), and
-//! "Run setup again" clears it.
+//! Provider information and the first-run marker. Settings can reopen setup without changing the marker.
 use crate::{e, Api, R};
 use serde::Serialize;
 
@@ -86,7 +82,7 @@ impl Api {
         Ok(first_run_from(&data, &[], &db.list().map_err(e)?))
     }
 
-    /// The first run is finished or skipped (`true`), or "Run setup again" opens it next (`false`).
+    /// The first run is finished or skipped (`true`), or the marker is cleared (`false`).
     pub fn first_run_set_done(&self, done: bool) -> R<()> {
         set_done(&self.first_run_data(), done)
     }
@@ -104,7 +100,7 @@ mod tests {
     use super::*;
 
     /// What is found on this computer arrives picked, a hidden provider is never offered, the plan
-    /// shows when an account knows it, and the run is shown once until "Run setup again".
+    /// shows when an account knows it, and the run is shown once until the marker is cleared.
     #[test]
     fn what_is_found_on_this_computer_arrives_picked_and_the_run_is_shown_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -164,7 +160,7 @@ mod tests {
         set_done(&data, false).unwrap();
         assert!(
             !first_run_from(&data, &[], &[]).done,
-            "Run setup again opens it"
+            "clearing the marker makes first run eligible again"
         );
     }
 }

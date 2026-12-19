@@ -11,6 +11,10 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 Nova opens on **New thread**. Choose **Add provider** to connect your first provider without importing projects,
 or **Skip** to set up later in **Settings > Providers**. Use **Add provider** there for each additional provider.
 
+To revisit setup, choose **Settings > General > Run setup again**. Choose **Manage providers** (or **Add provider**
+if you have none) or **Review permissions** to open **Approvals**. **Skip** or **Esc** returns to General.
+Opening setup keeps your threads, accounts and permissions. Projects are imported only when you choose **Import**.
+
 If Claude Code or Codex has conversations in folders that still exist, Nova offers
 **Bring in your work from Claude Code and Codex**. Uncheck any projects you want to leave out. The list starts
 with up to 200 recent threads per provider. Choose **Load older threads** for more. Nova leaves the root folder,
@@ -351,7 +355,7 @@ opens **General** at your profile.
 
 | Page | What it holds |
 |---|---|
-| **General** | Your display name, local photo and pixel portrait, the workspace and favorite models |
+| **General** | Your display name, local photo and pixel portrait, setup, the workspace and favorite models |
 | **Appearance** | Theme, motion and how diffs read |
 | **Providers** | Accounts, the model menu, CLI updates and failover between providers |
 | **Computers & Mesh** | Your linked computers |

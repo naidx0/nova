@@ -1749,6 +1749,28 @@ test("Run setup again preserves existing work and opens provider and permission 
   assert.deepEqual(calls.filter(op => ["first_run_set_done", "history.import", "history.undo", "mode", "accounts_connect"].includes(op)), []);
 });
 
+test("Run setup again can add a provider before discovery finishes", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = engine.holdScan = true;
+    engine.setupCalls = [];
+    engine.catalog = { providers: [{ id: "claude", name: "Claude", models: [] }], configured: [], accounts: [], defaults: {} };
+    engine.startEngine();
+  });
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await page.getByTitle("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "General" }).click();
+  await page.getByText("Run setup again").click();
+  await page.getByText("Finding threads…").waitFor();
+  await page.locator(".historySheet").getByText("Add provider").click();
+  await app.evaluate(() => (globalThis as any).finishScan());
+  await page.getByText("Choose a provider", { exact: true }).waitFor();
+  const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
+  assert.deepEqual(calls.filter(op => ["first_run_set_done", "history.import", "accounts_connect"].includes(op)), []);
+});
+
 test("a late history scan leaves typing alone and the offer reopens the same import", async t => {
   const { app, page, box, commit } = await open(t, "light");
   await commit();
@@ -1776,6 +1798,7 @@ test("a late history scan leaves typing alone and the offer reopens the same imp
     await page.locator(".sheet nav button").filter({hasText:"General"}).click();
   };
   await settings();
+  assert.ok(await page.getByText("Run setup again").isDisabled());
   await page.getByText("Import projects",{exact:true}).click();
   await background.waitFor();
   await background.click();
