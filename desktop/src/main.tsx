@@ -527,32 +527,42 @@ export function groupLabels(threads: MarkThread[]) {
 }
 
 export type ProjectChoice = {
-  id: string; label: string; hint?: string; path?: string; origin?: string; hosts: { key: string; path: string }[];
+  id: string; label: string; hint?: string; path?: string; paths: string[]; origin?: string;
+  hosts: { key: string; path: string }[];
 };
-// One choice per repository across this computer and the linked ones. This computer's checkouts keep a row each; a
-// repository found only elsewhere lists the computers that have it, in order. Folders without a remote stay on theirs.
+// One choice per repository across this computer and the linked ones. This computer's checkouts of one repository are
+// one choice that starts in the one used most recently (`used`); the computer step offers the others. A repository found
+// only elsewhere lists the computers that have it, in order. Folders without a remote stay one choice each.
 export function projectChoices(
-  local: { name: string; path: string; remote?: string | null }[],
+  local: { name: string; path: string; remote?: string | null; used?: number }[],
   linked: { key: string; name: string; projects?: Checkouts["projects"] }[],
 ): ProjectChoice[] {
-  const rows: { name: string; path?: string; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] }[] =
-    local.map(p => ({ name: p.remote ? projectName(p.remote) : p.name, path: p.path, remote: p.remote || undefined, hosts: [], on: [] }));
+  type Row = { name: string; here: { path: string; used: number }[]; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] };
+  const rows: Row[] = [];
+  for (const p of local) {
+    const remote = p.remote || undefined, here = { path: p.path, used: p.used || 0 };
+    const row = remote && rows.find(r => r.remote === remote);
+    if (row) row.here.push(here);
+    else rows.push({ name: remote ? projectName(remote) : p.name, here: [here], remote, hosts: [], on: [] });
+  }
   for (const host of linked) for (const p of host.projects || []) {
     if (!p.remote || !p.path.trim() || local.some(l => l.remote === p.remote)) continue;
-    let row = rows.find(r => !r.path && r.remote === p.remote);
-    if (!row) rows.push(row = { name: projectName(p.remote), remote: p.remote, hosts: [], on: [] });
+    let row = rows.find(r => !r.here.length && r.remote === p.remote);
+    if (!row) rows.push(row = { name: projectName(p.remote), here: [], remote: p.remote, hosts: [], on: [] });
     if (!row.hosts.some(h => h.key === host.key)) {
       row.hosts.push({ key: host.key, path: p.path });
       row.on.push(host.name);
     }
   }
   return rows.map(r => {
-    const same = rows.filter(q => q.name === r.name);
+    const same = rows.filter(q => q !== r && q.name === r.name);
+    const paths = [...r.here].sort((a, b) => b.used - a.used).map(h => h.path);
     return {
-      id: r.path ?? "git:" + r.remote,
+      id: r.remote ? "git:" + r.remote : paths[0],
       label: r.remote ? repoLabel(r.remote, same.some(q => q.remote !== r.remote)) : r.name,
-      hint: !r.path ? r.on.join(", ") : same.some(q => q !== r && q.path && q.remote === r.remote) ? r.path : undefined,
-      path: r.path,
+      hint: !paths.length ? r.on.join(", ") : !r.remote && same.some(q => !q.remote) ? paths[0] : undefined,
+      path: paths[0],
+      paths,
       origin: r.remote,
       hosts: r.hosts,
     };
@@ -1004,10 +1014,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // Each linked computer's projects, read once per visit and again when a picker opens.
   const linkedHosts = machines.filter(m => !m.this && m.online && (!m.connection || m.state === "Active"));
   const linked = useEach<Checkouts>(newThread ? "env_call" : "", linkedHosts.map(m => projectList(m.key)));
+  // A checkout here is used when a thread of this computer last ran in it.
+  const used = useMemo(() => {
+    const at = new Map<string, number>();
+    for (const t of home.workbench.threads)
+      if (!t.copy && !t.machine_key && t.folder) at.set(t.folder, Math.max(at.get(t.folder) || 0, t.last_at_ms || 0));
+    return at;
+  }, [home.workbench.threads]);
   const projectOptions = useMemo(() => projectChoices(
-    home.projects.map(p => ({ ...p, remote: checkoutByPath.get(p.path)?.remote })),
+    home.projects.map(p => ({ ...p, remote: checkoutByPath.get(p.path)?.remote, used: used.get(p.path) })),
     linkedHosts.map((m, i) => ({ key: m.key, name: m.name, projects: linked.answers[i]?.data?.projects })),
-  ), [home.projects, checkoutByPath, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
+  ), [home.projects, checkoutByPath, used, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
+  // This computer's checkouts of the chosen repository, offered in the computer step when there are several.
+  const localCheckouts = (localPath && projectOptions.find(p => p.paths.includes(localPath))?.paths) || [];
   const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
   function changeDestination(key: string, selected?: typeof destination) {
     // Enter applies to the project and computer the person saw at that moment.
@@ -2772,7 +2791,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         label={p.label}
                         hint={p.hint}
                         title={p.path}
-                        current={p.path ? p.path === localPath : p.origin === elsewhere}
+                        current={p.paths.length ? !!localPath && p.paths.includes(localPath) : p.origin === elsewhere}
                         onClick={() => chooseProject(p)}
                       />
                     ))}
@@ -2783,14 +2802,29 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 {popup === "Machine" && (
                   <Menu label="Computer" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Run on</div>
-                    <Item
-                      icon={machineIcon(localForm || "monitor")}
-                      label="This computer"
-                      current={machine === "local"}
-                      disabled={!!elsewhere}
-                      hint={elsewhere ? "Open this repo there first" : undefined}
-                      onClick={() => changeDestination("local")}
-                    />
+                    {localCheckouts.length > 1 ? localCheckouts.map(path => (
+                      <Item
+                        key={path}
+                        icon={machineIcon(localForm || "monitor")}
+                        label="This computer"
+                        hint={path}
+                        title={path}
+                        current={machine === "local" && path === localPath}
+                        onClick={() => {
+                          changeDestination("local");
+                          repo(path);
+                        }}
+                      />
+                    )) : (
+                      <Item
+                        icon={machineIcon(localForm || "monitor")}
+                        label="This computer"
+                        current={machine === "local"}
+                        disabled={!!elsewhere}
+                        hint={elsewhere ? "Open this repo there first" : undefined}
+                        onClick={() => changeDestination("local")}
+                      />
+                    )}
                     {machines
                       .filter((m) => !m.this && (!m.connection || m.state === "Active"))
                       .map((m) => origin ? (

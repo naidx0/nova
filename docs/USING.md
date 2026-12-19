@@ -269,7 +269,8 @@ minutes.
 For a new thread, choose the project, then select the computer that should run it. The project list shows each
 Git repository open in Nova on this computer or on a linked computer once. A repository open only on another
 computer starts there. A computer without a checkout says **Open this repo there first**. The checkout folders can
-have different names and paths. If that computer has several matching checkouts, pick the folder you want. A fork
+have different names and paths. If that computer has several matching checkouts, pick the folder you want; on this
+computer the one you used last is chosen first. A fork
 with the same name stays separate and shows its owner. Without a Git remote, choosing another computer uses its
 work folder.
 
