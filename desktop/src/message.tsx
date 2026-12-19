@@ -1116,8 +1116,11 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   // same log the duration line counts, so two command groups never join across a report.
   const flow: (number | TurnVisual | { from: number; to: number })[] = [];
   const reply: string[] = [], replyKeys: number[] = [];
+  // Keep the final answer, including previews, together after cleanup and the files changed.
+  const final: (number | TurnVisual)[] = [];
   const show = (at: number) => {
-    flow.push(reply.length);
+    const target = !active && starts[at] > end ? final : flow;
+    target.push(reply.length);
     reply.push(words[at]);
     replyKeys.push(at);
   };
@@ -1129,7 +1132,8 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
       afterVisual = true;
       visual.at = reply.length;
       visuals.push(visual);
-      flow.push(visual);
+      const target = !active && i > end ? final : flow;
+      target.push(visual);
       return;
     }
     let step: StepInput;
@@ -1153,6 +1157,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     else flow.push({ from: log.length, to: log.length + 1 });
     log.push(step);
   });
+  flow.push(...final);
   while (run < words.length) show(run++);
   const writing = typeof flow.at(-1) === "number";
   return { rows, log, reply, replyKeys, visuals, flow, writing };

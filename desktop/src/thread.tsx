@@ -243,7 +243,7 @@ const TurnSection = memo(function TurnSection({
   const bylines = reply.map((_, i) => byline(conversation, authors[i]?.author || conversation?.speaker));
   const seconds = Math.max(0, Math.round((last.created_at - first.created_at) / 1000));
   const steps = (from: number, to: number, current: boolean) => (
-    <Steps key={"steps" + from} rows={log.slice(from, to)} seconds={seconds}
+    <Steps key={(active ? "live" : "steps") + from} rows={log.slice(from, to)} seconds={seconds}
       root={root} active={active} writing={!current} hideThinking={channel}
       shared={{ first: from === 0, all: log, open: expanded, set: expand }}
       waiting={current && (waiting.length || command) ? (
@@ -255,7 +255,7 @@ const TurnSection = memo(function TurnSection({
   // The same keyed list holds streaming and stored words, even as a later command arrives.
   const content = flow.map((part, index) => {
     if (typeof part !== "number") return "from" in part
-      ? steps(part.from, part.to, index === lastWork && !writing)
+      ? steps(part.from, part.to, index === lastWork && (!writing || !!waiting.length || !!command))
       : visual(part);
     const i = part;
     return (
