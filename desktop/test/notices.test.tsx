@@ -455,7 +455,12 @@ async function inToaster(run: (w: {
   g.window = dom.window;
   g.document = dom.window.document;
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-  g.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window);
+  // A busy window can still be waiting for a frame when a timer fires.
+  const frames: FrameRequestCallback[] = [];
+  g.requestAnimationFrame = (fn: FrameRequestCallback) => frames.push(fn);
+  const frame = () => {
+    for (const fn of frames.splice(0)) fn(dom.window.performance.now());
+  };
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const { Toasts, loadToasts } = await import("../src/message_base");
   const { createRoot } = await import("react-dom/client");
@@ -477,6 +482,7 @@ async function inToaster(run: (w: {
   } finally {
     // Sonner removes a dismissed notice a moment later: let it, while this window is still the one React reaches.
     (await import("sonner")).toast.dismiss();
+    await React.act(async () => { frame(); frame(); });
     for (let i = 0; i < 40 && host.querySelector("[data-sonner-toast]"); i++)
       await React.act(() => new Promise<void>((r) => setTimeout(r, 50)));
     await React.act(() => root.unmount());
