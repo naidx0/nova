@@ -116,6 +116,32 @@ test("model refresh can narrow the providers added here but cannot enable anothe
   await refresh({}, false);
 });
 
+test("desktop sends require a provider chosen here, including a warm follow-up", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: "", text, thread_id,
+  });
+  writeFileSync(env.FAKE_HOME_CAPTURE, "");
+  await assert.rejects(send("before adding"), /Add claude .*this computer/);
+  assert.equal((await call("home")).workbench.threads.length, 0);
+  assert.equal(statSync(env.FAKE_HOME_CAPTURE).size, 0);
+  assert.equal(existsSync(env.FAKE_PROMPT_LOG), false);
+
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["claude"] } });
+  const thread = await send("chosen here");
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 150 && await status() !== "done"; i++) await delay(100);
+  assert.equal(await status(), "done");
+  assert.match(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /chosen here/);
+
+  await call("settings.save", { patch: { hidden: ["removed:claude"] } });
+  await assert.rejects(send("after removal", thread), /Add claude .*this computer/);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), []);
+  assert.ok(!(await call("detail", { thread })).messages.some(m => m.body.includes("after removal")));
+  assert.doesNotMatch(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /after removal/);
+});
+
 test("child sessions and thread detail name only the remote computer", async (t) => {
   const { call, env, project } = await session(t);
   const { DatabaseSync } = await import("node:sqlite");
