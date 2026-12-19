@@ -193,7 +193,7 @@ function Media({ bytes, mime, kind }: { bytes: Uint8Array<ArrayBuffer>; mime: st
 }
 
 // A PDF in Chromium's own viewer, drawn over the pane from a private file the host writes (pages, zoom, search).
-function Pdf({ bytes, name, hidden }: { bytes: Uint8Array<ArrayBuffer>; name: string; hidden: boolean }) {
+function Pdf({ bytes, name }: { bytes: Uint8Array<ArrayBuffer>; name: string }) {
   const [doc, open] = useState<string>();
   const [error, fail] = useState("");
   useEffect(() => {
@@ -204,7 +204,7 @@ function Pdf({ bytes, name, hidden }: { bytes: Uint8Array<ArrayBuffer>; name: st
     };
   }, [bytes, name]);
   if (error) return <p className="fileNote">{error}</p>;
-  return doc ? <div className="pdfStage"><Browser doc={doc} hidden={hidden} /></div> : <small>Opening PDF...</small>;
+  return doc ? <div className="pdfStage"><Browser doc={doc} hidden={false} /></div> : <small>Opening PDF...</small>;
 }
 
 const ROW = 28;
@@ -393,7 +393,8 @@ function View({ kind, path, bytes, hidden }: { kind: FileKind; path: string; byt
     case "svg":
       return <Picture src={svgSource(text)} name={nameOf(path)} />;
     case "pdf":
-      return <Pdf bytes={bytes} name={nameOf(path)} hidden={hidden} />;
+      // Expand can replace the host's only private PDF while Files stays mounted behind it.
+      return hidden ? null : <Pdf bytes={bytes} name={nameOf(path)} />;
     case "video":
     case "audio":
       return <Media bytes={bytes} mime={mime} kind={kind} />;
