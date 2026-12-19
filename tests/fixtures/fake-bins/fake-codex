@@ -11,7 +11,8 @@ workspace is read-only (Codex's default for a folder it does not trust). "publis
 show tools on the MCP server thread/start configured (config "mcp_servers.seq"), with mcpToolCall items.
 Agent messages carry `phase` as the real app-server's do: "two messages" says a commentary message, then its
 final_answer; "report then check" narrates (commentary), reads, answers (partial_answer), runs a check, and ends
-(final_answer); "stream reply" declares none (null, a legacy model's).
+(final_answer); "stream reply" declares none (null, a legacy model's); "phase when done" declares each message's phase
+only on its item/completed.
 FAKE_CODEX_PLAIN: every app-server turn is the echo and completes (after FAKE_EXEC_HOLD seconds), whatever its words say.
 `codex exec --json [prompt]` (prompt from stdin when absent): one turn as JSONL events, then exit, as the real CLI does.
 Rollouts: like the real CLI, every turn is logged under CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta with
@@ -554,6 +555,13 @@ for line in sys.stdin:
             message("msg_p", "partial_answer", ["The parser is fixed: ", "the null check was missing."])
             command("cmd_t", "cargo test", "test result: ok")
             message("msg_f", "final_answer", ["Checks passed."])
+        if "phase when done" in text:  # each message's phase only on its item/completed, none on item/started
+            ids = {"threadId": p["threadId"], "turnId": turn}
+            for mid, phase, parts in [("msg_n", "commentary", ["Looking at ", "the parser."]),
+                                      ("msg_d", "final_answer", ["It is ", "fixed."])]:
+                note("item/started", dict(ids, item={"type": "agentMessage", "id": mid, "text": ""}))
+                for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
+                note("item/completed", dict(ids, item={"type": "agentMessage", "id": mid, "text": "".join(parts), "phase": phase}))
         if "marker split" in text:  # a reaction marker split across streamed chunks, then prose
             ids = {"threadId": p["threadId"], "turnId": turn}
             for d in ["[[re", "act:wor", "king]]I can see ", "the project folder."]: note("item/agentMessage/delta", dict(ids, itemId="msg_m", delta=d))

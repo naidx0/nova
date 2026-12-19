@@ -200,6 +200,34 @@ async fn every_codex_delta_carries_its_messages_declared_phase() {
     s.close().await;
 }
 
+/// An app-server that declares a message's phase only when the message completes (none on `item/started`) still
+/// declares it: its words streamed undeclared, so the driver marks them as the item completes, an empty text event with
+/// the phase right after them, as Claude's marks are.
+#[tokio::test]
+async fn a_phase_declared_only_on_completion_marks_the_words_that_streamed() {
+    let (spec1, _h1) = spec("phase-done", &[]);
+    let mut s = codex::CodexSession::start(spec1).await.unwrap();
+    s.prompt("phase when done").await.unwrap();
+    // After the fake's echo of the prompt.
+    let said: Vec<_> = phases(&until(&mut s, is_done).await)
+        .into_iter()
+        .skip_while(|(d, _)| d.starts_with("codex_home="))
+        .collect();
+    let piece = |d: &str, p: Option<&str>| (d.to_string(), p.map(String::from));
+    assert_eq!(
+        said,
+        [
+            piece("Looking at ", None),
+            piece("the parser.", None),
+            piece("", Some("commentary")),
+            piece("\n\nIt is ", None),
+            piece("fixed.", None),
+            piece("", Some("final_answer")),
+        ]
+    );
+    s.close().await;
+}
+
 /// 0.2: the app-server streams a reply as `item/agentMessage/delta` with its `itemId`, then sends the whole item in
 /// `item/completed`. The reply shows once, in the events and in what `drive` returns. Reasoning streams as summary
 /// deltas: each summary part shows once, as its own Thinking, and a reasoning item that did not stream shows its
