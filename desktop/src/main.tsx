@@ -1630,7 +1630,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
   const hostName = chosen?.name || (current as Data)?.machine_name || "The other computer";
-  const unoffered = !remote ? undefined : !chosen ? hostName + " is unavailable."
+  const unoffered = !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
@@ -1645,7 +1645,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
   const canQueue = writable && !remoteStart && !ready && !failed && (hasDraft || !!pendingPastes);
-  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) && !(elsewhere && !remote) &&
+  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
     if (failed || !writable) queued.current = undefined;
