@@ -822,13 +822,21 @@ impl Api {
 
     /// Connect `provider` (Settings > Providers): the CLI's own login, headless, on a new account; every step comes on
     /// the receiver, the last one `Connected` or `Failed`.
-    pub fn accounts_connect(&self, provider: &str) -> R<async_channel::Receiver<Connect>> {
-        self.accounts_connect_request(provider, true, None)
+    pub fn accounts_connect(
+        &self,
+        provider: &str,
+        request: String,
+    ) -> R<async_channel::Receiver<Connect>> {
+        self.connect_rx(provider, true, request)
     }
 
     /// "Sign in as someone else": Connect that does not offer the login the CLI already holds.
-    pub fn accounts_connect_own(&self, provider: &str) -> R<async_channel::Receiver<Connect>> {
-        self.accounts_connect_request(provider, false, None)
+    pub fn accounts_connect_own(
+        &self,
+        provider: &str,
+        request: String,
+    ) -> R<async_channel::Receiver<Connect>> {
+        self.connect_rx(provider, false, request)
     }
 
     /// "Add this account": the person's yes to the login the CLI already holds; only now is the account added.
@@ -869,11 +877,11 @@ impl Api {
             .map_err(e)
     }
 
-    pub fn accounts_connect_request(
+    fn connect_rx(
         &self,
         provider: &str,
         offer_existing: bool,
-        request: Option<String>,
+        request: String,
     ) -> R<async_channel::Receiver<Connect>> {
         login_args(provider).ok_or_else(|| format!("{provider} has no one-click sign-in"))?;
         let program = self
@@ -890,7 +898,7 @@ impl Api {
                 program,
                 vec![],
                 offer_existing,
-                request.as_deref(),
+                Some(&request),
                 move |c| {
                     let _ = tx.try_send(c);
                 },

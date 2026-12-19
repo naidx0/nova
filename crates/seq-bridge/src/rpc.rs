@@ -660,14 +660,10 @@ pub fn dispatch(
             if request.is_empty() || request.len() > 128 {
                 return Err("Invalid sign-in request".into());
             }
-            let progress = if method == "accounts_sign_in_again" {
-                api.accounts_sign_in_again(&key)?
-            } else {
-                api.accounts_connect_request(
-                    &key,
-                    method == "accounts_connect",
-                    Some(request.clone()),
-                )?
+            let progress = match method {
+                "accounts_connect" => api.accounts_connect(&key, request.clone())?,
+                "accounts_connect_own" => api.accounts_connect_own(&key, request.clone())?,
+                _ => api.accounts_sign_in_again(&key)?,
             };
             let events = api.events.clone();
             seq_shell::rt::spawn(async move {
