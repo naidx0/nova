@@ -520,6 +520,17 @@ pub fn status(
     http: &dyn IdHttp,
     peers: Option<&Peers>,
 ) -> R<AccountStatus> {
+    status_with(store, secrets, keys, http, || peers)
+}
+
+fn status_with<'a>(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    current_peers: impl Fn() -> Option<&'a Peers>,
+) -> R<AccountStatus> {
+    let peers = current_peers();
     let session = session_lock();
     let started = peers.map(|p| generation(p, |g| g.n));
     let Some(b) = id_url(store)
@@ -1381,12 +1392,12 @@ pub fn refresh(api: &Api) -> R<AccountStatus> {
     let peers = api.account_peers();
     refresh_with(peers.as_ref(), || {
         api.registry_read(|store| {
-            status(
+            status_with(
                 store,
                 &*seq_vault::default_store(),
                 &crate::peers::vault::OsVault,
                 &CurlId,
-                peers.as_ref(),
+                || api.live.get()?.peers.get(),
             )
         })
     })
@@ -2379,6 +2390,66 @@ pub(crate) mod tests {
                 assert!(!watching(&x.peers2) && !connects(&x.peers2, x.k1));
             }
         });
+    }
+
+    fn delayed_before_peer_start(path: &'static str, refuse: bool) {
+        let x = admitted_pair();
+        let slot = std::sync::OnceLock::<Peers>::new();
+        let (tx, reached) = std::sync::mpsc::channel();
+        let (release, rx) = std::sync::mpsc::channel();
+        let late = Late {
+            path,
+            refuse,
+            inner: TcpId(x.port),
+            reached: tx,
+            release: Mutex::new(rx),
+        };
+        let refresh = |http: &dyn IdHttp| {
+            refresh_with(slot.get(), || {
+                let db = Store::open_read_only(&x.db).unwrap();
+                status_with(&db, &x.sec2, &x.kv2, http, || slot.get())
+            })
+        };
+        std::thread::scope(|scope| {
+            let resume = release;
+            let read = scope.spawn(|| refresh(&late));
+            reached
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            // Bridge ready starts peers on the first bound answer and refreshes again.
+            let http = TcpId(x.port);
+            let original = token(&x.sec2).unwrap();
+            assert!(refresh(&http).unwrap().bound);
+            let peers = slot.get_or_init(|| peer_machine(&x.kv2, "Mini"));
+            assert!(refresh(&http).unwrap().bound);
+            assert!(token(&x.sec2).unwrap() == original);
+            assert!(watching(peers) && connects(peers, x.k1));
+            resume.send(()).unwrap();
+            let result = read.join().unwrap();
+            if refuse {
+                let s = result.unwrap();
+                assert!(!s.signed_in && !s.bound);
+                assert!(!has_session(&x.sec2));
+                assert!(!connects(peers, x.k1), "{path} left the sponsor admitted");
+                assert!(!watching(peers));
+            } else {
+                assert!(matches!(result, Err(why) if why == ACCOUNT_CHANGED));
+                assert!(token(&x.sec2).unwrap() == original);
+                assert!(watching(peers) && connects(peers, x.k1));
+            }
+        });
+    }
+
+    #[test]
+    fn current_401_before_peer_start_ends_admission() {
+        for path in ["/v1/session", "/v1/machines"] {
+            delayed_before_peer_start(path, true);
+        }
+    }
+
+    #[test]
+    fn stale_success_before_peer_start_cannot_publish() {
+        delayed_before_peer_start("/v1/machines", false);
     }
 
     #[test]
