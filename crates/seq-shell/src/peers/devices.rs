@@ -13347,10 +13347,22 @@ mod tests {
         continue_on_owner(ReplyCase::Reused);
     }
 
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_cannot_launch_in_a_recycled_thread() {
+        continue_on_owner(ReplyCase::TimedReused);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_cannot_follow_a_new_pin() {
+        continue_on_owner(ReplyCase::TimedPinned);
+    }
+
     enum ReplyCase {
         Original,
         Worktree,
         Reused,
+        TimedReused,
+        TimedPinned,
     }
 
     fn continue_on_owner(case: ReplyCase) {
@@ -13437,15 +13449,74 @@ mod tests {
             name: "claude".into(),
             path: laptop_claude(desktop_data.path()),
         };
+        let timed = matches!(case, ReplyCase::TimedReused | ReplyCase::TimedPinned);
+        if timed {
+            let launcher = std::fs::read_to_string(&cli.path).unwrap();
+            std::fs::write(
+                &cli.path,
+                launcher
+                    .replace(
+                        "set FAKE_SPAWN_LOG",
+                        "set FAKE_LIMIT=1\r\nset FAKE_SPAWN_LOG",
+                    )
+                    .replace(
+                        "export FAKE_SPAWN_LOG",
+                        "export FAKE_LIMIT=1\nexport FAKE_SPAWN_LOG",
+                    ),
+            )
+            .unwrap();
+        }
         let (desktop, events) = session_app(home, desktop_data.path(), vec![cli]);
         let store = desktop.store.clone();
         *store.lock().unwrap() = s;
         let live = desktop.live.get().unwrap();
         let peers = live.peers.get().unwrap().clone();
-        if matches!(case, ReplyCase::Reused) {
+        if timed || matches!(case, ReplyCase::Reused) {
+            const RESET_MS: i64 = 1_893_456_000_000;
+            if timed {
+                super::super::commands::start_run(live, peers.clone(), run.clone());
+                assert!(pump_until(&api, &desktop, &mut now, || desktop
+                    .turn_next_get(original)
+                    .unwrap()
+                    .resume_at
+                    == Some(RESET_MS)
+                    && heard
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(n, _)| n == "peers://device_done")));
+                if matches!(case, ReplyCase::TimedPinned) {
+                    store
+                        .lock()
+                        .unwrap()
+                        .set_kv(&run_on_key(original), &run.prompt.from_key.to_hex())
+                        .unwrap();
+                    assert!(matches!(desktop.run_route(original), RunRoute::Machine(_)));
+                    assert_eq!(
+                        crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
+                        0
+                    );
+                    return;
+                }
+            }
+            let spawns = || {
+                std::fs::read_to_string(laptop_spawns(desktop_data.path()))
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+            };
+            assert_eq!(spawns(), usize::from(timed));
             let slots = sequence_core::agent_slots::global();
             let held: Vec<_> = std::iter::from_fn(|| slots.try_acquire(0)).collect();
-            super::super::commands::start_run(live, peers.clone(), run);
+            let resume = if timed {
+                let owner = desktop.clone();
+                Some(std::thread::spawn(move || {
+                    crate::rt::block_on(owner.resume_due(RESET_MS)).unwrap()
+                }))
+            } else {
+                super::super::commands::start_run(live, peers.clone(), run);
+                None
+            };
             assert!(pump_until(&api, &desktop, &mut now, || events
                 .lock()
                 .unwrap()
@@ -13463,13 +13534,17 @@ mod tests {
                 id
             };
             drop(held);
-            assert!(pump_until(&api, &desktop, &mut now, || heard
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|(n, _)| n == "peers://device_done")));
+            if let Some(task) = resume {
+                assert_eq!(task.join().unwrap(), 0, "the stale reply resumed");
+            } else {
+                assert!(pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, _)| n == "peers://device_done")));
+            }
             assert!(
-                !laptop_spawns(desktop_data.path()).exists(),
+                spawns() == usize::from(timed),
                 "an old reply launched in replacement thread {replacement}"
             );
             let s = store.lock().unwrap();
