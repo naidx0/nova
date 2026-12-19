@@ -343,6 +343,13 @@ fn signed_in_with(store: &Store, secrets: &dyn seq_vault::Store) -> bool {
     id_url(store).is_some() && has_session(secrets)
 }
 
+// Serialize the local session snapshot and replacement with a refusal's check through deletion.
+// Never hold this lock across registry I/O or take it from inside generation().
+fn session_lock() -> std::sync::MutexGuard<'static, ()> {
+    static SESSION: Mutex<()> = Mutex::new(());
+    SESSION.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn save_token(secrets: &dyn seq_vault::Store, t: &str) -> R<()> {
     let b: [u8; 32] = id::unhex(t)
         .and_then(|v| v.try_into().ok())
@@ -371,11 +378,7 @@ fn nonce(
     email: Option<&str>,
     purpose: AttestPurpose,
 ) -> R<String> {
-    let mut body = serde_json::json!({"purpose": purpose.as_str()});
-    if let Some(email) = email {
-        body["email"] = email.into();
-    }
-    match call(http, "POST", &format!("{b}/v1/nonce"), token, Some(&body)) {
+    match request_nonce(http, b, token, email, purpose) {
         Reply::Ok(v) => v["nonce"]
             .as_str()
             .map(str::to_string)
@@ -383,6 +386,20 @@ fn nonce(
         Reply::Unauthorized => Err("sign in first".into()),
         Reply::Failed(why) => Err(why),
     }
+}
+
+fn request_nonce(
+    http: &dyn IdHttp,
+    b: &str,
+    token: Option<&str>,
+    email: Option<&str>,
+    purpose: AttestPurpose,
+) -> Reply {
+    let mut body = serde_json::json!({"purpose": purpose.as_str()});
+    if let Some(email) = email {
+        body["email"] = email.into();
+    }
+    call(http, "POST", &format!("{b}/v1/nonce"), token, Some(&body))
 }
 
 fn att(person_id: &str, me: &Identity, nonce: &str, purpose: AttestPurpose) -> Attestation {
@@ -416,10 +433,9 @@ fn signed(
     }
 }
 
-/// Each peer runtime's Connect generation. Signing out, changing the registry, an unauthorized answer and a credential
-/// store that cannot be read each end it at once, clearing the allowlist under the same lock; a status read publishes
-/// its allowlist only while the generation it started under still holds. So a read still in flight never admits a
-/// computer again once the session it read for has ended.
+/// Each peer runtime's Connect generation ends when its session is replaced, lost or unreadable,
+/// or the registry changes. Clear and publish the allowlist under the same lock so an in-flight
+/// read cannot admit a computer after its session ends.
 static GENERATIONS: sequence_core::sync::Mutex<
     Vec<(
         std::sync::Weak<crate::peers::commands::PeersApp>,
@@ -459,14 +475,20 @@ pub fn invalidate(peers: Option<&Peers>) {
         generation(p, |g| {
             g.n += 1;
             g.watch = false;
-            p.connect.update(&[]);
-            let _ = p.with_quiet(|m| {
-                m.set_account_relay(None);
-                Ok(())
-            });
+            clear_admission(p);
         });
     }
 }
+
+fn clear_admission(p: &Peers) {
+    p.connect.update(&[]);
+    let _ = p.with_quiet(|m| {
+        m.set_account_relay(None);
+        Ok(())
+    });
+}
+
+const ACCOUNT_CHANGED: &str = "The account changed while it was read. Try again.";
 
 /// Whether the background check reads the account for this runtime: only once a read found a readable session.
 fn watching(p: &Peers) -> bool {
@@ -498,6 +520,18 @@ pub fn status(
     http: &dyn IdHttp,
     peers: Option<&Peers>,
 ) -> R<AccountStatus> {
+    status_with(store, secrets, keys, http, || peers)
+}
+
+fn status_with<'a>(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    current_peers: impl Fn() -> Option<&'a Peers>,
+) -> R<AccountStatus> {
+    let session = session_lock();
+    let peers = current_peers();
     let started = peers.map(|p| generation(p, |g| g.n));
     let Some(b) = id_url(store)
         .filter(|u| seq_http_bridge::url_allowed(u).is_ok())
@@ -513,27 +547,40 @@ pub fn status(
     if let Some(p) = peers {
         generation(p, |g| g.watch |= started == Some(g.n));
     }
+    drop(session);
+    let still_current = || peers.map(|p| generation(p, |g| g.n)) == started;
+    let unauthorized = || {
+        let _session = session_lock();
+        // A second read may have started peers and admitted the same session during I/O.
+        // Only a refusal for the saved session can revoke that admission.
+        let live = current_peers();
+        if !still_current()
+            || token(secrets).inspect_err(|_| invalidate(live))?.as_ref() != Some(&t)
+        {
+            return Err(ACCOUNT_CHANGED.into());
+        }
+        invalidate(live);
+        drop_token(secrets);
+        Ok(unsigned(store))
+    };
     let v = match call(http, "GET", &format!("{b}/v1/session"), Some(&t), None) {
         Reply::Ok(v) => v,
-        Reply::Unauthorized => {
-            invalidate(peers);
-            drop_token(secrets);
-            return Ok(unsigned(store));
-        }
+        Reply::Unauthorized => return unauthorized(),
         Reply::Failed(why) => return Err(why),
     };
     let person: Person = serde_json::from_value(v["person"].clone()).map_err(e)?;
     let machines: Vec<Machine> =
         match call(http, "GET", &format!("{b}/v1/machines"), Some(&t), None) {
             Reply::Ok(v) => serde_json::from_value(v["machines"].clone()).map_err(e)?,
-            Reply::Unauthorized => {
-                invalidate(peers);
-                drop_token(secrets);
-                return Ok(unsigned(store));
-            }
+            Reply::Unauthorized => return unauthorized(),
             Reply::Failed(why) => return Err(why),
         };
-    let me = stored_identity(keys).inspect_err(|_| invalidate(peers))?;
+    let me = stored_identity(keys).inspect_err(|_| {
+        let _session = session_lock();
+        if still_current() {
+            invalidate(peers);
+        }
+    })?;
     let mine = me
         .as_ref()
         .and_then(|id| machines.iter().find(|m| m.key == id.key()).cloned());
@@ -542,18 +589,24 @@ pub fn status(
         .is_some_and(|m| m.state == MachineState::Active && v["machine"] == m.key.to_hex());
     if !bound && matches!(&mine, Some(m) if m.state == MachineState::Active) {
         if let Some(me) = &me {
-            if let Ok(n) = nonce(http, &b, Some(&t), None, AttestPurpose::Bind) {
-                let a = att(&person.id, me, &n, AttestPurpose::Bind);
-                bound = matches!(
-                    call(
-                        http,
-                        "POST",
-                        &format!("{b}/v1/session/bind"),
-                        Some(&t),
-                        Some(&serde_json::json!({"attestation": a})),
-                    ),
-                    Reply::Ok(bound) if bound["machine"] == me.key().to_hex()
-                );
+            let challenge = match request_nonce(http, &b, Some(&t), None, AttestPurpose::Bind) {
+                Reply::Unauthorized => return unauthorized(),
+                Reply::Ok(v) => v,
+                Reply::Failed(_) => serde_json::Value::Null,
+            };
+            if let Some(n) = challenge["nonce"].as_str() {
+                let a = att(&person.id, me, n, AttestPurpose::Bind);
+                bound = match call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/session/bind"),
+                    Some(&t),
+                    Some(&serde_json::json!({"attestation": a})),
+                ) {
+                    Reply::Unauthorized => return unauthorized(),
+                    Reply::Ok(v) => v["machine"] == me.key().to_hex(),
+                    Reply::Failed(_) => false,
+                };
             }
         }
     }
@@ -584,7 +637,7 @@ pub fn status(
                 current
             });
         if !current {
-            return Err("The account changed while it was read. Try again.".into());
+            return Err(ACCOUNT_CHANGED.into());
         }
         let now = now_ms();
         if let Some(m) = &mine {
@@ -659,6 +712,10 @@ pub fn status(
             })
             .unwrap_or_default();
     }
+    // A read without peers predates the refresh that established their admission.
+    if !still_current() || (peers.is_none() && current_peers().is_some()) {
+        return Err(ACCOUNT_CHANGED.into());
+    }
     Ok(AccountStatus {
         url: Some(b),
         signed_in: true,
@@ -699,6 +756,20 @@ pub fn signin_finish(
     email: &str,
     code: &str,
 ) -> R<AccountStatus> {
+    signin_finish_with(store, secrets, keys, http, events, || peers, email, code)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn signin_finish_with<'a>(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    events: &dyn Events,
+    current_peers: impl Fn() -> Option<&'a Peers>,
+    email: &str,
+    code: &str,
+) -> R<AccountStatus> {
     let b = base(store)?;
     let v = match call(
         http,
@@ -711,7 +782,7 @@ pub fn signin_finish(
         Reply::Unauthorized => return Err("that code is done; ask for a new one".into()),
         Reply::Failed(why) => return Err(why),
     };
-    enroll(store, secrets, keys, http, events, peers, v)
+    enroll(store, secrets, keys, http, events, current_peers, v)
 }
 
 fn answered(reply: Reply) -> R<serde_json::Value> {
@@ -774,26 +845,26 @@ fn prepare_enrollment(
     Ok((plan, me))
 }
 
-fn enroll(
+fn enroll<'a>(
     store: &Store,
     secrets: &dyn seq_vault::Store,
     keys: &dyn KeyVault,
     http: &dyn IdHttp,
     events: &dyn Events,
-    peers: Option<&Peers>,
+    current_peers: impl Fn() -> Option<&'a Peers>,
     v: serde_json::Value,
 ) -> R<AccountStatus> {
     let prepared = prepare_enrollment(base(store)?, keys, http, v)?;
-    commit_enrollment(store, secrets, keys, http, events, peers, prepared)
+    commit_enrollment(store, secrets, keys, http, events, current_peers, prepared)
 }
 
-fn commit_enrollment(
+fn commit_enrollment<'a>(
     store: &Store,
     secrets: &dyn seq_vault::Store,
     keys: &dyn KeyVault,
     http: &dyn IdHttp,
     events: &dyn Events,
-    peers: Option<&Peers>,
+    current_peers: impl Fn() -> Option<&'a Peers>,
     (plan, me): (Enrollment, Identity),
 ) -> R<AccountStatus> {
     let b = plan.server;
@@ -825,8 +896,12 @@ fn commit_enrollment(
             }
         }
     }
-    save_token(secrets, t)?;
-    let s = status(store, secrets, keys, http, peers)?;
+    {
+        let _session = session_lock();
+        save_token(secrets, t)?;
+        invalidate(current_peers());
+    }
+    let s = status_with(store, secrets, keys, http, current_peers)?;
     changed(events, &s);
     Ok(s)
 }
@@ -990,8 +1065,11 @@ pub fn signout(
             why = Some(w);
         }
     }
-    drop_token(secrets);
-    invalidate(peers);
+    {
+        let _session = session_lock();
+        drop_token(secrets);
+        invalidate(peers);
+    }
     changed(events, &unsigned(store));
     match why {
         Some(w) => Err(format!(
@@ -1008,7 +1086,11 @@ fn bound(store: &Store, secrets: &dyn seq_vault::Store) -> R<(String, String)> {
 impl Api {
     /// This machine's peer state when the app runs it: the account's device-circle work goes through it.
     pub(crate) fn account_peers(&self) -> Option<Peers> {
-        self.live.get().and_then(|l| l.peers.get().cloned())
+        self.current_peers().cloned()
+    }
+
+    fn current_peers(&self) -> Option<&Peers> {
+        self.live.get()?.peers.get()
     }
 
     /// The registry URL in effect and where it came from (`env`, `setting`, or `none`). With none, `found` is the host
@@ -1073,13 +1155,13 @@ impl Api {
     /// Run it off the UI thread (curl).
     pub fn account_signin_finish(&self, email: &str, code: &str) -> R<AccountStatus> {
         self.registry_read(|store| {
-            signin_finish(
+            signin_finish_with(
                 store,
                 &*seq_vault::default_store(),
                 &crate::peers::vault::OsVault,
                 &CurlId,
                 &*self.events,
-                self.account_peers().as_ref(),
+                || self.current_peers(),
                 email,
                 code,
             )
@@ -1328,23 +1410,32 @@ pub fn watch(api: &Api) -> Option<R<AccountStatus>> {
 
 /// Refresh Connect without blocking writes to the chat database during registry I/O.
 pub fn refresh(api: &Api) -> R<AccountStatus> {
-    let result = api.registry_read(|store| {
-        status(
-            store,
-            &*seq_vault::default_store(),
-            &crate::peers::vault::OsVault,
-            &CurlId,
-            api.account_peers().as_ref(),
-        )
-    });
-    if !matches!(&result,Ok(s) if s.bound) {
-        if let Some(p) = api.account_peers() {
-            p.connect.update(&[]);
-            let _ = p.with_quiet(|m| {
-                m.set_account_relay(None);
-                Ok(())
-            });
-        }
+    let peers = api.account_peers();
+    refresh_with(peers.as_ref(), || {
+        api.registry_read(|store| {
+            status_with(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                || api.current_peers(),
+            )
+        })
+    })
+}
+
+fn refresh_with(
+    peers: Option<&Peers>,
+    read: impl FnOnce() -> R<AccountStatus>,
+) -> R<AccountStatus> {
+    let started = peers.map(|p| generation(p, |g| g.n));
+    let result = read();
+    if let Some(p) = peers.filter(|_| !matches!(&result, Ok(s) if s.bound)) {
+        generation(p, |g| {
+            if started == Some(g.n) {
+                clear_admission(p);
+            }
+        });
     }
     result
 }
@@ -1420,7 +1511,7 @@ impl Login {
                     keys,
                     &CurlId,
                     &*api.events,
-                    api.account_peers().as_ref(),
+                    || api.current_peers(),
                     v,
                 )
                 .map(Box::new)
@@ -1483,7 +1574,7 @@ impl Login {
                 keys,
                 &CurlId,
                 &*api.events,
-                api.account_peers().as_ref(),
+                || api.current_peers(),
                 (plan, me),
             )
             .map(Box::new)
@@ -2131,6 +2222,7 @@ pub(crate) mod tests {
     /// Computer 2 as computer 1 admitted it: bound, with the circle taken, so computer 1 may use Connect on it. Its
     /// store is a file, so a second thread reads it through a connection of its own, as the app's registry reads do.
     struct Pair {
+        mail: SentMail,
         _dir: tempfile::TempDir,
         db: std::path::PathBuf,
         port: u16,
@@ -2201,6 +2293,7 @@ pub(crate) mod tests {
                 .bound
         );
         Pair {
+            mail,
             _dir: dir,
             db,
             port,
@@ -2220,8 +2313,10 @@ pub(crate) mod tests {
             .is_ok()
     }
 
-    /// The registry's answer to `/v1/machines` arrives late: the call is made, then held until released.
+    /// The registry's answer arrives late: the call is made, then held until released.
     struct Late {
+        path: &'static str,
+        refuse: bool,
         inner: TcpId,
         reached: std::sync::mpsc::Sender<()>,
         release: Mutex<std::sync::mpsc::Receiver<()>>,
@@ -2235,11 +2330,231 @@ pub(crate) mod tests {
             body: Option<&serde_json::Value>,
         ) -> Result<(u16, String), String> {
             let answer = self.inner.call(method, url, token, body);
-            if url.ends_with("/v1/machines") {
+            if matches!(self.path, "/v1/session/bind" | "/v1/nonce") && url.ends_with("/v1/session")
+            {
+                // Make the old status take the bind path even though the fixture is already active.
+                let (code, body) = answer?;
+                let mut v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                v["machine"] = serde_json::Value::Null;
+                return Ok((code, v.to_string()));
+            }
+            if url.ends_with(self.path) {
                 self.reached.send(()).unwrap();
                 self.release.lock().unwrap().recv().unwrap();
+                if self.refuse {
+                    return Ok((401, String::new()));
+                }
             }
             answer
+        }
+    }
+
+    fn delayed_status(path: &'static str, replace: bool, refuse: bool) {
+        let x = admitted_pair();
+        let store = Store::open(&x.db).unwrap();
+        let http = TcpId(x.port);
+        let peers = Some(&x.peers2);
+        let (tx, reached) = std::sync::mpsc::channel();
+        let (release, rx) = std::sync::mpsc::channel();
+        let late = Late {
+            path,
+            refuse,
+            inner: TcpId(x.port),
+            reached: tx,
+            release: Mutex::new(rx),
+        };
+        std::thread::scope(|scope| {
+            let resume = release;
+            let read = scope.spawn(|| {
+                let db = Store::open_read_only(&x.db).unwrap();
+                refresh_with(peers, || status(&db, &x.sec2, &x.kv2, &late, peers))
+            });
+            reached
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            let old = token(&x.sec2).unwrap();
+            if replace {
+                signin_start(&store, &http, "rae@example.com").unwrap();
+                let fresh = signin_finish(
+                    &store,
+                    &x.sec2,
+                    &x.kv2,
+                    &http,
+                    &NoEvents,
+                    peers,
+                    "rae@example.com",
+                    &code(&x.mail),
+                )
+                .unwrap();
+                assert!(fresh.signed_in && fresh.bound);
+            }
+            let current = token(&x.sec2).unwrap();
+            resume.send(()).unwrap();
+            let result = read.join().unwrap();
+            if replace {
+                assert!(current != old);
+                assert!(
+                    token(&x.sec2).unwrap() == current,
+                    "{path} deleted the replacement"
+                );
+                assert!(watching(&x.peers2) && connects(&x.peers2, x.k1));
+                assert!(
+                    result.is_err(),
+                    "the monitor must not publish a stale status"
+                );
+                let next = status(&store, &x.sec2, &x.kv2, &http, peers).unwrap();
+                assert!(next.signed_in && next.bound);
+            } else {
+                let s = result.unwrap();
+                assert!(!s.signed_in && !s.bound);
+                assert!(!has_session(&x.sec2));
+                assert!(!watching(&x.peers2) && !connects(&x.peers2, x.k1));
+            }
+        });
+    }
+
+    enum StartupRead {
+        Refresh,
+        Enrollment,
+    }
+
+    fn delayed_before_peer_start(read: StartupRead, path: &'static str, refuse: bool) {
+        let x = admitted_pair();
+        let slot = std::sync::OnceLock::<Peers>::new();
+        let (tx, reached) = std::sync::mpsc::channel();
+        let (release, rx) = std::sync::mpsc::channel();
+        let late = Late {
+            path,
+            refuse,
+            inner: TcpId(x.port),
+            reached: tx,
+            release: Mutex::new(rx),
+        };
+        let refresh = |http: &dyn IdHttp| {
+            refresh_with(slot.get(), || {
+                let db = Store::open_read_only(&x.db).unwrap();
+                status_with(&db, &x.sec2, &x.kv2, http, || slot.get())
+            })
+        };
+        std::thread::scope(|scope| {
+            let resume = release;
+            let read = scope.spawn(|| match read {
+                StartupRead::Refresh => refresh(&late),
+                StartupRead::Enrollment => {
+                    let db = Store::open_read_only(&x.db).unwrap();
+                    let server = base(&db).unwrap();
+                    let http = TcpId(x.port);
+                    let mut login = Challenge::default();
+                    login
+                        .start(
+                            &http,
+                            &server,
+                            "email",
+                            Some("rae@example.com"),
+                            seq_id::now(),
+                        )
+                        .unwrap();
+                    let reply = login
+                        .poll(&http, &server, Some(&code(&x.mail)), seq_id::now())
+                        .unwrap();
+                    // Only delay the status after saving, never the machines read during preparation.
+                    let prepared = prepare_enrollment(server, &x.kv2, &http, reply).unwrap();
+                    commit_enrollment(
+                        &db,
+                        &x.sec2,
+                        &x.kv2,
+                        &late,
+                        &NoEvents,
+                        || slot.get(),
+                        prepared,
+                    )
+                }
+            });
+            reached
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            // Bridge ready starts peers on the first bound answer and refreshes again.
+            let http = TcpId(x.port);
+            let original = token(&x.sec2).unwrap();
+            assert!(refresh(&http).unwrap().bound);
+            let peers = slot.get_or_init(|| peer_machine(&x.kv2, "Mini"));
+            assert!(refresh(&http).unwrap().bound);
+            assert!(token(&x.sec2).unwrap() == original);
+            assert!(watching(peers) && connects(peers, x.k1));
+            resume.send(()).unwrap();
+            let result = read.join().unwrap();
+            if refuse {
+                let s = result.unwrap();
+                assert!(!s.signed_in && !s.bound);
+                assert!(!has_session(&x.sec2));
+                assert!(!connects(peers, x.k1), "{path} left the sponsor admitted");
+                assert!(!watching(peers));
+            } else {
+                assert!(matches!(result, Err(why) if why == ACCOUNT_CHANGED));
+                assert!(token(&x.sec2).unwrap() == original);
+                assert!(watching(peers) && connects(peers, x.k1));
+            }
+        });
+    }
+
+    #[test]
+    fn current_401_before_peer_start_ends_admission() {
+        for path in ["/v1/session", "/v1/machines"] {
+            delayed_before_peer_start(StartupRead::Refresh, path, true);
+        }
+    }
+
+    #[test]
+    fn stale_success_before_peer_start_cannot_publish() {
+        delayed_before_peer_start(StartupRead::Refresh, "/v1/machines", false);
+    }
+
+    #[test]
+    fn enrollment_401_before_peer_start_ends_admission() {
+        for path in ["/v1/session", "/v1/machines"] {
+            delayed_before_peer_start(StartupRead::Enrollment, path, true);
+        }
+    }
+
+    #[test]
+    fn enrollment_success_before_peer_start_cannot_publish() {
+        delayed_before_peer_start(StartupRead::Enrollment, "/v1/machines", false);
+    }
+
+    #[test]
+    fn stale_session_401_preserves_the_new_login() {
+        delayed_status("/v1/session", true, true);
+    }
+
+    #[test]
+    fn stale_machines_401_preserves_the_new_login() {
+        delayed_status("/v1/machines", true, true);
+    }
+
+    #[test]
+    fn stale_bind_401_preserves_the_new_login() {
+        delayed_status("/v1/session/bind", true, true);
+    }
+
+    #[test]
+    fn stale_bind_nonce_401_preserves_the_new_login() {
+        delayed_status("/v1/nonce", true, true);
+    }
+
+    #[test]
+    fn stale_success_cannot_publish_the_old_session() {
+        delayed_status("/v1/machines", true, false);
+    }
+
+    #[test]
+    fn current_401_ends_the_session_and_admission() {
+        for path in [
+            "/v1/session",
+            "/v1/machines",
+            "/v1/session/bind",
+            "/v1/nonce",
+        ] {
+            delayed_status(path, false, true);
         }
     }
 
@@ -2254,6 +2569,8 @@ pub(crate) mod tests {
             let (reached_tx, reached) = std::sync::mpsc::channel();
             let (release, release_rx) = std::sync::mpsc::channel();
             let late = Late {
+                path: "/v1/machines",
+                refuse: false,
                 inner: TcpId(x.port),
                 reached: reached_tx,
                 release: Mutex::new(release_rx),
