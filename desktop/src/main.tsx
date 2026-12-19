@@ -70,7 +70,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, OwnerName, ownerOffline, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
+import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, OwnerName, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -2540,7 +2540,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 </div>
               ) : (
                 <>
-                  <OfflineBanner host={detail.data?.host} />
+                  <OfflineBanner host={detail.data?.host} name={chosen?.name || (current as Data)?.machine_name}
+                    seen={seenWords(link.rows.find((m) => m.key === current?.machine_key)?.seen_at)}
+                    check={() => { void link.refreshStatus(); queries.refresh(["detail"], thread); }}
+                    computers={() => go("Machines")} />
                   <Transcript
                     key={thread}
                     thread={thread}
@@ -2585,13 +2588,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <ChevronDown />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={worktree} disabled={machine !== "local"} title="Run in a new git worktree" onClick={() => branch(!worktree)}>
+                    <button aria-pressed={worktree} disabled={machine !== "local"}
+                      title={machine === "local" ? "Run in a new git worktree" : remoteOff.worktree} onClick={() => branch(!worktree)}>
                       <Worktree />
                       New worktree
                       <span className="toggle" aria-hidden />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"} onClick={() => multiplayer(!multi)}>
+                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"}
+                      title={machine === "local" ? undefined : remoteOff.multiplayer} onClick={() => multiplayer(!multi)}>
                       {machine === "local" && multi ? "Multiplayer" : "Private"}<span className="toggle" aria-hidden />
                     </button>
                   </div>

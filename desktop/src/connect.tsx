@@ -35,14 +35,17 @@ export function machineWord(m: Pick<ConnectMachine, "status" | "online" | "seen_
   const status = m.status ?? (m.online ? "online" : "offline");
   const [word, tone] = Object.hasOwn(STATE_WORDS, status) ? STATE_WORDS[status] : STATE_WORDS.offline;
   if (status === "update" && m.version) return { word: word + " (" + m.version + ")", tone };
-  if (word === "Offline" && m.seen_at) {
-    const at = new Date(m.seen_at);
-    const today = at.toDateString() === new Date(now).toDateString();
-    return { word: "Offline since " + (today
-      ? at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
-      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" })), tone };
-  }
+  if (word === "Offline" && m.seen_at) return { word: "Offline since " + seenWords(m.seen_at, now), tone };
   return { word, tone };
+}
+
+/** When a computer was last seen: a time today, else a date; nothing when unknown. */
+export function seenWords(at?: number | null, now = Date.now()) {
+  if (!at) return undefined;
+  const d = new Date(at);
+  return d.toDateString() === new Date(now).toDateString()
+    ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 /** Whether a thread's computer is not online, once the fleet has been read: a computer it does not list is not online
@@ -58,6 +61,12 @@ export function OwnerName({ name, offline }: { name: string; offline: boolean })
     {offline && <span className="ownerOffline">offline</span>}
   </>;
 }
+
+/** Why the composer's local-only toggles are off while another computer is picked. */
+export const remoteOff = {
+  worktree: "Another computer runs this in its own work folder. Pick This computer to use a new worktree.",
+  multiplayer: "Multiplayer threads run on this computer. Pick This computer to share one.",
+};
 
 export function useConnect() {
   const [status, setStatus] = useState<ConnectStatus>();

@@ -1898,6 +1898,12 @@ footer[inert] {
   color: var(--t1);
   font-weight: 500;
 }
+.hostOfflineActions {
+  display: flex;
+  gap: 8px;
+  flex-basis: 100%;
+  margin-top: 6px;
+}
 .prompt[data-fold] {
   --fade: 0px;
   interpolate-size: allow-keywords;
