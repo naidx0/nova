@@ -404,3 +404,52 @@ test("a stored event is decoded once across steps, live commands and repeated wo
   step.body = JSON.stringify({ type: "text", delta: "edited" });
   assert.equal(storedText(step), "edited");
 });
+
+test("a finished turn with previews folds its commentary into the log, and shows each preview and the reply once", () => {
+  // A long Codex turn: progress notes between commands, two file previews, then the answer with a table.
+  let id = 0;
+  const said = (delta: string) => ({ id: ++id, role: "assistant", kind: "text", body: JSON.stringify({ type: "text", delta }) });
+  const ran = (target: string) => stepRow(++id, { kind: "term", label: "Ran", target, id: "c" + id });
+  const preview = (path: string) => [
+    stepRow(++id, { kind: "tool", label: "Previewed", target: path, id: "p" + id }),
+    { id: ++id, role: "assistant", kind: "widget", body: JSON.stringify({ type: "widget", kind: "file", data: { path, title: path } }) },
+  ];
+  const notes = Array.from({ length: 9 }, (_, i) => `I will check part ${i + 1} next.`);
+  const answer = "Done.\n\n| Area | State |\n| --- | --- |\n| Build | clean |";
+  const turn = [
+    { id: ++id, role: "user", kind: "text", body: "Audit the repo" },
+    ...notes.flatMap((note, i) => [said(note), ran(`step ${i + 1}`)]),
+    ...preview("report.md"),
+    ...preview("plan.md"),
+    said(answer),
+  ];
+  const { log, reply, visuals } = workLog(turn, "");
+  assert.deepEqual(reply, [answer], "only the answer stands in the transcript");
+  assert.deepEqual(visuals.map((v) => [v.at, "path" in v.data && v.data.path]), [[0, "report.md"], [0, "plan.md"]],
+    "both previews sit before the answer");
+  const closed = renderToStaticMarkup(<Steps rows={log} seconds={1062} />);
+  assert.match(closed, /Worked for 17m 42s/);
+  for (const note of notes) assert.ok(!closed.includes(note), "folded away: " + note);
+  const opened = renderToStaticMarkup(<Log rows={log} />);
+  const at = notes.map((note) => opened.indexOf(note));
+  assert.ok(at.every((n) => n >= 0), "every note opens out of the fold: " + at);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in the order it was said");
+  assert.ok(!opened.includes("| Build |"), "the answer is not repeated in the log");
+  // While it runs, every note so far and every step stay in view, in order.
+  const running = workLog(turn.slice(0, -1), "", { active: true });
+  assert.deepEqual(running.reply, []);
+  const live = renderToStaticMarkup(<Steps rows={running.log} seconds={9} active />);
+  const spoken = notes.map((note) => live.indexOf(note));
+  assert.ok(spoken.every((n) => n >= 0), "every note so far is in view: " + spoken);
+  assert.deepEqual([...spoken].sort((a, b) => a - b), spoken);
+  // An answer in parts after the last step keeps every part, around its preview.
+  const parts = workLog([...turn.slice(0, -5), said("Part one."), ...preview("a.md"), said("Part two.")], "");
+  assert.deepEqual(parts.reply, ["Part one.", "Part two."]);
+  assert.deepEqual(parts.visuals.map((v) => v.at), [1]);
+  // A visual the agent drew in its own words stays in the open, even with steps after it.
+  const fence = "```nova-ui\n<p>chart</p>\n```";
+  const drawn = workLog([turn[0], said("Looking."), ran("ls"), said(fence), ran("pwd"), said("Done.")], "");
+  assert.deepEqual(drawn.reply, [fence, "Done."]);
+  assert.ok(!drawn.log.some((r) => typeof r !== "string" && r.text === fence));
+  assert.ok(drawn.log.some((r) => typeof r !== "string" && r.text === "Looking."));
+});
