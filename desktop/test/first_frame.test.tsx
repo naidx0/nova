@@ -87,7 +87,7 @@ before(async () => {
           r.poll = args.attempt;
           if (r.ready && args.phase === "prepare") return { pending: true, ready: true, interval: 0 };
           r.phase = args.phase;
-          return new Promise(resolve => r.finish = () => resolve({ pending: false, status: { signed_in: true, pending: [] } }));
+          return new Promise(resolve => r.finish = (signed_in = true) => resolve({ pending: false, status: { signed_in, pending: [] } }));
         }
         if (op === "connect.signin_cancel") {
           r.cancel = args.attempt;
@@ -291,6 +291,14 @@ test("Connect removes Cancel before committing GitHub enrollment", async t => {
   assert.equal(await app.evaluate(() => (globalThis as any).registry.phase), "commit");
   assert.equal(await sign.getByText("Cancel").count(), 0);
   await sign.getByText("Finishing sign-in…").waitFor();
+  // The final session check can return signed out even after registration succeeded.
+  await app.evaluate(() => (globalThis as any).registry.finish(false));
+  await sign.getByText("GitHub sign-in didn’t finish. Try again.").waitFor();
+  assert.equal(await sign.getByText("Finishing sign-in…").count(), 0);
+  await sign.getByText("Sign in with GitHub").click();
+  await sign.getByText("ABCD-1234").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).registry.starts), ["github", "github"]);
+  assert.equal(await sign.getByText("GitHub sign-in didn’t finish. Try again.").count(), 0);
 });
 
 test("Connect cancels the exact GitHub poll on Cancel and on leaving Computers", async t => {
