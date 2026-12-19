@@ -8647,7 +8647,14 @@ mod tests {
             ("reply_uid_of", REPLY_UID_OF.to_string()),
         ] {
             let p = plan(&s, &sql);
-            assert_eq!(p.matches(by_id).count(), 2, "{what}:\n{p}");
+            // Changed contract: a reply's phase is looked up past its undeclared pieces, which finds their runs too, so
+            // the count of lookups is no longer two. What this guards is unchanged: each one goes through the index.
+            let runs = p
+                .lines()
+                .filter(|l| l.starts_with("SEARCH r ") || l.starts_with("SCAN r"))
+                .count();
+            assert!(runs >= 2, "{what}:\n{p}");
+            assert_eq!(p.matches(by_id).count(), runs, "{what}:\n{p}");
             assert!(!p.lines().any(|l| l == "SCAN r"), "{what}:\n{p}");
         }
         let p = plan(&s, WAITING_REPLIES);
