@@ -5720,10 +5720,9 @@ export function connectAddress(typed: string): ConnectLink {
 export function ConnectFirst({ busy, connect, fail, error }: {
   busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
-  // Both parts hold no state: called in place, so the whole card is one tree.
   return <>
     {ConnectElsewhere({ busy, connect, fail, error })}
-    {FirstComputer({ fail })}
+    <FirstComputer />
   </>;
 }
 
@@ -5758,15 +5757,27 @@ export function ConnectElsewhere({ busy, connect, fail, error, chosen = false }:
 
 // The first computer deploys Nova Connect once, on the person's own Cloudflare account. `chosen` when the person said
 // so (TwoDoors): the question is already answered.
-export function FirstComputer({ fail, chosen = false }: { fail: (why: string) => void; chosen?: boolean }) {
+export function FirstComputer({ chosen = false }: { chosen?: boolean }) {
+  const [error, fail] = useState("");
+  const attempt = useRef(0);
+  async function setup() {
+    const id = ++attempt.current;
+    fail("");
+    try {
+      await window.nova.openExternal(DEPLOY_CONNECT);
+    } catch (e) {
+      if (id === attempt.current) fail(reason(e));
+    }
+  }
   return <div className="connectFirst" role="group" aria-label="First computer">
       {!chosen && <p className="connectAsk">First computer?</p>}
       <p>Nova Connect runs on your own free Cloudflare account. Set it up once, then connect each computer to it.</p>
       <div className="connectActions">
-        <button type="button" className="sq" onClick={() => window.nova.openExternal(DEPLOY_CONNECT).catch((e) => fail(reason(e)))}>
+        <button type="button" className="sq" onClick={setup}>
           Set up Nova Connect
         </button>
       </div>
+      {error && <span className="red" role="status">{error}</span>}
       <p>When Cloudflare finishes, click Visit (top right), then click Open in Nova. If Cloudflare says the name already
         exists, it is already set up: do not rename it. Connect to it above.</p>
     </div>;
@@ -5787,7 +5798,7 @@ export function TwoDoors({ busy, connect, fail, error }: {
         I already use Nova on another computer
       </button>
     </div>
-    {door === "first" && <FirstComputer fail={fail} chosen />}
+    {door === "first" && <FirstComputer chosen />}
     {door === "other" && <ConnectElsewhere chosen busy={busy} connect={connect} fail={fail} error={error} />}
   </>;
 }
