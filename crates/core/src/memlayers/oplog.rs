@@ -198,19 +198,7 @@ pub fn project_key(folder: &str) -> String {
             Err(_) => continue,
         };
         let text = std::fs::read_to_string(config).unwrap_or_default();
-        let mut origin = false;
-        let mut urls = vec![];
-        for line in text.lines().map(str::trim) {
-            if line.starts_with('[') {
-                origin = line == "[remote \"origin\"]";
-            } else if let Some(u) = line.strip_prefix("url").map(str::trim_start) {
-                if let Some(u) = u.strip_prefix('=') {
-                    urls.push((!origin, u.trim().to_string()));
-                }
-            }
-        }
-        crate::sort::by_key(&mut urls, |u| u.0);
-        let Some(remote) = urls.first().and_then(|(_, u)| remote(u)) else {
+        let Some(remote) = config_remote(&text).and_then(remote) else {
             break;
         };
         let inner = norm(&path.strip_prefix(dir).unwrap_or(path).to_string_lossy());
@@ -240,14 +228,90 @@ pub fn project_repo(key: &str) -> &str {
     }
 }
 
-/// `https://user@Host:443/Owner/Repo.git` and `git@host:owner/repo` alike as `host/owner/repo`.
+fn config_remote(text: &str) -> Option<&str> {
+    let mut section = None;
+    let mut first = None;
+    for line in text.lines().map(str::trim) {
+        // A continued value can make the next physical line look like a section or URL.
+        if line.ends_with('\\') {
+            return None;
+        }
+        if line.starts_with('[') {
+            section = remote_section(line);
+            continue;
+        }
+        let (Some(name), Some((key, value))) = (section, line.split_once('=')) else {
+            continue;
+        };
+        if !key.trim_end().eq_ignore_ascii_case("url") {
+            continue;
+        }
+        let value = value.trim();
+        let url = match value.strip_prefix('"') {
+            Some(quoted) => {
+                let (url, tail) = quoted.split_once('"')?;
+                if !config_line_end(tail) {
+                    return None;
+                }
+                url
+            }
+            None => value.split([';', '#']).next()?.trim_end(),
+        };
+        if name == "origin" {
+            return Some(url);
+        }
+        first.get_or_insert(url);
+    }
+    first
+}
+
+fn config_line_end(tail: &str) -> bool {
+    let tail = tail.trim_start();
+    tail.is_empty() || tail.starts_with([';', '#'])
+}
+
+fn remote_section(line: &str) -> Option<&str> {
+    let (section, tail) = line.strip_prefix('[')?.split_once("\"]")?;
+    if !config_line_end(tail) {
+        return None;
+    }
+    let (kind, name) = section.split_once(char::is_whitespace)?;
+    let name = name.trim_start().strip_prefix('"')?;
+    (kind.eq_ignore_ascii_case("remote") && !name.is_empty()).then_some(name)
+}
+
+/// Only network URLs and scp-like remotes can supply a portable identity.
 fn remote(url: &str) -> Option<String> {
-    let rest = match url.split_once("://") {
-        Some((_, r)) => r.to_string(),
-        None => url.replacen(':', "/", 1),
+    let url = url.split(['?', '#']).next()?;
+    let (prefix, rest) = url.split_once(':')?;
+    if url.contains(['\\', '"']) || url.contains(char::is_control) {
+        return None;
+    }
+    let scheme = matches!(
+        prefix.to_ascii_lowercase().as_str(),
+        "https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git"
+    );
+    let parsed;
+    let (host, path) = if let Some(rest) = rest.strip_prefix("//") {
+        if !scheme || rest.starts_with('/') {
+            return None;
+        }
+        parsed = url::Url::parse(url).ok()?;
+        (parsed.host_str()?, parsed.path())
+    } else {
+        // A drive letter is ambiguous even for drive-relative paths like C:repo.
+        if prefix.len() <= 1
+            || prefix.contains('/')
+            || prefix.contains(char::is_whitespace)
+            || rest.starts_with(':')
+            || rest.contains('@')
+            || prefix.eq_ignore_ascii_case("file")
+            || (scheme && rest.starts_with('/'))
+        {
+            return None;
+        }
+        (prefix.rsplit('@').next()?, rest)
     };
-    let (host, path) = rest.split_once('/')?;
-    let host = host.rsplit('@').next()?.split(':').next()?;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}").to_lowercase())
@@ -561,6 +625,29 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
         .filter(|v| !v.is_empty()))
 }
 
+/// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
+fn thread_project_key(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    let cached: Option<String> = c
+        .prepare_cached("SELECT project FROM sync_thread_project WHERE id=?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    if cached.is_some() {
+        return Ok(cached);
+    }
+    let folder: Option<String> = c
+        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
+        .query_row([id], |r| r.get(0))?;
+    let Some(folder) = folder.filter(|f| !f.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let key = project_key(&folder);
+    c.execute(
+        "INSERT INTO sync_thread_project(id,project) VALUES(?1,?2)",
+        params![id, key],
+    )?;
+    Ok(Some(key))
+}
+
 /// Thread `id` as its `thread` op carries it; `None` for a thread that is gone or imported (read-only, never synced).
 fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<ThreadBody>> {
     type Row = (
@@ -646,18 +733,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     let (origin, project) = match (&dm, owner) {
         (Some(_), _) | (None, Some((_, _, true))) => (None, None),
         (None, Some((device, project, false))) => (Some(device), project),
-        (None, None) => {
-            let folder: Option<String> =
-                c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
-                    r.get(0)
-                })?;
-            let scope = crate::matememory::project_scope(folder.as_deref());
-            let project = match scope {
-                Some(s) => Some(uid_of(c, "project", &s)?),
-                None => None,
-            };
-            (Some(device(c)?), project)
-        }
+        (None, None) => (Some(device(c)?), thread_project_key(c, id)?),
     };
     Ok(Some(ThreadBody {
         title,

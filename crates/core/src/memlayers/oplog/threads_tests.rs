@@ -1884,3 +1884,242 @@ fn a_pilots_dm_carries_its_memory_when_both_computers_opened_it_offline() {
     assert!(recalls(other));
     assert_eq!(bodies(&mac, other).len(), 2);
 }
+
+/// `git` in `dir`, with no system or global config.
+fn run_git(dir: &std::path::Path, args: &[&str]) {
+    let mut cmd = std::process::Command::new("git");
+    crate::process::hide_console(&mut cmd);
+    let result = cmd
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", dir.join("empty"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+fn linked_project_follows_folder_edits_without_rekeying_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| run_git(dir.path(), args);
+    git(&["init", "--bare", "source"]);
+    let ssh = dir.path().join("first");
+    let https = dir.path().join("second");
+    let folder = ssh.to_str().unwrap();
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let t = pc.create_thread("Review", "codex", None).unwrap();
+    pc.add_message(t, "user", "text", "check").unwrap();
+    let send = || {
+        pc.log_linked_conversations().unwrap();
+        sync(&pc, &mac)
+    };
+    assert!(send() > 0);
+    let copy = titled(&mac, "Review");
+    let project = || {
+        let owner = mac.thread_owner(copy).unwrap().unwrap();
+        assert_eq!(owner.device, pc.mem_device().unwrap());
+        assert_eq!(mac.thread_project(copy), None);
+        owner.project
+    };
+    assert_eq!(project(), None);
+
+    // Memory already knows this folder from before the checkout existed.
+    let memory = pc.sync_uid("project", folder).unwrap();
+    assert!(memory.starts_with("path:"));
+    for (name, url) in [
+        ("first", "git@example.org:Team/Tool.git"),
+        ("second", "https://reader@example.org/team/tool.git"),
+    ] {
+        git(&["clone", "source", name]);
+        git(&["-C", name, "remote", "set-url", "origin", url]);
+    }
+    let local = super::project_key(https.to_str().unwrap());
+    assert_eq!(local, "git:example.org/team/tool");
+    pc.set_thread_project(t, Some(folder)).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project(), Some(local.clone()));
+    // A rename reuses the assignment. Selecting the folder again refreshes it.
+    git(&[
+        "-C",
+        "first",
+        "remote",
+        "set-url",
+        "origin",
+        "git@example.org:team/new.git",
+    ]);
+    pc.rename_thread(t, "Revised").unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project(), Some(local));
+    pc.set_thread_project(t, Some(folder)).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project().as_deref(), Some("git:example.org/team/new"));
+    assert_eq!(pc.sync_uid("project", folder).unwrap(), memory);
+    assert_eq!(send(), 0);
+
+    git(&[
+        "-C",
+        "second",
+        "remote",
+        "set-url",
+        "origin",
+        "https://example.org/team/other.git",
+    ]);
+    pc.set_thread_project(t, https.to_str()).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project().as_deref(), Some("git:example.org/team/other"));
+    pc.set_thread_project(t, dir.path().to_str()).unwrap();
+    assert_eq!(send(), 1);
+    let key = project().unwrap();
+    assert!(key.starts_with("path:"));
+    assert!(!key.contains(dir.path().to_str().unwrap()));
+    assert!(pc
+        .mem_ops_since(&pc.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .all(|op| !op
+            .body
+            .contains(dir.path().file_name().unwrap().to_str().unwrap())));
+    pc.set_thread_project(t, None).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project(), None);
+    assert_eq!(pc.thread_owner(t).unwrap(), None);
+    mac.log_linked_conversations().unwrap();
+    assert_eq!(sync(&mac, &pc), 0);
+}
+
+/// Chats that synced before folder changes travelled keep, on the other computer, the project an older build sent:
+/// none when the folder came after the first sync, or memory's key from before the checkout had a remote. Once per
+/// computer, as its store opens, each chat it owns that already synced is offered again with its project worked out
+/// afresh: the copies converge on one exchange, a chat whose project was right sends nothing, another computer's chat
+/// is never offered, a stop before the mark is written leaves nothing marked, and opening again changes nothing.
+#[test]
+fn an_upgrade_offers_each_synced_chat_this_computer_owns_again_with_its_current_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| run_git(dir.path(), args);
+    let folder = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let db = dir.path().join("sequence.db");
+    let dirty = |s: &Store| -> Vec<i64> {
+        s.conn
+            .prepare("SELECT id FROM sync_threads_dirty ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let mac = Store::memory_db().unwrap();
+    let send = |pc: &Store| {
+        pc.log_linked_conversations().unwrap();
+        sync(pc, &mac)
+    };
+    let project = |title: &str| {
+        let owner = mac.thread_owner(titled(&mac, title)).unwrap().unwrap();
+        owner.project
+    };
+    let theirs = mac.create_thread("Theirs", "codex", None).unwrap();
+    mac.add_message(theirs, "user", "text", "elsewhere")
+        .unwrap();
+    mac.log_linked_conversations().unwrap();
+
+    let pc = Store::open(&db).unwrap();
+    assert!(sync(&mac, &pc) > 0);
+    assert!(pc.thread_owner(titled(&pc, "Theirs")).unwrap().is_some());
+    let made = |title: &str| {
+        let t = pc.create_thread(title, "codex", None).unwrap();
+        pc.add_message(t, "user", "text", "check").unwrap();
+        t
+    };
+    // Memory's key for the first folder, made before its checkout had a remote: what an older build sent.
+    let memory = pc.sync_uid("project", &folder("first")).unwrap();
+    assert!(memory.starts_with("path:"));
+    git(&["init", "--bare", "source"]);
+    for (name, url) in [
+        ("first", "git@example.org:team/tool.git"),
+        ("second", "https://example.org/team/other.git"),
+    ] {
+        git(&["clone", "source", name]);
+        git(&["-C", name, "remote", "set-url", "origin", url]);
+    }
+    let (stale, missing, current) = (made("Stale"), made("Missing"), made("Current"));
+    pc.set_thread_project(current, Some(&folder("second")))
+        .unwrap();
+    assert!(send(&pc) > 0);
+    assert_eq!(
+        project("Current").as_deref(),
+        Some("git:example.org/team/other")
+    );
+    assert_eq!(project("Missing"), None);
+    pc.set_thread_project(stale, Some(&folder("first")))
+        .unwrap();
+    pc.conn
+        .execute(
+            "INSERT INTO sync_thread_project(id,project) VALUES(?1,?2)",
+            rusqlite::params![stale, memory],
+        )
+        .unwrap();
+    // Nor did an older build offer a chat again when only its folder changed.
+    pc.set_thread_project(missing, Some(&folder("second")))
+        .unwrap();
+    pc.conn
+        .execute("DELETE FROM sync_threads_dirty WHERE id=?1", [missing])
+        .unwrap();
+    assert_eq!(send(&pc), 1);
+    assert_eq!(project("Stale"), Some(memory));
+    assert_eq!(project("Missing"), None);
+    assert_eq!(dirty(&pc), Vec::<i64>::new());
+
+    // The upgrade: this computer's store from before its chats were offered again.
+    pc.conn
+        .execute(
+            "DELETE FROM app_kv WHERE key='sync.thread_project_keys'",
+            [],
+        )
+        .unwrap();
+    drop(pc);
+    let pc = Store::open(&db).unwrap();
+    assert_eq!(
+        dirty(&pc),
+        [stale, missing, current],
+        "each chat this computer owns, never a copy"
+    );
+    assert_eq!(send(&pc), 2, "one op for each chat whose project changed");
+    assert_eq!(
+        project("Stale").as_deref(),
+        Some("git:example.org/team/tool")
+    );
+    assert_eq!(
+        project("Missing").as_deref(),
+        Some("git:example.org/team/other")
+    );
+    assert_eq!(
+        project("Current").as_deref(),
+        Some("git:example.org/team/other")
+    );
+    drop(pc);
+    let pc = Store::open(&db).unwrap();
+    assert_eq!(dirty(&pc), Vec::<i64>::new(), "once per computer");
+    assert_eq!(send(&pc), 0);
+
+    // A stop before the mark is written leaves nothing marked; the next open does it all, and again is harmless.
+    pc.conn
+        .execute_batch(
+            "DELETE FROM app_kv WHERE key='sync.thread_project_keys';
+             CREATE TRIGGER stop_mark BEFORE INSERT ON app_kv WHEN NEW.key='sync.thread_project_keys'
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+        )
+        .unwrap();
+    drop(pc);
+    assert!(Store::open(&db).is_err());
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch("DROP TRIGGER stop_mark").unwrap();
+    let marked: i64 = raw
+        .query_row("SELECT count(*) FROM sync_threads_dirty", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(marked, 0);
+    drop(raw);
+    let pc = Store::open(&db).unwrap();
+    assert_eq!(dirty(&pc), [stale, missing, current]);
+    assert_eq!(send(&pc), 0);
+}

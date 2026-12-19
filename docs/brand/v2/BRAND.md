@@ -339,11 +339,10 @@ Never recolour it with an accent, stretch it or add effects.
   clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop. The band
   peaks at `--t1` and ebbs only halfway to `--t2` (an even mix of the two, set on `.shimmer`), so the running words read at 12:1 or more in light and
   dark, never fainter than the settled lines above them.
-- **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
-  in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
-  step stand as the reply under the run, and the line under them keeps the clock. When the turn ends the run folds to
-  one "Worked for" line that opens to all of it, and the last words show once, as the reply. Previews and cards the
-  turn shows stay out of the fold, in their place before or among the reply's words.
+- **A live run stays open.** Narration has the same size and contrast as the reply. Consecutive reads and
+  completed commands form separate groups that open to their steps. A running command stays on its own line.
+  When the turn ends, one "Worked for" line opens the steps and short progress notes in order. Reports, previews,
+  cards and the final reply stay visible in their original places, even when more checks follow.
 - **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.
