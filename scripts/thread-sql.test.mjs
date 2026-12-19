@@ -24,9 +24,9 @@ const existing = {
   "crates/core/src/matememory.rs": "d32be29fe77925bf",
   "crates/core/src/memfacts.rs": "85a53f4e9752bc9e",
   "crates/core/src/memlayers.rs": "bac0f8fef6a14948",
-  // The reply-binding triggers there split a reply where the declared phase changes (CORE-API, Reply phase); no new
-  // query, the same triggers under new names.
-  "crates/core/src/memlayers/oplog.rs": "393d9c14b6b8ba09",
+  // The reply-binding triggers there split a reply where the declared phase changes (CORE-API, Reply phase), reading
+  // the reply's phase past its undeclared pieces; no new query, the same triggers under new names.
+  "crates/core/src/memlayers/oplog.rs": "3f58bc2631acf638",
   "crates/core/src/memlayers/oplog/sweep_tests.rs": "29f814c3c378b856",
   "crates/core/src/memlayers/oplog/threads_tests.rs": "c5f9ff431cc740ac",
   "crates/core/src/memlayers/oplog/uid_tests.rs": "1565c6c608821dba",
