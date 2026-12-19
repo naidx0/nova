@@ -1377,12 +1377,17 @@ try {
     await page.locator("textarea").fill("NARRATE UNTIL " + hold);
     await click("Send");
     await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
-    const run = page.locator(".transcript section[data-turn]").last().locator(".steps");
+    // The streamed words can land under the newest turn the thread has loaded before this turn and its steps are in,
+    // so the run read is this request's, once every step and word it said is there.
+    const words = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
+      "Confirmed. One more search"];
+    const run = words.reduce((steps, w) => steps.filter({ hasText: w }),
+      page.locator(".transcript section[data-turn]").filter({ hasText: "NARRATE UNTIL " + hold }).locator(".steps"));
+    await run.waitFor();
     assert.equal(await run.getAttribute("class"), "steps live");
     const said = await run.innerText();
     assert.doesNotMatch(said, /Worked for|\d steps?\n/);
-    const order = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
-      "Confirmed. One more search"].map((words) => said.indexOf(words));
+    const order = words.map((w) => said.indexOf(w));
     assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || n > order[i - 1]), "every step and word in order: " + order);
     await snap("live-work");
     writeFileSync(hold, "");
