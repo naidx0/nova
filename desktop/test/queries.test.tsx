@@ -21,6 +21,29 @@ function fixture() {
   return { store, reads, watch, event, frames };
 }
 
+test("a tool finishing after text does not start a new paragraph, but another call does", () => {
+  const { store, event } = fixture();
+  const step = (id: string) => store.dispatch("thread://event", { thread_id: 1, event: { type: "step", id } });
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  step("c1");
+  event(1, "text", "First ");
+  store.flush();
+  step("c1");
+  event(1, "text", "second");
+  step("c2");
+  event(1, "text", "Next");
+  store.flush();
+  assert.deepEqual(live.getSnapshot()?.breaks, [12]);
+  event(1, "done");
+  event(1, "text", "New");
+  step("c1");
+  event(1, "text", "turn");
+  store.flush();
+  assert.deepEqual(live.getSnapshot()?.breaks, [3]);
+  stop();
+});
+
 test("live boundaries survive frame batching and clear on a new turn", () => {
   const { store, event, frames } = fixture();
   const live = store.live("1");
