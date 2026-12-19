@@ -14,6 +14,14 @@ default-filter = 'not (test(=memory_recall_eval::recall_at_5000_notes_holds_its_
 [profile.nightly]
 default-filter = 'all()'
 
+# Each two_computers test starts its own relay and peers. Keep them serial across nextest processes.
+[test-groups.device-relay]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'binary_id(=seq-shell::two_computers)'
+test-group = 'device-relay'
+
 # Timing-ratio tests measure wall time against a baseline, so they run alone: a parallel neighbour is noise to them,
 # not a reason to loosen the budget. `threads-required = "num-cpus"` takes the whole runner for the test.
 [[profile.default.overrides]]

@@ -1023,6 +1023,14 @@ fn root(tag: &str) -> PathBuf {
 
 /// One real-network check at a time: a relay and two pumping processes each starve the others under parallel load.
 fn serial() -> std::sync::MutexGuard<'static, ()> {
+    // Nextest runs each case in its own process, outside the reach of the libtest mutex.
+    if envv("NEXTEST_RUN_ID").is_some() {
+        assert_eq!(
+            envv("NEXTEST_TEST_GROUP_SLOT").as_deref(),
+            Some("0"),
+            "relay tests must share a single nextest group slot"
+        );
+    }
     static S: Mutex<()> = Mutex::new(());
     S.lock().unwrap_or_else(|e| e.into_inner())
 }
