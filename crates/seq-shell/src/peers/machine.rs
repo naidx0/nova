@@ -1975,9 +1975,9 @@ impl Machine {
             .map(|(c, h)| (c, &h.meta))
             .chain(self.joined.iter().map(|(c, j)| (c, &j.meta)))
             .filter(|(c, m)| {
-                // A link's chat with no work folder is taken too, and fails at once (538); never held.
-                m.project.as_ref().is_some_and(|p| p.is_dir())
-                    || (self.hosted.contains_key(*c) && self.device_of_chat(c).is_some())
+                // Either end of a device link can receive a signed checkout. queue_runs validates
+                // that placement or refuses a missing folder before starting anything.
+                m.project.as_ref().is_some_and(|p| p.is_dir()) || self.device_of_chat(c).is_some()
             })
             .map(|(c, _)| c.clone())
             .collect()
