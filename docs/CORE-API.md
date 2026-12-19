@@ -5761,7 +5761,11 @@ prompt's signed `PilotEnvelope`, never on a frame of its own: `origin_thread_uid
 (`Store::sync_uid("thread", id)`); `origin_title`, its title; `work_folder`, a path on the computer that runs it, sent
 only for a thread started there (New on a computer: `create_thread_on` with a `device` keeps the folder picked there
 under `run_on_folder:<thread id>` as that computer's key and the path, tab-separated, and sends it to that computer
-only). The sender keeps only the parts that pass (an id; one plain line of at most 200 characters; a one-line path), and
+only). `work_repo` is the repository that computer reported for that folder (`host/owner/repo`, kept under
+`run_on_repo:<thread id>`), sent with every prompt of that thread and only with a `work_folder`. Before each run the
+computer that runs it reads its own folder's repository (`memlayers::project_key`) and refuses a folder that is no
+longer a checkout of it: nothing runs, and the asker's run fails with `The folder on that computer is no longer a
+checkout of <repo>. Open the repository there again, then start a new thread.` The sender keeps only the parts that pass (an id; one plain line of at most 200 characters; a one-line path), and
 the envelope refuses any other. A place is taken only from a member of the person's device circle, the computers the env
 channel answers: a remote link's ask runs as one with none. `SocialFrame::DeviceAsk` is an older computer's side frame:
 it is still checked and parsed, but the app sends none and reads nothing from it (it could arrive before or after its
@@ -6356,7 +6360,7 @@ omit it. A continuation requires `origin_thread_uid` and omits `work_folder`.
   "allowed_tools": ["Read", "Bash"], "skills": ["review"],
   "memory_slice": [{ "scope": "project", "key": "tone", "body": "direct" }],
   "origin_thread": 42, "origin_thread_uid": "ab12-t1", "origin_title": "Fix the site",
-  "work_folder": "/tmp/nova" }
+  "work_folder": "/tmp/nova", "work_repo": "github.com/acme/widget" }
 // MemorySliceEntry is scope, key, body only (all non-empty; no secrets).
 // PresenceEvent. capabilities is Vec<String> (opaque tokens). It is not MachineCapabilities.
 { "device_id": "01234567-89ab-7cde-8f01-23456789abce",

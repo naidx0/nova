@@ -437,6 +437,9 @@ pub struct DevicePlace {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
+    /// The repository `folder` was reported as on the computer that runs it (`host/owner/repo`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 impl DevicePlace {
@@ -446,10 +449,14 @@ impl DevicePlace {
 
     /// What of it may be taken from the wire: an id, one plain line, a path of one line; the rest is left out.
     pub fn checked(self) -> DevicePlace {
+        let folder = self.folder.filter(|f| plain_line(f, MAX_FOLDER_CHARS));
         DevicePlace {
             thread: self.thread.filter(|t| device_id_ok(t)),
             title: self.title.filter(|t| plain_line(t, MAX_TITLE_CHARS)),
-            folder: self.folder.filter(|f| plain_line(f, MAX_FOLDER_CHARS)),
+            // A repository names what a folder is: none without one.
+            repo: (self.repo.filter(|r| plain_line(r, MAX_TITLE_CHARS)))
+                .filter(|_| folder.is_some()),
+            folder,
         }
     }
 }

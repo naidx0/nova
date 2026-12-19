@@ -182,6 +182,10 @@ pub struct PilotEnvelope {
     pub origin_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_folder: Option<String>,
+    /// The repository `work_folder` was reported as there (`host/owner/repo`): the runner refuses the prompt when the
+    /// folder is no longer a checkout of it. Only with a `work_folder`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_repo: Option<String>,
 }
 
 fn signing_bytes(body: &str) -> Vec<u8> {
@@ -285,6 +289,14 @@ impl PilotEnvelope {
         if let Some(ref folder) = self.work_folder {
             if !clean_single_line(folder) {
                 return Err(PilotEnvelopeError::InvalidField("work_folder"));
+            }
+        }
+        if let Some(ref repo) = self.work_repo {
+            if self.work_folder.is_none()
+                || !clean_single_line(repo)
+                || repo.len() > MAX_TITLE_CHARS
+            {
+                return Err(PilotEnvelopeError::InvalidField("work_repo"));
             }
         }
         Ok(())
@@ -537,6 +549,7 @@ mod tests {
             origin_thread_uid: Some("ab12-t1".into()),
             origin_title: Some("Fix the site".into()),
             work_folder: Some("/tmp/nova".into()),
+            work_repo: None,
         }
     }
 
@@ -592,6 +605,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: None,
+            work_repo: None,
             ..pe
         };
         let signed_m = SignedPilotEnvelope::seal(&mac, &machine).unwrap();
@@ -894,9 +908,19 @@ mod tests {
             },
             "effort",
         );
+        // A repository names what a folder is: never on its own.
+        assert_invalid(
+            PilotEnvelope {
+                work_folder: None,
+                work_repo: Some("github.com/acme/comet".into()),
+                ..base.clone()
+            },
+            "work_repo",
+        );
         assert_invalid(
             PilotEnvelope {
                 work_folder: Some("/tmp/\u{E0001}".into()),
+                work_repo: None,
                 ..base.clone()
             },
             "work_folder",

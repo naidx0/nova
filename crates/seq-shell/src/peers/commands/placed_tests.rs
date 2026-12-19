@@ -170,6 +170,7 @@ fn ask(run: &str, folder: &Path, placed: bool) -> RunRequest {
         place: seq_peer::social::DevicePlace {
             thread: Some("u1".into()),
             folder: placed.then_some(f),
+            repo: None,
             title: Some("Site".into()),
         },
         fetch: FetchConfig::default(),

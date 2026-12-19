@@ -1732,7 +1732,7 @@ pub enum RunRoute {
     Elsewhere(String),
 }
 
-pub(crate) use sequence_core::store::{run_on_folder_key, run_on_key};
+pub(crate) use sequence_core::store::run_on_key;
 
 /// The linked computer thread `thread_id` is pinned to run on (Run here, New on another computer), if any.
 pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
@@ -1740,19 +1740,17 @@ pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<
 }
 
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
-/// named as it is here, and the folder it was started in there, when it was started there.
+/// named as it is here, and the folder it was started in there, when it was started there, with the repository that
+/// computer reported for it: every prompt carries it, so that computer refuses a folder that is no longer a checkout of it.
 pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
-    let folder = (s.kv(&run_on_folder_key(thread_id)).ok().flatten())
-        .and_then(|v| {
-            v.split_once('\t')
-                .map(|(k, f)| (k.to_string(), f.to_string()))
-        })
-        .filter(|(k, _)| k == key)
-        .map(|(_, f)| f);
+    let there = (s.run_on_project(thread_id).ok().flatten()).filter(|p| p.device == key);
     DevicePlace {
         thread: s.sync_uid("thread", &thread_id.to_string()).ok(),
         title: s.thread(thread_id).ok().flatten().map(|t| t.title),
-        folder,
+        repo: (there.as_ref())
+            .and_then(|p| p.project.strip_prefix("git:"))
+            .map(str::to_string),
+        folder: there.map(|p| p.folder),
     }
 }
 
@@ -3995,6 +3993,7 @@ impl Machine {
             origin_thread_uid: place.thread,
             origin_title: place.title,
             work_folder: place.folder,
+            work_repo: place.repo,
         })
     }
 
@@ -4113,6 +4112,7 @@ impl Machine {
                     thread: e.origin_thread_uid.clone(),
                     title: e.origin_title.clone(),
                     folder: e.work_folder.clone(),
+                    repo: e.work_repo.clone(),
                 };
             }
         }
@@ -15815,6 +15815,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: None,
+            work_repo: None,
         }
     }
 
@@ -16074,6 +16075,7 @@ mod tests {
                     thread: Some(thread.into()),
                     title: Some(title.into()),
                     folder: None,
+                    repo: None,
                 },
             })
             .unwrap();
