@@ -301,8 +301,14 @@ test("Run again is available only in the folder that owns the selected action", 
   let first = true;
   const project = folder => ({ ...projectActions("Build"), folder,
     runs: [{ id: folder === "/a" ? 31 : 32, name: "Build", command: "build " + folder, folder, state: "succeeded" }] });
-  onTestFinished(() => { runs.delete(31); runs.delete(32); });
+  const rerun = Promise.withResolvers();
+  const open = vi.fn();
+  onTestFinished(() => {
+    for (const id of [31, 32, 33]) runs.delete(id);
+    localStorage.removeItem("actions.last:/b");
+  });
   window.nova.call.mockImplementation(async (method, args) => {
+    if (method === "actions.run") return rerun.promise;
     if (method === "actions.output") return { data: "", end: 0 };
     if (method === "actions.list") {
       if (args.project === "/b") return next.promise;
@@ -312,7 +318,7 @@ test("Run again is available only in the folder that owns the selected action", 
     throw Error(method);
   });
   const terminal = project => act(async () => {
-    root.render(<TerminalTool scope={{ project }} run={31} theme="light" open={vi.fn()} />);
+    root.render(<TerminalTool scope={{ project }} run={31} theme="light" open={open} />);
   });
   await terminal("/a");
   expect(host.querySelector(".runHead")?.textContent).toContain("build /a");
@@ -330,4 +336,11 @@ test("Run again is available only in the folder that owns the selected action", 
   await act(async () => host.querySelector('button[title^="build /b"]').click());
   expect(host.querySelector(".runHead").textContent).toContain("build /b");
   expect(host.textContent).toContain("Run again");
+  // Imported chats can open Terminal without a header Actions button.
+  await act(async () => host.querySelector(".runHead button").click());
+  expect(window.nova.call).toHaveBeenCalledWith("actions.run", { project: "/b", name: "Build" });
+  await terminal("/a");
+  await act(async () => rerun.resolve({ ...project("/b").runs[0], id: 33 }));
+  expect(runs.get(33).folder).toBe("/b");
+  expect(open).not.toHaveBeenCalled();
 });
