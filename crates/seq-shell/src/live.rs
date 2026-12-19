@@ -1325,7 +1325,13 @@ impl Live {
             // A run another of the person's computers placed in a folder here starts only in a folder this computer
             // still shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
             crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)?;
-            open_native_session(spec, Some(self)).await
+            let (mut session, resumed) = open_native_session(spec, Some(self)).await?;
+            // A provider removed during initialization must not receive the turn.
+            if let Err(error) = self.require_provider(agent) {
+                session.close().await;
+                return Err(error);
+            }
+            Ok((session, resumed))
         };
         let (session, resumed) = match started.await {
             Ok(opened) => opened,

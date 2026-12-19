@@ -117,6 +117,8 @@ pub struct Failover {
 }
 
 enum End {
+    /// The host withdrew the provider while a continuation was being prepared.
+    Refused(String),
     /// The turn finished (done, stopped, or the session ended).
     Finished,
     /// The agent ran out of usage and `candidates` are the agents to try next (empty only when the host pauses).
@@ -525,6 +527,11 @@ async fn drive_inner(
         });
     // Said once, on the switch that moves the start: "Starting on Claude" rather than "Continuing".
     let mut starting = first.is_some();
+    // Consent can change while the host checks connected services. A refusal is not a crash.
+    if let Err(message) = host.require_provider(&agent) {
+        *outcome = prompt_failed(&mut *session, message, stop, out, started).await;
+        return text;
+    }
     // A CLI that cannot take the prompt is a crash like any other: the thread moves on when it may.
     let initial_prompt = match first {
         Some(_) => Some(Ok(())),
@@ -569,22 +576,7 @@ async fn drive_inner(
             }
         }
         if first.is_none() {
-            session.close().await;
-            if stop_requested(stop) {
-                *outcome = Outcome::Stopped;
-                emit_exit(out, started, 0, true).await;
-                return text;
-            }
-            let stopped = tokio::select! {
-                _ = &mut *stop => true,
-                _ = out.send(AgentEvent::Error { message: e.to_string() }) => false,
-            };
-            if stopped || stop_requested(stop) {
-                *outcome = Outcome::Stopped;
-                emit_exit(out, started, 0, true).await;
-                return text;
-            }
-            emit_exit(out, started, 1, false).await;
+            *outcome = prompt_failed(&mut *session, e.to_string(), stop, out, started).await;
             return text;
         }
     }
@@ -614,6 +606,10 @@ async fn drive_inner(
         };
         let mut resumed = false;
         let (message, why, candidates) = match end {
+            End::Refused(message) => {
+                *outcome = prompt_failed(&mut *session, message, stop, out, started).await;
+                return text;
+            }
             End::Finished => break,
             End::Limit {
                 message,
@@ -694,6 +690,10 @@ async fn drive_inner(
                 Some(h) => h(&agent, &text),
                 None => prompt.to_string(),
             };
+            if let Err(message) = host.require_provider(&to) {
+                *outcome = prompt_failed(&mut *s, message, stop, out, started).await;
+                return text;
+            }
             let prompted = tokio::select! {
                 biased;
                 _ = &mut *stop => None,
@@ -902,6 +902,31 @@ async fn open_next(
         }
     }
     Next::None
+}
+
+/// Finish a failed prompt without a handoff. Stop still wins during shutdown.
+async fn prompt_failed(
+    session: &mut dyn Session,
+    message: String,
+    stop: &mut oneshot::Receiver<()>,
+    out: &mut Out<'_>,
+    started: Instant,
+) -> Outcome {
+    session.close().await;
+    if !stop_requested(stop) {
+        tokio::select! {
+            biased;
+            _ = &mut *stop => {}
+            _ = out.send(AgentEvent::Error { message: message.clone() }) => {}
+        }
+    }
+    if stop_requested(stop) {
+        emit_exit(out, started, 0, true).await;
+        Outcome::Stopped
+    } else {
+        emit_exit(out, started, 1, false).await;
+        Outcome::Failed(message)
+    }
 }
 
 /// Ask the agent to stop its turn, waiting at most [`INTERRUPT_GRACE`]: the caller ends the turn either way.
@@ -1229,6 +1254,9 @@ async fn turn(
                 }
                 if let Some(next) = next {
                     *continued += 1;
+                    if let Err(message) = host.require_provider(agent) {
+                        return End::Refused(message);
+                    }
                     let prompted = tokio::select! {
                         biased;
                         _ = &mut *stop => {
