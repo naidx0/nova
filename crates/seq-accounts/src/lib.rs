@@ -702,6 +702,7 @@ fn status_args(provider: &str) -> Option<&'static [&'static str]> {
 
 pub struct Accounts {
     db: Connection,
+    active_login: Option<String>,
     data_dir: PathBuf,
     user_home: PathBuf,
     /// Where endpoint keys are kept: the OS credential store, or a debug profile's test-only store
@@ -806,6 +807,7 @@ impl Accounts {
         tx.commit()?;
         Ok(Accounts {
             db,
+            active_login: None,
             data_dir,
             user_home: user_home.into(),
             store: seq_vault::default_store(),
@@ -913,7 +915,11 @@ impl Accounts {
         let provider = provider.id();
         let mut id = format!("acc_{provider}_{}", slug(label));
         let mut n = 1;
-        while self.get(&id).is_ok() {
+        while self
+            .db
+            .prepare("SELECT 1 FROM accounts WHERE id=?1")?
+            .exists([&id])?
+        {
             n += 1;
             id = format!("acc_{provider}_{}_{n}", slug(label));
         }
@@ -1016,11 +1022,41 @@ impl Accounts {
         Ok(v)
     }
 
+    /// Only the worker holding the account it just reserved can use that home during login.
+    pub fn for_login(mut self, account: &Account) -> Self {
+        self.active_login = Some(account.id.clone());
+        self
+    }
+
+    /// Add can offer to recover an interrupted attempt without making it a selectable account.
+    pub fn unfinished(&self) -> Result<Vec<(String, String, String)>> {
+        let mut rows = self.db.prepare(
+            "SELECT id,provider,label FROM accounts WHERE pending_login IS NOT NULL ORDER BY created_at, rowid",
+        )?;
+        let found = rows
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+
+    pub fn recover_login(&self, id: &str) -> Result<()> {
+        if self.db.execute(
+            "UPDATE accounts SET pending_login=NULL WHERE id=?1 AND pending_login IS NOT NULL",
+            [id],
+        )? != 1
+        {
+            return Err(Error::Invalid("Sign-in is no longer open".into()));
+        }
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Result<Account> {
         self.db
             .query_row(
-                &format!("SELECT {COLS} FROM accounts WHERE id=?1"),
-                [id],
+                &format!(
+                    "SELECT {COLS} FROM accounts WHERE id=?1 AND (pending_login IS NULL OR id=?2)"
+                ),
+                params![id, self.active_login],
                 Self::row,
             )
             .optional()?
@@ -1036,6 +1072,14 @@ impl Accounts {
     /// default next time, never on an account Nova picks), and every default naming the account goes with it. An
     /// endpoint account's key leaves the credential store.
     pub fn remove_with_pins(&self, id: &str) -> Result<Removed> {
+        if self.active_login.as_deref() != Some(id)
+            && self
+                .db
+                .prepare("SELECT 1 FROM accounts WHERE id=?1 AND pending_login IS NOT NULL")?
+                .exists([id])?
+        {
+            return Err(Error::NoAccount(id.into()));
+        }
         let key_ref: Option<String> = self
             .db
             .query_row("SELECT key_ref FROM accounts WHERE id=?1", [id], |r| {

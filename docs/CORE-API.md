@@ -6271,7 +6271,10 @@ use a string `thread` while shell operations take numeric `thread_id`.
   `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
   acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account
   stays out of lists and provider choices, including after a restart. Cancelling or closing the dialog discards
-  that attempt. Signing an existing account in again preserves its identity and needs no acknowledgement.
+  the pending request. Signing an existing account in again preserves its identity and needs no acknowledgement.
+  Add provider can recover an unfinished local sign-in. `accounts_unfinished` returns only `[{id, provider, name}]`
+  for idle providers. `accounts_recover({account_id})` explicitly adds one of those accounts, which may still
+  need sign-in. Until recovery, ordinary account lookup and launch by ID also exclude that account.
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
   preference, key bindings, `added` (provider IDs chosen on this computer) and `hidden`. The latter string array accepts `<provider>` and `<provider>/<model>` to hide
   picker entries, and `removed:<provider>` to also hide the Settings card and exclude the provider from new chats

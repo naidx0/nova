@@ -363,6 +363,8 @@ async fn connect_request(
             return Ok(None);
         }
     }
+    // Keep a new reservation out of recovery for the entire lifetime of its CLI.
+    let _lease = crate::provider_install::sign_in_lease(provider);
     let account = {
         let db = db()?;
         let n = db
@@ -375,7 +377,9 @@ async fn connect_request(
         db.begin_login(provider, &format!("Account {n}"))
             .map_err(e)?
     };
-    login_account(db, account, true, request, program, extra_env, on)
+    let reserved = account.clone();
+    let login_db = move || db().map(|db| db.for_login(&reserved));
+    login_account(login_db, account, true, request, program, extra_env, on)
         .await
         .map(Some)
 }
@@ -479,7 +483,7 @@ async fn login_account(
     extra_env: Vec<(String, String)>,
     on: std::sync::Arc<impl Fn(Connect) + Send + Sync + 'static>,
 ) -> R<seq_accounts::Account> {
-    let _sign_in_lease = crate::provider_install::sign_in_lease(&account.provider);
+    let _sign_in_lease = (!new).then(|| crate::provider_install::sign_in_lease(&account.provider));
     let args = login_args(&account.provider).ok_or("no one-click sign-in")?;
     let mut env = {
         let seq_providers::LoginFlow::Pty { env, .. } = db()?
@@ -838,6 +842,25 @@ impl Api {
             provider,
             &program,
         )
+    }
+
+    pub fn accounts_unfinished(&self) -> R<Vec<(String, String, String)>> {
+        let mut attempts = crate::accounts::db(self)?.unfinished().map_err(e)?;
+        attempts.retain(|(_, provider, _)| !crate::provider_install::signing_in(provider));
+        Ok(attempts)
+    }
+
+    pub fn accounts_recover(&self, account_id: &str) -> R<()> {
+        if !self
+            .accounts_unfinished()?
+            .iter()
+            .any(|(id, _, _)| id == account_id)
+        {
+            return Err("Sign-in is not available for recovery.".into());
+        }
+        crate::accounts::db(self)?
+            .recover_login(account_id)
+            .map_err(e)
     }
 
     pub fn accounts_confirm_login(&self, account_id: &str, request: &str) -> R<()> {

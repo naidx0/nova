@@ -1122,6 +1122,8 @@ export interface DesktopRpc {
   ];
   accounts_connect: [{ provider: string; request: string }, null];
   accounts_connect_own: [{ provider: string; request: string }, null];
+  accounts_unfinished: [{}, { id: string; provider: string; name: string }[]];
+  accounts_recover: [{ account_id: string }, null];
   accounts_confirm_login: [{ account_id: string; request: string }, null];
   accounts_sign_in_again: [{ account_id: string; request: string }, null];
   accounts_read_plans: [NoArgs, number];

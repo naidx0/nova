@@ -681,6 +681,16 @@ pub fn dispatch(
             });
             Value::Null
         }
+        "accounts_unfinished" => json!(api
+            .accounts_unfinished()?
+            .into_iter()
+            .map(|(id, provider, name)| json!({"id":id, "provider":provider, "name":name}))
+            .collect::<Vec<_>>()),
+        "accounts_recover" => {
+            api.accounts_recover(&s("account_id")?)?;
+            crate::usage_watch::notify_accounts_changed();
+            Value::Null
+        }
         "accounts_confirm_login" => {
             api.accounts_confirm_login(&s("account_id")?, &s("request")?)?;
             crate::usage_watch::notify_accounts_changed();

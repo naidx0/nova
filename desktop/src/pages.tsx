@@ -4724,6 +4724,7 @@ export function ProviderSettings({
   naming.current = name.trim();
   const active = providers.find((p) => p.id === selected);
   const canSignIn = !!active?.login?.length;
+  const unfinished = useQuery<DesktopRpc["accounts_unfinished"][1]>(adding && !active ? "accounts_unfinished" : "");
   const saved = accounts.flatMap((group) => group.accounts);
   const removed = (id: string) => hidden.includes(removedProvider(id));
   const cards = [...new Set([...providers.map(p => p.id), ...accounts.map(g => g.provider as string)])];
@@ -4912,6 +4913,26 @@ export function ProviderSettings({
                   Close
                 </button>
               </div>
+              {!!unfinished.data?.length && (
+                <>
+                  <b>Unfinished sign-ins</b>
+                  {unfinished.data.map(({ id, provider, name }) => (
+                    <button className="wide py-3!" key={id} disabled={!!busy}
+                      aria-label={"Recover " + nameOf(provider) + " " + name}
+                      onClick={() => run("Recovering account", async () => {
+                        await rpc("accounts_recover", { account_id: id });
+                        include?.(provider);
+                        clear();
+                        openProvider(provider);
+                        refresh();
+                      })}>
+                      <ProviderLogo id={provider} />
+                      {nameOf(provider)} <span className="truncate">{name}</span>
+                      <span className="ml-auto">Recover</span>
+                    </button>
+                  ))}
+                </>
+              )}
               {retained.map((id) => (
                 <button
                   className="wide py-3!"
