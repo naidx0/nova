@@ -838,7 +838,7 @@ fn room_placement_without_a_copy_cannot_authorize_a_preview() {
         id
     };
     let api = api_of(&a);
-    let mesh = api.v2_mesh_threads().unwrap();
+    let mesh = api.v2_mesh_threads(None).unwrap();
     let placed = mesh
         .projects
         .iter()
@@ -1738,7 +1738,7 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     }
     let api = api_of(&laptop);
     let preview_key = || {
-        api.v2_mesh_threads()
+        api.v2_mesh_threads(None)
             .unwrap()
             .projects
             .into_iter()

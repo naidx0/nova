@@ -79,12 +79,8 @@ const NO_PROJECT: &str = "No project";
 
 impl Api {
     /// Every thread on every one of the person's computers, by project across them and by Machine / Project.
-    pub fn v2_mesh_threads(&self) -> R<V2MeshThreads> {
-        self.mesh_for_preview(None)
-    }
-
-    /// A link in an open side conversation resolves only that thread, including when its parent is local.
-    pub fn mesh_for_preview(&self, preview: Option<i64>) -> R<V2MeshThreads> {
+    /// A preview selects one thread, including an open side conversation with a different owner.
+    pub fn v2_mesh_threads(&self, preview: Option<i64>) -> R<V2MeshThreads> {
         let devices = self.devices_list()?.devices;
         let linked: Vec<String> = devices
             .iter()
@@ -147,7 +143,34 @@ impl Api {
             let before = s.change_mark().map_err(crate::e)?;
             let updated = (snap.change_mark != Some(before))
                 .then(|| crate::sidebar::build_sidebar_snapshot(s));
-            let routes = s.thread_routes().map_err(crate::e)?;
+            let routes = if let Some(id) = preview {
+                let mut routes = HashMap::new();
+                if let Some(route) = s.preview_route(id).map_err(crate::e)? {
+                    // A delegation receipt or a remote pin is not authority to open this computer's port.
+                    let local = || -> R<bool> {
+                        let pinned = s
+                            .kv(&crate::peers::devices::run_on_key(id))
+                            .map_err(crate::e)?
+                            .is_some_and(|key| !key.trim().is_empty());
+                        let row = updated
+                            .as_ref()
+                            .unwrap_or(snap)
+                            .threads
+                            .iter()
+                            .find(|t| t.id == id);
+                        Ok(!pinned
+                            && row.is_some_and(|t| {
+                                sequence_core::sessions::check_local_resume(s, t).is_ok()
+                            }))
+                    };
+                    if route.owner.is_some() || local()? {
+                        routes.insert(id, route);
+                    }
+                }
+                routes
+            } else {
+                s.thread_routes().map_err(crate::e)?
+            };
             if before != s.change_mark().map_err(crate::e)? {
                 return Err("Threads changed while checking their computers. Try again.".into());
             }

@@ -798,7 +798,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             let id = get::<Option<String>>(p, "preview_thread")?
                 .map(|s| s.parse::<i64>().map_err(|_| "Invalid preview thread"))
                 .transpose()?;
-            json!(api.mesh_for_preview(id)?)
+            json!(api.v2_mesh_threads(id)?)
         }
         "v2_set_model_effort" => {
             api.v2_set_model_effort(get(p, "provider")?, get(p, "model")?, get(p, "effort")?)?;

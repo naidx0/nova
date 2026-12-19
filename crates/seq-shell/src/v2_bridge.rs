@@ -2055,7 +2055,7 @@ mod tests {
         let snap = api.v2_workbench_snapshot().unwrap();
         assert_eq!(snap.threads.len(), 1);
         assert_eq!(snap.threads[0].id, lead);
-        let mesh = api.v2_mesh_threads().unwrap();
+        let mesh = api.v2_mesh_threads(None).unwrap();
         let ids: Vec<_> = mesh
             .projects
             .iter()

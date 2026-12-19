@@ -600,7 +600,8 @@ already syncs; call it off the UI thread (store reads go through the read owner,
 blocking pool).
 
 - With `preview_thread`, return only that thread. This includes an open chat side thread, which resolves its own
-  links independently of its parent. A missing or archived row gives no match.
+  links independently of its parent. Missing and archived rows give no match. A remote pin or delegated
+  task without a confirmed copy cannot authorize a preview on this computer.
 - A thread's computer: the mesh checks the sidebar against `Store::thread_routes` and omits copies dropped since
   the sidebar read. Only a present row without a copy owner can be local. A copy uses its owner's machine key
   (confirmed `key`, else grouped by the log's `device` id with an empty row `machine_key`). A copy always has
