@@ -206,7 +206,7 @@ export class QueryStore {
   }
 
   private invalidate(entry: Entry, delay = 0) {
-    if (entry.archived || (this.paused && (entry.method === "detail" || entry.method === "home"))) return;
+    if (entry.archived || (this.paused && entry.method === "detail") || (this.offline && entry.method === "home")) return;
     if (!entry.listeners.size) {
       if (entry.reading) ++entry.generation;
       return;
