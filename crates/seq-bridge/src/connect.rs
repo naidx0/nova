@@ -1,9 +1,7 @@
 //! One Connect login, and at most one open Add a device invite, per authenticated desktop or headless bridge.
 use crate::boot;
 use seq_shell::{
-    account::{
-        check_code, refresh, AccountStatus, DeviceState, Login, Machine, MachineState, Signin,
-    },
+    account::{check_code, refresh, AccountStatus, Login, Machine, MachineState, Signin},
     connect_invite::Invites,
     e,
     peers::{connect, KeyId},
@@ -113,7 +111,7 @@ fn standing(
                 (Some(t), Some(o)) if t < o => (
                     Standing::Update,
                     format!(
-                        "{name} runs Nova {}, this computer runs {ours}. Update it so threads and previews keep working.",
+                        "{name} runs release {}, this computer runs {ours}. Update it so threads and previews keep working.",
                         theirs.unwrap_or_default()
                     ),
                 ),
@@ -125,7 +123,7 @@ fn standing(
             ),
             _ => (
                 Standing::Connecting,
-                format!("{name} is allowed in your account. The link starts once Nova is open on it."),
+                format!("{name} is allowed in your account. The link starts once the app is open on it."),
             ),
         },
         (true, MachineState::Active, false) => (
@@ -439,6 +437,7 @@ pub fn headless() -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seq_shell::account::DeviceState;
     use sequence_core::sync::Mutex;
 
     /// RFC 8032's first three test public keys: real points, none weak.

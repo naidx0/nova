@@ -156,10 +156,10 @@ test("each computer state reads as one plain word with its own tone", () => {
 
 test("Copy diagnostics puts the computer, its state, its reason and the test result on the clipboard", async () => {
   const report = { ...reachable, reachable: false, transport: "mailbox" as const, rtt_ms: null, providers: [],
-    problem: "Studio is offline.", hint: "Open Nova on Studio." };
+    problem: "Studio is offline.", hint: "Open the app on Studio." };
   const text = diag.diagnostics({ name: "Studio", word: "Offline", reason: "Studio is asleep." }, report);
   for (const part of ["Studio", "State: Offline", "Studio is asleep.", "Reachable: no", "Path: No live link",
-    "Problem: Studio is offline.", "Hint: Open Nova on Studio.", "Version: 1.2.3"])
+    "Problem: Studio is offline.", "Hint: Open the app on Studio.", "Version: 1.2.3"])
     assert.ok(text.includes(part), part);
   const html = renderToStaticMarkup(<diag.PingReport report={report} about={{ name: "Studio", word: "Offline", reason: "" }} />);
   assert.match(html, /Copy diagnostics/);

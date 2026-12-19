@@ -36,12 +36,12 @@ writeFileSync(join(world, "main.cjs"), `
   const rows = [
     row("here", "Desk", "this", "Active", true, { reason: "You are using this computer." }),
     row("birch", "Birch", "online", "Active", true, { reason: "Birch is linked and answering." }),
-    row("elm", "Elm", "connecting", "Active", false, { reason: "Elm is allowed in your account. The link starts once Nova is open on it." }),
+    row("elm", "Elm", "connecting", "Active", false, { reason: "Elm is allowed in your account. The link starts once the app is open on it." }),
     row("fir", "Fir", "allow", "Pending", false, { reason: "Type the code Fir shows, or allow it from Add a device." }),
     row("pine", "Pine", "offline", "Active", false, { seen_at: now - 2 * hour,
       reason: "Pine is asleep, closed or off the network. Its threads stay readable here; sending waits until it is back." }),
     row("oak", "Oak", "update", "Active", true, { version: "0.3.2",
-      reason: "Oak runs Nova 0.3.2, this computer runs 0.4.0. Update it so threads and previews keep working." }),
+      reason: "Oak runs release 0.3.2, this computer runs 0.4.0. Update it so threads and previews keep working." }),
     row("ash", "Ash", "removed", "Revoked", false, { reason: "Ash was removed from your account and can no longer reach your threads." }),
   ];
   const threads = [
