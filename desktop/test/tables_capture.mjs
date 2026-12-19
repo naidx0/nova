@@ -90,6 +90,21 @@ try {
   await page.locator("article .mdTables").waitFor();
   await page.waitForFunction(() => !document.querySelector("article.streaming") && /That is all/.test(document.querySelector("article")?.innerText ?? ""));
 
+  // A trailing full-width heading in a live reply must not create extra tracks between tiny tables.
+  await page.locator("article .mdTables").evaluate((row) => {
+    const probe = row.cloneNode(true);
+    probe.style.setProperty("--tables-min", "4ch");
+    const notes = document.createElement("section");
+    notes.style.gridColumn = "1 / -1";
+    notes.textContent = "Notes";
+    probe.replaceChildren(probe.children[0], probe.children[1], notes);
+    row.after(probe);
+    const [a, b, full] = [...probe.children].map((s) => s.getBoundingClientRect());
+    probe.remove();
+    if (a.top !== b.top || Math.abs(b.right - full.right) > 1)
+      throw Error("a trailing heading squeezed the two tables into " + (b.right - a.left) + " of " + full.width);
+  });
+
   // What the reply's tables look like at the size the window is now.
   const measure = () => page.evaluate(() => {
     const article = [...document.querySelectorAll(".transcript article")].find((a) => a.querySelector(".mdTables"));

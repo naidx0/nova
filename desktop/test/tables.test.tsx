@@ -114,3 +114,12 @@ test("a heading or list with a pipe after a table stays outside any comparison",
     assert.equal(groups(html).length, 0, html);
   }
 });
+
+test("blank lines end the table and an escaped pipe under a Setext heading stays prose", () => {
+  for (const [body, tables] of [["A | B\n\n---|---\n1 | 2", 1], ["A | B\n---|---\n1 | 2\n\n2025 | notes", 2],
+    ["Notes \\| Details\n---", 1]] as const) {
+    const html = draw(decisions + "\n## Second\n\n" + body);
+    assert.equal(html.match(/<table>/g)?.length, tables, html);
+    assert.equal(groups(html).length, 0, html);
+  }
+});
