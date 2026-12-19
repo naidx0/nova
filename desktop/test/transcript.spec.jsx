@@ -288,6 +288,25 @@ test.each([
   expect(host.querySelectorAll(".mdTables > section > table")).toHaveLength(2);
 });
 
+test("a selection in cell two survives partial rows, then a table too long to group", async () => {
+  const first = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |";
+  const text = first + "\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+  const render = (suffix, streaming) => act(async () => root.render(<Reply text={text + suffix} streaming={streaming} inline />));
+  await render("", true);
+  const cell = host.querySelectorAll("td")[2].firstChild;
+  const selection = window.getSelection();
+  selection.selectAllChildren(cell);
+  for (const suffix of ["\nPaper", "\nPaper | 4", "\nPaper | 4".repeat(12)]) {
+    await render(suffix, true);
+    expect(selection.toString()).toBe("Ink");
+    expect(selection.anchorNode).toBe(cell);
+  }
+  await render("\nPaper | 4".repeat(12), false);
+  expect(selection.toString()).toBe("Ink");
+  expect(host.querySelector(".mdTables")).toBeNull();
+  selection.removeAllRanges();
+});
+
 test("a streaming parser agrees with a fresh split at every partial line and after edits", () => {
   const parse = createBlockParser();
   const text = "# Head\n\nFirst\n\n- item\n\n1. next\n\n> quote\n\n| A | B |\n|---|---|\n|a|b|\n\n" +

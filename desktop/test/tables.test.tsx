@@ -100,3 +100,9 @@ test("a header with a mismatched delimiter stays prose outside comparison rows",
   assert.equal(html.match(/<table>/g)?.length, 1);
   assert.equal(groups(html).length, 0, html);
 });
+
+test("a heading containing a pipe is not a comparison table", () => {
+  const html = draw(decisions + "\n## Second\n\n### A | B\n---|---\n1 | 2");
+  assert.match(html, /<h3>A \| B<\/h3>/);
+  assert.equal(groups(html).length, 0, html);
+});
