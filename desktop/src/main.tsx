@@ -29,6 +29,7 @@ import {
   FolderOpen,
   Monitor,
   MachineBadge,
+  machineIcon,
   GitBranch,
   Plus,
   AtSign,
@@ -841,7 +842,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, page === "New thread");
-  const fleet = useQuery("machines");
+  const fleet = useQuery<DesktopRpc["machines"][1]>("machines");
+  const remoteForms = useMemo(() => new Map(
+    fleet.data?.machines?.filter(m => !m.this).map(m => [m.key, m.form]),
+  ), [fleet.data]);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs");
   const link = useConnect();
   // The profile menu offers GitHub's sign-in only where the account server set it up.
@@ -1578,6 +1582,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
     }
     function row(t: Thread & Data) {
+      const form = t.machine_key ? remoteForms.get(t.machine_key) : null;
+      const OwnerIcon = t.machine_key || t.copy ? machineIcon(form) : Monitor;
       const folder = t.copy && thread === t.id ? ownerFolder : undefined;
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
@@ -1658,7 +1664,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </span>
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
-              <Monitor />
+              <OwnerIcon />
               <span className="truncate">
                 {t.machine_name || "This computer"}
               </span>
