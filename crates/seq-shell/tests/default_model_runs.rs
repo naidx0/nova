@@ -233,6 +233,62 @@ async fn a_picked_speed_runs_that_models_turns_and_no_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+async fn wait_for_end(api: &seq_shell::Api, t: i64) {
+    wait_for("the turn to end", || {
+        (api.store.lock().unwrap().thread(t).unwrap()).is_some_and(|t| {
+            !sequence_core::threadstatus::ThreadStatus::parse(&t.status)
+                .is_some_and(sequence_core::threadstatus::ThreadStatus::is_working)
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn background_turns_never_inherit_a_local_speed() {
+    use seq_usage::RunClass;
+    let dir = scratch("seq-speed-background");
+    discovered(&dir, true);
+    let (_live, api) = boot(&dir);
+    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into())
+        .unwrap();
+    for (class, peer, device) in [
+        (RunClass::Automation, false, false),
+        (RunClass::ChatTurn, false, false),
+        (RunClass::ChatTurn, true, true),
+        (RunClass::ChatTurn, true, false),
+    ] {
+        let t = thread(&api, &dir);
+        let turn = seq_shell::Turn {
+            thread_id: t,
+            prompt: "check the alpha test".into(),
+            agent: "claude".into(),
+            mode: sequence_core::approval::Mode::Skip,
+            model: Some("opus".into()),
+            effort: None,
+            project: Some(crate::context_handoff::project(&dir)),
+            unattended: class == RunClass::Automation,
+            role: None,
+            peer,
+            device,
+            teammate: None,
+            class,
+        };
+        let before = spawns(&dir, "claude").len();
+        seq_shell::start_turn(&api, turn, std::sync::Arc::new(|_| false), None)
+            .await
+            .unwrap();
+        wait_for_end(&api, t).await;
+        assert!(spawns(&dir, "claude").len() > before);
+        assert_eq!(last_model(&dir).as_deref(), Some("opus"));
+        assert_eq!(
+            last_fast(&dir),
+            (None, false),
+            "{class:?} peer={peer} device={device}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Pilot caps use Standard pricing. Even an explicit Fast pick for the same model belongs only to local chat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pilots_never_inherit_the_composers_paid_speed() {
@@ -283,13 +339,7 @@ async fn pilots_never_inherit_the_composers_paid_speed() {
         seq_shell::start_turn(&api, turn, std::sync::Arc::new(|_| false), None)
             .await
             .unwrap();
-        wait_for("the Pilot's turn to end", || {
-            (api.store.lock().unwrap().thread(t).unwrap()).is_some_and(|t| {
-                !sequence_core::threadstatus::ThreadStatus::parse(&t.status)
-                    .is_some_and(sequence_core::threadstatus::ThreadStatus::is_working)
-            })
-        })
-        .await;
+        wait_for_end(&api, t).await;
         assert_eq!(
             last_model(&dir).as_deref(),
             Some(model),
@@ -297,5 +347,15 @@ async fn pilots_never_inherit_the_composers_paid_speed() {
         );
         assert_eq!(last_fast(&dir), (None, false), "{id} on {model}");
     }
+    // A composer send can name the model directly while only the stored DM identifies the Pilot.
+    let dm = api
+        .teammate_dm("ada".into(), Some(crate::context_handoff::project(&dir)))
+        .unwrap();
+    let t = dm["thread_id"].as_i64().unwrap();
+    send(&api, &dir, t, "claude", Some("opus"), "check the DM")
+        .await
+        .unwrap();
+    assert_eq!(last_model(&dir).as_deref(), Some("opus"));
+    assert_eq!(last_fast(&dir), (None, false));
     let _ = std::fs::remove_dir_all(&dir);
 }

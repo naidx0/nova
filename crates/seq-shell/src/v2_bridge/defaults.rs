@@ -143,6 +143,26 @@ pub(crate) fn set_speed(
     s.set_kv(SPEEDS_KEY, &body).map_err(crate::e)
 }
 
+pub(crate) fn local_key(live: Option<&crate::live::Live>) -> Option<String> {
+    live?.peers.get()?.with_quiet(|m| Ok(m.key().to_hex())).ok()
+}
+
+/// Recheck the stored route under the same lock as the speed read or write, even for an offline host.
+pub(crate) fn local_speed_thread(s: &Store, id: i64, local: Option<&str>) -> R<bool> {
+    Ok(s.thread(id).map_err(crate::e)?.is_some_and(|t| {
+        t.parent_id.is_none() && !t.archived && matches!(t.kind.as_str(), "chat" | "project")
+    }) && s.thread_owner(id)?.is_none()
+        && s.dm_teammate(id).map_err(crate::e)?.is_none()
+        && s.thread_teammate(id).is_none()
+        && s.kv(&crate::peers::devices::run_on_key(id))
+            .map_err(crate::e)?
+            .is_none_or(|k| k.trim().is_empty())
+        && s.room_by_thread_id(id)
+            .map_err(crate::e)?
+            .and_then(|r| r.host_device_id)
+            .is_none_or(|host| host.is_empty() || Some(host.as_str()) == local))
+}
+
 /// The speed ask a run of `provider`'s `model` carries: the one picked on this computer while the model still
 /// advertises it, else none (the CLI's own default, at no extra cost).
 pub(crate) fn speed_args(s: &Store, reg: &Registry, provider: &str, model: &str) -> Vec<String> {
@@ -224,11 +244,31 @@ impl Api {
     /// Keep `speed` for `provider`'s `model` on this computer, off the UI thread; blank goes back to the CLI's own
     /// default. A speed the model does not advertise is refused and nothing is written.
     pub fn v2_set_model_speed(&self, provider: String, model: String, speed: String) -> R<()> {
+        self.v2_set_model_speed_for(provider, model, speed, None)
+    }
+
+    pub fn v2_set_model_speed_for(
+        &self,
+        provider: String,
+        model: String,
+        speed: String,
+        thread_id: Option<String>,
+    ) -> R<()> {
         let store = std::sync::Arc::clone(&self.store);
         let live = self.live.get().cloned();
         off_ui(move || {
             let reg = Api::models_for(live.as_deref());
+            let key = local_key(live.as_deref());
             let s = store.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(id) = thread_id {
+                if !local_speed_thread(
+                    &s,
+                    id.parse().map_err(|_| "Invalid thread id")?,
+                    key.as_deref(),
+                )? {
+                    return Err("Choose a speed in a local chat.".into());
+                }
+            }
             set_speed(&s, &reg, &provider, &model, &speed)
         })?
     }

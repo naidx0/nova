@@ -689,7 +689,7 @@ fn handoff_budget(
     handoff::budget(handoff::window_for(&side.agent, Some(&side.model)), needs)
 }
 
-struct Continuation {
+pub(crate) struct Continuation {
     checkpoint: RunCheckpoint,
     account: String,
     stop: oneshot::Receiver<()>,
@@ -850,6 +850,7 @@ impl Api {
                 account,
                 stop,
             }),
+            false,
         )
         .await?;
         reservation.launched();
@@ -1003,12 +1004,13 @@ pub(crate) async fn start_bound_turn(
         remote,
         picked,
         None,
+        false,
     )
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn start_checked_turn(
+pub(crate) async fn start_checked_turn(
     app: &Api,
     t: Turn,
     emit: Emit,
@@ -1019,6 +1021,7 @@ async fn start_checked_turn(
     remote: Option<&crate::peers::machine::RunRequest>,
     picked: Option<dm::Picked>,
     mut launch: Option<Continuation>,
+    direct: bool,
 ) -> R<()> {
     let turn_started = seq_accounts::now_ms();
     let who = source.author();
@@ -1752,11 +1755,18 @@ async fn start_checked_turn(
                 (Some(p), Some(m)) => p.args(m, effort.as_deref()),
                 _ => vec![],
             };
-            // The speed picked for this model on this computer, while its CLI still advertises it.
-            if let Some(m) = &model {
+            // A DM can resolve to a Pilot even when the sender supplied no teammate.
+            if let Some(m) = model
+                .as_deref()
+                .filter(|_| direct && listed && mate.is_none() && !pilot_thread)
+            {
+                use crate::v2_bridge::defaults;
                 let reg = crate::Api::models_for(Some(&lv));
+                let key = defaults::local_key(Some(&lv));
                 let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
-                extra.extend(crate::v2_bridge::defaults::speed_args(&s, &reg, &agent, m));
+                if defaults::local_speed_thread(&s, thread_id, key.as_deref()).unwrap_or(false) {
+                    extra.extend(defaults::speed_args(&s, &reg, &agent, m));
+                }
             }
             let folder = work.clone().filter(|p| !p.is_empty()).map(PathBuf::from);
             // A new turn on a thread that was stopped may delegate again.

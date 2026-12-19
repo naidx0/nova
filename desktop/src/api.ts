@@ -1733,7 +1733,7 @@ export interface DesktopRpc {
     null,
   ];
   v2_set_model_speed: [
-    { provider: string; model: string; speed: string },
+    { provider: string; model: string; speed: string; machine?: string; thread_id?: string },
     null,
   ];
   workspace_link_project: [

@@ -683,19 +683,20 @@ Main `default_model`, which joins the device log and keeps no effort or speed. E
   not name, or one the model does not list when it lists any, is `<model> has no effort called <effort>.`; nothing is
   written.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
-- `v2_set_model_speed(provider, model, speed) -> ()`: keeps `speed`, one of that model's `speeds` ids, for that model; a
+- `v2_set_model_speed(provider, model, speed, machine?, thread_id?) -> ()`: keeps `speed`, one of that model's `speeds` ids, for that model; a
   blank `speed` removes the pick (the CLI's own default). A model the provider does not offer is `<provider> offers no
   model called <model>.`, a speed it does not advertise `<model> has no speed called <speed>.`; nothing is written.
+  The composer supplies `machine: "local"` and, on follow-ups, the thread id. A remote machine or a missing, pinned,
+  remotely owned or remotely hosted thread refuses the write, even when offline. Remote pickers omit Speed.
 - `speeds` lists only picks whose model advertises them now. A pick whose model stopped advertising it stays kept (a CLI
   not discovered yet lists none) and holds again when it does.
-- A chat turn on this computer (`turn.rs`) of a model with a pick that model advertises now carries the ask
+- An ordinary local chat turn (`turn.rs`) on the selected model carries its still-advertised pick as
   `seq-speed:<id>` in its session args (`seq_providers::SPEED_MARK`): Claude Code gets `"fastMode": true` in its one
   `--settings` (never a friend's run, never written to the person's settings), Codex `serviceTier: <id>` on `thread/start`
-  and `thread/resume`. No CLI sees the ask as an argument. No pick, no ask: the CLI's own default, at no extra cost. A turn
-  on a linked computer runs that computer's own picks.
-- A Pilot's own turn (a DM, an @-mention, an aside, a Home ticket, an automation) is such a chat turn: it runs on the
-  Pilot's model and takes the pick for that provider and model; a Pilot has no speed of its own. A Pilot's turn in a
-  group chat (`team.rs`, `open_member`) carries no ask and runs at the CLI's default, as do a review and the namer.
+  and `thread/resume`. No CLI sees the ask as an argument.
+- All Pilot turns (DM, @-mention, aside, Home ticket and automation) use the CLI default. Pilot caps use Standard
+  pricing. Group members, side threads, reviews, linked computers, guest and background work, including the namer,
+  also receive no composer speed. A missing pick leaves the CLI default unchanged.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
   the one last remembered for it. An open thread naming no model keeps its own.

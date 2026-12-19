@@ -196,6 +196,7 @@ async fn a_picked_speed_reaches_claude_as_fast_mode_and_codex_as_its_service_tie
         if asked {
             spec.args.push(seq_providers::speed_arg("priority"));
         }
+        let resume = codex::thread_resume_params(&spec, "previous");
         let mut session = codex::CodexSession::start(spec).await.unwrap();
         let args = captured_args(capture);
         let params: serde_json::Value =
@@ -207,6 +208,7 @@ async fn a_picked_speed_reaches_claude_as_fast_mode_and_codex_as_its_service_tie
                 .any(|a| a.starts_with(seq_providers::SPEED_MARK)),
             "never an argument: {args:?}"
         );
+        assert_eq!(resume.get("serviceTier"), params.get("serviceTier"));
         assert_eq!(
             params.get("serviceTier"),
             asked.then(|| serde_json::json!("priority")).as_ref(),

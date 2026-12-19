@@ -113,6 +113,7 @@ before(async () => {
       if (op === "cli_updates") return [];
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
+      if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
       if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
@@ -726,15 +727,18 @@ async function remoteComposer(t: TestContext) {
   await app.evaluate(() => {
     const engine = globalThis as any;
     engine.hosts = [
+      { key: "pine", name: "Pine", online: false, providers: [{ id: "claude" }] },
       { key: "unreported", name: "Studio", online: true },
       { key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] },
     ];
+    const speeds = [{ id: "fast", name: "Fast", desc: "Higher rate" }];
     engine.catalog = { configured: ["codex"], providers: [
-      { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] },
-      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"] }, { id: "three", name: "Three", efforts: ["high"] }] },
+      { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: ["high"], speeds }] },
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"], speeds }, { id: "three", name: "Three", efforts: ["high"], speeds }] },
     ], defaults: { efforts: {} } };
     engine.detailGate = Promise.resolve();
     engine.startEngine([
+      { id: "3", title: "Offline", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "pine", machine_name: "Pine" },
       { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
       { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
     ]);
@@ -747,6 +751,29 @@ async function remoteComposer(t: TestContext) {
   };
   return { ...view, model, target };
 }
+
+test("only a local picker can write a speed, including when a remote thread is offline", async t => {
+  const { app, page, model, target } = await remoteComposer(t);
+  const speed = page.getByRole("radiogroup", { name: "Speed" });
+  const writes = () => app.evaluate(() => (globalThis as any).speedWrites);
+  await model.click();
+  await speed.getByRole("radio", { name: /Fast/ }).click({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+  const local = [{ provider: "codex", model: "other", speed: "fast", machine: "local", thread_id: undefined }];
+  assert.deepEqual(await writes(), local);
+  for (const name of ["Birch", "Remote", "Offline"]) {
+    if (name === "Birch") await target(name);
+    else {
+      await page.locator(".threadLink").getByText(name, { exact: true }).click();
+      await page.locator("header").getByText(name, { exact: true }).waitFor();
+    }
+    await model.filter({ hasText: "Two" }).click({ timeout: 3000 });
+    await page.locator(".picker .pickModel").waitFor({ timeout: 3000 });
+    assert.equal(await speed.count(), 0, name);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await writes(), local);
+  }
+});
 
 test("new remote sends use only the host offers and leave local choices alone", async t => {
   const { app, page, box, model, target } = await remoteComposer(t);

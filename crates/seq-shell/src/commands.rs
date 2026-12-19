@@ -1862,8 +1862,17 @@ impl Api {
             None if !mentions.is_empty() => PromptOrigin::Composer(mentions),
             author => PromptOrigin::Other(author),
         };
-        crate::turn::start_bound_turn(self, turn, emit, None, None, source, origin, None, picked)
-            .await
+        // Only a direct local send can opt into a paid speed. Background and remote starts bypass this door.
+        let direct = !resumed
+            && who.is_none()
+            && !turn.unattended
+            && turn.role.is_none()
+            && turn.teammate.is_none()
+            && turn.model.is_some();
+        crate::turn::start_checked_turn(
+            self, turn, emit, None, None, source, origin, None, picked, None, direct,
+        )
+        .await
     }
 
     /// "Switch now" on a paused thread's status row: continue on the agent the notice named, through the normal switch.
