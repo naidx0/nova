@@ -1688,6 +1688,7 @@ impl Api {
         }
         // Agents allowed (T76): a Pilot runs only where its sandbox lets it.
         if let Some(c) = &teammate {
+            let reg = Self::models_for(self.live.get().map(std::sync::Arc::as_ref));
             let mut direct = None;
             let placed = {
                 let found = {
@@ -1702,8 +1703,12 @@ impl Api {
                                 && (p == sequence_core::sandboxes::AUTO || p.starts_with("device:"))
                             {
                                 // Route and sign the same pick as a local direct turn. Keep the original profile for the identity check.
-                                let (mut effective, run) =
-                                    crate::teammates::direct_turn_in(&s, &t.id, Some(thread_id))?;
+                                let (mut effective, run) = crate::teammates::direct_turn_with(
+                                    &s,
+                                    &t.id,
+                                    Some(thread_id),
+                                    &reg,
+                                )?;
                                 effective.model = run.model;
                                 effective.effort = run.effort;
                                 direct = Some(effective);

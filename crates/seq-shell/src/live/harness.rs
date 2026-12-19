@@ -1812,6 +1812,7 @@ impl Harness for AppHarness {
             Ok(ask)
         })
         .await?;
+        let reg = crate::Api::models_for(Some(&live));
         let (t, packed, resume_prompt, run, folder) = {
             let s = live.store.guard();
             let t =
@@ -1854,10 +1855,12 @@ impl Harness for AppHarness {
                     .map_err(HarnessError::Failed)?;
             }
             let (model, effort) = sequence_core::team::asked_of(&s, thread_id);
-            let run = sequence_core::providers::delegate_args(
+            let run = sequence_core::providers::delegate_args_in_registry(
+                &reg,
                 &t.agent,
                 model.as_deref(),
                 effort.as_deref(),
+                false,
             )
             .map_err(HarnessError::Failed)?;
             let mem: Vec<_> = s
