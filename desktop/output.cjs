@@ -45,8 +45,13 @@ public static class Associations {
     uint count;
     while (items.Next(1, out item, out count) == 0 && count == 1) {
       string id, name;
-      item.GetName(out id);
-      item.GetUIName(out name);
+      // A stale association can fail even while the Shell still lists other working handlers.
+      try {
+        item.GetName(out id);
+        item.GetUIName(out name);
+      } catch (COMException) {
+        continue;
+      }
       if (String.IsNullOrEmpty(id) || String.IsNullOrEmpty(name)) continue;
       apps.Add(new { id, name });
     }
