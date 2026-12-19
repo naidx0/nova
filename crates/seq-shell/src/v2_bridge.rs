@@ -1487,6 +1487,10 @@ impl Api {
                     &agent,
                     picked_mode.as_deref().or(saved.as_deref()),
                 )?;
+            } else if !pilot_dm {
+                if let Some(live) = self.live.get() {
+                    live.require_provider(&agent)?;
+                }
             }
             if let Some(owner) = owner {
                 if queued.is_some() {
@@ -1592,6 +1596,9 @@ impl Api {
                     Some(device_key.to_owned()),
                 )?
             } else {
+                if let Some(live) = self.live.get() {
+                    live.require_provider(&agent)?;
+                }
                 self.create_thread(
                     title,
                     agent.clone(),

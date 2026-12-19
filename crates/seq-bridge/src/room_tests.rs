@@ -449,6 +449,7 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Host");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let b = start(&root.path().join("guest"), &net, Arc::default(), "me");
     let (tid, target, uid) = {
         let db = a.api.store.lock().unwrap();
@@ -516,6 +517,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
     let tid = a
         .api
@@ -860,6 +862,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
 fn coding_session_host_can_send_and_unshare_when_peers_are_gone() {
     let root = tempfile::tempdir().unwrap();
     let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let tid = a
         .api
         .store

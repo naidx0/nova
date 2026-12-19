@@ -784,7 +784,7 @@ impl Live {
             let ws = s.thread_workspace(tid).ok().flatten();
             sequence_core::settings::writing(&s, ws.as_deref())?
         };
-        let available: Vec<String> = (self.detect)().into_iter().map(|c| c.kind).collect();
+        let available: Vec<String> = self.run_agents();
         let (agent, args) = crate::naming::title_run(&available)?;
         let program = self.program_for(agent)?;
         let w = wt.clone();

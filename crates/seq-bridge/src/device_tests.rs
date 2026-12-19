@@ -599,6 +599,7 @@ fn a_linked_computers_question_reaches_home_and_is_answered_once() {
     std::fs::create_dir_all(&work).unwrap();
     call(&b, "devices_set_folder", json!({ "folder": work })).unwrap();
     assert!(remote_pending(&a).is_empty(), "control: nothing asked yet");
+    call(&b, "settings.save", json!({"patch":{"added":["gemini"]}})).unwrap();
     let tid = ask_remote(&a);
     // Control: the engine holds the question (`device_questions`); Home must show the same one.
     wait(|| {
@@ -705,6 +706,7 @@ fn unlinking_withdraws_a_linked_computers_question_from_home() {
     let work = root.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     call(&b, "devices_set_folder", json!({ "folder": work })).unwrap();
+    call(&b, "settings.save", json!({"patch":{"added":["gemini"]}})).unwrap();
     let tid = ask_remote(&a);
     wait(|| !remote_pending(&a).is_empty());
     let id = remote_pending(&a)[0]["item"]["id"]
@@ -824,6 +826,7 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
         "codex",
         codex_b,
     );
+    call(&b, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     // What a computer offers its links comes from the CLIs on PATH: pin it to codex, never this machine's own.
     for app in [&a, &b] {
         call(app, "devices_pair", json!({})).unwrap();

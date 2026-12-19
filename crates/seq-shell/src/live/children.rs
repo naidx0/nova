@@ -712,6 +712,7 @@ impl Live {
         if self.runs.guard().values().any(|t| *t == thread_id) {
             return Err("A turn is still running in this thread".into());
         }
+        self.require_provider(&thread.agent)?;
         // The stored vendor session id, read without consuming it: a cold open consumes it atomically, so a fork
         // that cannot happen puts it back for the original thread.
         let record = self

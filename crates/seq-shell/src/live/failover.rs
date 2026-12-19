@@ -285,7 +285,7 @@ impl Live {
         };
         let scopes = self.default_scopes(&lineage);
         // The project's order wins; else the chain set for this agent on Settings > Agents (T70).
-        let mut detected = (self.detect)();
+        let mut detected = self.run_candidates();
         let order = if let Some(agent) = target {
             detected.retain(|d| d.kind == agent);
             Some(vec![agent.to_string()])
@@ -342,7 +342,7 @@ impl Live {
         current: &str,
         thread_id: i64,
     ) -> Vec<Candidate> {
-        let found = (self.detect)();
+        let found = self.run_candidates();
         let ws_policy = workspace_policy_of(&self.store.guard(), thread_id);
         have.iter()
             .filter(|a| **a != current)

@@ -261,7 +261,11 @@ struct LiveTask {
     routed_from: Option<(i64, String)>,
 }
 
+type ProviderChoices = fn(&crate::Api) -> crate::R<Vec<String>>;
+
 pub struct Live {
+    /// Desktop supplies its current choices. Headless hosts use their own launch policy.
+    pub provider_choices: std::sync::OnceLock<ProviderChoices>,
     pub store: Arc<Mutex<Store>>,
     pub hub: Arc<ApprovalHub>,
     card_waiters: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
@@ -890,6 +894,7 @@ impl Live {
             events,
             peers: Default::default(),
             api: Default::default(),
+            provider_choices: Default::default(),
             usage: Mutex::new(None),
             tasks: Mutex::default(),
             task_order: Mutex::default(),
@@ -958,6 +963,38 @@ impl Live {
         (self.detect)()
     }
 
+    fn chosen_providers(&self) -> crate::R<Option<Vec<String>>> {
+        let Some(read) = self.provider_choices.get() else {
+            return Ok(None);
+        };
+        let api = self.api().ok_or("Provider settings are unavailable.")?;
+        read(&api).map(Some)
+    }
+
+    pub(crate) fn require_provider(&self, agent: &str) -> crate::R<()> {
+        if self
+            .chosen_providers()?
+            .is_some_and(|ids| !ids.iter().any(|id| id == agent))
+        {
+            return Err(format!(
+                "Add {agent} in Settings on this computer before starting a run."
+            ));
+        }
+        Ok(())
+    }
+
+    // Discovery for Settings must still see unselected CLIs. Automatic picks, including
+    // ones that probe an account before opening a session, may use only chosen providers.
+    pub(crate) fn run_candidates(&self) -> Vec<DetectedCli> {
+        let mut found = self.detected();
+        match self.chosen_providers() {
+            Ok(None) => {}
+            Ok(Some(ids)) => found.retain(|d| ids.contains(&d.kind)),
+            Err(_) => found.clear(),
+        }
+        found
+    }
+
     /// How long an unattended run waits for the owner's answer before a question is denied (milliseconds).
     pub fn unattended_hold_ms(&self) -> u64 {
         self.unattended_hold_ms.load(Ordering::Relaxed)
@@ -968,9 +1005,8 @@ impl Live {
         self.unattended_hold_ms.store(ms, Ordering::Relaxed);
     }
 
-    /// The agent CLIs installed on this computer (the detected list, fakes in tests).
-    pub(crate) fn installed(&self) -> Vec<String> {
-        (self.detect)().into_iter().map(|d| d.kind).collect()
+    pub(crate) fn run_agents(&self) -> Vec<String> {
+        self.run_candidates().into_iter().map(|d| d.kind).collect()
     }
 
     /// The program of an agent CLI on this computer (the detected list, fakes in tests), if it is installed.
@@ -980,7 +1016,7 @@ impl Live {
     }
 
     pub(crate) fn program_for(&self, agent: &str) -> Option<PathBuf> {
-        (self.detect)()
+        self.run_candidates()
             .into_iter()
             .find(|d| d.kind == agent)
             .map(|d| d.path)
@@ -1014,6 +1050,7 @@ impl Live {
         // opens reuse the existing fence and stay owned by their parent turn.
         let fresh_run = self.activate_run(run_id, thread_id);
         let open_guard = fresh_run.then(|| self.run_guard(run_id));
+        self.require_provider(agent)?;
         // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
         // thread's own chat runs and their take-overs; a Pilot's member run keeps its own, and a friend's run its
         // asking mode. Refused before anything is kept for the turn.

@@ -305,6 +305,12 @@ pub(crate) fn boot_with_seqd(
         live: OnceLock::from(live.clone()),
     });
     let _ = live.api.set(Arc::downgrade(&api));
+    if peer_start.is_some() {
+        // The headless Connect host has no desktop Settings.
+        live.provider_choices
+            .set(|api| crate::views::refresh_providers(api, None))
+            .map_err(|_| BootError::Failed("Provider choices already set".into()))?;
+    }
     api.watch_chat_changes();
     if let Some(peer_start) = peer_start.clone() {
         let dir = paths.data.join("peers");

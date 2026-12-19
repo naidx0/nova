@@ -78,6 +78,12 @@ async function session(t, registry = "", traceClaude = false) {
   return { call, project, events, socket, unasked, env };
 }
 
+async function chosenSession(t, added = ["claude"]) {
+  const app = await session(t);
+  await app.call("settings.save", { patch: { added } });
+  return app;
+}
+
 test("discovering and refreshing models never adds providers to a fresh computer", async (t) => {
   const { call } = await session(t);
   const catalog = await call("models");
@@ -448,7 +454,7 @@ test(
   "thread naming and file changes come from a real fake-provider turn",
   { timeout: 30000 },
   async (t) => {
-    const { call, project } = await session(t);
+    const { call, project } = await chosenSession(t);
     const model = (await call("models")).providers.find(
       (p) => p.id === "claude",
     ).models[0];
@@ -500,7 +506,7 @@ test("a stale cached effort cannot request paid speed", async (t) => {
 });
 
 test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
-  const { call, project, env, events } = await session(t);
+  const { call, project, env, events } = await chosenSession(t);
   const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
   const [first, other] = await models();
   const pick = { provider: "claude", model: first.id, effort: "Deep-v2" };
@@ -574,7 +580,7 @@ test("a discovered effort reaches both the model preference and the launched CLI
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -594,7 +600,7 @@ test("a message sent while the turn runs steers it: the turn stops and the messa
 });
 
 test("identical vendor questions take reverse replies, cancellation and a typed decline by id", { timeout: 40000 }, async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id, text: "PARALLEL QUESTIONS",
@@ -640,7 +646,7 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
 });
 
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -668,7 +674,7 @@ test("two identical messages sent at once while the turn runs each run once", { 
 });
 
 test("Stop ends a turn whose CLI is stuck in a command and never answers the interrupt", { timeout: 40000 }, async (t) => {
-  const { call, project, events } = await session(t);
+  const { call, project, events } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id,
@@ -689,7 +695,7 @@ test("Stop ends a turn whose CLI is stuck in a command and never answers the int
 });
 
 test("new threads use the model title, survive archive and preserve manual names", async (t) => {
-  const { call, events, project } = await session(t);
+  const { call, events, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread_id) => call("send", {
     thread_id, project, provider: "claude", model: model.id,
@@ -777,7 +783,7 @@ test("Teach exports a new personal skill exclusively and appends a project rule"
 });
 
 test("Teach resolves an export from the stored thread folder", async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id, effort: model.recommended || model.efforts[0] || "",
@@ -832,7 +838,7 @@ async function waitForPilotReply(call, thread) {
 }
 
 test("first Pilot message without a project runs in a safe workspace with the full identity", async (t) => {
-  const { call, env } = await session(t);
+  const { call, env } = await chosenSession(t);
   const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\nExplain each risk and always cite the affected file." };
   const { id } = await call("pilot", { draft });
   const thread = String((await call("dm", { id })).thread_id);
@@ -847,7 +853,7 @@ test("first Pilot message without a project runs in a safe workspace with the fu
 });
 
 test("a Pilot's explicit folder takes priority over the active project", async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await chosenSession(t);
   const other = mkdtempSync(join(tmpdir(), "seq-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
   const draft = { name: "Finch", agent: "claude" };
@@ -943,7 +949,7 @@ test("research catalog, install, toggle and verification cross the desktop bridg
 });
 
 test("PR panel, job log and one engine-held merge round trip through desktop IPC", async (t) => {
-  const { call, env, project } = await session(t);
+  const { call, env, project } = await chosenSession(t);
   const root = env.SEQUENCE_DEBUG_PROFILE;
   const world = join(root, "pr.json");
   const fake = resolve("tests/fixtures/fake-bins/fake-gh-pr");
@@ -1262,7 +1268,7 @@ function logs(env) {
 }
 
 test("project history excludes Nova sessions and its worktrees even on a stale selection", async t => {
-  const { call, env, project } = await session(t);
+  const { call, env, project } = await chosenSession(t, ["claude", "codex"]);
   const put = logs(env);
   put("claude", project, "claude-s1", 1);
   put("codex", project, "thr_1", 2);

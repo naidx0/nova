@@ -369,7 +369,7 @@ impl Api {
             .get()
             .cloned()
             .ok_or_else(|| store_err("Nothing can plan here yet."))?;
-        let detected = lv.detected();
+        let detected = lv.run_candidates();
         let available: Vec<String> = detected.iter().map(|d| d.kind.clone()).collect();
         let mate = pilot
             .as_deref()
@@ -501,7 +501,7 @@ impl Api {
             .get()
             .cloned()
             .ok_or_else(|| store_err("Nothing can answer here yet."))?;
-        let detected = lv.detected();
+        let detected = lv.run_candidates();
         let available: Vec<String> = detected.iter().map(|d| d.kind.clone()).collect();
         let mate = default_pilot
             .as_deref()

@@ -1269,6 +1269,10 @@ pub(crate) async fn start_checked_turn(
             .add_message(thread_id, "agent", "error", &why);
         return Err(why);
     }
+    // Routing and the Pilot's own pick have now resolved the provider that would run here.
+    if let Some(live) = app.live.get() {
+        live.require_provider(&agent)?;
+    }
     // A queued turn that carries its own mode (a lead's wake) runs in it, whatever the queue was sent with.
     let mode = {
         let s = app.store.lock().unwrap();

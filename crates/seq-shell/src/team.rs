@@ -731,7 +731,7 @@ impl Api {
         thread_id: i64,
     ) -> Option<(std::path::PathBuf, seq_providers::AccountEnv, Vec<String>)> {
         let lv = self.live.get().cloned()?;
-        let kinds: Vec<String> = lv.detected().into_iter().map(|d| d.kind).collect();
+        let kinds: Vec<String> = lv.run_agents();
         let own = || {
             let t = self
                 .store
@@ -745,7 +745,7 @@ impl Api {
         let (agent, args) = crate::naming::title_run(&kinds)
             .map(|(a, args)| (a.to_string(), args))
             .or_else(own)?;
-        let program = crate::live::program_for(&agent)?;
+        let program = lv.program_for(&agent)?;
         Some((program, lv.account_for(thread_id, &agent), args))
     }
 

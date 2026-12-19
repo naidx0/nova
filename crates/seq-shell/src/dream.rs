@@ -88,7 +88,7 @@ pub async fn dream(
 impl Live {
     /// The cheap model of an agent this person uses: one with an account first, else any installed one.
     pub(crate) fn cheap(&self) -> Option<Cheap> {
-        let installed = self.installed();
+        let installed: Vec<_> = self.run_agents();
         let used: Vec<String> = self
             .api()
             .and_then(|a| a.accounts_list().ok())
