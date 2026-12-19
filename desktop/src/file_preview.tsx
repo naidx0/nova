@@ -220,13 +220,13 @@ export function Table({ text, sep }: { text: string; sep: "," | "\t" }) {
   const lines = useVirtualizer({ count, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 16 });
   if (!header) return <p className="fileNote">Empty table</p>;
   // Every row is its own grid on the same columns, so the header and the rows in view line up.
-  const columns = { "--cols": "5ch " + widths.map((w) => w + 2 + "ch").join(" ") } as React.CSSProperties;
+  const columns = { "--cols": "5ch " + widths.map((w) => w + 3 + "ch").join(" ") } as React.CSSProperties;
   const cells = (row: string[], head: boolean) =>
     widths.map((_, c) => {
       const value = row[c] ?? "";
       const first = value.split(/\r?\n/, 1)[0];
       return (
-        <span key={c} className={head ? "th" : "td"} data-num={(!head && numeric[c]) || undefined} title={value.length > first.length || first.length > widths[c] ? value : undefined}>
+        <span key={c} className={head ? "th" : "td"} data-num={(!head && numeric[c]) || undefined} title={value || undefined}>
           {first + (first.length < value.length ? " …" : "")}
         </span>
       );

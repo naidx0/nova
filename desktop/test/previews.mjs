@@ -145,8 +145,10 @@ try {
   // type, and so do its chips (the picture it wrote, the table it published).
   const at = (name) => join(project, name).replaceAll("\\", "/");
   const csv = readFileSync(join(fixtures, "cities.csv"), "utf8");
+  writeFileSync(join(project, "sales.tsv"), 'Name\tRegion\tAmount\tNote\nWWWWWW\tWest\t12345\t"ok"\n');
   await page.locator("textarea").fill([
     "Add the city table, the quarterly report and the photo",
+    "MCP show " + JSON.stringify({ kind: "file", data: { path: "sales.tsv" } }),
     "TOOL Write " + JSON.stringify({ file_path: at("cities.csv"), content: csv }),
     "TOOL Write " + JSON.stringify({ file_path: at("report.pdf"), content: "" }),
     "TOOL Write " + JSON.stringify({ file_path: at("photo.png"), content: "" }),
@@ -159,6 +161,18 @@ try {
   await changed("report.pdf").waitFor({ timeout: 60000 });
   await chip("Populations").waitFor({ timeout: 60000 });
   const bench = page.locator(".bench .filePreview");
+  const card = page.locator(".inlineFile").filter({ hasText: "sales.tsv" });
+  for (const pane of [card, bench]) {
+    if (pane === bench) await card.getByRole("button", { name: "Expand" }).click();
+    const table = pane.locator(".tableGrid");
+    await table.locator(".td").first().waitFor();
+    assert.deepEqual(await table.locator(".td").allTextContents(), ["WWWWWW", "West", "12345", '"ok"']);
+    const edges = (selector) => table.locator(selector).evaluateAll((cells) => cells.map((c) => c.getBoundingClientRect().left));
+    assert.deepEqual(await edges(".th"), await edges(".td"), "headings line up with their data");
+    assert.ok(await table.locator(".td").first().evaluate((c) => c.scrollWidth <= c.clientWidth || c.title === c.textContent),
+      "a clipped value is readable on hover");
+  }
+  await click("Close preview");
   await changed("cities.csv").click();
   await page.locator(".bench .filePreview[data-kind=csv] .tableRow").first().waitFor();
   assert.equal(await page.locator(".benchHead b").innerText(), "cities.csv");
@@ -194,7 +208,7 @@ try {
   await btn("Tools");
   await page.locator(".launchRow", { hasText: "Files" }).click();
   const files = page.locator(".benchPane[data-tool=Files]");
-  const pick = (name) => files.locator("button[title='" + name + "']").click();
+  const pick = (name) => files.locator("button[aria-current][title='" + name + "']").click();
   const ready = {
     image: async () => assert.ok(await files.locator(".pictureStage img").evaluate((i) => i.decode().then(() => i.naturalWidth > 0))),
     svg: async () => assert.ok(await files.locator(".pictureStage img").evaluate((i) => i.decode().then(() => i.naturalWidth > 0))),
