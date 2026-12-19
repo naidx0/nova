@@ -228,18 +228,28 @@ test("a paired run counts only loopback as this machine", () => {
   }
 });
 
-test("a paired run's helper that listened keeps running past its start timeout", async () => {
+test("a paired run's helper that listened keeps running past its start timeout", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vn-helper-"));
   // Model a slow process launch independently of the parent timer that should be disarmed.
   const up = "setTimeout(() => console.log('listening http://127.0.0.1:9'), 250); setInterval(() => {}, 1000)";
-  const { child, url } = await vn.helper(process.execPath, ["-e", up], path.join(dir, "h.log"), false, 200);
+  // Advance the deadline only once the child has listened. A real watchdog bounds a broken launch.
+  const stop = clearTimeout;
+  const watchdog = setTimeout(() => t.mock.timers.tick(200), 30000);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let child;
   try {
-    assert.equal(url, "http://127.0.0.1:9");
+    const ready = await vn.helper(process.execPath, ["-e", up], path.join(dir, "h.log"), false, 200);
+    child = ready.child;
+    assert.equal(ready.url, "http://127.0.0.1:9");
+    t.mock.timers.tick(600);
+    t.mock.timers.reset();
+    stop(watchdog);
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(child.exitCode, null, "the fake GitHub and the relay must outlive their start timeout");
     assert.equal(child.signalCode, null, "nothing stopped it");
   } finally {
-    child.kill();
+    stop(watchdog);
+    child?.kill();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
