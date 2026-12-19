@@ -160,6 +160,35 @@ pub struct V2UsageSnapshot {
     /// Ninety rolling 24-hour token totals, oldest first.
     pub daily: Vec<u64>,
     pub daily_models: Vec<BTreeMap<String, u64>>,
+    pub accounts: Vec<AccountUsage>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AccountUsage {
+    pub provider: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub d1: AccountPeriod,
+    pub d7: AccountPeriod,
+    pub d30: AccountPeriod,
+    pub d90: AccountPeriod,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AccountPeriod {
+    pub tokens: u64,
+    pub usd: Option<f64>,
+    pub unpriced_tokens: u64,
+}
+
+impl AccountPeriod {
+    fn add(&mut self, tokens: u64, usd: Option<f64>) {
+        self.tokens += tokens;
+        match usd {
+            Some(cost) => *self.usd.get_or_insert(0.0) += cost,
+            None => self.unpriced_tokens += tokens,
+        }
+    }
 }
 
 /// The Memory and Docs station.
@@ -196,15 +225,12 @@ impl Api {
         let now = super::now_ms();
         self.usage_read(|accounts, usage| {
             let mut tally = UsageTally::new(now);
+            for a in accounts {
+                tally.enable(&a.provider, &a.id, &a.label);
+            }
             if let Some(u) = usage {
-                // The usage set's accounts only, so Cost and Tokens show the accounts Limits shows: a row under an id
-                // no enabled account holds (an old `default`, a removed account, a provider turned off) is not counted.
-                u.each_event(now - 90 * DAY_MS, |e| {
-                    if accounts.iter().any(|a| a.id == e.account_id) {
-                        tally.add(e.ts, e.provider, e.model, e.tokens, e.cost_usd);
-                    }
-                })
-                .map_err(crate::e)?;
+                u.each_event(now - 90 * DAY_MS, |e| tally.add(e))
+                    .map_err(crate::e)?;
             }
             Ok(tally.finish())
         })
@@ -470,7 +496,15 @@ impl V2UsageSnapshot {
     pub fn from_events(events: Vec<seq_usage::UsageEvent>, now: i64) -> Self {
         let mut tally = UsageTally::new(now);
         for e in &events {
-            tally.add(e.ts, &e.provider, &e.model, e.tokens(), e.cost_usd);
+            tally.enable(&e.provider, &e.account_id, &e.account_id);
+            tally.add(seq_usage::EventRef {
+                ts: e.ts,
+                provider: &e.provider,
+                account_id: &e.account_id,
+                model: &e.model,
+                tokens: e.tokens(),
+                cost_usd: e.cost_usd,
+            });
         }
         tally.finish()
     }
@@ -478,6 +512,7 @@ impl V2UsageSnapshot {
 
 /// A [`V2UsageSnapshot`] taken a row at a time, in the rows' order: the rows need not be held.
 struct UsageTally {
+    accounts: Vec<AccountUsage>,
     start: i64,
     now: i64,
     daily: Vec<u64>,
@@ -488,6 +523,7 @@ struct UsageTally {
 impl UsageTally {
     fn new(now: i64) -> Self {
         UsageTally {
+            accounts: Vec::new(),
             start: now - 90 * DAY_MS,
             now,
             daily: vec![0; 90],
@@ -496,7 +532,38 @@ impl UsageTally {
         }
     }
 
-    fn add(&mut self, ts: i64, provider: &str, model: &str, tokens: u64, cost_usd: Option<f64>) {
+    fn enable(&mut self, provider: &str, id: &str, label: &str) {
+        if !self
+            .accounts
+            .iter()
+            .any(|a| a.account_id == id && a.provider == provider)
+        {
+            self.accounts.push(AccountUsage {
+                provider: provider.into(),
+                account_id: id.into(),
+                account_label: label.into(),
+                ..Default::default()
+            });
+        }
+    }
+
+    fn add(&mut self, e: seq_usage::EventRef<'_>) {
+        let seq_usage::EventRef {
+            ts,
+            provider,
+            account_id,
+            model,
+            tokens,
+            cost_usd,
+        } = e;
+        // Only accounts still enabled on this computer contribute to any total.
+        let Some(account) = self
+            .accounts
+            .iter_mut()
+            .find(|a| a.account_id == account_id && a.provider == provider)
+        else {
+            return;
+        };
         if !(self.start..=self.now).contains(&ts) {
             return;
         }
@@ -512,9 +579,17 @@ impl UsageTally {
                 }
             }
         }
-        for period in &mut self.periods {
+        if ts >= self.now - DAY_MS {
+            account.d1.add(tokens, cost_usd);
+        }
+        for (period, share) in
+            self.periods
+                .iter_mut()
+                .zip([&mut account.d7, &mut account.d30, &mut account.d90])
+        {
             if ts >= period.since() {
                 period.add(provider, model, tokens, cost_usd);
+                share.add(tokens, cost_usd);
             }
         }
     }
@@ -527,6 +602,7 @@ impl UsageTally {
             d90,
             daily: self.daily,
             daily_models: self.daily_models,
+            accounts: self.accounts,
         }
     }
 }
@@ -673,6 +749,71 @@ mod tests {
         assert!(snap.d90.since < snap.d30.since && snap.d30.since < snap.d7.since);
         let none = V2UsageSnapshot::from_events(vec![ev("codex", "mystery", 1, None)], now);
         assert_eq!(none.d7.usd, None, "nothing priced is never $0");
+    }
+
+    #[test]
+    fn usage_station_keeps_accounts_separate_across_rolling_ranges() {
+        let now = 1_800_000_000_000;
+        let row = |id: &str, age: i64, input, usd| {
+            let mut e = seq_usage::RunUsage {
+                provider: "claude".into(),
+                account_id: id.into(),
+                session_id: format!("{id}-{age}"),
+                project: String::new(),
+                model: "shared".into(),
+                ts: now - age,
+                input,
+                output: 0,
+                cache_write: 0,
+                cache_read: 0,
+                reasoning: 0,
+                request_id: None,
+                task_class: seq_usage::RunClass::ChatTurn,
+            }
+            .into_event();
+            e.cost_usd = usd;
+            e
+        };
+        let snap = V2UsageSnapshot::from_events(
+            vec![
+                row("a", DAY_MS, 10, Some(0.0)),
+                row("b", 0, 20, None),
+                row("a", 7 * DAY_MS, 30, None),
+                row("b", 30 * DAY_MS, 40, Some(2.0)),
+                row("a", 90 * DAY_MS, 50, Some(3.0)),
+                row("b", 90 * DAY_MS + 1, 100, Some(9.0)),
+                row("a", -1, 100, Some(9.0)),
+            ],
+            now,
+        );
+        assert_eq!(snap.daily_models[89]["shared"], 30);
+        assert_eq!(snap.d90.providers[0].tokens, 150);
+        assert_eq!(snap.d90.usd, Some(5.0));
+        let wire = serde_json::to_value(snap).unwrap();
+        let accounts = &wire["accounts"];
+        assert_eq!(accounts.as_array().map(Vec::len), Some(2));
+        let account = |id: &str| {
+            accounts
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["account_id"] == id)
+                .unwrap()
+        };
+        let (a, b) = (account("a"), account("b"));
+        assert_eq!(a["d1"]["tokens"], 10);
+        assert_eq!(a["d1"]["usd"], 0.0);
+        assert_eq!(b["d1"]["tokens"], 20);
+        assert_eq!(b["d1"]["usd"], serde_json::Value::Null);
+        assert_eq!(a["d7"]["tokens"], 40);
+        assert_eq!(a["d7"]["unpriced_tokens"], 30);
+        assert_eq!(b["d7"]["tokens"], 20);
+        assert_eq!(a["d30"]["tokens"], 40);
+        assert_eq!(b["d30"]["tokens"], 60);
+        assert_eq!(b["d30"]["usd"], 2.0);
+        assert_eq!(b["d30"]["unpriced_tokens"], 20);
+        assert_eq!(a["d90"]["tokens"], 90);
+        assert_eq!(b["d90"]["tokens"], 60);
     }
 
     #[test]
@@ -890,6 +1031,48 @@ mod tests {
         );
         let sum = costs.iter().fold(0.0, |a, c| a + c);
         assert_eq!(second.d90.usd.map(f64::to_bits), Some(sum.to_bits()));
+        let wire = serde_json::to_value(second).unwrap();
+        let rows = wire["accounts"]
+            .as_array()
+            .expect("local account breakdown");
+        assert_eq!(rows.len(), 2);
+        for (id, label, tokens) in [(&work, "Work", 303), (&team, "Team", 221)] {
+            let row = rows.iter().find(|a| a["account_id"] == *id).unwrap();
+            assert_eq!(row["provider"], "claude");
+            assert_eq!(row["account_label"], label);
+            assert_eq!(row["d7"]["tokens"], tokens);
+        }
+        let db = seq_accounts::Accounts::open(&data, dir.join("home")).unwrap();
+        assert!(db.remove(&team).unwrap());
+        let remaining = api.v2_usage_snapshot().unwrap();
+        assert_eq!(remaining.d90.tokens, 303);
+        let wire = serde_json::to_value(remaining).unwrap();
+        assert_eq!(wire["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(wire["accounts"][0]["account_id"], work);
+
+        let replacement = accounts("Team");
+        let after = api.v2_usage_snapshot().unwrap();
+        assert_eq!(after.d90.tokens, 303, "a new login inherited removed usage");
+        assert_eq!(after.d90.usd, first.d90.usd);
+        let fresh = after
+            .accounts
+            .iter()
+            .find(|a| a.account_id == replacement)
+            .unwrap();
+        assert_eq!(fresh.d90, AccountPeriod::default());
+        assert_ne!(replacement, team);
+
+        std::fs::write(
+            data.join("ui-settings.json"),
+            r#"{"providers.off":"claude"}"#,
+        )
+        .unwrap();
+        let off = api.v2_usage_snapshot().unwrap();
+        assert_eq!(off.d90.tokens, 0);
+        assert_eq!(
+            serde_json::to_value(off).unwrap()["accounts"],
+            serde_json::json!([])
+        );
     }
 
     /// A folder's repository is resolved once a minute, not by a `git` start on every read of the station; a refresh

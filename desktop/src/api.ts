@@ -527,10 +527,16 @@ export type CostRollup = {
   unpriced_models: string[];
   providers: Data[];
 };
+export type AccountUsage = {
+  provider: string;
+  account_id: string;
+  account_label: string;
+} & Record<"d1" | "d7" | "d30" | "d90", Pick<CostRollup, "tokens" | "usd" | "unpriced_tokens">>;
 export type UsageSnapshot = {
   summary: {
     daily: number[];
     daily_models: Record<string, number>[];
+    accounts: AccountUsage[];
     d7: CostRollup;
     d30: CostRollup;
     d90: CostRollup;

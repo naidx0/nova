@@ -415,6 +415,8 @@ Never recolour it with an accent, stretch it or add effects.
   colour marks the provider everywhere its usage shows.
 - Daily tokens are solid columns, one per day on one scale, a segment per model; the past 24 hours is one bar split by
   model.
+- On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
+  each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
 - Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+use seq_accounts::Account;
 use seq_usage::LogRoot;
 
 /// Time as the watchers wait on it: the real clock in the app, a fake one in tests, so a test runs idle minutes at once.
@@ -57,11 +58,6 @@ fn usage_set(data: &Path, home: &Path) -> Option<Vec<seq_accounts::Account>> {
         .and_then(|a| a.list())
         .ok()?;
     Some(seq_shell::limits_probe::usage_accounts(data, list))
-}
-
-/// The folders whose logs are usage: the usage set's; `None` when accounts.db cannot be read.
-pub fn roots(data: &Path, home: &Path) -> Option<Vec<LogRoot>> {
-    Some(seq_shell::limits_probe::log_roots(&usage_set(data, home)?))
 }
 
 /// A re-read that fails keeps the last set: an open error is transient, and folding it to empty would stop the
@@ -407,7 +403,7 @@ fn antigravity_watch_set(
     data: &Path,
     home: &Path,
     dirs: &[PathBuf],
-    accounts: &[String],
+    accounts: &[Account],
 ) -> AgWatchSet {
     let mut set = AgWatchSet::default();
     if accounts.is_empty() {
@@ -439,10 +435,13 @@ fn antigravity_watch_set(
             set.waiting.push(w);
         }
     };
-    for d in dirs {
-        want(d, true);
+    if accounts.iter().any(|a| a.imported) {
+        for d in dirs {
+            want(d, true);
+        }
     }
-    for account_id in accounts {
+    for account in accounts.iter().filter(|a| !a.imported) {
+        let account_id = &account.id;
         if account_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
@@ -532,15 +531,15 @@ const STORE_SETTLE: Duration = Duration::from_millis(250);
 /// made yet is waited for on its nearest existing parent below `home`. A store watcher that cannot start, binds only
 /// some of its paths, or dies (`AgSignal::WatchFailed`) polls the stores every [`FALLBACK_EVERY`] — each tick retries
 /// the watcher, then reads — until a build covers every wanted path.
-/// `read(account)` reads one account's stores ([`antigravity_once`] in the app); `watcher` builds the store watcher
+/// `read(account, dirs)` reads one account's stores ([`antigravity_once`] in the app); `watcher` builds the store watcher
 /// ([`watch_antigravity_dirs`] in the app; a test passes one that fails).
 #[allow(clippy::too_many_arguments)]
 pub fn supervise_antigravity<C: Clock>(
     data: &Path,
     home: &Path,
     dirs: &[PathBuf],
-    accounts_now: impl Fn() -> Vec<String>,
-    read: impl Fn(&str) -> usize,
+    mut accounts_now: impl FnMut() -> Vec<Account>,
+    read: impl Fn(&str, &[PathBuf]) -> usize,
     watcher: impl Fn(&AgWatchSet, mpsc::Sender<AgSignal>) -> AgWatcher,
     store_tx: mpsc::Sender<AgSignal>,
     signals: mpsc::Receiver<AgSignal>,
@@ -551,12 +550,14 @@ pub fn supervise_antigravity<C: Clock>(
     let covered = |w: &AgWatcher, set: &AgWatchSet| {
         !set.wants() || w.as_ref().is_some_and(|(_, clean)| *clean)
     };
+    // The reader adds a private profile's stores itself. Never pass it the default profile as well.
+    let read = |a: &Account| read(&a.id, if a.imported { dirs } else { &[] });
     let mut accounts = accounts_now();
     let mut watched = antigravity_watch_set(data, home, dirs, &accounts);
     let mut store_watcher = watcher(&watched, store_tx.clone());
     let mut failed = !covered(&store_watcher, &watched);
     if !accounts.is_empty() {
-        let n: usize = accounts.iter().map(|account| read(account)).sum();
+        let n: usize = accounts.iter().map(&read).sum();
         if n > 0 {
             ingested(n);
         }
@@ -570,7 +571,7 @@ pub fn supervise_antigravity<C: Clock>(
                 store_watcher = watcher(&watched, store_tx.clone());
                 failed = !covered(&store_watcher, &watched);
                 if !accounts.is_empty() {
-                    let n: usize = accounts.iter().map(|account| read(account)).sum();
+                    let n: usize = accounts.iter().map(&read).sum();
                     if n > 0 {
                         ingested(n);
                     }
@@ -616,7 +617,7 @@ pub fn supervise_antigravity<C: Clock>(
             failed = !covered(&store_watcher, &watched);
         }
         if (refresh_accounts || store_changed || watch_failed) && !accounts.is_empty() {
-            let n: usize = accounts.iter().map(|account| read(account)).sum();
+            let n: usize = accounts.iter().map(&read).sum();
             if n > 0 {
                 ingested(n);
             }
@@ -680,22 +681,25 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
                     &ag_home,
                     std::env::var("ANTIGRAVITY_DATA_DIR").ok().as_deref(),
                 );
-                let (acc_data, home_for_ag) = (ag_data.clone(), ag_home.clone());
-                let last_accounts = std::cell::RefCell::new(Vec::new());
+                let mut last_accounts = Vec::new();
+                let mut claimed = Vec::new();
                 supervise_antigravity(
                     &ag_data,
-                    &home_for_ag,
+                    &ag_home,
                     &dirs,
-                    move || {
-                        let read = usage_set(&acc_data, &ag_home).map(|set| {
-                            set.into_iter()
-                                .filter(|a| a.provider == "antigravity")
-                                .map(|a| a.id)
-                                .collect()
-                        });
-                        or_last(read, &mut last_accounts.borrow_mut())
+                    || {
+                        let set = or_last(usage_set(&ag_data, &ag_home), &mut last_accounts);
+                        let accounts: Vec<_> = set
+                            .into_iter()
+                            .filter(|a| a.provider == "antigravity")
+                            .collect();
+                        let n = claim_imports(&ag_data, &ag_home, &accounts, &mut claimed, &[]);
+                        if n > 0 {
+                            ag_events.emit("usage://ingested", serde_json::json!({ "count": n }));
+                        }
+                        accounts
                     },
-                    |account| antigravity_once(&ag_db, account, &dirs),
+                    |account, roots| antigravity_once(&ag_db, account, roots),
                     watch_antigravity_dirs,
                     ag_store_tx,
                     ag_rx,
@@ -707,28 +711,13 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
     let _ = std::thread::Builder::new()
         .name("usage-watch".into())
         .spawn(move || {
-            let db = data.join("usage.db");
-            let claim_events = events.clone();
             let ingested =
                 move |n: usize| events.emit("usage://ingested", serde_json::json!({ "count": n }));
-            let claimed = std::cell::RefCell::new(Vec::new());
-            let last_roots = std::cell::RefCell::new(Vec::new());
-            let roots_now = || {
-                let r = or_last(roots(&data, &home), &mut last_roots.borrow_mut());
-                if *claimed.borrow() != keys(&r) {
-                    let moved =
-                        claim_default_homes(&db, &r, &seq_usage::habits::default_roots(&home));
-                    if moved > 0 {
-                        claim_events
-                            .emit("usage://ingested", serde_json::json!({ "count": moved }));
-                    }
-                    *claimed.borrow_mut() = keys(&r);
-                }
-                r
-            };
+            let mut last = Vec::new();
             supervise(
-                &db,
-                roots_now,
+                &data,
+                &home,
+                || or_last(usage_set(&data, &home), &mut last),
                 rx,
                 &RealClock,
                 std::sync::Arc::new(ingested),
@@ -746,28 +735,67 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     seq_usage::same_folder(&norm(a), &norm(b))
 }
 
-/// A CLI's default home (`~/.claude`, `~/.codex`) read before as `default`, `default-<cli>`, or a removed account id
-/// and now an active account's home: its unowned rows move to that account (`Usage::claim_unowned`) without touching
-/// any other active account's rows. Without it the adopted or re-added account showed only chats begun after adoption,
-/// since `ingest_cursors` and `dedupe_key` already hold the history (Nov 24, "Claude usage shows one chat").
-pub fn claim_default_homes(db: &Path, roots: &[LogRoot], defaults: &[LogRoot]) -> usize {
-    let Ok(u) = seq_usage::Usage::open(db, jiff::tz::TimeZone::system()) else {
+// Run events and SQLite stores have no transcript folder. Track the imports themselves.
+fn claim_imports(
+    data: &Path,
+    home: &Path,
+    set: &[Account],
+    claimed: &mut Vec<String>,
+    defaults: &[LogRoot],
+) -> usize {
+    let ids: Vec<_> = set
+        .iter()
+        .filter(|a| a.imported)
+        .map(|a| a.id.clone())
+        .collect();
+    if *claimed == ids {
+        return 0;
+    }
+    if ids.is_empty() {
+        claimed.clear();
+        return 0;
+    }
+    let Ok(accounts) = seq_accounts::Accounts::open(data, home) else {
+        return 0;
+    };
+    let Ok(previous) = accounts.previous_imports() else {
+        return 0;
+    };
+    let Ok(u) = seq_usage::Usage::open(data.join("usage.db"), jiff::tz::TimeZone::system()) else {
         return 0;
     };
     let mut moved = 0;
-    for r in roots.iter().filter(|r| {
-        defaults
+    let mut complete = true;
+    for account in set.iter().filter(|a| a.imported) {
+        let resolved = account.home.canonicalize().ok();
+        let home = resolved.as_ref().unwrap_or(&account.home);
+        let mut from: Vec<_> = previous
             .iter()
-            .any(|d| d.provider == r.provider && same_dir(&d.dir, &r.dir))
-    }) {
-        let keep: Vec<&str> = roots
-            .iter()
-            .filter(|x| x.provider == r.provider)
-            .map(|x| x.account_id.as_str())
+            .filter(|(_, path)| {
+                path == home
+                    || (cfg!(windows)
+                        && seq_usage::same_folder(&path.to_string_lossy(), &home.to_string_lossy()))
+            })
+            .map(|(id, _)| id.clone())
             .collect();
-        moved += u
-            .claim_unowned(&r.provider, &keep, &r.account_id)
-            .unwrap_or(0);
+        // Legacy default log rows need a matching folder because the CLI can change its override.
+        let logs = seq_shell::limits_probe::log_roots(std::slice::from_ref(account));
+        if logs.iter().any(|r| {
+            defaults
+                .iter()
+                .any(|d| d.provider == r.provider && same_dir(&d.dir, &r.dir))
+        }) {
+            from.push("default".into());
+            from.push(format!("default-{}", account.provider));
+        }
+        let prior: Vec<_> = from.iter().map(String::as_str).collect();
+        match u.claim(&account.provider, &prior, &account.id) {
+            Ok(n) => moved += n,
+            Err(_) => complete = false,
+        }
+    }
+    if complete {
+        *claimed = ids;
     }
     moved
 }
@@ -780,13 +808,14 @@ fn keys(roots: &[LogRoot]) -> Vec<(String, String, PathBuf)> {
         .collect()
 }
 
-/// [`run`] on `roots_now()`'s roots, started again whenever `signals` notifies of an account or provider change
+/// [`run`] on the active accounts' roots, started again whenever `signals` notifies of an account or provider change
 /// (clean-machine pass, Nov 23: the roots were read once at launch, before the first probe adopted the CLIs already
 /// signed in, so a fresh machine read no usage at all; an account added in Settings was not read until the next
 /// launch either). Parks on `signals.recv()` with no timer at idle until a refresh or stop arrives.
 pub fn supervise<C: Clock>(
-    db: &Path,
-    roots_now: impl Fn() -> Vec<LogRoot>,
+    data: &Path,
+    home: &Path,
+    mut accounts_now: impl FnMut() -> Vec<Account>,
     signals: mpsc::Receiver<Signal>,
     clock: &C,
     ingested: std::sync::Arc<dyn Fn(usize) + Send + Sync>,
@@ -803,17 +832,26 @@ pub fn supervise<C: Clock>(
             let _ = t.join();
         }
     };
+    let mut claimed = Vec::new();
+    let defaults = seq_usage::habits::default_roots(home);
     loop {
-        let roots = roots_now();
+        let mut set = accounts_now();
+        set.retain(|a| a.provider != "antigravity");
+        let roots = seq_shell::limits_probe::log_roots(&set);
         let next_keys = keys(&roots);
-        if current.as_ref().is_none_or(|(k, _, _)| *k != next_keys) {
+        if current.as_ref().is_some_and(|(k, _, _)| *k != next_keys) {
             stop_child(&mut current);
-            if !roots.is_empty() {
-                let (tx, rx) = mpsc::channel();
-                let (db, heard) = (db.to_path_buf(), ingested.clone());
-                let t = std::thread::spawn(move || run(&db, &roots, rx, |n| heard(n)));
-                current = Some((next_keys, tx, t));
-            }
+        }
+        // Wait for the retiring scanner's final write before moving its rows and resuming at its cursor.
+        let moved = claim_imports(data, home, &set, &mut claimed, &defaults);
+        if moved > 0 {
+            ingested(moved);
+        }
+        if current.is_none() && !roots.is_empty() {
+            let (tx, rx) = mpsc::channel();
+            let (db, heard) = (data.join("usage.db"), ingested.clone());
+            let t = std::thread::spawn(move || run(&db, &roots, rx, |n| heard(n)));
+            current = Some((next_keys, tx, t));
         }
         match clock.recv(&signals, None) {
             Ok(Signal::Refresh) => {
@@ -830,4 +868,232 @@ pub fn supervise<C: Clock>(
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
+    check_reimport("", "");
+    check_reimport("child/..", "");
+    check_reimport("", "child/..");
+}
+
+#[cfg(test)]
+fn check_reimport(old_path: &str, new_path: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join("child")).unwrap();
+    let db = data.join("usage.db");
+    let accounts = seq_accounts::Accounts::open(&data, home.join(old_path)).unwrap();
+    let private = accounts.add("claude", "Work", None, false).unwrap();
+    let imported = accounts.add("claude", "Default", None, true).unwrap();
+    let usage = seq_usage::Usage::open(&db, jiff::tz::TimeZone::UTC).unwrap();
+    for a in [&private, &imported] {
+        let root = LogRoot::claude(&a.id, &a.home);
+        std::fs::create_dir_all(&root.dir).unwrap();
+        let line = serde_json::json!({
+            "timestamp": "2025-01-01T00:00:00Z",
+            "message": {"id": a.id, "usage": {"input_tokens": 15}}
+        });
+        std::fs::write(root.dir.join("chat.jsonl"), format!("{line}\n")).unwrap();
+        assert_eq!(usage.scan(&root).unwrap(), 1);
+        assert!(accounts.remove(&a.id).unwrap());
+    }
+    let accounts = seq_accounts::Accounts::open(&data, home.join(new_path)).unwrap();
+    let new = accounts.add("claude", "Personal", None, true).unwrap();
+    let mut set = usage_set(&data, &home).unwrap();
+    set[0].home.push("");
+    let roots = seq_shell::limits_probe::log_roots(&set);
+    assert_eq!(usage.scan(&roots[0]).unwrap(), 0, "cursor already at EOF");
+    let defaults = [LogRoot::claude("default", &imported.home)];
+    let mut other = set.clone();
+    other[0].home = home.join("different");
+    assert_eq!(
+        claim_imports(&data, &home, &other, &mut Vec::new(), &defaults),
+        0
+    );
+    assert_eq!(
+        claim_imports(&data, &home, &set, &mut Vec::new(), &defaults),
+        1
+    );
+    assert_eq!(
+        usage.events(0, Some(&new.id)).unwrap()[0].request_id,
+        imported.id
+    );
+    assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
+
+    // The same spelling can point at a different profile after the original one moves.
+    let original = new.home.canonicalize().unwrap();
+    assert!(accounts.remove(&new.id).unwrap());
+    let replacement = home.join("replacement");
+    std::fs::create_dir_all(&replacement).unwrap();
+    let link = home.join(".claude");
+    std::fs::rename(&link, home.join("saved")).unwrap();
+    crate::files::tests::redirect_folder(&link, &replacement);
+    let next = accounts.add("claude", "New", None, true).unwrap();
+    let mut redirected = usage_set(&data, &home).unwrap();
+    redirected[0].home = original;
+    assert_eq!(
+        claim_imports(&data, &home, &redirected, &mut Vec::new(), &[]),
+        0
+    );
+    assert!(usage.events(0, Some(&next.id)).unwrap().is_empty());
+    assert_eq!(usage.events(0, Some(&new.id)).unwrap().len(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn reimport_recovers_usage_without_transcript_folders() {
+    for provider in ["opencode", "antigravity"] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let home = dir.path().join("home");
+        let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+        let usage = seq_usage::Usage::open(data.join("usage.db"), jiff::tz::TimeZone::UTC).unwrap();
+        let private = accounts.add(provider, "Work", None, false).unwrap();
+        let imported = accounts.add(provider, "Default", None, true).unwrap();
+        for a in [&private, &imported] {
+            let event = seq_usage::RunUsage {
+                provider: provider.into(),
+                account_id: a.id.clone(),
+                session_id: a.id.clone(),
+                project: "p".into(),
+                model: "unknown".into(),
+                ts: 1_800_000_000_000,
+                input: 15,
+                output: 0,
+                cache_write: 0,
+                cache_read: 0,
+                reasoning: 0,
+                request_id: None,
+                task_class: seq_usage::RunClass::ChatTurn,
+            }
+            .into_event();
+            assert!(usage.insert(&event).unwrap());
+            assert!(accounts.remove(&a.id).unwrap());
+        }
+        let new = accounts.add(provider, "Default", None, true).unwrap();
+        assert_ne!(new.id, imported.id);
+        let set = usage_set(&data, &home).unwrap();
+        assert!(seq_shell::limits_probe::log_roots(&set).is_empty());
+        let mut claimed = Vec::new();
+        assert_eq!(
+            claim_imports(&data, &home, &set, &mut claimed, &[]),
+            1,
+            "{provider}"
+        );
+        assert_eq!(claim_imports(&data, &home, &set, &mut claimed, &[]), 0);
+        assert_eq!(claim_imports(&data, &home, &set, &mut Vec::new(), &[]), 0);
+        assert_eq!(
+            usage.events(0, Some(&new.id)).unwrap()[0].session_id,
+            imported.id
+        );
+        assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
+        assert_eq!(usage.events(0, None).unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn private_antigravity_never_watches_the_default_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let home = dir.path().join("home");
+    let defaults = vec![home.join(".gemini/antigravity/conversations")];
+    std::fs::create_dir_all(&defaults[0]).unwrap();
+    let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+    let private = accounts.add("antigravity", "Work", None, false).unwrap();
+    let imported = accounts.add("antigravity", "Default", None, true).unwrap();
+    let watched =
+        |a: &Account| antigravity_watch_set(&data, &home, &defaults, std::slice::from_ref(a)).dirs;
+    let default = defaults[0].canonicalize().unwrap();
+    assert!(watched(&imported).contains(&default));
+    let own = watched(&private);
+    assert!(own.contains(&private.home.canonicalize().unwrap()));
+    assert!(!own.contains(&default));
+    let (tx, rx) = mpsc::channel();
+    tx.send(AgSignal::Stop).unwrap();
+    let seen = std::cell::RefCell::new(Vec::new());
+    supervise_antigravity(
+        &data,
+        &home,
+        &defaults,
+        || vec![private.clone(), imported.clone()],
+        |id, dirs| {
+            seen.borrow_mut().push((id.to_owned(), dirs.to_vec()));
+            0
+        },
+        |_, _| None,
+        tx,
+        rx,
+        &RealClock,
+        |_| unreachable!(),
+    );
+    assert_eq!(
+        seen.into_inner(),
+        [(private.id, vec![]), (imported.id, defaults)]
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn reimport_includes_the_retiring_scanners_last_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let home = dir.path().join("home");
+    let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+    let old = accounts.add("claude", "Default", None, true).unwrap();
+    let root = LogRoot::claude(&old.id, &old.home);
+    std::fs::create_dir_all(&root.dir).unwrap();
+    let log = root.dir.join("chat.jsonl");
+    let line = |id: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "timestamp":"2025-01-01T00:00:00Z","message":{"id":id,"usage":{"input_tokens":15}}
+            })
+        )
+    };
+    std::fs::write(&log, line("first")).unwrap();
+    let db = data.join("usage.db");
+    let (tx, rx) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = sequence_core::sync::Mutex::new(wait);
+    let sent = std::sync::atomic::AtomicBool::new(false);
+    let old_db = db.clone();
+    let stop = tx.clone();
+    // Hold a final scan until the supervisor has observed the new account.
+    let heard = Arc::new(move |_: usize| {
+        if sent.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        tx.send(Signal::Refresh).unwrap();
+        wait.lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        std::fs::write(&log, line("first") + &line("last")).unwrap();
+        let usage = seq_usage::Usage::open(&old_db, jiff::tz::TimeZone::UTC).unwrap();
+        assert_eq!(usage.scan(&root).unwrap(), 1);
+    });
+    let first = std::cell::Cell::new(true);
+    let read = || {
+        let initial = first.replace(false);
+        if !initial {
+            accounts.remove(&old.id).unwrap();
+            accounts.add("claude", "Default", None, true).unwrap();
+        }
+        let set = usage_set(&data, &home).unwrap();
+        if !initial {
+            release.send(()).unwrap();
+            stop.send(Signal::Stop).unwrap();
+        }
+        set
+    };
+    supervise(&data, &home, read, rx, &RealClock, heard);
+    let usage = seq_usage::Usage::open(&db, jiff::tz::TimeZone::UTC).unwrap();
+    let new = accounts.list().unwrap().pop().unwrap();
+    assert_eq!(usage.events(0, None).unwrap().len(), 2);
+    assert_eq!(usage.events(0, Some(&new.id)).unwrap().len(), 2);
 }
