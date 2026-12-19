@@ -160,8 +160,9 @@ test("with another computer picked, New worktree and Multiplayer say why they ar
   assert.match(remoteOff.worktree, /This computer/);
   assert.match(remoteOff.multiplayer, /This computer/);
   const main = source("src/main.tsx");
-  assert.match(main, /disabled=\{machine !== "local"\}\s+title=\{machine === "local" \? "Run in a new git worktree" : remoteOff\.worktree\}/);
-  assert.match(main, /disabled=\{machine !== "local"\}\s+title=\{machine === "local" \? undefined : remoteOff\.multiplayer\}/);
+  // The picker also locks both choices while it verifies the submitted checkout.
+  assert.match(main, /disabled=\{submitting \|\| machine !== "local"\}\s+title=\{machine === "local" \? "Run in a new git worktree" : remoteOff\.worktree\}/);
+  assert.match(main, /disabled=\{submitting \|\| machine !== "local"\}\s+title=\{machine === "local" \? undefined : remoteOff\.multiplayer\}/);
 });
 
 test("the offline banner and a pasted picture's place wear theme tokens only", () => {
@@ -176,7 +177,7 @@ test("the offline banner and a pasted picture's place wear theme tokens only", (
 
 test("an HTML file from the Changes list opens in the sandboxed preview, with its source a click away", async () => {
   calls.length = 0;
-  const page = "<h1>Report</h1><p>café</p>";
+  const page = "<h1>Report</h1><p>cafÃ©</p>";
   answer = async () => ({ mime: "text/html", data: Buffer.from(page).toString("base64") });
   const opened: any[] = [];
   await openPage("7", "site/report.html", (p) => opened.push(p), () => true);
