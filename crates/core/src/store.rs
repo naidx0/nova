@@ -281,22 +281,34 @@ pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::
 }
 
 // A missing row must never mean local when the sidebar predates an unlink or deletion.
-const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL
-    FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id WHERE o.dropped IS NULL";
+const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL,
+    CASE WHEN o.id IS NULL THEN r.room_uid ELSE
+      (SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(t.id AS TEXT)) END
+    FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id
+    LEFT JOIN rooms r ON r.thread_id=t.id WHERE o.dropped IS NULL";
 
-fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, Option<ThreadOwner>)> {
-    let id = r.get(0)?;
-    let Some(device) = r.get(1)? else {
-        return Ok((id, None));
-    };
-    Ok((
-        id,
-        Some(ThreadOwner {
+pub struct ThreadRoute {
+    pub owner: Option<ThreadOwner>,
+    /// Local room UUID or, on a copy, its portable thread UID.
+    pub preview_uid: Option<String>,
+}
+
+fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, ThreadRoute)> {
+    let owner = match r.get(1)? {
+        Some(device) => Some(ThreadOwner {
             device,
             project: r.get(2)?,
             key: r.get(3)?,
             confirmed: r.get(4)?,
         }),
+        None => None,
+    };
+    Ok((
+        r.get(0)?,
+        ThreadRoute {
+            owner,
+            preview_uid: r.get(5)?,
+        },
     ))
 }
 
@@ -4164,19 +4176,19 @@ impl Store {
         Ok(out)
     }
     /// Current mesh routes. Only a present row without an owner can be local.
-    pub fn thread_routes(&self) -> Result<std::collections::HashMap<i64, Option<ThreadOwner>>> {
+    pub fn thread_routes(&self) -> Result<std::collections::HashMap<i64, ThreadRoute>> {
         let mut st = self.conn.prepare_cached(THREAD_ROUTES)?;
         let rows = st.query_map([], thread_route_row)?;
         rows.collect()
     }
 
     /// Recheck a preview against the same live rows as the mesh, including on cached listeners.
-    pub fn preview_owner(&self, id: i64) -> Result<Option<ThreadOwner>> {
+    pub fn preview_route(&self, id: i64) -> Result<Option<ThreadRoute>> {
         self.conn
             .prepare_cached(&format!("{THREAD_ROUTES} AND t.id=?1"))?
             .query_row([id], thread_route_row)
             .optional()
-            .map(|route| route.and_then(|(_, owner)| owner))
+            .map(|route| route.map(|(_, row)| row))
     }
 
     pub fn threads(&self) -> Result<Vec<Thread>> {

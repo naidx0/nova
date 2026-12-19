@@ -1041,6 +1041,8 @@ pub(crate) async fn start_checked_turn(
         teammate,
         class,
     } = t;
+    // Keep the original room across provider and settlement waits, even if its number is reused.
+    let app_key = live::app_url_key(&*app.store.lock().map_err(e)?, thread_id);
     // A turn of this thread that already reads as ended may still be writing what this one reads: the seat a failover
     // moved the thread to, the warm session it parks.
     if let Some(lv) = app.live.get() {
@@ -2188,8 +2190,15 @@ pub(crate) async fn start_checked_turn(
                 teammates::unbind_run(&id);
                 runs.finish(&id);
                 // `thread://settlement`, with the reply's App line as `app_url` when it has one.
-                lv2.settle_turn(thread_id, &id, settlement_project, &final_outcome, &reply)
-                    .await;
+                lv2.settle_turn(
+                    thread_id,
+                    &id,
+                    settlement_project,
+                    &final_outcome,
+                    &reply,
+                    app_key.as_deref(),
+                )
+                .await;
                 // A request the agent opened itself and named in its reply lands on the thread (the PR panel).
                 if finished && !peer && reply.contains("/pull/") {
                     let turn = turn_started..=seq_accounts::now_ms();

@@ -848,7 +848,14 @@ fn room_placement_without_a_copy_cannot_authorize_a_preview() {
     assert!(!placed.this_machine);
     assert_eq!(placed.machine_key, key);
     assert_eq!(
-        crate::peers::connect::thread_port_forward(&api, &key, 4321, id).unwrap_err(),
+        crate::peers::connect::thread_port_forward(
+            &api,
+            &key,
+            4321,
+            id,
+            placed.preview_uid.as_deref().unwrap()
+        )
+        .unwrap_err(),
         crate::peers::thread_files::HOST_OFFLINE
     );
 }
@@ -944,7 +951,8 @@ fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
     };
     set_port(port);
     let key = b.key.to_hex();
-    let url = connect::thread_port_forward(&api, &key, port, copy).unwrap();
+    assert!(connect::thread_port_forward(&api, &key, port, copy, "previous-thread").is_err());
+    let url = connect::thread_port_forward(&api, &key, port, copy, &host.uid).unwrap();
     let browser = |url: &str| {
         let tcp = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
         tcp.set_read_timeout(Some(WAIT)).unwrap();
@@ -977,7 +985,7 @@ fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
             .unwrap(),
         1
     );
-    assert!(connect::thread_port_forward(&api, &key, port, copy).is_err());
+    assert!(connect::thread_port_forward(&api, &key, port, copy, &host.uid).is_err());
     assert_eq!(browser(&url).read(&mut [0]).unwrap(), 0);
     assert_eq!(service.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     assert_eq!(
@@ -1007,7 +1015,7 @@ fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
     drop(service.accept().unwrap());
     here.call(b.key, "connect.close", json!({"id":id}), WAIT)
         .unwrap();
-    assert!(connect::thread_port_forward(&api, &key, port, copy).is_err());
+    assert!(connect::thread_port_forward(&api, &key, port, copy, &host.uid).is_err());
     let before = there.served.load(SeqCst);
     let mut cached = browser(&url);
     let closed = cached.read(&mut [0]);
@@ -1743,8 +1751,9 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     assert!(preview_key().is_empty());
     let service = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = service.local_addr().unwrap().port();
-    let preview =
-        |id, key: KeyId| crate::peers::connect::thread_port_forward(&api, &key.to_hex(), port, id);
+    let preview = |id, key: KeyId| {
+        crate::peers::connect::thread_port_forward(&api, &key.to_hex(), port, id, &uid)
+    };
     announce(&writer, port);
     // A refusal at the receiving end would still disclose the thread id to the writer.
     let before = other.served.load(SeqCst);

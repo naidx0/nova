@@ -14,6 +14,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct V2MeshThread {
     pub thread_id: String,
+    pub preview_uid: Option<String>,
     pub title: String,
     pub status: V2ThreadStatus,
     /// The computer it runs on: its key (empty while unknown or peer chats are off here) and name.
@@ -164,7 +165,7 @@ impl Api {
         // This computer's folders by their repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = rows
             .iter()
-            .filter(|t| routes[&t.id].is_none())
+            .filter(|t| routes[&t.id].owner.is_none())
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -184,7 +185,7 @@ impl Api {
         let mut by_machine: Vec<Vec<V2MeshProject>> = vec![vec![]; machines.len()];
         for t in rows {
             let summary = snap.summary_by_thread.get(&t.id);
-            let owner = routes[&t.id].as_ref();
+            let owner = routes[&t.id].owner.as_ref();
             // A copy is its owner's; a thread placed on a linked computer is that one's; else this computer's.
             let named = owner
                 .filter(|o| o.confirmed)
@@ -237,6 +238,7 @@ impl Api {
                 || summary.is_some_and(|r| r.settled_at.is_some());
             let row = V2MeshThread {
                 thread_id: t.id.to_string(),
+                preview_uid: routes[&t.id].preview_uid.clone(),
                 title: if t.title.trim().is_empty() {
                     format!("Thread {}", t.id)
                 } else {

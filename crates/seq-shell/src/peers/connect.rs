@@ -624,13 +624,22 @@ fn preview_host(db: &Store, id: i64) -> R<Host> {
     confirmed_host(
         db,
         id,
-        db.preview_owner(id).map_err(e)?.ok_or(HOST_OFFLINE)?,
+        db.preview_route(id)
+            .map_err(e)?
+            .and_then(|r| r.owner)
+            .ok_or(HOST_OFFLINE)?,
     )
 }
 
-pub fn thread_port_forward(api: &Api, expected: &str, port: u16, id: i64) -> R<String> {
+pub fn thread_port_forward(
+    api: &Api,
+    expected: &str,
+    port: u16,
+    id: i64,
+    preview_uid: &str,
+) -> R<String> {
     let Host { key, uid } = preview_host(&*api.store.lock().map_err(e)?, id)?;
-    if key.to_hex() != expected {
+    if key.to_hex() != expected || uid != preview_uid {
         return Err(HOST_OFFLINE.into());
     }
     listen(

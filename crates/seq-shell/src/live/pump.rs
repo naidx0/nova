@@ -12,18 +12,16 @@ impl Live {
         project: Option<String>,
         outcome: &fo::Outcome,
         reply: &str,
+        app_key: Option<&str>,
     ) -> crate::settlement::SettlementNotice {
-        let url = seq_providers::brief::app_url(reply);
-        let preview =
-            url.and_then(|url| app_url_key(&self.store.guard(), thread_id).map(|key| (key, url)));
         let mut notice =
             crate::settlement::settle(self.store.clone(), thread_id, run_id, project, outcome)
                 .await;
         // The room may have been removed while settlement was in progress.
-        if let Some((key, url)) = preview {
+        if let (Some(key), Some(url)) = (app_key, seq_providers::brief::app_url(reply)) {
             let store = self.store.guard();
-            if app_url_key(&store, thread_id).as_ref() == Some(&key) {
-                let _ = store.set_kv(&key, &url);
+            if app_url_key(&store, thread_id).as_deref() == Some(key) {
+                let _ = store.set_kv(key, &url);
                 notice.app_url = Some(url);
             }
         }

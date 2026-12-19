@@ -593,7 +593,7 @@ Pilots with custom approval words stay local until the remote protocol can enfor
 Settling preserves pin and activity time. Unsettling returns a pinned thread to Pinned and other threads to their project.
 
 `v2_mesh_threads` -> `{projects: [V2MeshProject], machines: [{key, name, this, online, live_runs, projects:
-[V2MeshProject]}]}`, where `V2MeshProject` is `{id, name, remote: string | null, threads: [{thread_id, title, status,
+[V2MeshProject]}]}`, where `V2MeshProject` is `{id, name, remote: string | null, threads: [{thread_id, preview_uid, title, status,
 machine_key, machine_name, this_machine, updated_at}]}` and `status` is a `V2ThreadStatus`. The v2 sidebar's
 top-level threads (not archived, not `member` or `handoff`) on every one of the person's computers, from what the mesh
 already syncs; call it off the UI thread (store reads go through the read owner, folders' git remotes are read on the
@@ -5969,7 +5969,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
-| `connect.port_forward` | `{key,port,thread?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<room_uid>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
+| `connect.port_forward` | `{key,port,thread?,preview_uid?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<room_uid>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
 | `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
@@ -5978,8 +5978,10 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.invite_allow` | `{key}`, the `key` of a `pending_allow` event | `ConnectStatus`; emits `connect://invite` with `state:"done"` (or `"cancelled"` when the admit failed) |
 | `connect.invite_join` | `{link}` from the other computer's Add a device | `{state:"sent",host}`; refused unless this computer is signed in to that server and waiting |
 
-A localhost link in a synced thread requires `thread` (the local thread id as a string) and the expected owner
-`key`. Only explicit machine previews omit `thread`. Before asking, after the reply and at each stream, Nova checks
+The desktop `detail` reply and mesh row carry `preview_uid`, the local room UUID for a local thread or the
+portable thread ID for a copy. A clicked localhost link requires that the two match. A missing ID disables the
+link. A synced link passes `thread` (the local thread number as a string), the displayed `preview_uid` and the
+expected owner `key` to `connect.port_forward`. Only explicit machine previews omit both thread fields. Before asking, after the reply and at each stream, Nova checks
 the copy's confirmed owner, portable id, link and admission. The host must confirm the portable id and serve the
 port announced by that very thread. A room placement alone cannot authorize forwarding. A missing, dropped or
 stale match fails without trying another computer or a local URL. The sidebar matches threads and routes from

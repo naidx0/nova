@@ -973,7 +973,7 @@ export interface DesktopRpc {
   "connect.machines": [NoArgs, ConnectMachine[]];
   "connect.admit": [{ key: string; code: string }, ConnectStatus];
   "connect.revoke": [{ key: string }, ConnectStatus];
-  "connect.port_forward": [{ key: string; port: number; thread?: string }, { url: string }];
+  "connect.port_forward": [{ key: string; port: number; thread?: string; preview_uid?: string }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
   "connect.update": [{ key: string; version: string }, { queued: boolean }];
   "connect.ping": [{ key: string }, ConnectPing];
@@ -1020,6 +1020,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      preview_uid?: string | null;
       imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
       detail: Data & { subagents: Subagent[]; limit: LimitHold | null };
@@ -1782,7 +1783,7 @@ export const connect = {
   machines: () => rpc("connect.machines"),
   admit: (key: string, code: string) => rpc("connect.admit", { key, code }),
   revoke: (key: string) => rpc("connect.revoke", { key }),
-  port_forward: (key: string, port: number, thread?: string) => rpc("connect.port_forward", { key, port, thread }),
+  port_forward: (key: string, port: number, thread?: string, preview_uid?: string) => rpc("connect.port_forward", { key, port, thread, preview_uid }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
   ping: (key: string) => rpc("connect.ping", { key }),
   invite_start: () => rpc("connect.invite_start"),

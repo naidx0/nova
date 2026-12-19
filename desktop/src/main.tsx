@@ -1830,8 +1830,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     </>
   );
   // Localhost links open beside the chat in the Browser tool; external links open in the system browser.
+  const previewUid = detail.data?.preview_uid;
   const navigation = useRef(0);
-  useEffect(() => { navigation.current++; }, [thread, page]);
+  useEffect(() => { navigation.current++; }, [thread, page, previewUid]);
   const followLink = useCallback(async (url: string) => {
     const id = ++navigation.current;
     try {
@@ -1839,13 +1840,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (!["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
         return await window.nova.openExternal(url);
       const target = thread && coding
-        ? await previewUrl(url, thread, await rpc("v2_mesh_threads"))
+        ? await previewUrl(url, thread, await rpc("v2_mesh_threads"), previewUid)
         : url;
       if (id === navigation.current) open({ tool: "Browser", url: target } as Panel);
     } catch (e) {
       if (id === navigation.current) report(reason(e));
     }
-  }, [thread, coding]);
+  }, [thread, coding, previewUid]);
   const planner = planOf(thread ? detail.data?.detail.limits : undefined, provider?.id);
   const account = sub(planner)?.id;
   const plans = limits.filter((a) => a.provider === planner && (!account || a.account_id === account));

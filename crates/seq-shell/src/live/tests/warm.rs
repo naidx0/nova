@@ -880,7 +880,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
     let at = Some(project.clone());
     // Three failing settles: two fix turns (the app has no idle session here, so they queue), then only the report.
     for _ in 0..3 {
-        live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "")
+        live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "", None)
             .await;
     }
     let q = queued();
@@ -898,6 +898,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
         Some(dir.to_string_lossy().into_owned()),
         &fo::Outcome::Stopped,
         "",
+        None,
     )
     .await;
     assert!(live
@@ -913,7 +914,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
         .unwrap()
         .gate_put(&dir.to_string_lossy(), &gate("exit 0"))
         .unwrap();
-    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "")
+    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "", None)
         .await;
     assert_eq!(
         live.store
@@ -929,7 +930,7 @@ async fn a_failed_team_check_goes_back_to_the_agent_at_most_twice_and_a_clean_se
         .unwrap()
         .gate_put(&dir.to_string_lossy(), &gate("exit 1"))
         .unwrap();
-    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "")
+    live.settle_turn(thread, "run", at.clone(), &fo::Outcome::Finished, "", None)
         .await;
     assert_eq!(queued().len(), 3);
     let _ = std::fs::remove_dir_all(dir);
@@ -957,6 +958,7 @@ async fn a_chat_that_asks_for_an_app_gets_the_app_rule_and_its_app_line_reaches_
     });
     let lead = brief_in(Setting::Chat, None);
     let thread = thread_of(live, "claude");
+    let key = app_url_key(&live.store.lock().unwrap(), thread).unwrap();
     // About an app that exists: the turn prompt it always was (a fresh session, no history yet).
     let fix = "Fix a bug in the app: the total is off by one.";
     let first = chat_turn(live, thread, "claude", &claude, fix, vec![]).await;
@@ -991,7 +993,7 @@ async fn a_chat_that_asks_for_an_app_gets_the_app_rule_and_its_app_line_reaches_
     );
     // The turns end as `start_turn` ends them: the page hears the settlement, with the reply's App line.
     for t in [&first, &second, &third] {
-        live.settle_turn(thread, &t.run_id, None, &t.outcome, &t.text)
+        live.settle_turn(thread, &t.run_id, None, &t.outcome, &t.text, Some(&key))
             .await;
     }
     for _ in 0..200 {
@@ -1843,6 +1845,7 @@ async fn late_app_line_cannot_announce_a_preview_for_a_replacement_thread() {
             None,
             &fo::Outcome::Finished,
             "App: http://localhost:4391/",
+            Some(&key),
         )
         .await;
     assert_eq!(notice.app_url, None);

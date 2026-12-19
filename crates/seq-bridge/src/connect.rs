@@ -193,8 +193,12 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                             key,
                             port,
                             arg("thread")?.parse().map_err(e)?,
+                            arg("preview_uid")?,
                         )?,
-                        None => connect::port_forward(api, key, port)?,
+                        None if p.get("preview_uid").is_none() => {
+                            connect::port_forward(api, key, port)?
+                        }
+                        None => return Err("Missing preview thread".into()),
                     };
                     Ok(json!({"url":url}))
                 }
