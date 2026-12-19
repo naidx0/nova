@@ -871,7 +871,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const place = useRef({ key: "", visit: 0 });
   const here = page + "/" + thread;
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  // An existing thread keeps its assignment. New chats can only start on a model the picker offers.
   // A controller can use a host's advertised providers without adding them here. A host that
   // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
   const choices = useMemo(() => {
@@ -1417,10 +1416,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const unoffered = !remote ? undefined : !chosen?.online
-    ? "This computer is offline."
-    : !choices.length ? chosen.name + " has no available model for this thread."
-    : offerNote(choices, provider?.id, chosen.providers, chosen.name);
+  const hostName = chosen?.name || (current as Data)?.machine_name || "The other computer";
+  const unoffered = !remote ? undefined : !chosen ? hostName + " is unavailable."
+    : !chosen.online ? hostName + " is offline."
+    : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
+    : offerNote(choices, provider?.id, chosen.providers, hostName);
   const ready = !!snapshots.data && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
   const failed = snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
@@ -2408,7 +2408,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
                   <h1>{allHidden && remote ? "No models available" : allHidden ? providers.length ? "All models are hidden" : "Add a provider to start" : "What should we build?"}</h1>
-                  {allHidden && remote ? <p>Choose another computer or add a provider on the other computer.</p> : allHidden ? (
+                  {allHidden && remote ? <p>{unoffered}</p> : allHidden ? (
                     <p>{catalog.some((p) => prefs.hidden.includes(removedProvider(p.id)))
                       ? "Go to Settings > Providers > Add provider and choose Restore."
                       : providers.length ? "Turn on a provider or model in Settings > Providers."
@@ -2459,7 +2459,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
                       <Monitor />
                       <span className="truncate">
-                        {machines.find((m) => m.key === machine)?.name || "This computer"}
+                        {machines.find((m) => m.key === machine)?.name || (machine === "local" ? "This computer" : "Another computer")}
                       </span>
                       <ChevronDown />
                     </button>
@@ -2620,7 +2620,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ))}
                   </div>
                 )}
-                {(unoffered || detail.data?.checkpoint || detail.data?.detail.limit) && (
+                {((unoffered && !(newThread && allHidden)) || detail.data?.checkpoint || detail.data?.detail.limit) && (
                   <Suspense fallback={null}>
                     <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={() => refreshThread(thread)} report={report}
                       unavailable={unoffered}
