@@ -222,6 +222,11 @@ impl TextPhase {
         Ok(Self::of_wire(&Value::deserialize(d)?))
     }
 
+    /// Whether words of this phase are an answer that stands (`partial_answer` or `final_answer`), not narration.
+    pub fn answers(self) -> bool {
+        self != Self::Commentary
+    }
+
     /// Whether words declared `next` continue a reply declared `reply`: unless both are declared and differ. A reply's
     /// phase is the first one its pieces declare, kept past undeclared pieces, so undeclared words never join two phases
     /// (the store, the live run and the page join pieces by this one rule).

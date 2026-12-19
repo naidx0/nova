@@ -7,7 +7,7 @@ use crate::goals::{GoalState, GoalStep, Owner, StepState as GoalsStep};
 use crate::group::{AgentOrigin, ChatMember, MemberKind};
 use crate::store::{now, Store};
 use crate::teammates::{profile, Teammate};
-use crate::AgentEvent;
+use crate::{AgentEvent, TextPhase};
 use crate::{AgentRun, AgentSpec};
 use rusqlite::params;
 use serde::Serialize;
@@ -2464,30 +2464,56 @@ fn reaches_room(e: &AgentEvent, peer: bool) -> bool {
     }
 }
 
-/// The words a run ends on: what it said after its last step, else its last words before one. In a room these are the
-/// Pilot's report; what it said on the way is its thinking, kept in its own chat.
+/// The words a run ends on: the answer it declared last (`TextPhase`), else what it said after its last step, else its
+/// last words before one. In a room these are the Pilot's report; what it said on the way is its thinking, kept in its
+/// own chat. Words of another declared phase end the words before them as a step does (Codex's narration, then the
+/// answer with nothing between).
 #[derive(Default)]
 struct Words {
     now: String,
+    /// The phase `now` declares: the first its pieces declare.
+    phase: Option<TextPhase>,
     last: String,
+    /// The newest words the run declared an answer, once they ended.
+    answer: Option<String>,
 }
 
 impl Words {
     fn note(&mut self, e: &AgentEvent) {
         match e {
-            AgentEvent::Text { delta, .. } => self.now.push_str(delta),
-            AgentEvent::Step { .. } if !self.now.trim().is_empty() => {
-                self.last = std::mem::take(&mut self.now)
+            AgentEvent::Text { delta, phase } => {
+                if !TextPhase::continues(self.phase, *phase) {
+                    self.close();
+                }
+                self.now.push_str(delta);
+                self.phase = self.phase.or(*phase);
             }
+            AgentEvent::Step { .. } => self.close(),
             _ => {}
         }
     }
 
+    /// The words so far ended: a step, or words of another phase, follow them.
+    fn close(&mut self) {
+        let phase = self.phase.take();
+        if self.now.trim().is_empty() {
+            self.now.clear();
+            return;
+        }
+        let said = std::mem::take(&mut self.now);
+        if phase.is_some_and(TextPhase::answers) {
+            self.answer = Some(said.clone());
+        }
+        self.last = said;
+    }
+
     fn end(self) -> String {
-        let said = if self.now.trim().is_empty() {
-            self.last
-        } else {
-            self.now
+        let narration = self.phase == Some(TextPhase::Commentary);
+        let said = match (self.now.trim().is_empty() || narration, self.answer) {
+            (false, _) => self.now,
+            (true, Some(answer)) => answer,
+            (true, None) if !self.now.trim().is_empty() => self.now,
+            (true, None) => self.last,
         };
         said.trim().to_string()
     }
