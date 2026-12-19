@@ -212,6 +212,8 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   await app.evaluate(() => { (globalThis as any).registry.slow = true; });
   await sign.locator('[name="server"]').fill("https://new.example.test");
   await sign.getByText("Save", { exact: true }).click();
+  await sign.locator('button:disabled').filter({ hasText: /^Save$/ }).waitFor({ timeout: 3000 });
+  assert.ok(await sign.locator('[name="server"]').isDisabled());
   // The profile gets its own fresh answer while the panel is waiting for the save to finish.
   await account.click();
   await menu.getByText("Sign in with GitHub").click();

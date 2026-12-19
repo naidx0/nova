@@ -515,7 +515,7 @@ test("with no server, Connect asks whether it is set up on another computer and 
   assert.doesNotMatch(html, /class="red"/, "nothing refused, nothing said");
   // While a check is on its way, Connect waits.
   assert.match(renderToStaticMarkup(pages.ConnectFirst({ busy: true, connect() {}, fail() {} })),
-    /<button class="sq solid" disabled="">Checkingâ€¦<\/button>/);
+    /<button class="sq solid" disabled="">Checking…<\/button>/);
 });
 
 test("signed out with no server and nothing found, SignIn shows ConnectFirst in place of a lone deploy button", () => {
