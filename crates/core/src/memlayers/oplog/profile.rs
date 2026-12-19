@@ -179,13 +179,14 @@ impl Store {
         if malformed_identity(&old) {
             // Settings can repair the document before peers start. There is no old name to compare.
             self.set_kv(LEGACY_NAME, UNVERIFIED)?;
-        } else if old["profile"]["name"] != prefs["profile"]["name"] {
-            if let Some(name) = private_name(&old["profile"]) {
-                tx.execute(
-                    "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
-                    (LEGACY_NAME, crate::proof::sha256_hex(name.as_bytes())),
-                )?;
-            }
+        } else if old["profile"].is_object() && old["profile"]["name"] != prefs["profile"]["name"] {
+            // A new private name cannot vouch for an alias left behind by an earlier clear.
+            let original =
+                private_name(&old["profile"]).map(|name| crate::proof::sha256_hex(name.as_bytes()));
+            tx.execute(
+                "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
+                (LEGACY_NAME, original.as_deref().unwrap_or(UNVERIFIED)),
+            )?;
         }
         log(&tx, &old["profile"], &prefs["profile"])?;
         self.set_kv(LOCAL, &prefs.to_string())?;
