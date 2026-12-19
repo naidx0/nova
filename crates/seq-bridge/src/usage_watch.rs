@@ -875,3 +875,52 @@ fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
     );
     assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
 }
+
+#[test]
+fn reimport_recovers_usage_without_transcript_folders() {
+    for provider in ["opencode", "antigravity"] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let home = dir.path().join("home");
+        let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+        let usage = seq_usage::Usage::open(data.join("usage.db"), jiff::tz::TimeZone::UTC).unwrap();
+        let private = accounts.add(provider, "Work", None, false).unwrap();
+        let imported = accounts.add(provider, "Default", None, true).unwrap();
+        for a in [&private, &imported] {
+            let event = seq_usage::RunUsage {
+                provider: provider.into(),
+                account_id: a.id.clone(),
+                session_id: a.id.clone(),
+                project: "p".into(),
+                model: "unknown".into(),
+                ts: 1_800_000_000_000,
+                input: 15,
+                output: 0,
+                cache_write: 0,
+                cache_read: 0,
+                reasoning: 0,
+                request_id: None,
+                task_class: seq_usage::RunClass::ChatTurn,
+            }
+            .into_event();
+            assert!(usage.insert(&event).unwrap());
+            assert!(accounts.remove(&a.id).unwrap());
+        }
+        let new = accounts.add(provider, "Default", None, true).unwrap();
+        assert_ne!(new.id, imported.id);
+        let roots = roots(&data, &home).unwrap();
+        assert!(roots.is_empty());
+        assert_eq!(
+            claim_default_homes(&data, &home, &roots, &[]),
+            1,
+            "{provider}"
+        );
+        assert_eq!(claim_default_homes(&data, &home, &roots, &[]), 0);
+        assert_eq!(
+            usage.events(0, Some(&new.id)).unwrap()[0].session_id,
+            imported.id
+        );
+        assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
+        assert_eq!(usage.events(0, None).unwrap().len(), 2);
+    }
+}
