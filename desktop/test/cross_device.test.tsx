@@ -159,10 +159,10 @@ test("an HTML file from the Changes list opens in the sandboxed preview, with it
   // type, its diff a click away; every other row opens its diff.
   assert.match(bench, /onClick=\{\(\) =>\n\s*thread && PAGE\.test\(c\.name\)\n\s*\? void openPage\(thread, c\.name, open, \(\) => shown\.current === thread\)\n\s*: open\(fileKind\(c\.name\)\n\s*\? \{ tool: "Preview", name: c\.name\.split\("\/"\)\.at\(-1\), path: c\.name, file: c\.name \}\n\s*: \{ tool: "Changes", name: c\.name \}\)\}/);
   assert.match(bench, /useEffect\(\(\) => \{\n    shown\.current = thread;\n    return \(\) => \{\n      shown\.current = undefined;\n    \};\n  \}, \[thread\]\);/);
-  // The page's pane offers its source, read-only in the diff.
-  assert.match(bench, /source=\{panel\.file \? \(\) => open\(\{ tool: "Changes", name: panel\.file \}\) : undefined\}/);
+  // View source must retain the originating turn, just like Review and direct diff rows.
+  assert.match(bench, /source=\{panel\.file \? \(\) => open\(\{ tool: "Changes", name: panel\.file, turn: panel\.turn \}\) : undefined\}/);
   assert.match(source("src/artifact_actions.tsx"), /title="View source"/);
-  assert.match(source("src/thread.tsx"), /<Changed changes=\{edits\.get\(first\.id\)!\} open=\{open\} thread=\{thread\} \/>/);
+  assert.match(source("src/thread.tsx"), /<Changed changes=\{edits\.get\(first\.id\)!\} thread=\{thread\}\s+open=\{\(p\) => open\(\{ \.\.\.p, turn: \{ id: first\.id, thread, folder: root \} \}\)\} \/>/);
   // The preview's isolation is the same as every artifact's: no new opening into the window.
   assert.doesNotMatch(bench, /dangerouslySetInnerHTML/);
 });
