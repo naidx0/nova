@@ -409,7 +409,7 @@ mod tests {
                 counts[depth] += 1;
                 let [roots, children, leaves] = counts;
                 let fits = roots <= cap.saturating_sub(2)
-                    && roots + children <= cap - 1
+                    && roots + children < cap
                     && roots + children + leaves <= cap;
                 let slot = s.try_acquire(depth as u32);
                 assert_eq!(slot.is_some(), fits, "cap {cap}, counts {counts:?}");
