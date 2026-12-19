@@ -474,9 +474,8 @@ async function inToaster(run: (w: {
   const root = createRoot(host);
   await loadToasts();
   await React.act(async () => root.render(<Toasts theme="light" />));
-  const settle = (ms = 0) => React.act(async () => {
-    // Wait behind the raise, then let Sonner's publication timer run.
-    await loadToasts();
+  const settle = (ms = 120) => React.act(async () => {
+    // Keep the window for the asynchronous raise and Sonner's publication timer.
     await new Promise<void>((r) => setTimeout(r, ms));
     frame(); // Sonner publishes the dismissal.
     frame(); // Its subscriber marks the old toast for removal.
@@ -494,7 +493,6 @@ async function inToaster(run: (w: {
   } finally {
     // Sonner removes a dismissed notice a moment later: let it, while this window is still the one React reaches.
     (await import("sonner")).toast.dismiss();
-    await settle();
     for (let i = 0; i < 40 && host.querySelector("[data-sonner-toast]"); i++)
       await settle(50);
     await React.act(() => root.unmount());
