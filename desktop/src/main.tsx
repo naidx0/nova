@@ -1164,6 +1164,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const draftKey = thread || "new";
   type Chip = ThreadMention & { id: string; title: string };
   const [chips, setChips] = useState(new Map<string, Chip[]>());
+  // A Connect refresh can change the account without a window event.
+  useEffect(() => queries.onSessionReset(() => {
+    setChips(new Map());
+    setPhotos(new Map());
+  }), []);
   const chipKey = current?.thread_uid || draftKey;
   const selected = chips.get(chipKey) || [];
   function updateThreads(change: (chips: Chip[]) => Chip[]) {
@@ -1292,13 +1297,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         queued.current = undefined;
         archiveVersion.current++;
       }
-      const previous = queries.submissionSession;
       const ended = queries.dispatch(topic, payload, schedule);
-      // Account and connection changes also invalidate unsent and queued attachments in every draft.
-      if (previous.aborted && topic !== "thread://deleted") {
-        setChips(new Map());
-        setPhotos(new Map());
-      }
       if (ended) settle(ended);
     });
     const onError = (e: PromiseRejectionEvent) => {
