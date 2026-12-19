@@ -1465,19 +1465,23 @@ pub fn by_class(evs: &[UsageEvent]) -> Vec<ClassRow> {
 
 /// `ts BETWEEN` (not `ABS(ts-?6)<=?7`, which no index can seek) lets the `(session_id, ts)` index answer the session
 /// branch with a range seek, so an insert does not walk every earlier row of its session.
-/// Also recognize an exact replay of a no-total Codex log stored under the old session-wide key.
-const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2
-    AND (source<>?3 OR (?1='codex' AND ?3='log' AND ?4='' AND ts=?6
-        AND (dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*'))) AND (
-    (?4<>'' AND request_id=?4) OR
+/// Check both feed keys before matching by time. Only an unpaired row can accept a new key.
+/// Old Codex logs used one zero-total key per session, so recognize their replay by timestamp and counters.
+const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2 AND (
+    dedupe_key=?16 OR paired_key=?16 OR
+    (?4<>'' AND request_id=?4 AND (source<>?3 OR paired_key IS NOT NULL)) OR
     (?1='codex' AND ?4<>'' AND dedupe_key=?4) OR
-    ((?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log' OR dedupe_key='codex:'||session_id||':0'
-        OR dedupe_key GLOB 'codex-delta:*')))
-        AND NOT EXISTS (SELECT 1 FROM claude_turn_messages WHERE event_id=usage_events.id)
-        AND ?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
+    (?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
         AND model=?8 AND input=?9 AND output=?10 AND cache_write=?11 AND cache_read=?12 AND reasoning=?13
-        AND sidechain=?14 AND agent_id=?15))
-    ORDER BY ((request_id=?4 OR dedupe_key=?4) AND ?4<>'') DESC, id LIMIT 1";
+        AND sidechain=?14 AND agent_id=?15
+        AND NOT EXISTS (SELECT 1 FROM claude_turn_messages WHERE event_id=usage_events.id)
+        AND ((source<>?3 AND paired_key IS NULL AND
+            (?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log'
+                OR dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*'))))
+          OR (?1='codex' AND source='log' AND ?3='log' AND ?4='' AND ts=?6
+              AND dedupe_key='codex:'||session_id||':0'))))
+    ORDER BY (dedupe_key=?16 OR paired_key IS ?16) DESC,
+        ((request_id=?4 OR dedupe_key=?4) AND ?4<>'') DESC, (source=?3) DESC, id LIMIT 1";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -1568,6 +1572,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
         ("agent_id", "agent_id TEXT NOT NULL DEFAULT ''"),
         ("source", "source TEXT NOT NULL DEFAULT 'log'"),
         ("request_id", "request_id TEXT NOT NULL DEFAULT ''"),
+        ("paired_key", "paired_key TEXT"),
         // user_version 2: the kind of run that wrote the row. Every older row reads as `unknown`.
         ("task_class", "task_class TEXT NOT NULL DEFAULT 'unknown'"),
     ] {
@@ -1588,7 +1593,8 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
     // The cross-feed duplicate check looks rows up by request id or by session and time.
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS usage_events_request ON usage_events(request_id);
-         CREATE INDEX IF NOT EXISTS usage_events_session ON usage_events(session_id, ts);",
+         CREATE INDEX IF NOT EXISTS usage_events_session ON usage_events(session_id, ts);
+         CREATE INDEX IF NOT EXISTS usage_events_paired ON usage_events(paired_key) WHERE paired_key IS NOT NULL;",
     )?;
     // user_version 1: earlier builds turned any log text containing "limit reached" into a 100 %
     // window with no reset. Real error lines carry a reset, so reset-less log windows are dropped once.
@@ -2184,7 +2190,8 @@ impl Usage {
                     e.cache_read,
                     e.reasoning,
                     e.sidechain,
-                    e.agent_id
+                    e.agent_id,
+                    e.dedupe_key
                 ],
                 |r| r.get(0),
             )
@@ -2215,7 +2222,8 @@ impl Usage {
                     4,
                     5,
                     false,
-                    ""
+                    "",
+                    "claude:r:req"
                 ],
                 |r| r.get::<_, String>(3),
             )?
@@ -2289,9 +2297,11 @@ impl Usage {
             self.grow_duplicate(e, Some(id))?;
             self.db.execute(
                 "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
-                 request_id=CASE WHEN request_id='' THEN ?3 ELSE request_id END
-                 WHERE id=?1 AND ((task_class='unknown' AND ?2<>'unknown') OR (request_id='' AND ?3<>''))",
-                params![id, e.task_class.as_str(), e.request_id],
+                 request_id=CASE WHEN request_id='' THEN ?3 ELSE request_id END,
+                 paired_key=CASE WHEN source<>?4 THEN COALESCE(paired_key,?5) ELSE paired_key END
+                 WHERE id=?1 AND ((task_class='unknown' AND ?2<>'unknown') OR (request_id='' AND ?3<>'')
+                    OR (source<>?4 AND paired_key IS NULL))",
+                params![id, e.task_class.as_str(), e.request_id, enum_str(&e.source), e.dedupe_key],
             )?;
             return Ok(false);
         }
