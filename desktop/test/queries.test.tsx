@@ -583,6 +583,27 @@ test("Connect logout discards the old Home flight and allows fresh local reads",
   assert.deepEqual(home.getSnapshot()?.data.projects, ["updated"]);
 });
 
+test("a resolved approval leaves Home immediately even if refresh fails, without losing other drafts", async () => {
+  const { store, answers } = delayed();
+  const home = store.query("home");
+  const seen: unknown[] = [];
+  home.subscribe(() => seen.push(home.getSnapshot()?.data.pending));
+  const closed = { item: { id: "ask", thread_id: 7 } };
+  const others = [{ item: { id: "ask", thread_id: 8 } }, { item: { id: "next", thread_id: 7 } }];
+  const pending = [closed, ...others];
+  answers[0].resolve({ pending });
+  await tick();
+  home.refresh();
+  store.dispatch("thread://event", { thread_id: 7, event: { type: "approval_resolved", id: "ask", decision: "deny" } });
+  assert.deepEqual(seen.at(-1), others);
+  answers[1].resolve({ pending });
+  await tick();
+  answers[2].reject(Error("Home unavailable"));
+  await tick();
+  assert.deepEqual(home.getSnapshot(), { data: { pending: others }, error: "Home unavailable" });
+  assert.equal(home.getSnapshot()?.data.pending[1], others[1]);
+});
+
 test("a stale Home read cannot restore permissions across disconnect or sign-out", async () => {
   for (const topic of ["offline", "account://changed"]) {
     const { store, answers } = delayed();
