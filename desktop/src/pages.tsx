@@ -703,9 +703,11 @@ function Breakdown({ view }: { view: UsageView }) {
   const days = [...view.series].reverse();
   return (
     <>
-      <div className="line mt-6">
-        <h3 className="m-0!">Breakdown</h3>
-        <span className="muted">This computer</span>
+      <div className="line mt-6 flex-wrap">
+        <div className="flex items-baseline gap-2">
+          <h3 className="m-0!">Breakdown</h3>
+          <span className="muted">This computer</span>
+        </div>
         <Segments name="Breakdown by" options={["Model", "Account", "Day"]} value={by} onChange={pick} />
       </div>
       <table className="breakdown">
@@ -756,7 +758,7 @@ function Breakdown({ view }: { view: UsageView }) {
                   <td className={a.usd === null ? "num muted" : "num"}>
                     {a.usd === null ? "Unpriced" : money(a.usd)}
                     {a.usd !== null && a.unpriced_tokens > 0 && (
-                      <small className="block muted">{shortCount(a.unpriced_tokens)} unpriced</small>
+                      <small className="block muted">{shortCount(a.unpriced_tokens)} tokens unpriced</small>
                     )}
                   </td>
                   <td className="num muted">{percent(a.tokens / Math.max(1, view.tokens))}</td>
