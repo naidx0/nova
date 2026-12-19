@@ -120,7 +120,15 @@ try {
     sel.selectAllChildren(row);
     const copied = sel.toString();
     sel.removeAllRanges();
-    const lone = article.querySelectorAll(":scope > table").length;
+    // A streamed standalone table keeps a section to preserve selection. Require the actual option table to
+    // remain outside the grid and its containing block to span the full column, regardless of that wrapper.
+    const standalone = [...article.querySelectorAll("table")].filter((table) => !table.closest(".mdTables"));
+    const lone = standalone.length;
+    if (lone === 1) {
+      const table = standalone[0], parent = table.parentElement.getBoundingClientRect();
+      if (!table.textContent.includes("Fixed two columns") || Math.abs(parent.width - box.width) > 1 ||
+          Math.abs(parent.left - box.left) > 1) throw Error("the long table lost its full-width column");
+    }
     const grid = [...article.querySelectorAll("td")][0];
     return {
       reply: Math.round(box.width), row: Math.round(row.getBoundingClientRect().width), min: Math.round(min), gap,
@@ -170,7 +178,7 @@ try {
       report.push(theme + " " + s.name + ": reply " + m.reply + " px, row " + m.row + " px, each needs " + m.min + " px, " + (m.side ? "side by side" : "stacked"));
       await page.screenshot({ path: join(shots, "tables-" + s.name + "-" + theme + ".png") });
       if (s.long) {
-        await scrollTo("article > table");
+        await scrollTo("article table:not(.mdTables table)");
         await page.screenshot({ path: join(shots, "tables-" + s.name + "-long-" + theme + ".png") });
       }
       if (s.zoom) await page.evaluate(() => (document.documentElement.style.zoom = ""));
