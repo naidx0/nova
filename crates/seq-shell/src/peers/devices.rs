@@ -1634,6 +1634,12 @@ impl Api {
 }
 
 impl Api {
+    pub(crate) fn online_thread_owner(&self, device: &str) -> R<ThreadComputer> {
+        self.owner_computer(device, &self.devices_list()?.devices)
+            .filter(|c| c.online && c.linked)
+            .ok_or_else(|| "This thread's computer is offline.".into())
+    }
+
     /// The linked computer whose memory log names itself `device` (the device circle maps it to its key), as `rows`
     /// list it; `None` while the circle does not know it.
     pub(crate) fn owner_computer(
@@ -4143,7 +4149,7 @@ impl Machine {
             .collect()
     }
 
-    pub(crate) fn stop_continuation(&mut self, thread: i64) -> R<()> {
+    pub(crate) fn stop_continuation(&mut self, thread: i64, owner: Option<&str>) -> R<()> {
         let Some(((chat, run), r)) = self
             .dev
             .runs
@@ -4152,9 +4158,10 @@ impl Machine {
         else {
             return Ok(());
         };
+        // A sync can correct the owner while a continuation on the previous computer is still open.
         self.request_device_stop(
             thread,
-            &r.key.to_hex(),
+            owner.unwrap_or(&r.key.to_hex()),
             &chat.clone(),
             &run.clone(),
             &r.message_id.clone(),
@@ -12894,6 +12901,116 @@ mod tests {
         assert!(
             matches!(api.run_route(mine), RunRoute::Local),
             "and runs here"
+        );
+
+        // Lose the owner after sync. The desktop can still read the copy, but cannot act on it here.
+        assert!(on[&copy].online);
+        home.shutdown();
+        for _ in 0..1500 {
+            pump_pair(&api, &mut home, &mut now);
+            if !api.thread_computers().unwrap()[&copy].online {
+                break;
+            }
+        }
+        assert!(!api.thread_computers().unwrap()[&copy].online);
+        let request = serde_json::from_value(json!({
+            "thread_id": copy.to_string(), "model": "claude-sonnet-4-6", "effort": "high", "text": "continue"
+        })).unwrap();
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request).unwrap_err(),
+            "This thread's computer is offline."
+        );
+
+        // A local stop signal on the copy's id catches even a transient local fallback.
+        let (tx, mut local) = tokio::sync::oneshot::channel();
+        api.runs.register("sentinel", copy, tx);
+        let result = api.v2_stop_thread(copy.to_string());
+        assert!(matches!(
+            local.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert_eq!(result.unwrap_err(), "This thread's computer is offline.");
+        let history = api.thread_messages(copy, None, None).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].body, "fix it");
+
+        let (tx, mut stopped) = tokio::sync::oneshot::channel();
+        api.runs.register("mine", mine, tx);
+        api.v2_stop_thread(mine.to_string()).unwrap();
+        assert!(stopped.try_recv().is_ok());
+    }
+
+    #[test]
+    fn stop_on_a_copy_refuses_a_continuation_on_the_previous_owner() {
+        let mut trio = Trio::new(&MemNetwork::new());
+        trio.pair(0, 1);
+        trio.pair(1, 2);
+        let owner = trio.m[0].key();
+        let previous = trio.m[2].key();
+        let mut source = sequence_core::Store::memory_db().unwrap();
+        source.set_auto_thread_backfill(true);
+        let original = source.create_thread("Review", "claude", None).unwrap();
+        source
+            .add_message(original, "user", "text", "review")
+            .unwrap();
+        let dev = source.mem_device().unwrap();
+        assert!(trio.m[0].sync_bind(&dev));
+        trio.until("the owner is known and both links can send", |t| {
+            let social = &t.m[1].social;
+            social.circle().and_then(|c| c.device_key(&dev)) == Some(owner)
+                && social.can_send(&owner)
+                && social.can_send(&previous)
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (api, _) = session_app(trio.m.remove(1), dir.path(), vec![]);
+        let copy = {
+            let store = api.store.lock().unwrap();
+            store
+                .mem_apply(&source.mem_ops_since(&dev, 0).unwrap())
+                .unwrap();
+            store
+                .thread_with_uid(&source.thread_uid(original).unwrap().unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        // A correction to the thread owner can arrive before the old run's receipt.
+        let bind = |key| {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    m.dev.runs.clear();
+                    m.dev.runs.insert(
+                        (m.device_chat(&key), "run".into()),
+                        DeviceRun {
+                            key,
+                            message_id: "prompt".into(),
+                            thread: Some(copy),
+                            task: None,
+                            text: String::new(),
+                            phase: DeviceRunPhase::Streaming { failure: None },
+                            questions: vec![],
+                        },
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let pending = |key| {
+            api.peers()
+                .unwrap()
+                .with(|m| Ok(m.social.pending_for(&key)))
+                .unwrap()
+        };
+        bind(previous);
+        let before = (pending(previous), pending(owner));
+        let stopped = api.v2_stop_thread(copy.to_string());
+        assert_eq!((pending(previous), pending(owner)), before);
+        assert_eq!(stopped.unwrap_err(), "The linked run is no longer active.");
+        bind(owner);
+        api.v2_stop_thread(copy.to_string()).unwrap();
+        assert_eq!(
+            (pending(previous), pending(owner)),
+            (before.0, before.1 + 1)
         );
     }
 

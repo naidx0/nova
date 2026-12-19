@@ -1209,6 +1209,18 @@ impl Api {
     }
 
     pub(crate) fn stop_thread(&self, thread_id: i64) -> R<()> {
+        // A synced copy can only stop a continuation sent to its owner.
+        let owner = self
+            .store
+            .lock()
+            .map_err(crate::e)?
+            .thread_owner(thread_id)?;
+        if let Some(owner) = owner {
+            let computer = self.online_thread_owner(&owner.device)?;
+            return self
+                .peers()?
+                .with(|m| m.stop_continuation(thread_id, Some(&computer.key)));
+        }
         self.runs.stop_thread(thread_id);
         // Stop also cancels a turn a usage limit left waiting for its reset.
         if let Ok(s) = self.store.lock() {
