@@ -989,7 +989,7 @@ fn map_event(
         Some("assistant") => map_assistant(&v, pending),
         Some("user") => map_tool_results(&v, pending),
         Some("result") => {
-            // Words not marked yet when the turn ends well were its answer (whole lines say no more before this).
+            // Words not marked yet when the turn ends well were its answer; only the result knows the turn ended.
             let ended = v["subtype"] == "success" && v["is_error"] != true;
             let said = pending.lock().unwrap().get(SAID).cloned();
             let marked = match said {
@@ -1213,13 +1213,11 @@ fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentE
             let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
             mark(&mut p, &id, TextPhase::Commentary)
         }
-        Some("message_delta") => {
+        // A response that ends its turn is not the answer until the turn's result says so: a Stop hook or the CLI can
+        // still go on to more work.
+        Some("message_delta") if ev.pointer("/delta/stop_reason") == Some(&json!("tool_use")) => {
             let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
-            match ev.pointer("/delta/stop_reason").and_then(Value::as_str) {
-                Some("tool_use") => mark(&mut p, &id, TextPhase::Commentary),
-                Some("end_turn" | "stop_sequence") => mark(&mut p, &id, TextPhase::FinalAnswer),
-                _ => vec![],
-            }
+            mark(&mut p, &id, TextPhase::Commentary)
         }
         _ => vec![],
     }

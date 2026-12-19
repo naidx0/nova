@@ -231,9 +231,10 @@ unknown phase as undeclared (`sequence_core::TextPhase`). Sources:
   `item/agentMessage/delta` of that `itemId` carries it, and a whole message that did not stream carries its own. A
   legacy model's `null` is undeclared.
 - Claude Code declares none; its response's shape does. Words in a response that goes on to call a tool are
-  `commentary`, said as the call's block starts (`content_block_start` of a `tool_use`; whole lines: the call's line in
-  the words' message); words in the response that ends the turn are `final_answer` (`message_delta` with `stop_reason`
-  `end_turn`; whole lines: the turn's successful `result`). Claude learns this after the words, so it sends a mark: a
+  `commentary`, said as the call's block starts (`content_block_start` of a `tool_use`, or the response's `message_delta`
+  with `stop_reason` `tool_use`; whole lines: the call's line in the words' message); the words that end the turn are
+  `final_answer`, said at the turn's successful `result` and never at an `end_turn` response, which a Stop hook or the
+  CLI can still follow with more work. Claude learns this after the words, so it sends a mark: a
   text event with no words, `{"type":"text","delta":"","phase":"commentary"}`, which declares the words right before it.
   A mark after any other event, or with no words since the turn began, marks nothing and is neither sent, shown nor
   stored. A stopped or cut turn leaves its last words undeclared.
