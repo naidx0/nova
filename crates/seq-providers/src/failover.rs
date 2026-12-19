@@ -146,6 +146,7 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 /// Events kept for a stalled consumer before further non-terminal ones are dropped; Done, Error and Exit are always kept.
 const DEFERRED_CAP: usize = 4096;
+const APPROVAL_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 
 /// The drive's output: the run's bounded event queue, plus the events held back in order while its consumer is stalled.
 struct Out<'a> {
@@ -960,7 +961,8 @@ async fn turn(
     // that took the turn over.
     let mut new_turn = took_over;
     let mut queued = VecDeque::new();
-    let mut provider_ended = false;
+    let mut queued_bytes = 0usize;
+    let mut turn_ended = false;
     loop {
         let ev = tokio::select! {
             biased;
@@ -975,8 +977,11 @@ async fn turn(
             _ = next_limit(limits) => continue,
             ev = async {
                 match queued.pop_front() {
-                    Some(ev) => Some(ev),
-                    None if provider_ended => None,
+                    Some((ev, size)) => {
+                        queued_bytes -= size;
+                        Some(ev)
+                    }
+                    None if turn_ended => None,
                     None => s.events().recv().await,
                 }
             } => ev,
@@ -1084,9 +1089,10 @@ async fn turn(
             AgentEvent::Approval {
                 id, tool, input, ..
             } => {
-                if provider_ended {
+                if turn_ended {
                     continue;
                 }
+                let mut overflow = false;
                 let decision = {
                     let approval = host.approve_why(&tool, input);
                     tokio::pin!(approval);
@@ -1094,15 +1100,23 @@ async fn turn(
                         tokio::select! {
                             biased;
                             _ = &mut *stop => break None,
+                            decision = &mut approval => break Some(decision),
                             event = s.events().recv() => {
-                                // Replay events through the normal turn handling after dropping the approval.
-                                provider_ended = matches!(event, None | Some(AgentEvent::Exit { .. }));
-                                queued.extend(event);
-                                if provider_ended {
+                                // A persistent session can end a turn without closing its channel.
+                                turn_ended = matches!(event, None | Some(AgentEvent::Exit { .. } | AgentEvent::Done { .. }));
+                                if let Some(ev) = event {
+                                    let size = crate::json_to_string(&ev).map_or(usize::MAX, |s| s.len());
+                                    if queued.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - queued_bytes {
+                                        overflow = true;
+                                        break None;
+                                    }
+                                    queued_bytes += size;
+                                    queued.push_back((ev, size));
+                                }
+                                if turn_ended {
                                     break None;
                                 }
                             }
-                            decision = &mut approval => break Some(decision),
                         }
                     }
                 };
@@ -1111,6 +1125,14 @@ async fn turn(
                     let _ =
                         tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny)).await;
                     interrupt(s).await;
+                    return End::Finished;
+                }
+                if overflow {
+                    let message =
+                        "The agent sent too much output while waiting for approval.".to_string();
+                    *outcome = Outcome::Failed(message.clone());
+                    interrupt(s).await;
+                    let _ = out.send(AgentEvent::Error { message }).await;
                     return End::Finished;
                 }
                 if let Some((d, why)) = decision {
@@ -1161,6 +1183,7 @@ async fn turn(
                     };
                     match prompted {
                         Ok(()) => {
+                            turn_ended = false;
                             new_turn = true;
                             continue;
                         }
@@ -1566,6 +1589,8 @@ mod continuation_stop_tests {
 
     enum ApprovalEnd {
         Exit,
+        FailedTurn,
+        Flood,
         Disconnect,
         Stop,
     }
@@ -1615,6 +1640,33 @@ mod continuation_stop_tests {
             .unwrap();
         }
         let keep = match end {
+            ApprovalEnd::FailedTurn => {
+                tx.send(AgentEvent::Error {
+                    message: "turn failed".into(),
+                })
+                .await
+                .unwrap();
+                tx.send(AgentEvent::Done {
+                    summary: String::new(),
+                })
+                .await
+                .unwrap();
+                Some(tx)
+            }
+            ApprovalEnd::Flood => {
+                for _ in 0..=DEFERRED_CAP {
+                    if tx
+                        .send(AgentEvent::Text {
+                            delta: String::new(),
+                        })
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Some(tx)
+            }
             ApprovalEnd::Exit => {
                 tx.send(AgentEvent::Exit {
                     code: Some(1),
@@ -1645,6 +1697,10 @@ mod continuation_stop_tests {
             assert_eq!(outcome, Outcome::Stopped);
             return;
         }
+        if matches!(end, ApprovalEnd::Flood) {
+            assert!(matches!(outcome, Outcome::Failed(why) if why.contains("approval")));
+            return;
+        }
         assert!(matches!(outcome, Outcome::Failed(_)));
         assert_eq!(text, "firstsecond");
         let mut deltas = Vec::new();
@@ -1654,6 +1710,16 @@ mod continuation_stop_tests {
             }
         }
         assert_eq!(deltas, ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn provider_error_then_done_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::FailedTurn).await;
+    }
+
+    #[tokio::test]
+    async fn provider_flood_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Flood).await;
     }
 
     #[tokio::test]
