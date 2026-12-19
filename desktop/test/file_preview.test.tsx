@@ -162,9 +162,9 @@ test("a chip opens its file's own view: a written picture by its path, a publish
   await chip({ title: "Notes", language: "json" }, blocks);
   assert.deepEqual(opened, [
     { tool: "Preview", name: "chart", path: "out/chart.png", thread: "7" },
-    { tool: "Preview", name: "Cities", path: "Cities.csv", source: csv },
-    { tool: "Preview", name: "config.json", path: "config.json", source: '{"a":1}' },
-    { tool: "Preview", name: "Logo", path: "Logo.svg", source: "<svg/>", thread: "7" },
+    { tool: "Preview", name: "Cities", path: "Cities.csv", artifactId: 1, source: csv },
+    { tool: "Preview", name: "config.json", path: "config.json", artifactId: 1, source: '{"a":1}' },
+    { tool: "Preview", name: "Logo", path: "Logo.svg", artifactId: 1, source: "<svg/>", thread: "7" },
     // A page of blocks stays the document blocks.tsx draws.
     { tool: "Preview", name: "Notes", markdown: blocks, source: blocks },
   ]);

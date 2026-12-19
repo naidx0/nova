@@ -228,6 +228,8 @@ export type Panel = {
   // A file drawn by its type (a picture, a PDF, a film, a sound, a table, JSON, a notebook): read from where the thread
   // runs, or drawn from `source` when it is an artifact's own text (file_preview.tsx).
   path?: string;
+  // A published preview can share its display path with a file or another artifact.
+  artifactId?: number;
   // The project action run the Terminal shows in front.
   run?: number;
 };
