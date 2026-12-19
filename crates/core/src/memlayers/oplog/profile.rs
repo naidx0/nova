@@ -132,6 +132,13 @@ impl Store {
     /// Return the portable name and whether an older desktop copied a private name into this peer.
     pub fn desktop_peer_name(&self, peer: &str) -> Result<(Option<String>, bool)> {
         let doc = read(&self.conn)?.ok_or(rusqlite::Error::InvalidQuery)?;
+        // A malformed value is not evidence that the old peer name is safe to publish.
+        if doc
+            .get("profile")
+            .is_some_and(|p| !p.is_object() || p.get("name").is_some_and(|name| !name.is_string()))
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         let profile = &doc["profile"];
         let private = private_name(profile);
         let legacy = self.kv(LEGACY_NAME)?;
