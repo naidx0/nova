@@ -601,6 +601,10 @@ test("a page that joins mid-turn splits the words it streams by phase, and keeps
     assert.deepEqual([reply, replyKeys], [["\n\nIt works."], [2]], when);
     assert.deepEqual(logText(log), ["Looking.", "Ran  check 3", "Plan: check."], when);
   }
+  // Control: stored words that end as the stream begins are no part of it, so none of the stream is dropped.
+  const tests = workLog([asked, phased(2, "Running the tests", "commentary"), checked(3)], "so the parser is fixed.",
+    { active: true, phases: ["final_answer"] });
+  assert.deepEqual(tests.reply, ["so the parser is fixed."]);
 });
 
 test("a reloaded turn splits as it did live, before and after its pieces fold", () => {

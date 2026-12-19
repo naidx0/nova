@@ -1042,33 +1042,41 @@ function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] =
   });
   if (live) {
     const snapshot = runs.map((r) => r.text).join("");
-    if (live.startsWith(snapshot)) {
-      // The live reply knows a phase before its mark is stored.
-      const at = breaks.filter((b) => b < snapshot.length).length;
-      if (open && joins(open.phase, phases[at])) open.phase ??= phases[at];
-      // Stored rows already account for earlier boundaries. Split only the live suffix.
-      let start = snapshot.length;
-      [...breaks, live.length].forEach((end, part) => {
-        if (end < start) return;
-        if (end > start) {
-          const chunk = live.slice(start, end);
-          if (open && joins(open.phase, phases[part])) {
-            open.text += chunk;
-            open.phase ??= phases[part];
-          } else runs.push({ text: chunk, phase: phases[part] });
-        }
-        open = undefined;
-        start = end;
-      });
-      return runs;
-    }
-    if (!snapshot.startsWith(live) && !snapshot.endsWith(live)) {
-      const tail = runs.at(-1);
-      if (tail && live.startsWith(tail.text)) tail.text = live;
-      else runs.push({ text: live, phase: phases.at(-1) });
-    }
+    if (snapshot.startsWith(live) && !live.startsWith(snapshot)) return runs;
+    // Where the words the store has not caught up with start: after the whole turn the stream holds, else (a page that
+    // joined mid-turn) after the replies the store already holds of it. Nothing stored of it yet starts a reply of its own.
+    let start = live.startsWith(snapshot) ? snapshot.length : stored(runs, live);
+    if (!start) open = undefined;
+    // The live reply knows a phase before its mark is stored.
+    const at = breaks.filter((b) => b < start).length;
+    if (open && joins(open.phase, phases[at])) open.phase ??= phases[at];
+    // Stored rows already account for earlier boundaries. Split only the live suffix.
+    [...breaks, live.length].forEach((end, part) => {
+      if (end < start) return;
+      if (end > start) {
+        const chunk = live.slice(start, end);
+        if (open && joins(open.phase, phases[part])) {
+          open.text += chunk;
+          open.phase ??= phases[part];
+        } else runs.push({ text: chunk, phase: phases[part] });
+      }
+      open = undefined;
+      start = end;
+    });
   }
   return runs;
+}
+
+// How much of the start of `live` the newest stored replies already hold, whole: the longest run of them, back from the
+// last, whose words begin the stream. A reply the stream began inside holds none of it.
+function stored(runs: Run[], live: string) {
+  let held = 0;
+  for (let j = runs.length - 1, text = ""; j >= 0; j--) {
+    text = runs[j].text + text;
+    if (text.length > live.length) break;
+    if (live.startsWith(text)) held = text.length;
+  }
+  return held;
 }
 
 export const turnReply = (rows: Record<string, any>[], live: string, breaks: number[] = [], phases: (Phase | undefined)[] = []) =>
