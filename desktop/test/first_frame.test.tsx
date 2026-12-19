@@ -1203,10 +1203,9 @@ for (const change of ["computer", "project"]) {
   });
 }
 
-// Contract change: the picker lists one row per repository, so two local checkouts of team/atlas are one choice
-// (earlier this test expected a row per checkout). The checkout is picked in the computer step, most recent first.
-test("the project picker shows one row per repository and the computer step picks this computer's checkout", async t => {
-  const { app, page, commit } = await open(t, "light");
+async function localClones(t: TestContext) {
+  const view = await open(t, "light");
+  const { app, commit } = view;
   await commit();
   await app.evaluate(() => {
     const engine = globalThis as any;
@@ -1219,6 +1218,37 @@ test("the project picker shows one row per repository and the computer step pick
     engine.startEngine([{ id: "1", title: "Recent", workspace: "atlas", repo: "git:github.com/team/atlas", folder: "/work",
       status: "Idle", machine_name: "Desk", machine_transport: "local", last_at_ms: Date.now() }]);
   });
+  return view;
+}
+
+test("the local checkout displayed before any pick is the one sent with its repository", async t => {
+  const { app, page, box } = await localClones(t);
+  await page.getByRole("group", { name: "Where it runs" }).getByTitle("/work", { exact: true }).waitFor();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await box.fill("first");
+  await box.press("Enter");
+  await app.evaluate(() => (globalThis as any).nextSend);
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.project, "/work");
+  assert.equal(payload.project_remote, "github.com/team/atlas");
+});
+
+test("placement controls cannot lose the draft when a pending send fails", async t => {
+  const { page, box, finish } = await pendingSend(t, "new");
+  const worktree = page.getByTitle("Run in a new git worktree");
+  if (await worktree.isEnabled()) await worktree.click();
+  await finish(false);
+  assert.equal(await box.inputValue(), "first");
+  assert.ok(await worktree.isEnabled());
+});
+
+// Contract change: the picker lists one row per repository, so two local checkouts of team/atlas are one choice
+// (earlier this test expected a row per checkout). The checkout is picked in the computer step, most recent first.
+test("the project picker shows one row per repository and the computer step picks this computer's checkout", async t => {
+  const { page } = await localClones(t);
   const setup = page.getByRole("group", { name: "Where it runs" });
   // Before any pick, the first repository starts in its most recent checkout too.
   await setup.getByTitle("/work", { exact: true }).waitFor({ timeout: 3000 });
