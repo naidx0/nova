@@ -1477,8 +1477,12 @@ pub struct MemberModel {
 impl MemberModel {
     /// The flags the agent's CLI starts with for this model and effort (none for an agent the registry does not know).
     pub fn args(&self, agent: &str) -> Vec<String> {
-        crate::providers::registry()
-            .provider(agent)
+        self.args_in(crate::providers::registry(), agent)
+    }
+
+    pub fn args_in(&self, reg: &crate::providers::Registry, agent: &str) -> Vec<String> {
+        reg.provider(agent)
+            .or_else(|| crate::providers::registry().provider(agent))
             .map(|p| p.args(&self.model, self.effort.as_deref()))
             .unwrap_or_default()
     }
@@ -1921,8 +1925,16 @@ pub fn delegate_default_in(
         .and_then(|p| p.model(&m.model))
         .map(|x| (x.efforts.clone(), x.recommended.clone()));
     // A level as the lead wrote it (" High "); a word that is no level at all stays, for `delegate_args` to refuse.
-    let level = asked.1.as_deref().map(|e| e.trim().to_lowercase());
-    let level = level.filter(|e| reg.effort_labels.contains_key(e));
+    let level = asked.1.as_deref().map(str::trim).and_then(|id| {
+        if listed
+            .as_ref()
+            .is_some_and(|(levels, _)| levels.iter().any(|e| e == id))
+        {
+            return Some(id.to_string());
+        }
+        let lower = id.to_lowercase();
+        reg.effort_labels.contains_key(&lower).then_some(lower)
+    });
     let effort = match (level, asked.1, listed) {
         (Some(e), _, Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
         (Some(e), ..) => Some(e),
