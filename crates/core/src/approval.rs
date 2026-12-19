@@ -196,11 +196,17 @@ struct Question {
     once: Option<&'static str>,
 }
 
+enum RequestSource {
+    Driver,
+    Connector,
+    Other,
+}
+
 struct Answer {
     decision: Decision,
     timed_out: bool,
     interrupted: bool,
-    vendor_input: Option<String>,
+    reply: Option<String>,
 }
 
 impl Answer {
@@ -209,7 +215,7 @@ impl Answer {
             decision: Decision::Deny,
             timed_out,
             interrupted: false,
-            vendor_input: None,
+            reply: None,
         }
     }
 }
@@ -1329,7 +1335,19 @@ impl ApprovalHub {
         tool: &str,
         input: Value,
     ) -> (Decision, Option<String>) {
-        self.request_inner(run_id, tool, input, false).await
+        self.request_inner(run_id, tool, input, RequestSource::Other)
+            .await
+    }
+
+    /// Only the driver gets a typed decline. Harness and connector callers keep the ordinary refusal.
+    pub async fn request_driver(
+        &self,
+        run_id: &str,
+        tool: &str,
+        input: Value,
+    ) -> (Decision, Option<String>) {
+        self.request_inner(run_id, tool, input, RequestSource::Driver)
+            .await
     }
 
     /// Only the scoped wrapper handler supplies the connector row. Neither the server nor an approval payload
@@ -1357,7 +1375,9 @@ impl ApprovalHub {
         // The card names its connector, so removing the connector withdraws it ([`Self::forget_connector`]).
         crate::asks::elicit_answer(&connector.name, params, |mut input| async move {
             input["connector"] = connector.id.clone().into();
-            let (decision, answer) = self.request_inner(run_id, "elicitation", input, true).await;
+            let (decision, answer) = self
+                .request_inner(run_id, "elicitation", input, RequestSource::Connector)
+                .await;
             answer.filter(|_| decision.allowed())
         })
         .await
@@ -1368,7 +1388,7 @@ impl ApprovalHub {
         run_id: &str,
         tool: &str,
         input: Value,
-        connector_form: bool,
+        source: RequestSource,
     ) -> (Decision, Option<String>) {
         // A run no start seated ([`has_policy`](Self::has_policy)) is refused, never judged at the default mode: fail
         // closed for every hub, a library user's included.
@@ -1401,7 +1421,7 @@ impl ApprovalHub {
             return (Decision::Allow, None);
         }
         let label = label_for(tool, &input);
-        let label = if tool == "elicitation" && !connector_form {
+        let label = if tool == "elicitation" && !matches!(source, RequestSource::Connector) {
             format!("Agent: {label}")
         } else {
             label
@@ -1412,7 +1432,8 @@ impl ApprovalHub {
             .await;
         let d = answer.decision;
         let why = answer
-            .vendor_input
+            .reply
+            .filter(|_| d.allowed() || matches!(source, RequestSource::Driver))
             .or_else(|| self.refused_why(run_id, &label, d, answer.timed_out, answer.interrupted));
         (d, why)
     }
@@ -1724,7 +1745,12 @@ impl ApprovalHub {
         self.respond_with(id, Decision::Allow, Some(input.to_string()))
     }
 
-    fn respond_with(&self, id: &str, d: Decision, vendor_input: Option<String>) -> bool {
+    /// Deliver the reason on the same one-shot channel as the denial.
+    pub fn decline_with_reason(&self, id: &str, reason: &str) -> bool {
+        self.respond_with(id, Decision::Deny, Some(reason.into()))
+    }
+
+    fn respond_with(&self, id: &str, d: Decision, reply: Option<String>) -> bool {
         let Ok(key) = id.strip_prefix("ap").unwrap_or("").parse::<u64>() else {
             return false;
         };
@@ -1747,7 +1773,7 @@ impl ApprovalHub {
                 decision: if expired { Decision::Deny } else { d },
                 timed_out: expired,
                 interrupted: false,
-                vendor_input: if expired { None } else { vendor_input },
+                reply: if expired { None } else { reply },
             })
             .is_ok();
         sent && !expired

@@ -882,13 +882,34 @@ fn map_event(
                 .unwrap_or_default();
             let input = v.pointer("/request/input").cloned().unwrap_or(Value::Null);
             let label = sequence_core::asks::label_for(tool, &input);
-            pending.lock().unwrap().insert(id.clone(), input.clone());
+            pending
+                .lock()
+                .unwrap()
+                .insert(format!("ask:{id}"), input.clone());
             vec![AgentEvent::Approval {
                 id,
                 label,
                 tool: tool.into(),
                 input,
             }]
+        }
+        Some("control_cancel_request") => {
+            let Some(id) = v["request_id"].as_str() else {
+                return vec![];
+            };
+            if pending
+                .lock()
+                .unwrap()
+                .remove(&format!("ask:{id}"))
+                .is_some()
+            {
+                vec![AgentEvent::ApprovalResolved {
+                    id: id.into(),
+                    decision: Decision::Deny,
+                }]
+            } else {
+                vec![]
+            }
         }
         Some("rate_limit_event") => {
             if v.pointer("/rate_limit_info/status") == Some(&json!("rejected")) {
@@ -1789,7 +1810,7 @@ impl Session for ClaudeSession {
             .pending
             .lock()
             .unwrap()
-            .remove(approval_id)
+            .remove(&format!("ask:{approval_id}"))
             .ok_or_else(|| Error::UnknownRequest(approval_id.into()))?;
         // A vendor ask's Allow carries its input back with the person's answers: the same questions, nothing else.
         let input = match message.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()) {

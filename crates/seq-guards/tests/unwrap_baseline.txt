@@ -8,7 +8,7 @@
 48 crates/seq-shell/src/chat.rs
 2 crates/seq-shell/src/check_fix.rs
 1 crates/seq-shell/src/cli_job.rs
-60 crates/seq-shell/src/commands.rs
+53 crates/seq-shell/src/commands.rs
 8 crates/seq-shell/src/computer/mod.rs
 2 crates/seq-shell/src/computer/win.rs
 21 crates/seq-shell/src/connectors.rs
