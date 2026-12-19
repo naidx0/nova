@@ -351,7 +351,10 @@ const shown = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").rep
 // the space between its columns 2.5ch; a row holds tables of up to 36ch each, two of them in the widest reply column.
 const wrapAt = 22, glyph = 0.72, between = 2.5, roomFor = 36;
 function shortTable(rows: string[]) {
-  if (rows.length < 2 || rows.length > 14 || !ruleRow.test(rows[1]) || !rows.every((r) => r.includes("|"))) return null;
+  // Lists, headings, quotes and fences can interrupt a GFM table even when they contain pipes.
+  if (rows.length < 2 || rows.length > 14 || !ruleRow.test(rows[1])) return null;
+  if (rows.some((r, i) => i !== 1 && (!r.includes("|") ||
+    /^(?: {4}|\t| {0,3}(?:#{1,6}\s|>|[-+*]\s|\d{1,9}[.)]\s|`{3}|~{3}))/.test(r)))) return null;
   const width = cells(rows[1]).map(() => 0);
   if (width.length > 4 || cells(rows[0]).length !== width.length) return null;
   for (const row of [rows[0], ...rows.slice(2)])
@@ -371,8 +374,8 @@ function unitAt(list: string[], i: number) {
   if (!level) return null;
   const size = first.length > 1 ? 1 : 2;
   const rows = size === 1 ? first.slice(1) : filled(list[i + 1] ?? "");
-  // A pipe in a heading, list, quote or code block does not make it a table header.
-  if (!/^ {0,3}(?:[|\p{L}\p{N}_*\x60])[^\n]*\|/u.test(rows[0] ?? "") || !ruleRow.test(rows[1] ?? "")) return null;
+  // Reserve the heading before a streaming delimiter arrives. Unrelated prose stays in its own block.
+  if (!rows[0]?.includes("|") || !ruleRow.test(rows[1] ?? "")) return { size: 1, level, ch: null };
   return { size, level, ch: shortTable(rows) };
 }
 // Keep a growing table in its final section so selecting text survives the switch to a grid.
