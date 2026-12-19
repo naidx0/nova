@@ -6379,7 +6379,10 @@ use a string `thread` while shell operations take numeric `thread_id`.
   keeps an unfinished name edit. A local-only name survives replay and incoming names and clears. Portraits
   still sync. Clearing or replacing the name locally resumes name sync and sends that edit.
   If an older version copied that private name to the peer profile without keeping a previous peer name,
-  Nova uses `Me` for the peer. A different peer name is preserved.
+  Nova uses `Me` for the peer. A different peer name is preserved when the old name is known.
+  If a profile was already cleared or repaired and there is no name to compare, the first upgrade
+  treats a peer name outside the sharing rules as private. An unreadable identity pauses peer startup
+  while local work remains available. Retry the connection after repairing the profile.
   Continuity rides the same calls but is kept by the engine, never in `desktop.preferences`: `auto_resume_on_reset`
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,

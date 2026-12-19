@@ -5,6 +5,7 @@ use serde::{de::IgnoredAny, Deserialize};
 use serde_json::{Map, Value};
 
 const LEGACY_NAME: &str = "desktop.legacy_peer_digest";
+const CHECKED: &str = "checked";
 const UNVERIFIED: &str = "unverified";
 const LOCAL: &str = "desktop.preferences";
 pub(super) const KEY: &str = "desktop.profile";
@@ -145,22 +146,27 @@ impl Store {
         let profile = &doc["profile"];
         let private = private_name(profile);
         let legacy = self.kv(LEGACY_NAME)?;
+        // Older versions left the peer name in place on clear. Without a name to compare,
+        // don't publish a path-like alias or capture it as the fallback on the first rename.
         let copied = private == Some(peer)
-            || legacy.is_some_and(|old| {
-                if old == UNVERIFIED {
-                    !eligible("name", &Value::from(peer))
-                } else {
-                    old == crate::proof::sha256_hex(peer.as_bytes())
+            || match legacy.as_deref() {
+                Some(CHECKED) => false,
+                Some(UNVERIFIED) => !eligible("name", &Value::from(peer)),
+                Some(old) => old == crate::proof::sha256_hex(peer.as_bytes()),
+                None => {
+                    profile.is_object()
+                        && private.is_none()
+                        && !eligible("name", &Value::from(peer))
                 }
-            });
+            };
         let shared = profile["name"].as_str().filter(|_| private.is_none());
         Ok((shared.map(str::to_owned), copied))
     }
 
-    /// Forget the comparison only after the peer store has committed its new name.
+    /// Only mark the upgrade complete after the peer store has committed its new name.
     pub fn finish_desktop_name_upgrade(&self) -> Result<()> {
-        if self.kv(LEGACY_NAME)?.is_some() {
-            self.delete_kv(LEGACY_NAME)?;
+        if self.kv(LEGACY_NAME)?.as_deref() != Some(CHECKED) {
+            self.set_kv(LEGACY_NAME, CHECKED)?;
         }
         Ok(())
     }
@@ -172,10 +178,7 @@ impl Store {
         // Peers may start long after the first edit. Keep only a local comparison for the old peer record.
         if malformed_identity(&old) {
             // Settings can repair the document before peers start. There is no old name to compare.
-            tx.execute(
-                "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
-                (LEGACY_NAME, UNVERIFIED),
-            )?;
+            self.set_kv(LEGACY_NAME, UNVERIFIED)?;
         } else if old["profile"]["name"] != prefs["profile"]["name"] {
             if let Some(name) = private_name(&old["profile"]) {
                 tx.execute(
