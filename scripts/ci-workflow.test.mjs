@@ -558,3 +558,33 @@ test("every Windows Dev Drive is big enough for a restored target dir plus a ful
   assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: {} }] } } }), ["j: drive-size undefined"], "control: the 2 GB default is caught");
   assert.deepEqual(small({ jobs: { j: { steps: [{ uses: "samypr100/setup-dev-drive@abc", with: { "drive-size": `${MIN_GB}GB` } }] } } }), [], "control: the minimum passes");
 });
+
+test("the desktop installer retries one interrupted Electron fetch and fails closed on other errors", (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nova-install-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const desktop = path.join(ROOT, "desktop");
+  const pretest = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8")).scripts.pretest;
+  const [, installer] = /^node ([\w./-]+)$/.exec(pretest) ?? assert.fail("expected the desktop pretest to install Electron");
+  const vendor = "node_modules/electron/install.js";
+  fs.mkdirSync(path.join(dir, "node_modules", "electron"), { recursive: true });
+  if (installer !== vendor) fs.copyFileSync(path.join(desktop, installer), path.join(dir, installer));
+  const attempts = path.join(dir, "attempts");
+  for (const [errors, status, count] of [
+    [[], 0, 1],
+    [["TypeError: fetch failed"], 0, 2],
+    [["TypeError: fetch failed", "TypeError: fetch failed"], 7, 2],
+    [["checksum mismatch"], 7, 1],
+  ]) {
+    fs.writeFileSync(attempts, "");
+    fs.writeFileSync(path.join(dir, vendor), `
+      const fs = require("node:fs");
+      const error = ${JSON.stringify(errors)}[fs.statSync("attempts").size];
+      fs.appendFileSync("attempts", "x");
+      if (error) { console.error(error); process.exit(7); }
+    `);
+    const r = spawnSync(process.execPath, [installer], { cwd: dir, encoding: "utf8", windowsHide: true });
+    assert.equal(r.status, status, r.stderr);
+    assert.equal(fs.statSync(attempts).size, count);
+    if (errors.length) assert.ok(r.stderr.includes(errors[0]));
+  }
+});
