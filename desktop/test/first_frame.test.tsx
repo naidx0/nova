@@ -339,6 +339,38 @@ for (const provider of ["email", "google"]) test(`Connect profile opens ${provid
   assert.deepEqual(await app.evaluate(() => (globalThis as any).registry.starts), []);
 });
 
+for (const theme of ["light", "dark"]) test(`Connect profile setup leaves the named server for confirmation (${theme})`, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: null, found: "home-connect.example.workers.dev", auth: ["github"], starts: [] };
+    engine.startEngine();
+  });
+  await commit();
+  const account = page.getByTitle("Account", { exact: true });
+  const menu = page.locator(".profileMenu");
+  if (theme === "dark") {
+    await account.click();
+    await menu.getByRole("button", { name: "Dark", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  }
+  await account.click();
+  await menu.getByText(/Finish \w+ Connect setup/).click();
+  const sign = page.locator(".connectSign");
+  await sign.getByText("home-connect.example.workers.dev").waitFor();
+  await sign.getByText("Not now").click();
+  await sign.getByText(/I already use/).click();
+  await sign.locator("input[name=connect]").waitFor();
+  assert.equal(await sign.getByText("Sign in with GitHub").count(), 0);
+  assert.equal(await app.evaluate(() => (globalThis as any).registry.url), null);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).registry.starts), []);
+  const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(shots, "connect-manual-" + theme + ".png") });
+});
+
 // A later computer: another of the person's computers on the same GitHub account uses Connect at HOST. The page
 // leads with one door and one primary; one click adopts, signs in and waits for the other's Allow; once let in, the
 // computer says so once. Each state is shot in both themes for the proof.

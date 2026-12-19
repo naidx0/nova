@@ -949,7 +949,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [sending, transfer] = useState(false);
   const [dismissed, dismiss] = useState<string[]>([]);
   const signIn = () => {
-    link.ask("github");
+    const auth = signIns.error ? undefined : signIns.data?.auth;
+    link.ask(auth === undefined ? "open" : menuSignIn(auth) === "github" ? "github" : undefined);
     go("Machines");
   };
   const pending = link.status?.bound && link.status.pending.find((m) =>
@@ -2181,7 +2182,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </span>
                   </div>
                   <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
-                  {/* Each starts what Computers' own button starts (SignIn's one door), never only a page. */}
+                  {/* Only request a provider the account server offers. */}
                   {!me.signedIn && !link.error && {
                     github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect" onClick={signIn} />,
                     open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={signIn} />,

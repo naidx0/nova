@@ -239,21 +239,19 @@ with that one sign-in and one button. Everything else waits, closed, under **Oth
 
 ### A later computer
 
-When this computer is signed in to GitHub in Nova and another of your computers on the same
-GitHub account already uses Nova Connect, the panel asks **Use Nova Connect at** that address. Select
-**Sign in with GitHub**: Nova checks that the address answers as Nova Connect, saves it, signs you in, and this
-computer then waits for **Allow** on your other computer. Your other computer shows the new one waiting and lets it in
-with one **Allow**, since the two are already linked through your GitHub account. **Not now** keeps the address unused.
+If Nova has learned an address from a linked computer, the panel asks **Use Nova Connect at** that address.
+Check the address, then select **Sign in with GitHub** on that panel. Nova checks the server, saves the address
+and starts sign-in. Opening the panel from your profile leaves the choice to you. **Not now** keeps the address
+unused. Once signed in, this computer waits for **Allow** on your other computer.
 
 ### No address found
 
 The panel asks which computer this is.
 
-- **I already use Nova on another computer**: select **Sign in with GitHub** and use the GitHub account Nova uses on
-  your other computer (sign in there under **Customize > Connectors > GitHub** if it is not). Nova finds that computer
-  and its Nova Connect, and the page goes on as above. Or, on that computer, select **Add a device**, then
-  **Copy link**, and paste the link into the field here and select **Connect**. The address works too, or only its
-  workers.dev subdomain: it looks like `https://nova-connect.<your-subdomain>.workers.dev`.
+- **I already use Nova on another computer** opens a field for a link or an address. On your other computer,
+  open **Settings > Computers & Mesh**, select **Add a device**, then **Copy link**. Paste the link here and
+  select **Connect**. You can also enter your Nova Connect address or just its workers.dev subdomain.
+  The address looks like `https://nova-connect.<your-subdomain>.workers.dev`.
 - **This is my first computer**: select **Set up Nova Connect**. Cloudflare deploys it to your own free account. When
   it finishes, click Visit (top right) in Cloudflare, then Open in Nova. If Cloudflare says the name already exists, it
   is already set up: connect to it as above instead of renaming it, which would make a second, separate one.
@@ -269,7 +267,8 @@ On a computer already in your account, **Add a device** shows a link for ten min
 and one use. Open it on the new computer: Nova asks to use that Nova Connect, signs in, sends the link, and your other
 computer asks **Allow**. **Show as QR code** shows the same link for a computer with a camera. A new computer already
 signed in and waiting asks **Join** that address with this invite instead; if the link does not open Nova, paste it
-into **Join** there. A waiting computer that is not linked to this one any other way asks for the code it shows:
+into **Join** there. A computer already linked through pairing or GitHub also needs just **Allow**.
+Temporary SSH access does not count. For any other waiting computer, use the code it shows,
 type it and select **Admit**. After **Allow**, the computer that allowed says the new one is in your account and that
 its threads appear in the sidebar. The new computer says once that it joined, with how many threads arrived.
 **Dismiss** leaves a request in Machines. **Revoke** ends an active computer's access after confirmation.
@@ -313,13 +312,10 @@ included, and a yes covers that one call. There is no mode to pick for them. Nov
 
 ## GitHub sign-in
 
-Nova's own GitHub sign-in uses GitHub's device flow: **Sign in with GitHub** under **Settings > Computers & Mesh**
-(**I already use Nova on another computer**) or under **Customize > Connectors > GitHub**. Choose
-**Copy code and open GitHub** and enter the code on GitHub. The token is kept only in your OS credential store. With
-it, your computers signed in to the same account link to each other and find the Nova Connect they use, and friends
-can find you by your GitHub name.
+Signing in to the GitHub connector uses GitHub's device flow. Nova keeps the token in your OS credential store.
+This sign-in is separate from signing in to your Nova Connect server.
 
-**Customize > Connectors > GitHub** connects with that same sign-in. Choose **Sign in with GitHub**, then
+Under **Customize > Connectors > GitHub**, choose **Sign in with GitHub**, then
 **Copy code and open GitHub**, and approve it there; Nova connects as soon as you do. Already signed in, the
 button reads **Connect with GitHub** and connects in one click. There is no token to create or paste. If you would rather
 use a token of your own, open **Use an access token instead**.

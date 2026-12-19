@@ -29,8 +29,8 @@ export function useConnect() {
   const [rows, setRows] = useState<ConnectMachine[]>([]);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
-  // A sign-in asked for from elsewhere (the profile menu), which Nova Connect's sign-in starts when it shows.
-  const [asked, ask] = useState<"github">();
+  // "open" waits for the configured server to name its sign-ins after an unread profile menu.
+  const [asked, ask] = useState<"github" | "open">();
   // A Nova Connect offered by sequence://connect/<host>, waiting for the person to say yes or no.
   const [offered, offer] = useState<ConnectLink>();
   // The Add a device invite a connect link carried, after the person's yes: held in memory only (never saved, logged
