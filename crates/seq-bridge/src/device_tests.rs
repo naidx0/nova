@@ -468,6 +468,26 @@ fn choices(app: &crate::boot::Booted, patch: Value) {
 }
 
 #[test]
+fn headless_connect_keeps_detected_offers_without_desktop_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let server = start(&root.path().join("server"), &net, Arc::default(), "Server");
+    let desktop = start(&root.path().join("desktop"), &net, Arc::default(), "Desk");
+    for app in [&server, &desktop] {
+        crate::boot::start_peers(
+            app.api.live.get().unwrap(),
+            app.peer_start.clone().unwrap(),
+            true,
+        )
+        .unwrap();
+    }
+    assert!(agents(&desktop, true).is_empty());
+    assert_eq!(agents(&server, true), ["codex"]);
+    stop(desktop);
+    stop(server);
+}
+
+#[test]
 fn linked_offers_follow_provider_choices_on_both_sides() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
