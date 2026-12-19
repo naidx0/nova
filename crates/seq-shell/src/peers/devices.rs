@@ -13043,6 +13043,10 @@ mod tests {
             .add_message(theirs, "user", "text", "check it")
             .unwrap();
         let other = phone.mem_device().unwrap();
+        // Pairing finishes before the joiner's circle has necessarily arrived.
+        trio.until("the phone has joined the circle", |t| {
+            t.m[2].social.circle().is_some_and(|c| c.is_member(&writer))
+        });
         assert!(trio.m[0].sync_bind(&home));
         assert!(trio.m[2].sync_bind(&other));
         trio.until("both computers can take a reply", |t| {
