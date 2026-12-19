@@ -1293,6 +1293,63 @@ esac"#
         assert_eq!(seen[1]["state"], "failed");
     }
 
+    #[tokio::test]
+    async fn settings_offers_only_updates_the_selected_install_can_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let api = crate::tests::file_api(&root);
+        let (fake, _) = versioned_cli("settings-actions");
+        let install = |kind: &str, folder: &str| {
+            let path = root.join(folder).join(fake.file_name().unwrap());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::copy(&fake, &path).unwrap();
+            sequence_core::detect::DetectedCli {
+                kind: kind.into(),
+                name: kind.into(),
+                path,
+            }
+        };
+        let found = vec![
+            install("claude", ".local/share/claude/versions/1.0.0"),
+            install("codex", "pnpm/bin"),
+            install("cursor", "custom"),
+        ];
+        let live = crate::live::Live::new_in(
+            api.store.clone(),
+            api.hub.clone(),
+            api.runs.clone(),
+            root.join("socket"),
+            root.join("seqd"),
+            api.events.clone(),
+            root.clone(),
+            root.join("home"),
+            Box::new(move || found.clone()),
+        );
+        assert!(api.live.set(live).is_ok());
+        let rows = api.cli_updates().await.unwrap();
+        assert_eq!(rows[0].version.as_deref(), Some("1.0.0"));
+        assert!(rows[2].can_update, "a self-updater can check for itself");
+        assert!(!rows[0].can_update, "native install needs a target");
+        assert!(!rows[1].can_update, "pnpm must be updated manually");
+
+        let clis = api.clis().unwrap();
+        clis.latest_cached(
+            &seq_clis::Sources {
+                http: &FoundHttp,
+                registry: "http://npm",
+                github: "http://gh",
+            },
+            "claude",
+            1,
+        )
+        .unwrap();
+        let row = api.cli_updates().await.unwrap().remove(0);
+        assert!(row.available && row.can_update);
+        clis.pin("claude", "1.0.0", "rollback").unwrap();
+        let row = api.cli_updates().await.unwrap().remove(0);
+        assert!(row.available && !row.can_update, "a pin blocks the action");
+    }
+
     /// A fake CLI whose `--version` reports 2.0.0 once its marker file exists (else 1.0.0).
     fn versioned_cli(tag: &str) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("seq-cli-update-{tag}-{}", std::process::id()));
