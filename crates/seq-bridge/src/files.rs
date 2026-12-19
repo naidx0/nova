@@ -949,7 +949,7 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
 use tests::git;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use remote::NOT_LOCAL;
 
@@ -1204,7 +1204,7 @@ mod tests {
         }
     }
 
-    fn redirect_folder(link: &Path, outside: &Path) {
+    pub(crate) fn redirect_folder(link: &Path, outside: &Path) {
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside, link).unwrap();
         #[cfg(windows)]

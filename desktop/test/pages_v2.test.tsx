@@ -226,6 +226,27 @@ test("usage model: what each range shows, and an unpriced range is never $0", ()
   assert.equal(month.providers![0].costShare, null);
 });
 
+test("Usage ranks this computer's accounts by the selected range and keeps zero distinct from unpriced", () => {
+  const zero = { tokens: 200, usd: 0, unpriced_tokens: 0 };
+  const unknown = { tokens: 100, usd: null, unpriced_tokens: 100 };
+  const mixed = { tokens: 800, usd: 12.5, unpriced_tokens: 50 };
+  const local = {
+    ...summary,
+    accounts: [
+      { provider: "claude", account_id: "a", account_label: "Studio", d1: zero, d7: mixed },
+      { provider: "claude", account_id: "b", account_label: "Review", d1: unknown, d7: unknown },
+    ],
+  };
+  const day = pages.usageModel(local, 1);
+  assert.deepEqual(day.accounts.map(a => [a.account_label, a.tokens, a.usd]), [["Studio", 200, 0], ["Review", 100, null]]);
+  const week = pages.usageModel(local, 7);
+  assert.equal(week.accounts[0].unpriced_tokens, 50);
+  assert.equal(week.accounts[0].tokens + week.accounts[1].tokens, week.tokens);
+  const html = renderToStaticMarkup(<pages.Usage usage={{ summary: local, limits: [] }} />);
+  assert.match(html, />Account<\/button>/);
+  assert.match(html, /This computer/);
+});
+
 test("Usage is Tokens and Limits: cost rides with the tokens, the waffle stands alone, never $0", () => {
   // Providers can report a token count without a breakdown. Skip the empty section.
   const sparse = renderToStaticMarkup(<pages.Usage usage={{ summary, limits: [] }} />);
