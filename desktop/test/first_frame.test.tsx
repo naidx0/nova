@@ -1059,7 +1059,8 @@ test("one project uses the selected computer's matching checkout even with a slo
   await target("Birch");
   await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
   assert.doesNotMatch(await setup.innerText(), /studio|checkout|other-project/i);
-  await box.fill("build on the desk");
+  // The fixture holds the first send so the in-flight state can be observed.
+  await box.fill("first");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
   const sent = await app.evaluate(() => (globalThis as any).payload);
@@ -1078,6 +1079,25 @@ test("one project refuses a stale checkout when only a fork remains and keeps th
   await page.getByText(/choose.*computer again/i).waitFor({ timeout: 3000 });
   assert.equal(await app.evaluate(() => (globalThis as any).payload), undefined);
   assert.equal(await box.inputValue(), "keep this draft");
+});
+
+test("one project offers each matching checkout and never offers an unrelated work folder", async t => {
+  const { app, page, box } = await remoteComposer(t, false, true);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.clones.push({ name: "second", path: "/work/second", remote: engine.origin });
+  });
+  await setup.locator("button").nth(1).click();
+  const row = page.getByRole("button", { name: "Birch", exact: true });
+  await row.nth(1).waitFor({ timeout: 3000 });
+  assert.deepEqual(await row.allTextContents(), ["BirchD:/Work/checkout", "Birch/work/second"]);
+  await row.nth(1).click();
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  assert.equal(await app.evaluate(() => (globalThis as any).payload.project), "/work/second");
 });
 
 test("only a local picker can write a speed, including when a remote thread is offline", async t => {
