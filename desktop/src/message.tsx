@@ -1053,17 +1053,8 @@ function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] =
     // Where the words the store has not caught up with start: after the whole turn the stream holds, else (a page that
     // joined mid-turn) after the replies the store already holds of it. Nothing stored of it yet starts a reply of its own.
     let start = live.startsWith(snapshot) ? snapshot.length : stored(runs, live);
-    // Reconnecting inside the last reply can replay just its suffix, even after its mark is stored.
-    // For a growing suffix require two matching words so a shared letter cannot consume a new reply.
-    const tail = rows.at(-1)?.kind === "text" ? runs.at(-1) : undefined;
-    if (!start && tail && joins(tail.phase, phases[0])) {
-      const first = live.slice(0, breaks[0]);
-      if (tail.text.endsWith(first)) start = first.length;
-      else if (open) {
-        const words = first.match(/^\S+\s+\S+/)?.[0];
-        const offset = words ? open.text.indexOf(words, Math.max(1, open.text.length - first.length)) : -1;
-        if (offset > 0 && first.startsWith(open.text.slice(offset))) start = open.text.length - offset;
-      }
+    if (!start && rows.at(-1)?.kind === "text") {
+      start = replayed(runs, live, breaks, phases, open);
     }
     if (!start) open = undefined;
     // The live reply knows a phase before its mark is stored.
@@ -1084,6 +1075,38 @@ function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] =
     });
   }
   return runs;
+}
+
+// A reconnect can begin inside narration. Match its suffix and each later reply in order,
+// allowing only the newest stored reply to be incomplete.
+function replayed(runs: Run[], live: string, breaks: number[], phases: (Phase | undefined)[], open?: Run) {
+  const first = live.slice(0, breaks[0]);
+  for (let i = Math.max(0, runs.length - breaks.length - 1); i < runs.length; i++) {
+    const run = runs[i];
+    if (!joins(run.phase, phases[0])) continue;
+    if (!run.text.endsWith(first)) {
+      // A single shared letter isn't evidence of replay. Require a word with a space before it.
+      if (run !== open) continue;
+      const words = first.match(/^\S*\s+\S+/)?.[0];
+      const offset = words ? run.text.indexOf(words, Math.max(1, run.text.length - first.length)) : -1;
+      if (offset > 0 && first.startsWith(run.text.slice(offset))) return run.text.length - offset;
+      continue;
+    }
+    let held = first.length;
+    for (let j = i + 1; j < runs.length; j++) {
+      const part = j - i;
+      const end = breaks[part] ?? live.length;
+      const next = runs[j];
+      if (!joins(next.phase, phases[part]) || !live.startsWith(next.text, held) ||
+          (next === open ? held + next.text.length > end : held + next.text.length !== end)) {
+        held = 0;
+        break;
+      }
+      held += next.text.length;
+    }
+    if (held) return held;
+  }
+  return 0;
 }
 
 // How much of the start of `live` the newest stored replies already hold, whole: the longest run of them, back from the
@@ -1123,6 +1146,7 @@ function signedOff(rows: Data[], runs: Run[], words: string[], starts: number[],
     if (m.kind === "thinking") continue;
     if (m.kind === "text") {
       while (at > 0 && !(starts[at - 1] <= i)) at--;
+      if (!at) return -1; // The page can start with a completion mark for words outside it.
       at--;
       const text = words[at].trim();
       if (text.length < 180) {
