@@ -444,7 +444,9 @@ mod isolation_tests {
         std::fs::write(home.join(".codex/.signed-in"), "").unwrap();
         let accounts = seq_accounts::Accounts::open(data.clone(), home.to_owned()).unwrap();
         let launch = |action: &str| {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            sequence_core::process::hide_console(&mut child);
+            let status = child
                 .args([
                     "--exact",
                     "boot::isolation_tests::startup_leaves_cli_accounts_alone",
