@@ -493,7 +493,7 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER, dropped INTEGER, local_base_hash TEXT);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER, dropped INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
 -- A thread deleted here stays deleted: its portable id is kept as gone, so no op makes it again ([`home`]), and goes
@@ -1074,7 +1074,7 @@ pub(crate) fn not_dropped(col: &str) -> String {
 /// The mark that an older store's owners were read off its log ([`owners_on_open`]).
 const OWNERS_READ: &str = "sync.owners";
 
-/// The owner table's columns an older store gains on open (`key`, `guess`) and, once, its owners read off the log
+/// The owner table's extra columns on open, including the operation a local edit was based on and, once, its owners read off the log
 /// ([`owners_from_log`]), in one savepoint and marked done by a mark of their own: a stop between them (a crash, a busy
 /// store the app and the daemon both open) leaves none of it done, and the next open does all of it.
 pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
