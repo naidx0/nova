@@ -232,6 +232,10 @@ pub fn dispatch(
             s("name")?,
             s("path")?
         ))?),
+        "project_checkouts" => {
+            let projects = api.reads(|db| sequence_core::envapi::projects_list(db).map_err(e))?;
+            json!({ "projects": projects })
+        }
         "thread" => json!({"row":api.store.lock().map_err(e)?.thread(id()?).map_err(e)?}),
         "detail" => {
             let pilot = {
@@ -1026,6 +1030,40 @@ mod tests {
                 &expected[&tid][1..]
             );
         }
+    }
+
+    #[test]
+    fn project_checkouts_reads_the_local_remote_on_demand() {
+        use crate::room_tests::{call, start};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        let folder = root.path().join("studio");
+        std::fs::create_dir(&folder).unwrap();
+        let rows = call(&app, "project", json!({"name":"Studio","path":folder})).unwrap();
+        let checkouts = || call(&app, "project_checkouts", json!({})).unwrap();
+        assert_eq!(
+            checkouts(),
+            json!({"projects":[{"name":"Studio","path":folder,"remote":null}]})
+        );
+
+        std::fs::create_dir(folder.join(".git")).unwrap();
+        std::fs::write(
+            folder.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://example.com/Team/Studio.git\n",
+        )
+        .unwrap();
+        assert_eq!(
+            checkouts(),
+            json!({"projects":[{"name":"Studio","path":folder,"remote":"example.com/team/studio"}]})
+        );
+        let home = call(&app, "home", json!({})).unwrap();
+        assert_eq!(home["projects"], rows);
+        assert!(home["projects"][0].get("remote").is_none());
     }
 
     /// `home` gives each channel and Pilot its newest message, found by the channel's thread or the Pilot's DM.
