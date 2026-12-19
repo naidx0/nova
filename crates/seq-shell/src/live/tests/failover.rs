@@ -62,6 +62,60 @@ async fn an_unadded_self_signing_agent_is_never_offered() {
     );
 }
 
+#[tokio::test]
+async fn removing_a_provider_during_another_status_probe_prevents_its_probe() {
+    use sequence_core::accounts::SignIn;
+    let e = setup("remove-between-probes");
+    sign_in(&e.accounts.add("claude", "First", None, false).unwrap());
+    let codex = e.accounts.add("codex", "Second", None, false).unwrap();
+    sign_in(&codex);
+    let probed = e.dir.join("data/first-probed");
+    let first = fake_with_env(
+        &e.dir,
+        "fake-claude",
+        &[("FAKE_HOME_CAPTURE", probed.display().to_string())],
+    );
+    let second = fake_cli("codex").path;
+    let app = live_app(&e.dir, vec![("claude", first), ("codex", second.clone())]);
+    let live = &app.live;
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: e.dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::from(live.clone()),
+    });
+    live.api.set(Arc::downgrade(&api)).ok();
+    // Both are selected at discovery. The first status command marks the removal of the second.
+    live.provider_choices
+        .set(|api| {
+            let mut ids = vec!["claude".to_owned()];
+            if !api.live.get().unwrap().data.join("first-probed").exists() {
+                ids.push("codex".to_owned());
+            }
+            Ok(ids)
+        })
+        .unwrap();
+    let state = || {
+        e.accounts
+            .by_provider()
+            .unwrap()
+            .into_iter()
+            .flat_map(|p| p.accounts)
+            .find(|a| a.id == codex.id)
+            .unwrap()
+            .sign_in
+    };
+    assert_eq!(state(), SignIn::SignedOut);
+    let _ = live.failover_candidates("gemini", thread_of(live, "gemini"));
+    assert!(probed.exists());
+    assert_eq!(state(), SignIn::SignedOut, "the withdrawn CLI was probed");
+    e.accounts.status(&codex.id, Some(&second)).unwrap();
+    assert_eq!(state(), SignIn::SignedIn);
+}
+
 #[test]
 fn failover_candidates_are_other_signed_in_providers() {
     let e = setup("cands");
