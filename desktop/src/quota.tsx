@@ -82,8 +82,8 @@ export function pace(w: Data, now = Date.now()): Pace {
   return { k: "on", tick, line: "On pace" };
 }
 
-const remaining = (w: Data) => 100 - Math.min(100, Math.max(0, Number(w.used_pct) || 0));
-export const leftOf = (w: Data) => Math.round(10 * remaining(w)) / 10;
+// What is left of a plan window, to a tenth of a point.
+export const leftOf = (w: Data) => Math.round(10 * (100 - Math.min(100, Math.max(0, Number(w.used_pct) || 0)))) / 10;
 
 export const windowLabel = (w: Data) =>
   String(w.label || "").split(String.fromCharCode(183)).join("/");
@@ -140,8 +140,9 @@ function railAccount(a: Data) {
   return { ...a, windows };
 }
 // Reserve zero for exhausted plans, even when less than one percent remains.
-const railPercent = (left: number) => left > 0 && left < 1 ? "<1" : Math.round(left);
-function describe(accounts: Data[]) {
+const railLeft = (w: Data) => w.used_pct > 99 ? Math.max(0, 100 - w.used_pct) : Math.round(leftOf(w));
+const railPercent = (left: number) => left > 0 && left < 1 ? "<1" : left;
+function describe(accounts: Data[], percent: (w: Data) => number | string = w => Math.round(leftOf(w))) {
   return (
     accounts
       .filter(reportsLimit)
@@ -150,7 +151,7 @@ function describe(accounts: Data[]) {
           (w) =>
             windowLabel(w) +
             " " +
-            railPercent(remaining(w)) +
+            percent(w) +
             "% left",
         );
         const stamp = a.state?.observed_at;
@@ -181,13 +182,13 @@ function RailBar({ left }: { left: number }) {
 export function Quota({ limits, open }: Props) {
   const accounts = limits.map(railAccount);
   const plans = accounts.flatMap(({ windows }) =>
-    windows.length ? [Math.min(...windows.map(remaining))] : [],
+    windows.length ? [Math.min(...windows.map(railLeft))] : [],
   );
   // Keep the rail short even with many accounts. The popup still lists every plan.
   const bars = plans.length > 3 ? plans.sort((a, b) => a - b).slice(0, 3) : plans;
   const left = bars.length ? Math.min(...bars) : undefined;
   const count = plans.length > 1 ? plans.length + " plans" : "";
-  const description = describe(accounts);
+  const description = describe(accounts, w => railPercent(railLeft(w)));
   const percent = left === undefined ? undefined : railPercent(left);
   const summary = count ? "Lowest: " + percent + "% left across " + count + ". " : "";
   return (
