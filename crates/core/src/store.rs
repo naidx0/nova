@@ -242,6 +242,43 @@ CREATE TABLE IF NOT EXISTS bot_outward(proposal_id INTEGER PRIMARY KEY, plan TEX
 "#;
 
 const THREAD_COLS: &str = "id,title,agent,status,parent_id,updated_at,kind,project,topic,archived,pinned,(SELECT substr(m.body,1,200) FROM messages m WHERE m.thread_id=threads.id AND m.role='agent' AND m.kind='text' ORDER BY m.id DESC LIMIT 1),worktree,CASE WHEN worktree<>'' THEN (SELECT p.bot||char(31)||p.id FROM bot_actions a JOIN bot_proposals p ON p.id=a.proposal_id WHERE a.thread_id=threads.id) END";
+pub(crate) fn linked_conversations(c: &Connection) -> rusqlite::Result<Vec<i64>> {
+    // Keep a copy's edits across replays of the same operation, even after its dirty flag goes.
+    c.execute(
+        "UPDATE sync_thread_owner SET local_base_hash=(
+           SELECT hash FROM mem_ops WHERE kind='thread' AND uid=(
+             SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(sync_thread_owner.id AS TEXT)
+           ) ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1
+         ) WHERE id IN (SELECT id FROM sync_threads_dirty)",
+        [],
+    )?;
+    // Imported history and copies owned elsewhere are never ours to publish.
+    c.execute(
+        "DELETE FROM sync_threads_dirty WHERE EXISTS (SELECT 1 FROM sync_thread_owner o WHERE o.id=sync_threads_dirty.id)
+         OR EXISTS (SELECT 1 FROM threads t WHERE t.id=sync_threads_dirty.id AND t.imported IS NOT NULL)",
+        [],
+    )?;
+    c.prepare_cached(
+        "SELECT d.id FROM sync_threads_dirty d WHERE EXISTS
+         (SELECT 1 FROM messages m WHERE m.thread_id=d.id AND m.uid IS NOT NULL AND m.uid!='')
+         ORDER BY d.id",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+/// Never close a cycle, even when two linked computers sent contradictory parent links.
+pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "WITH RECURSIVE ancestry(id) AS (
+            SELECT ?2 UNION SELECT t.parent_id FROM threads t JOIN ancestry a ON t.id=a.id
+            WHERE t.parent_id IS NOT NULL
+         )
+         SELECT 1 FROM ancestry WHERE id=?1",
+    )?
+    .exists([child, parent])
+}
+
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
     Ok(Thread {
         id: r.get(0)?,
@@ -801,6 +838,8 @@ CREATE TABLE IF NOT EXISTS threads(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle',
   parent_id INTEGER REFERENCES threads(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id);
+CREATE TABLE IF NOT EXISTS sync_waiting_parent(child INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sync_waiting_parent_uid ON sync_waiting_parent(parent);
 -- A receipt survives manual discard. Undo checks the vendor key too, since thread ids can be reused.
 CREATE TABLE IF NOT EXISTS import_receipts(
   key TEXT PRIMARY KEY, batch TEXT NOT NULL, file_key TEXT NOT NULL, thread INTEGER NOT NULL,

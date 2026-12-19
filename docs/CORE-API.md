@@ -5301,8 +5301,15 @@ The same chain carries the person's other state, each kind folded by its own rul
   Pilot's DM). When two computers opened the same Pilot's DM independently, each keeps its outgoing ID. The other
   ID resolves to the same local conversation for messages, thread lookup and chat memory, including after restart.
   A registered Pilot without a local workspace can recall its personal notes in that DM. This grants no workspace membership.
-  A trigger marks a thread changed here (`sync_threads_dirty`) and the next `mem_vector`, `mem_ops_since`
-  or `mem_apply` logs it; a fold unmarks what it changed, so taking a change never echoes it back. Its run status,
+  A trigger marks a thread changed here (`sync_threads_dirty`). With another computer in the circle, the device
+  sync logs state for locally owned conversations that already have a logged message. Empty drafts and imported
+  threads stay local. In this mode, pinning, renaming or settling a copy on a different computer stays
+  local to that copy. The receiver remembers the operation it edited, so replaying the same operation
+  preserves those edits across restarts. A newer thread operation from the owner replaces them.
+  After linking, the store saves pending conversation state before applying incoming changes or
+  replaying the log, even while offline. Only stores with full thread backfill enabled also
+  log pending threads at `mem_vector` or `mem_ops_since`. A fold unmarks what it changed so a received change
+  never echoes back. Its run status,
   folder, workspace and worktree stay on their computer, and deleting a thread does not travel. `origin` is the device
   id of the computer that owns the thread and `project` its project's portable key (`project_key`: the git remote, never
   the path); a Pilot's DM has neither, as every computer holds it as its own. A computer holding a copy of another's

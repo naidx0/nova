@@ -135,6 +135,15 @@ impl Syncer {
             // The pump shares the circle with this computer's device id in it.
             self.peers.wake().notify();
         }
+        let grew = self.grown.swap(false, SeqCst) || fresh.is_some();
+        // Preserve local marks before replaying old messages can clear their dirty flags.
+        if circle.len() > 1 && (grew || self.circle.as_ref() != Some(&circle)) {
+            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            if s.log_linked_conversations().is_err() {
+                self.grown.store(true, SeqCst);
+                return Ok(true);
+            }
+        }
         if let Some((id, state)) = first {
             // Boot: the memory tables from this computer's snapshot plus the tail, before any operation is taken.
             load_memory(&self.store, &id);
@@ -149,12 +158,10 @@ impl Syncer {
                 bridge(w, self.peers.wake(), gen, self.gen.clone());
             }
             self.chan = Some((gen, t));
-            self.grown.store(true, SeqCst);
         }
         let Some((_, t)) = self.chan.as_mut() else {
             return Ok(false);
         };
-        let grew = self.grown.swap(false, SeqCst);
         if grew {
             eng.nudge();
             self.heads_old = true;
