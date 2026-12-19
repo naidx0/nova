@@ -587,6 +587,22 @@ test("live, each streamed reply goes where its phase says from its first word", 
   assert.deepEqual([answer.reply, answer.replyKeys], [["Found it."], [1]]);
 });
 
+test("a page that joins mid-turn splits the words it streams by phase, and keeps the answer's key as they are stored", () => {
+  // Joined after the first narration and its check were stored: the stream holds only what came since.
+  const before = [asked, phased(2, "Looking.", "commentary"), checked(3)];
+  const live = "Plan: check.\n\nIt works.";
+  const stream = { active: true, breaks: [12], phases: ["commentary", "final_answer"] as ("commentary" | "final_answer")[] };
+  for (const [rows, when] of [
+    [before, "nothing of the stream stored yet"],
+    [[...before, phased(4, "Plan: check.", "commentary")], "its narration stored"],
+    [[...before, phased(4, "Plan: check.", "commentary"), phased(5, "\n\nIt works.", "final_answer")], "all of it stored"],
+  ] as const) {
+    const { reply, replyKeys, log } = workLog([...rows], live, stream);
+    assert.deepEqual([reply, replyKeys], [["\n\nIt works."], [2]], when);
+    assert.deepEqual(logText(log), ["Looking.", "Ran  check 3", "Plan: check."], when);
+  }
+});
+
 test("a reloaded turn splits as it did live, before and after its pieces fold", () => {
   // Claude: undeclared pieces, then the mark that names them, as the store keeps them until the reply's end.
   const claude = [
