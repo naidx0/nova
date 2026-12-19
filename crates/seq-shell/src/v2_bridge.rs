@@ -277,6 +277,9 @@ pub struct V2PromptRequest {
     pub provider: Option<String>,
     pub thread_id: Option<String>,
     pub project: Option<String>,
+    /// The expected repository of a new thread's checkout, as its computer reported it (`host/path`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_remote: Option<String>,
     pub machine: Option<String>,
     pub model: String,
     pub effort: String,
@@ -1140,14 +1143,14 @@ impl Api {
             .filter(|t| coding_row(t))
             .map(|t| t.id)
             .collect();
-        let (started, side_devices, agents, pins, owners) = self.reads(move |s| {
+        let (started, side_devices, agents, pins, elsewhere, owners) = self.reads(move |s| {
             let agents: HashMap<i64, String> = top_ids
                 .iter()
                 .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
                 .collect();
             let pins: HashMap<i64, String> = top_ids
-                .into_iter()
-                .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
+                .iter()
+                .filter_map(|&id| Some((id, crate::peers::devices::run_on(s, id)?)))
                 .collect();
             let started: HashMap<i64, i64> = live_ids
                 .into_iter()
@@ -1157,13 +1160,31 @@ impl Api {
                 .into_iter()
                 .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
                 .collect();
-            Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
+            let elsewhere: HashMap<i64, (String, String)> = top_ids
+                .into_iter()
+                .filter_map(|id| {
+                    let there = s.run_on_project(id).ok()??;
+                    Some((id, (there.folder, there.project)))
+                })
+                .collect();
+            Ok::<_, String>((
+                started,
+                devices,
+                agents,
+                pins,
+                elsewhere,
+                s.thread_owners()?,
+            ))
         })?;
+        // Another computer's folder is filed by what that computer reported, never by this computer's disk.
+        let started_elsewhere = |t: &Thread| {
+            (elsewhere.get(&t.id)).is_some_and(|(folder, _)| t.project.as_deref() == Some(folder))
+        };
         // Each folder here by its repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = snap
             .threads
             .iter()
-            .filter(|t| !owners.contains_key(&t.id))
+            .filter(|t| coding_row(t) && !owners.contains_key(&t.id) && !started_elsewhere(t))
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -1251,6 +1272,10 @@ impl Api {
             };
             let (repo, folder) = match owner {
                 Some(o) => (o.project.as_deref().map(project_repo), None),
+                None if started_elsewhere(t) => (
+                    elsewhere.get(&t.id).map(|(_, repo)| project_repo(repo)),
+                    t.project.clone(),
+                ),
                 None => (
                     t.project
                         .as_deref()
@@ -1630,6 +1655,14 @@ impl Api {
                 return Err(crate::turn::NO_PROJECT.into());
             }
             let title = prompt_title(text);
+            let expected = req
+                .project_remote
+                .as_deref()
+                .map(|r| {
+                    sequence_core::memlayers::repo_identity(r)
+                        .ok_or("The repository is unknown. Choose the project again.")
+                })
+                .transpose()?;
             let agent = match &default {
                 Some(d) => d.provider.clone(),
                 None => req.provider.unwrap_or_else(|| {
@@ -1640,6 +1673,9 @@ impl Api {
                 offered_mode(&agent, m)?;
             }
             let tid = if let Some(device_key) = remote_device {
+                if let Some(repo) = &expected {
+                    seq_peer::social::DevicePlace::check_checkout(project.as_deref(), repo)?;
+                }
                 crate::peers::commands::machine_mode(&agent, picked_mode.as_deref())?;
                 let row = self
                     .devices_list()?
@@ -1662,17 +1698,25 @@ impl Api {
                 if live_app.is_none() {
                     return Err("The run engine is not ready.".into());
                 }
-                self.create_thread_on(
+                self.create_thread_placed(
                     title,
                     agent.clone(),
                     Some("chat".to_string()),
                     project.clone(),
                     req.worktree.then_some(true),
                     Some(device_key.to_owned()),
+                    expected.map(|repo| format!("git:{repo}")).as_deref(),
                 )?
             } else {
                 if let Some(live) = self.live.get() {
                     live.require_provider(&agent)?;
+                }
+                if let Some(repo) = expected {
+                    let folder = project.clone().ok_or(crate::turn::NO_PROJECT)?;
+                    let key = off_ui(move || sequence_core::memlayers::project_key(&folder))?;
+                    if project_repo(&key) != format!("git:{repo}") {
+                        return Err(format!("This folder is no longer a checkout of {repo}. Choose the project again."));
+                    }
                 }
                 self.create_thread(
                     title,
@@ -2887,6 +2931,39 @@ mod tests {
         assert!(relay.reply.is_some());
     }
 
+    #[test]
+    fn checkout_binding_rechecks_local_origin_before_creating_a_thread() {
+        let api = test_api();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let ask = || V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some(dir.path().to_string_lossy().into_owned()),
+            project_remote: Some("git.example.org/team/comet".into()),
+            machine: None,
+            model: "claude-sonnet-4".into(),
+            effort: "high".into(),
+            text: "Wire the rail".into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let origin = |owner: &str| {
+            std::fs::write(
+                dir.path().join(".git/config"),
+                format!("[remote \"origin\"]\nurl = git@git.example.org:{owner}/comet.git\n"),
+            )
+            .unwrap();
+        };
+        origin("fork");
+        let why = api.v2_send_prompt(ask()).unwrap_err();
+        assert!(why.contains("git.example.org/team/comet"), "{why}");
+        assert!(api.list_threads().unwrap().is_empty());
+        origin("team");
+        api.v2_send_prompt(ask()).unwrap();
+    }
+
     /// New worktree on the composer reaches `create_thread`: a repository's new thread is stored with its worktree
     /// intent, a plain folder's is refused before any thread is made, and without the flag neither asks for one.
     #[test]
@@ -2903,6 +2980,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(project.to_string_lossy().into_owned()),
+            project_remote: None,
             machine: None,
             model: "claude-sonnet-4".into(),
             effort: "high".into(),
@@ -3034,6 +3112,7 @@ mod tests {
             provider: Some("codex".into()),
             thread_id: None,
             project: Some("/work/nova".into()),
+            project_remote: None,
             machine: None,
             model: offered,
             effort: "high".into(),
@@ -3091,6 +3170,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some("/work/nova".into()),
+            project_remote: None,
             machine: None,
             model: "claude".into(),
             effort: "high".into(),
@@ -3136,6 +3216,7 @@ mod tests {
                 provider: Some(provider.into()),
                 thread_id: Some(tid.to_string()),
                 project: Some("/work/nova".into()),
+                project_remote: None,
                 machine: None,
                 model: model.into(),
                 effort: "high".into(),
@@ -3193,6 +3274,7 @@ mod tests {
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "high".into(),
@@ -3217,6 +3299,7 @@ mod tests {
                 provider: None,
                 thread_id: None,
                 project: Some("/work/nova".into()),
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "high".into(),
@@ -3243,6 +3326,7 @@ mod tests {
                 provider: None,
                 thread_id: Some(created_id.clone()),
                 project: None,
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "medium".into(),
@@ -3266,6 +3350,7 @@ mod tests {
                 provider: None,
                 thread_id: Some("999999".into()),
                 project: None,
+                project_remote: None,
                 machine: None,
                 model: "claude-sonnet-4".into(),
                 effort: "low".into(),
@@ -3338,6 +3423,7 @@ mod tests {
             provider: None,
             thread_id,
             project: Some("/work/nova".into()),
+            project_remote: None,
             machine: None,
             model: String::new(),
             effort: String::new(),
