@@ -285,7 +285,7 @@ impl Live {
         };
         let scopes = self.default_scopes(&lineage);
         // The project's order wins; else the chain set for this agent on Settings > Agents (T70).
-        let mut detected = (self.detect)();
+        let mut detected = self.run_candidates();
         let order = if let Some(agent) = target {
             detected.retain(|d| d.kind == agent);
             Some(vec![agent.to_string()])
@@ -300,21 +300,31 @@ impl Live {
         };
         // A turn never carries on with an agent the thread's workspace bars (rules map, Nov 20 2026).
         let ws_policy = workspace_policy_of(&self.store.guard(), thread_id);
-        // The cached accounts handle (audit 2026-11-18 item 3): no second open of accounts.db per failover.
-        let mut found = self
-            .accounts
-            .with(|accounts| {
-                checked_candidates(
-                    accounts,
-                    &spent,
-                    &detected,
-                    current,
-                    &lineage,
-                    &scopes,
-                    order.as_deref(),
-                )
-            })
-            .unwrap_or_default();
+        let check = |accounts: &seq_accounts::Accounts| {
+            // A previous status command can take seconds. Test each choice as its turn comes.
+            let eligible = detected
+                .iter()
+                .filter(|d| self.require_provider(&d.kind).is_ok());
+            checked_candidates(
+                accounts,
+                &spent,
+                eligible,
+                current,
+                &lineage,
+                &scopes,
+                order.as_deref(),
+            )
+        };
+        let mut found = if self.provider_choices.get().is_some() {
+            // Desktop policy reads Settings and accounts. Never hold the shared account
+            // lock while doing that, or block other launches behind a slow status probe.
+            let Ok(accounts) = seq_accounts::Accounts::open(&self.data, &self.home) else {
+                return Vec::new();
+            };
+            check(&accounts)
+        } else {
+            self.accounts.with(check).unwrap_or_default()
+        };
         if let Some(p) = &ws_policy {
             found.retain(|(c, _)| p.agent_denial(&c.agent).is_none());
         }
@@ -342,7 +352,7 @@ impl Live {
         current: &str,
         thread_id: i64,
     ) -> Vec<Candidate> {
-        let found = (self.detect)();
+        let found = self.run_candidates();
         let ws_policy = workspace_policy_of(&self.store.guard(), thread_id);
         have.iter()
             .filter(|a| **a != current)
@@ -667,18 +677,26 @@ pub fn failover_candidates_scoped(
     scopes: &[String],
     order: Option<&[String]>,
 ) -> Vec<Candidate> {
-    checked_candidates(accounts, spent, found, current, lineage, scopes, order)
-        .into_iter()
-        .map(|(c, _)| c)
-        .collect()
+    checked_candidates(
+        accounts,
+        spent,
+        found.iter(),
+        current,
+        lineage,
+        scopes,
+        order,
+    )
+    .into_iter()
+    .map(|(c, _)| c)
+    .collect()
 }
 
 /// [`failover_candidates_scoped`], each candidate with the account it was checked on. Every check is positive: an
 /// account that cannot be read, whose plan cannot be told, or whose usage cannot be read is no candidate.
-fn checked_candidates(
+fn checked_candidates<'a>(
     accounts: &seq_accounts::Accounts,
     spent: &dyn Fn(&str) -> bool,
-    found: &[DetectedCli],
+    found: impl Iterator<Item = &'a DetectedCli>,
     current: &str,
     lineage: &[i64],
     scopes: &[String],
@@ -686,7 +704,6 @@ fn checked_candidates(
 ) -> Vec<(Candidate, String)> {
     let listed = |kind: &str| order.is_some_and(|o| o.iter().any(|k| k == kind));
     let mut out: Vec<(Candidate, String)> = found
-        .iter()
         .filter(|d| d.kind != current && seq_providers::chat_runnable(&d.kind))
         .filter_map(|d| {
             // Only an added provider may run. A saved CLI login Nova has no account for stays off.

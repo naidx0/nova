@@ -712,6 +712,7 @@ impl Live {
         if self.runs.guard().values().any(|t| *t == thread_id) {
             return Err("A turn is still running in this thread".into());
         }
+        self.require_provider(&thread.agent)?;
         // The stored vendor session id, read without consuming it: a cold open consumes it atomically, so a fork
         // that cannot happen puts it back for the original thread.
         let record = self
@@ -801,6 +802,15 @@ impl Live {
         old: Option<&sequence_core::resume::Resumable>,
     ) -> Result<i64, String> {
         let mut session = warm.session;
+        // A follow-up may have switched providers since the thread was created.
+        if let Err(error) = self.require_provider(&warm.key.agent) {
+            session.close().await;
+            self.release_identity(&warm.identity);
+            if let Some(r) = old {
+                self.restore_resume(thread.id, r);
+            }
+            return Err(error);
+        }
         let new_sid = match session.fork().await {
             Ok(sid) => sid,
             Err(error) => {

@@ -4,7 +4,7 @@ import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { call, type Change, type Data, type Panel, type TurnArtifact } from "./api";
+import { call, readHtmlPage, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
 import { Avatar, ChevronDown, ChevronRight } from "./icons";
 import {
@@ -207,7 +207,7 @@ const TurnSection = memo(function TurnSection({
 }: TurnProps) {
   const channel = !!conversation;
   const { rows, log, reply, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
-  const [preview, select] = useState<number>();
+  const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
     ? <Visual key={key} data={data} />
     : thread && <Preview key={key} data={data} thread={thread} open={open} />;
@@ -219,10 +219,12 @@ const TurnSection = memo(function TurnSection({
     if (thread && visuals.some(({ data }) => ("artifact_id" in data && data.artifact_id === a.id) ||
       ("path" in data && data.path === a.path))) return [];
     const label = chipLabel(a, group);
-    const data = a.path ? { path: a.path, title: label, artifact_id: a.id } : { artifact_id: a.id, title: label, language: a.language || a.kind };
-    return [{ artifact: a, label, data }];
+    const page = a.language === "html" || a.kind === "html" || /\.html?$/i.test(a.path);
+    const saved = { artifact_id: a.id, title: label, language: page ? "html" : a.language || a.kind };
+    const data = a.path && !page ? { path: a.path, title: label, artifact_id: a.id } : saved;
+    return [{ artifact: a, label, data, saved, page }];
   });
-  const selected = launchers?.find(({ artifact }) => artifact.id === preview);
+  const selected = launchers?.find(({ artifact }) => artifact.id === preview?.id);
   const waiting = active && !conversation ? waitingOn(turn, agents) : [];
   const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
   const authors = conversation ? rows.filter((m, i) =>
@@ -275,19 +277,21 @@ const TurnSection = memo(function TurnSection({
       {visuals.filter((v) => v.at >= reply.length).map(visual)}
       {!!launchers?.length && (
         <div className="artifactChipRow">
-          {launchers.map(({ artifact: a, label }) => {
-            const expanded = preview === a.id;
+          {launchers.map(({ artifact: a, label, page }) => {
+            const expanded = preview?.id === a.id;
+            const show = (path?: string) => void loadMarkdown().then((m) => path && thread
+              ? m.openArtifact(a, readHtmlPage(thread, path), open)
+              : m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open));
             return (
               <OutputCard className="artifactChipGroup" key={a.id} name={label}
-                file={thread ? { thread, artifact_id: a.id } : undefined} preview={() => select(a.id)}>
+                file={thread ? { thread, artifact_id: a.id } : undefined} openPage={page ? show : undefined}
+                preview={(path) => select((prev) => ({ id: a.id, path, stored: !path, request: (prev?.request ?? 0) + 1 }))}>
                 {(trigger) => <>
-                  <ArtifactChip artifact={a} label={label} onOpen={() =>
-                    void loadMarkdown().then((m) => m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open))
-                  } />
+                  <ArtifactChip artifact={a} label={label} onOpen={() => show()} />
                   {thread && (
                     <button className="artAct" title={expanded ? "Hide preview" : "Preview in chat"}
                       aria-label={(expanded ? "Hide preview of " : "Preview in chat: ") + label}
-                      aria-expanded={expanded} onClick={() => select(expanded ? undefined : a.id)}>
+                      aria-expanded={expanded} onClick={() => select(expanded ? undefined : { id: a.id })}>
                       {expanded ? <ChevronDown /> : <ChevronRight />}
                     </button>
                   )}
@@ -298,7 +302,9 @@ const TurnSection = memo(function TurnSection({
           })}
         </div>
       )}
-      {thread && selected && <Preview key={preview} data={selected.data} thread={thread} open={open} />}
+      {thread && selected && <Preview key={`${preview?.id}:${preview?.request ?? 0}`} thread={thread} open={open}
+        data={preview?.path && selected.page ? { ...selected.saved, pagePath: preview.path }
+          : preview?.stored ? selected.saved : selected.data} />}
       {switches && <Switches turn={turn} all={shown} late />}
     </>
   );

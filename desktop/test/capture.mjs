@@ -317,7 +317,8 @@ try {
         assert.deepEqual(status, ["File not found"]);
         assert.equal(await menu.locator("button:enabled").count(), 0);
       } else {
-        assert.equal(status.length, 0, `${scene} (${theme}): ${status.join(", ")}`);
+        // The forecast, notes and library cards here are published documents.
+        assert.deepEqual(status, ["Saved copy"], `${scene} (${theme}): ${status.join(", ")}`);
         await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();
         if (scene === "open-with-menu") {
           await menu.getByRole("menuitem", { name: "Open With" }).click();
@@ -1373,11 +1374,11 @@ try {
         await page.waitForTimeout(200);
       }
       if (name === "Providers") {
-        // The grid first, every card closed; then the first card's detail open across both columns under its row.
+        // Open the first provider by keyboard. Keep the closed scene name for comparisons.
         const card = page.locator(".sheet .providerCard").first();
         assert.equal(await card.getAttribute("aria-expanded"), "false");
         await page.screenshot({ path: join(evidence, "shots", "providers-grid-" + theme + ".png") });
-        await card.click();
+        await card.press("Enter");
         await page.locator(".sheet .providerPanel").waitFor();
         assert.equal(await card.getAttribute("aria-expanded"), "true");
         assert.match(

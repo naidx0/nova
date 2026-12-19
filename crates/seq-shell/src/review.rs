@@ -413,6 +413,7 @@ impl Live {
                 .map(String::from),
             );
         }
+        self.require_provider(agent)?;
         spec.keepalive.push(Arc::new(slot));
         let mut session = seq_providers::open(spec).await.map_err(|_| NOT_FINISHED)?;
         let mut text = String::new();

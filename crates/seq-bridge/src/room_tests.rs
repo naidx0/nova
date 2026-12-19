@@ -36,6 +36,22 @@ pub(crate) fn start_with(
     kind: &'static str,
     path: PathBuf,
 ) -> Booted {
+    start_detecting(dir, net, vault, name, move || {
+        vec![sequence_core::detect::DetectedCli {
+            kind: kind.into(),
+            name: kind.into(),
+            path: path.clone(),
+        }]
+    })
+}
+
+pub(crate) fn start_detecting(
+    dir: &Path,
+    net: &MemNetwork,
+    vault: Arc<MemVault>,
+    name: &'static str,
+    detect: impl Fn() -> Vec<sequence_core::detect::DetectedCli> + Send + Sync + 'static,
+) -> Booted {
     let net = net.clone();
     boot::boot_with(
         boot::open_store(Paths {
@@ -45,13 +61,7 @@ pub(crate) fn start_with(
             guard_id: None,
         })
         .unwrap(),
-        Some(Box::new(move || {
-            vec![sequence_core::detect::DetectedCli {
-                kind: kind.into(),
-                name: kind.into(),
-                path: path.clone(),
-            }]
-        })),
+        Some(Box::new(detect)),
         Arc::new(move |dir| {
             let net = net.clone();
             commands::start_with(
@@ -449,6 +459,7 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Host");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let b = start(&root.path().join("guest"), &net, Arc::default(), "me");
     let (tid, target, uid) = {
         let db = a.api.store.lock().unwrap();
@@ -516,6 +527,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
     let a = start(&root.path().join("host"), &net, Arc::default(), "Aster");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let b = start(&root.path().join("guest"), &net, Arc::default(), "Birch");
     let tid = a
         .api
@@ -860,6 +872,7 @@ fn coding_session_attaches_mid_turn_and_checks_the_current_seat() {
 fn coding_session_host_can_send_and_unshare_when_peers_are_gone() {
     let root = tempfile::tempdir().unwrap();
     let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    call(&a, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     let tid = a
         .api
         .store

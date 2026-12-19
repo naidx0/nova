@@ -78,7 +78,11 @@ pub fn dispatch(
         let live = api.live.get().ok_or("No peer runtime")?;
         let consent = p["consent"] == true && start;
         if live.peers.get().is_none() && consent {
-            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+            crate::boot::start_peers(
+                live,
+                peer_start.clone().ok_or("No peer runtime")?,
+                crate::boot::PeerMode::Pairing,
+            )?;
         }
         let peers = live.peers.get().ok_or("Peer consent required")?;
         if !peers.with(|m| Ok(m.consented()))? {
@@ -95,7 +99,11 @@ pub fn dispatch(
     let device_peers = |consent: bool| {
         let live = api.live.get().ok_or("No peer runtime")?;
         if live.peers.get().is_none() {
-            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+            crate::boot::start_peers(
+                live,
+                peer_start.clone().ok_or("No peer runtime")?,
+                crate::boot::PeerMode::Pairing,
+            )?;
         }
         let peers = live.peers.get().ok_or("No peer runtime")?;
         if consent && !peers.with(|m| Ok(m.consented()))? {
@@ -103,7 +111,7 @@ pub fn dispatch(
         }
         Ok::<_, String>(peers)
     };
-    Ok(match method {
+    let result = match method {
         "devices_pair" => {
             device_peers(true)?;
             crate::engine::dispatch(api, method, &p)?
@@ -927,7 +935,24 @@ pub fn dispatch(
             }
             result
         }
-    })
+    };
+    if matches!(
+        method,
+        "account"
+            | "accounts_add"
+            | "accounts_remove"
+            | "accounts_adopt_login"
+            | "accounts_confirm_login"
+            | "accounts_recover"
+            | "oauth_finish"
+            | "provider_install_remove"
+            | "provider_program_set"
+    ) {
+        if let Some(live) = api.live.get() {
+            views::refresh_offers(live);
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -946,6 +971,7 @@ mod tests {
             std::sync::Arc::default(),
             "Aster",
         );
+        call(&app, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
         let writer = Store::open(app.paths.store.join("sequence.db")).unwrap();
         let words = "Same words";
         let threads = ["Draft", "Review"].map(|title| {

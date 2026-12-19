@@ -5,7 +5,7 @@
 import { OutputCard } from "./output_menu";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { call, reason, type Data, type Panel, type DesktopRpc } from "./api";
+import { call, readHtmlPage, reason, type Data, type Panel, type DesktopRpc } from "./api";
 import { Host, Message, type PreviewRef } from "./message";
 import { blockPage, BlockView } from "./blocks";
 import { HOST_OFFLINE, openArtifact } from "./turn_files";
@@ -494,28 +494,36 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
   const host = useContext(Host);
   const offline = !!host && !host.online;
   const id = "path" in data ? undefined : data.artifact_id;
+  const pagePath = "pagePath" in data ? data.pagePath : undefined;
   const language = "language" in data ? data.language : undefined;
   const path = "path" in data ? data.path : "";
   const name = data.title || nameOf(path);
   const [doc, setDoc] = useState<Panel>();
   useEffect(() => {
-    if (!id || offline) return;
+    if (offline) {
+      // The chip can stay mounted across a disconnect. Drop its contents before the next read.
+      setDoc(undefined);
+      return;
+    }
+    if (!id) return;
     let live = true;
-    const content = call<string | null>("artifact", { thread, id }).then((text) => {
+    const content = pagePath ? readHtmlPage(thread, pagePath) : call<string | null>("artifact", { thread, id }).then((text) => {
       if (text == null) throw Error("Document unavailable");
       return text;
     });
     void openArtifact({ id, title: name, language, kind: language || "", path: "", thread, turn_id: null },
       content, (p) => live && setDoc(p));
     return () => { live = false; };
-  }, [id, name, language, thread, offline]);
+  }, [id, name, language, thread, offline, pagePath]);
 
   const kind = fileKind(path);
+  // For published documents openArtifact returns a note without source when the read fails.
   const panel: Panel | undefined = path
     ? kind ? { tool: "Preview", path, name, thread } : { tool: "Files", name: path }
-    : doc;
-  const page = useMemo(() => blockPage(doc?.markdown), [doc]);
+    : !offline && doc?.source != null ? doc : undefined;
+  const page = useMemo(() => blockPage(panel?.markdown), [panel?.markdown]);
   const body = offline ? <p role="status">{HOST_OFFLINE}</p>
+    : doc && !panel ? <p role="status">{doc.markdown}</p>
     : !panel ? <small>Opening document...</small>
     : panel.path && fileKind(panel.path) !== "pdf"
       ? <FilePreview compact hidden={false} scope={{ thread }} path={panel.path} text={panel.source} />
@@ -526,7 +534,7 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
   return (
     <OutputCard className="inlineFile genui" name={name}
       file={"message_id" in data ? { thread, message_id: data.message_id } : { thread, artifact_id: data.artifact_id }}
-      preview={() => panel && open(panel)}>
+      preview={() => !offline && panel && open(panel)}>
       {(trigger) => <>
         <div className="genuiHead">
           <Artifact />

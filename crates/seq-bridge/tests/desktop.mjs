@@ -2,13 +2,13 @@
 import { makeWorld } from "../../../.claude/skills/verify-nova/verify-nova.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -17,11 +17,11 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "", traceClaude = false, withGit = false) {
+async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false } = {}) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
-    { world, evidence: join(world, "proof") },
+    { world: join(world, profile), evidence: join(world, "proof") },
     { env: [] },
     fileURLToPath(import.meta.url),
   );
@@ -81,8 +81,15 @@ async function session(t, registry = "", traceClaude = false, withGit = false) {
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     });
   }
+  if (profile) mkdirSync(project);
   await call("project", { path: project, name: "Studio" });
   return { call, project, events, socket, unasked, env };
+}
+
+async function chosenSession(t, added = ["claude"]) {
+  const app = await session(t);
+  await app.call("settings.save", { patch: { added } });
+  return app;
 }
 
 test("discovering and refreshing models never adds providers to a fresh computer", async (t) => {
@@ -121,6 +128,67 @@ test("model refresh can narrow the providers added here but cannot enable anothe
   await call("settings.save", { patch: { added: ["claude"], hidden: ["removed:claude"] } });
   await refresh({ providers: ["claude"] }, false);
   await refresh({}, false);
+});
+
+test("desktop sends require a provider chosen here, including a warm follow-up", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: "", text, thread_id,
+  });
+  writeFileSync(env.FAKE_HOME_CAPTURE, "");
+  await assert.rejects(send("before adding"), /Add claude .*this computer/);
+  assert.equal((await call("home")).workbench.threads.length, 0);
+  assert.equal(statSync(env.FAKE_HOME_CAPTURE).size, 0);
+  assert.equal(existsSync(env.FAKE_PROMPT_LOG), false);
+
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["claude"] } });
+  const thread = await send("chosen here");
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 150 && await status() !== "done"; i++) await delay(100);
+  assert.equal(await status(), "done");
+  assert.match(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /chosen here/);
+
+  await call("settings.save", { patch: { hidden: ["removed:claude"] } });
+  await assert.rejects(send("after removal", thread), /Add claude .*this computer/);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), []);
+  assert.ok(!(await call("detail", { thread })).messages.some(m => m.body.includes("after removal")));
+  assert.doesNotMatch(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /after removal/);
+});
+
+test("thread naming stops using a removed provider even with an account", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id, effort: "", text: "Fix the login redirect",
+  });
+  const name = async () => {
+    const prompt = "Review the toolbar spacing";
+    await call("name_thread", { thread_id: Number(thread), prompt, reply: "Reviewed" });
+    return readFileSync(env.FAKE_PROMPT_LOG, "utf8").split("\n").filter(line => line.includes(prompt)).length;
+  };
+  assert.equal(await name(), 1);
+  await call("settings.save", { patch: { hidden: ["removed:claude"] } });
+  assert.equal(await name(), 1);
+});
+
+test("automatic service fallback never probes a provider that was not added", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  const model = (await call("models")).providers.find(p => p.id === "codex").models[0];
+  async function check(added) {
+    await call("settings.save", { patch: { added } });
+    writeFileSync(env.FAKE_HOME_CAPTURE, "");
+    const thread = await call("send", {
+      project, provider: "codex", model: model.id, effort: "", text: "Check Gmail",
+    });
+    const status = async () => (await call("thread", { thread })).row.status;
+    for (let i = 0; i < 150 && await status() !== "done"; i++) await delay(100);
+    assert.equal(await status(), "done");
+    return statSync(env.FAKE_HOME_CAPTURE).size > 0;
+  }
+  assert.equal(await check(["codex"]), false);
+  assert.equal(await check(["codex", "claude"]), true);
 });
 
 test("child sessions and thread detail name only the remote computer", async (t) => {
@@ -412,7 +480,7 @@ test(
   "thread naming and file changes come from a real fake-provider turn",
   { timeout: 30000 },
   async (t) => {
-    const { call, project } = await session(t);
+    const { call, project } = await chosenSession(t);
     const model = (await call("models")).providers.find(
       (p) => p.id === "claude",
     ).models[0];
@@ -438,7 +506,7 @@ test(
 );
 
 test("turn changes stay inside the active worktree folder", async (t) => {
-  const { call, project, env } = await session(t, "", false, true);
+  const { call, project, env } = await session(t, "", false, { withGit: true });
   const tree = join(env.SEQUENCE_DEBUG_PROFILE, "linked");
   const folder = join(tree, "app");
   const outside = join(tree, ".config", "gh", "state.yml");
@@ -499,7 +567,7 @@ test("a stale cached effort cannot request paid speed", async (t) => {
 });
 
 test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
-  const { call, project, env, events } = await session(t);
+  const { call, project, env, events } = await chosenSession(t);
   const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
   const [first, other] = await models();
   const pick = { provider: "claude", model: first.id, effort: "Deep-v2" };
@@ -573,7 +641,7 @@ test("a discovered effort reaches both the model preference and the launched CLI
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -593,7 +661,7 @@ test("a message sent while the turn runs steers it: the turn stops and the messa
 });
 
 test("identical vendor questions take reverse replies, cancellation and a typed decline by id", { timeout: 40000 }, async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id, text: "PARALLEL QUESTIONS",
@@ -639,7 +707,7 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
 });
 
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread) => call("send", {
     project, provider: "claude", model: model.id, thread_id: thread,
@@ -667,7 +735,7 @@ test("two identical messages sent at once while the turn runs each run once", { 
 });
 
 test("Stop ends a turn whose CLI is stuck in a command and never answers the interrupt", { timeout: 40000 }, async (t) => {
-  const { call, project, events } = await session(t);
+  const { call, project, events } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id,
@@ -688,7 +756,7 @@ test("Stop ends a turn whose CLI is stuck in a command and never answers the int
 });
 
 test("new threads use the model title, survive archive and preserve manual names", async (t) => {
-  const { call, events, project } = await session(t);
+  const { call, events, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const send = (text, thread_id) => call("send", {
     thread_id, project, provider: "claude", model: model.id,
@@ -776,7 +844,7 @@ test("Teach exports a new personal skill exclusively and appends a project rule"
 });
 
 test("Teach resolves an export from the stored thread folder", async (t) => {
-  const { call, project } = await session(t);
+  const { call, project } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
   const thread = await call("send", {
     project, provider: "claude", model: model.id, effort: model.recommended || model.efforts[0] || "",
@@ -831,7 +899,7 @@ async function waitForPilotReply(call, thread) {
 }
 
 test("first Pilot message without a project runs in a safe workspace with the full identity", async (t) => {
-  const { call, env } = await session(t);
+  const { call, env } = await chosenSession(t);
   const draft = { name: "Finch", agent: "claude", role: "Review changes.\n\nExplain each risk and always cite the affected file." };
   const { id } = await call("pilot", { draft });
   const thread = String((await call("dm", { id })).thread_id);
@@ -846,7 +914,7 @@ test("first Pilot message without a project runs in a safe workspace with the fu
 });
 
 test("a Pilot's explicit folder takes priority over the active project", async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await chosenSession(t);
   const other = mkdtempSync(join(tmpdir(), "seq-other-"));
   t.after(() => rmSync(other, { recursive: true, force: true }));
   const draft = { name: "Finch", agent: "claude" };
@@ -942,7 +1010,7 @@ test("research catalog, install, toggle and verification cross the desktop bridg
 });
 
 test("PR panel, job log and one engine-held merge round trip through desktop IPC", async (t) => {
-  const { call, env, project } = await session(t);
+  const { call, env, project } = await chosenSession(t);
   const root = env.SEQUENCE_DEBUG_PROFILE;
   const world = join(root, "pr.json");
   const fake = resolve("tests/fixtures/fake-bins/fake-gh-pr");
@@ -1261,7 +1329,7 @@ function logs(env) {
 }
 
 test("project history excludes Nova sessions and its worktrees even on a stale selection", async t => {
-  const { call, env, project } = await session(t);
+  const { call, env, project } = await chosenSession(t, ["claude", "codex"]);
   const put = logs(env);
   put("claude", project, "claude-s1", 1);
   put("codex", project, "thr_1", 2);
@@ -1337,15 +1405,74 @@ test("project history undo removes one batch and only its new project, then perm
   assert.equal((await call("history.import",{items})).added,2);
 });
 
-async function databaseSession(t) {
+async function databaseSession(t, profile = "") {
   // Node runs after hooks in registration order. Windows cannot remove the world with SQLite still open.
   let db;
   t.after(() => db?.close());
-  const world = await session(t);
+  const world = await session(t, "", false, { profile });
   const { DatabaseSync } = await import("node:sqlite");
   db = new DatabaseSync(join(world.env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
   return { ...world, db };
 }
+
+test("output_file dispatches HTML chip actions in a protected app profile", async (t) => {
+  const { call, project, db } = await databaseSession(t, "app.sequence.next");
+  db.exec("PRAGMA busy_timeout=5000");
+  const thread = String(db.prepare(
+    "INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Pages','claude',?,1,1)",
+  ).run(project).lastInsertRowid);
+  const content = "<!doctype html><h1>Benchmark</h1>";
+  const digest = createHash("sha256").update(content).digest("hex");
+  const page = (path, truncated = false, hash = digest) => ({
+    thread, artifact_id: db.prepare(
+      "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,size,sha256,truncated,created_at) VALUES(?,?,1,'Site benchmark',?,'html','html',?,?,?,?,1)",
+    ).run(thread, path, path, content, content.length, hash, Number(truncated)).lastInsertRowid,
+  });
+  const { outputAction } = createRequire(import.meta.url)("../../../desktop/preview.cjs");
+  const file = join(project, "Site benchmark.html");
+  writeFileSync(file, content);
+  const cases = [["relative", "Site benchmark.html"], ["absolute", file], ["published", ""], ["retained", "gone.html"]];
+  // The Rust publisher records the verbatim drive path returned by canonicalize on Windows.
+  if (process.platform === "win32") cases.push(["canonical drive", toNamespacedPath(file)]);
+  for (const [name, path] of cases) {
+    await t.test(name, async () => {
+      const ref = page(path);
+      const found = await call("output_file", ref);
+      const stored = !path || path === "gone.html";
+      assert.equal(!!found.stored, stored);
+      assert.equal(found.opens, false);
+      assert.equal(readFileSync(found.path, "utf8"), content);
+      if (!stored) assert.equal(found.path, file);
+      else {
+        assert.equal(statSync(found.path).mode & 0o222, 0);
+        await assert.rejects(call("file_locate", { thread, path: found.path }));
+      }
+      const sent = [];
+      const os = {
+        platform: "win32", shell: { showItemInFolder: p => sent.push(["show", p]) },
+        clipboard: { writeText: p => sent.push(["path", p]) }, copyFile: p => sent.push(["copy", p]),
+      };
+      const act = action => outputAction(ref, action, undefined, call, os);
+      assert.deepEqual(await act("look"), stored ? { stored: true } : { path: file });
+      assert.deepEqual(await act("apps"), []);
+      await assert.rejects(act("with"), /Cannot open/);
+      for (const action of ["show", "copy", "path"]) await act(action);
+      assert.deepEqual(sent, ["show", "copy", "path"].map(action => [action, found.path]));
+    });
+  }
+  for (const ref of [page("cut.html", true), page("bad.html", false, "a".repeat(64))])
+    await assert.rejects(call("output_file", ref), /incomplete/);
+  for (const path of ["../gone.html", join(project, "..", "gone.html"), ".ssh/gone.html", "gone.cmd",
+    "\\\\?\\UNC\\host\\share\\page.html", "\\\\?\\GLOBALROOT\\page.html", "\\\\.\\C:\\page.html",
+    "C:relative.html", "page:ads.html", file + ":stream", "\\\\host\\share\\test.html", "//host/share/test.html"])
+    await assert.rejects(call("output_file", page(path)));
+  const elsewhere = join(project, "..", "elsewhere");
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(project, "redirect"), "junction");
+  await assert.rejects(call("output_file", page("redirect/gone.html")));
+  db.prepare("INSERT INTO sync_thread_owner(id,device) VALUES(?,?)").run(thread, "Studio");
+  await assert.rejects(call("output_file", page("remote.html")), /another computer/);
+});
 
 test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
   const { call, project, env, db } = await databaseSession(t);

@@ -571,7 +571,8 @@ asks the network itself. A CLI is named as its provider card is (`cursor`), and 
 
 | Desktop method (`engine.rs`) | params | result |
 |---|---|---|
-| `cli_updates` | `{}` | `{name, version, latest, available, auto, can_update}[]`, one per installed CLI: `version` read with `--version`, `latest` the newest the check found (null before its first look or when it found none), `available` when `latest` is newer, `auto` when its policy is `auto_when_idle`, `can_update` when it has its own update command (`seq_clis::update_hint`, run by `cli_update`) |
+| `cli_updates` | `{}` | `{name, version, latest, available, auto, can_update}[]`, one per installed CLI: `version` read with `--version`, `latest` the newest the check found (null before its first look or when it found none), `available` when `latest` is newer, `auto` when its policy is `auto_when_idle`, `can_update` when the provider supports updates (`seq_clis::update_hint`) |
+| `cli_update` | `{name}` | The verified version string. Requires a readable current version and rejects pins, active turns and installers that cannot target the selected copy. Global npm requires a matching launcher and package prefix. Other external package managers require manual updates. Exact installers require a newer cached target and attempt rollback on failed verification. Self-updates must advance the version and meet any newer cached target. `cli://update` emits `started` then `done` or `failed`. Reload `cli_updates` on either outcome to see the installed version. |
 | `cli_auto_update` | `{name, on}` | `null`. On sets the policy to `auto_when_idle` (the check updates it once no turn runs on it); off sets `notify` |
 
 The new-thread computer picker passes a linked device key and the folder on that device. Machine
@@ -2300,6 +2301,7 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 App commands (app shell, not `seqd`). Models are discovered from the installed CLIs, never only from `providers.json`.
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
+- Desktop runs require a provider added or explicitly configured on the executing computer. Removing it blocks new local sends, including follow-ups on warm sessions, and excludes it from automatic naming and failover. Hiding a picker row alone does not disconnect it. A linked computer uses its own choices. Headless hosts keep their existing policy.
 - `models_refresh { force?, providers? }` asks only installed CLIs added on this computer, including explicitly configured accounts. The bridge applies removals before any CLI version or model probe. Hiding a picker row leaves it connected. An optional `providers` list can narrow this set (all eligible if omitted, none for `[]`). It runs the checks (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
   - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`, optional `defaultEffortLevel` (used only when listed), `supportsFastMode` (true: `speeds` is its one Fast,
     `{id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate"}`). Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added when missing. These synthetic aliases have no speeds. An alias listed by the CLI keeps its own advertised speeds. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
@@ -6012,7 +6014,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 | `owner_folder` | `{thread,machine_key}`, local copy id and expected owner key (a mismatch returns null) | The owner’s exact folder for display only, or null for local, unknown, absent, refused or offline. Only the open copy asks, by owner machine key and `Store::thread_uid`, never the row’s room uid. The desktop drops the path and ignores late replies after 60 seconds without a new owner refresh. Never a project, local link root or system action. |
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `output_handler_roots` | `{}` | Paths excluded from Open With, including projects, thread folders, worktrees and Nova stores. |
-| `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. Complete pathless documents get a private read-only copy beside the store and `stored: true`. If the copy changes, a new folder keeps the original without overwriting edits. |
+| `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. A local drive path must stay under the thread folder. Complete pathless documents and verified saved versions of missing text documents get a private read-only copy beside the store and `stored: true`. If the copy changes, a new folder keeps the original without overwriting edits. |
 | `file_locate` | `{thread?,project?,path}`, for a thread this computer runs or the chosen project | `{path,size,opens,modified,probe}` gives the canonical path, byte length, system-open eligibility, last change (milliseconds since 1970 or null), and SHA-256 of the first 8 KiB (or the whole file if shorter) as lowercase hex when eligible, otherwise null |
 | `pasted_picture` | `{thread,path}`, `path` a picture the thread's own prompt pasted (`@path` or `@"path"`), as written there | `{mime,data}`, the whole picture as base64 |
 | `artifact` | `{id,thread?}`; when supplied, `thread` must own that version. For a copy, `id` is the host's artifact id | the content as a string |
@@ -6023,6 +6025,10 @@ Only a regular file inside the thread's folder (its worktree, else its project) 
 again by the handle once it is open; never a secret (`secret_paths`) nor inside one of Sequence's own folders below
 that folder. Relative paths containing `..` are refused before resolution. Absolute paths may contain `..` if the
 resolved file is still inside the folder (`envapi::thread::NOT_IN_THREAD` otherwise).
+
+Only a missing file with a matching document extension, language, size and content hash can use its saved version.
+Links, junctions, traversal, remote paths, protected files and incomplete versions cannot trigger that fallback.
+HTML stays in Nova for preview and cannot be launched through system handlers.
 
 Desktop IPC `outputAction(ref, action, id?)` resolves `output_file` for each action. `apps` lists system handlers
 as `{id,name}[]`, `with` uses a freshly checked handler id or the system chooser. `open` reveals ineligible files.
@@ -6318,6 +6324,13 @@ use a string `thread` while shell operations take numeric `thread_id`.
   `configured` lists provider IDs with local accounts, excluding a lone CLI default imported by older automatic
   discovery. The desktop combines those IDs with the explicit local `added` choices and applies removals last.
   Neither model discovery nor a default model selects a provider. Account rows remain available for re-adding.
+  In `devices_list`, a desktop offers linked computers only supported CLIs it detects among those choices.
+  Bare picker hides leave offers intact. A `removed:<provider>` entry withdraws the offer even with an account.
+  The running peer refreshes its offers after a settings or account change and after a successful managed install.
+  It applies removals before scanning for CLIs and withdraws all offers if the choices cannot be read.
+  Saving a choice never starts peer services.
+  Before opening a thread the host refuses a withdrawn provider, even for an ask restored after restart.
+  Headless `seq-bridge connect` and `seq-node` hosts still offer the supported CLIs they detect.
 - Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
   `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
   acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account
