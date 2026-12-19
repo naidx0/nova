@@ -172,6 +172,7 @@ type TranscriptProps = {
   live: string;
   breaks?: number[];
   working: boolean;
+  finished?: boolean;
   // When a message to this DM or channel was sent, while its run is still in flight.
   sent?: number;
   turns?: { id: number; files: Change[] }[];
@@ -319,6 +320,7 @@ export const Transcript = memo(function Transcript({
   position,
   live,
   breaks,
+  finished,
   working,
   sent,
   turns,
@@ -492,13 +494,13 @@ export const Transcript = memo(function Transcript({
         {windowed && <div ref={spacer} style={{ height }} />}
         {last && history.concat(
           <section key={last[0].id} data-turn={last[0].id}>
-            <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live}
+            <TurnSection turn={last} {...shared} parts={parts} active={working} live={!!live && !finished}
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
         )}
         {!groups.length && live && turnReply([], live, breaks).map((text, i, runs) => (
           <Message key={i} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text} user={false}
-            inline={!conversation} streaming={working && i === runs.length - 1} rise={!!conversation} />
+            inline={!conversation} streaming={working && !finished && i === runs.length - 1} rise={!!conversation} />
         ))}
         {(working || leaving) && conversation?.pilot ? (
           <PilotLive

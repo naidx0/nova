@@ -197,6 +197,7 @@ function InlineCode({ className, children }: React.PropsWithChildren<{ className
 const keepUrl = (url: string) => (fileUrlOrDrive.test(url) ? url : defaultUrlTransform(url));
 const plugins = [gfm],
   components = {
+    p: Paragraph,
     pre: Code,
     code: InlineCode,
     a: Link,
@@ -308,11 +309,14 @@ export function pieces(block: string, last: boolean, streaming: boolean): Piece[
   prose(lines.length);
   return out;
 }
-const Block = memo(function Block({ text }: { text: string }) {
+const Live = createContext(false);
+const Block = memo(function Block({ text, live = false }: { text: string; live?: boolean }) {
   return (
-    <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
-      {text}
-    </Markdown>
+    <Live.Provider value={live}>
+      <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
+        {text}
+      </Markdown>
+    </Live.Provider>
   );
 });
 // A fence's visual: its source never changes once it closed, so the card keeps its frame and its controls' values.
@@ -324,7 +328,7 @@ const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: strin
   return (
     pieces(text, true, streaming).map((p, j) =>
       "text" in p ? (
-        <Block key={j} text={p.text} />
+        <Block key={j} text={p.text} live={streaming} />
       ) : p.state === "closed" ? (
         <Fence key={j} source={p.ui} />
       ) : p.state === "pending" ? (
@@ -422,7 +426,9 @@ function proseStops(previous: string, text: string) {
   return words.filter((_, i) => (i + 1) % stride === 0);
 }
 
-function useLiveProse(text: string, streaming: boolean) {
+function Paragraph({ children }: React.PropsWithChildren) {
+  const streaming = useContext(Live);
+  const text = typeof children === "string" ? children : "";
   const [batch, setBatch] = useState({ text, stops: [] as number[] });
   const [step, setStep] = useState(0);
 
@@ -437,27 +443,25 @@ function useLiveProse(text: string, streaming: boolean) {
     }
     return () => cancelAnimationFrame(frame);
   }, [batch]);
-  if (batch.text !== text || (!streaming && batch.stops.length)) {
+  if (batch.text !== text || (!streaming && step < batch.stops.length)) {
     const stops = streaming ? proseStops(batch.text, text) : [];
     setBatch({ text, stops });
     if (step) setStep(0);
-    return text.slice(0, stops[0]);
+    return <p>{children}</p>;
   }
-  return text.slice(0, batch.stops[step]);
+  if (!batch.stops.length) return <p>{children}</p>;
+  // Append sibling text nodes. Replacing the selected prefix clears Chromium's selection.
+  const ends = [...batch.stops, text.length];
+  return <p>{ends.slice(0, step + 1).map((end, i) => text.slice(ends[i - 1] ?? 0, end))}</p>;
 }
 
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
-  const shown = useLiveProse(text, streaming);
-  return <ReplyBlocks text={shown} inline={inline} streaming={streaming} />;
-});
-
-function ReplyBlocks({ text, inline, streaming }: { text: string; inline: boolean; streaming: boolean }) {
   const parse = useMemo(createBlockParser, []);
   const [startedLive] = useState(streaming);
   const list = streaming ? parse(text) : blocks(text);
   const draw = (b: string, key: number, live: boolean) => inline
     ? <InlineBlock key={key} text={b} streaming={live} />
-    : <Block key={key} text={b} />;
+    : <Block key={key} text={b} live={live} />;
   return layout(list, streaming ? list.length - 1 : list.length, startedLive).map((p) => p.ch === undefined
     ? draw(p.blocks[0], p.at, streaming && p.at === list.length - 1)
     : (
@@ -471,4 +475,4 @@ function ReplyBlocks({ text, inline, streaming }: { text: string; inline: boolea
         })}
       </div>
     ));
-}
+});
