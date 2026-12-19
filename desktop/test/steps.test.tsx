@@ -572,6 +572,16 @@ test("a declared phase decides narration from the answer, live and settled, what
     ["Done."], "narration with headings and a table folds");
 });
 
+test("declared narration folds even when it draws a visual", () => {
+  const drawn = "Sketching it first.\n\n```html-live\n<p>draft</p>\n```";
+  const turn = [asked, phased(2, drawn, "commentary"), checked(3), phased(4, "Done.", "final_answer")];
+  for (const active of [true, false]) {
+    const { reply, log } = workLog(turn, "", { active });
+    assert.deepEqual(reply, ["Done."], "active: " + active);
+    assert.deepEqual(logText(log), [drawn, "Ran  check 3"], "active: " + active);
+  }
+});
+
 test("live, each streamed reply goes where its phase says from its first word", () => {
   const codex = workLog([asked], "Reading.\n\nFixed.", { active: true, breaks: [8], phases: ["commentary", "final_answer"] });
   assert.deepEqual(codex.reply, ["\n\nFixed."]);

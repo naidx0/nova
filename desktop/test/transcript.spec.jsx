@@ -760,6 +760,13 @@ test("live paragraphs stay separate before the first detail read", async () => {
   expect(host.querySelector("article.streaming").textContent).toBe("Done.");
 });
 
+test("declared narration stays out of the open before the first detail read", async () => {
+  await act(async () => root.render(<Transcript thread="7" messages={[]} working artifacts={[]} open={vi.fn()}
+    live="Checking.Done." breaks={[9]} phases={["commentary", "final_answer"]} />));
+  expect([...host.querySelectorAll("article")].map(a => a.textContent)).toEqual(["Done."]);
+  expect(host.querySelector("article.streaming").textContent).toBe("Done.");
+});
+
 test("only the last turn draws again while the composer and stream change", async () => {
   const render = thread(30);
   await render("first");
