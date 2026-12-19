@@ -2927,6 +2927,39 @@ mod tests {
         assert!(relay.reply.is_some());
     }
 
+    #[test]
+    fn checkout_binding_rechecks_local_origin_before_creating_a_thread() {
+        let api = test_api();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let ask = || V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some(dir.path().to_string_lossy().into_owned()),
+            project_remote: Some("git.example.org/team/comet".into()),
+            machine: None,
+            model: "claude-sonnet-4".into(),
+            effort: "high".into(),
+            text: "Wire the rail".into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let origin = |owner: &str| {
+            std::fs::write(
+                dir.path().join(".git/config"),
+                format!("[remote \"origin\"]\nurl = git@git.example.org:{owner}/comet.git\n"),
+            )
+            .unwrap();
+        };
+        origin("fork");
+        let why = api.v2_send_prompt(ask()).unwrap_err();
+        assert!(why.contains("git.example.org/team/comet"), "{why}");
+        assert!(api.list_threads().unwrap().is_empty());
+        origin("team");
+        api.v2_send_prompt(ask()).unwrap();
+    }
+
     /// New worktree on the composer reaches `create_thread`: a repository's new thread is stored with its worktree
     /// intent, a plain folder's is refused before any thread is made, and without the flag neither asks for one.
     #[test]

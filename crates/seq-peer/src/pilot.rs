@@ -554,6 +554,24 @@ mod tests {
     }
 
     #[test]
+    fn checkout_binding_requires_a_runner_that_checks_the_repository() {
+        let (from, to) = (id(1), id(2));
+        let mut pe = sample_pilot(to.key());
+        let legacy = SignedPilotEnvelope::seal(&from, &pe).unwrap();
+        assert_eq!(legacy.v, 1);
+        pe.work_repo = Some("git.example.org/team/comet".into());
+        let mut signed = SignedPilotEnvelope::seal(&from, &pe).unwrap();
+        // Older runners refuse every version except 1 before deserializing the body.
+        assert_ne!(signed.v, 1);
+        assert_eq!(signed.verify_wire(&from.key(), "chat-1", "m-1"), Ok(pe));
+        signed.v = 1;
+        assert_eq!(
+            signed.verify_wire(&from.key(), "chat-1", "m-1"),
+            Err(PilotEnvelopeError::Version(1))
+        );
+    }
+
+    #[test]
     fn linked_delegate_depth_is_checked_on_the_signed_wire() {
         let (from, to) = (id(1), id(2));
         let mut body = serde_json::to_value(sample_pilot(to.key())).unwrap();

@@ -2192,3 +2192,45 @@ fn deleting_a_thread_forgets_where_it_ran() {
         assert_eq!(s.kv(k).unwrap(), None, "{k} outlived its thread");
     }
 }
+
+#[test]
+fn checkout_binding_round_trips_single_segment_origins() {
+    let dir = tempfile::tempdir().unwrap();
+    checkout(dir.path(), "ssh://git@git.example.org/Comet.git");
+    let key = super::project_key(&dir.path().to_string_lossy());
+    let reported = key.strip_prefix("git:").unwrap();
+    assert_eq!(reported, "git.example.org/comet");
+    assert_eq!(super::repo_identity(reported).as_deref(), Some(reported));
+    for bad in ["comet", "/home/comet", "./comet", "../comet", "C:/comet"] {
+        assert_eq!(super::repo_identity(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn checkout_binding_follows_remote_tasks_into_sync() {
+    let here = tempfile::tempdir().unwrap();
+    checkout(here.path(), "https://git.example.org/fork/comet.git");
+    let folder = here.path().to_string_lossy();
+    let pc = thread_store();
+    let mac = thread_store();
+    let repo = "git:git.example.org/team/comet";
+    let t = pc
+        .create_thread_on("Lead", "claude", "chat", Some(&folder), "host", Some(repo))
+        .unwrap();
+    pc.create_remote_task_on(
+        "Child",
+        "claude",
+        t,
+        Some(&folder),
+        "go",
+        "",
+        Some("Mac"),
+        None,
+    )
+    .unwrap();
+    sync(&pc, &mac);
+    for title in ["Lead", "Child"] {
+        let owner = mac.thread_owner(titled(&mac, title)).unwrap().unwrap();
+        assert_eq!(owner.project.as_deref(), Some(repo), "{title}");
+    }
+}

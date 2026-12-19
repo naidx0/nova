@@ -13801,6 +13801,33 @@ mod tests {
         assert_eq!(logs.requests("turn/start"), 1);
     }
 
+    #[test]
+    fn checkout_binding_cannot_be_dropped_from_a_prompt() {
+        let mut pair = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let key = pair.home.key().to_hex();
+        let ask = |pair: &mut Pair, repo: String| {
+            pair.laptop.device_ask_routed(
+                &key,
+                "claude",
+                "go",
+                Mode::Auto,
+                None,
+                None,
+                None,
+                DevicePlace {
+                    folder: Some("/srv/comet".into()),
+                    repo: Some(repo),
+                    ..Default::default()
+                },
+                DeviceTarget::Machine(None),
+                pair.now,
+            )
+        };
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(ask(&mut pair, long).is_err());
+        assert!(ask(&mut pair, "git.example.org/team/comet".into()).is_ok());
+    }
+
     /// A thread started here on a linked computer's checkout is filed under the repository that computer reported.
     /// The folder is a path there: this computer never reads it, even when the same path holds another repository here.
     #[test]
@@ -13861,6 +13888,9 @@ mod tests {
             "a refused send made a thread"
         );
 
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(api.v2_send_prompt(req("too long", Some(&long))).is_err());
+        assert!(api.list_threads().unwrap().is_empty());
         let reported = api
             .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Comet")))
             .unwrap();
