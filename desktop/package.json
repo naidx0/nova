@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build && node teach_build.mjs",
-    "pretest": "node node_modules/electron/install.js",
+    "pretest": "node install-electron.mjs",
     "test": "vitest run test/transcript.spec.jsx test/connector_sheets.spec.jsx test/files.spec.jsx --reporter=verbose && tsx --test test/*.test.tsx",
     "start": "electron .",
     "package": "npm run build && node package.mjs",
