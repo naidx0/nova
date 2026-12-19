@@ -2,7 +2,7 @@
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
 import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, readHtmlPage, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
@@ -272,12 +272,16 @@ const TurnSection = memo(function TurnSection({
   });
   if (active && !writing && lastWork < 0 && !channel) content.push(steps(0, 0, true));
   // Files and switches sit between the work and the final answer.
-  if (switches) content.splice(lastWork + 1, 0, <Switches key="switches" turn={turn} all={shown} />);
-  if (edits.has(first.id)) content.splice(lastWork + 1, 0,
-    <Suspense key="changes" fallback={null}>
-      <Changed changes={edits.get(first.id)!} thread={thread}
-        open={(p) => open({ ...p, turn: { id: first.id, thread, folder: root } })} />
-    </Suspense>,
+  if (edits.has(first.id) || switches) content.splice(lastWork + 1, 0,
+    <Fragment key="changes">
+      {edits.has(first.id) && (
+        <Suspense fallback={null}>
+          <Changed changes={edits.get(first.id)!} thread={thread}
+            open={(p) => open({ ...p, turn: { id: first.id, thread, folder: root } })} />
+        </Suspense>
+      )}
+      {switches && <Switches turn={turn} all={shown} />}
+    </Fragment>,
   );
   return (
     <>
