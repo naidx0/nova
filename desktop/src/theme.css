@@ -1718,11 +1718,12 @@ footer[inert] {
   .chat:not(.new) .send { grid-area: 2 / 4; }
 }
 /* Both gutters stay reserved so the column, and the composer under it, stay
-   centred whether or not the scrollbar shows. It reaches 6px further out than
-   its padding, past the gutters, so the column is exactly the composer's width. */
+   centred whether or not the scrollbar shows. It reaches out to the chat's own
+   edge, so the scrollbar runs along that edge, outside the text; its padding and
+   a gutter make up the chat's, so the column is exactly the composer's width. */
 .transcript {
-  margin-inline: -18px;
-  padding: 28px 12px 48px;
+  margin-inline: -28px;
+  padding: 28px 22px 48px;
   overflow-anchor: none;
   user-select: text;
   scrollbar-gutter: stable both-edges;
@@ -4980,15 +4981,20 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   width: 100%;
   font: var(--f12) var(--mono);
 }
-/* Overview never narrows the chat box. Where the window has room (main.tsx measures it) it docks beside the full 744px
-   column, which moves left of it; elsewhere it is a drawer over the chat's right edge that slides in on --drawer and
-   away again when shut. */
+/* Overview never narrows the chat box or moves it off the pane's centre. Where the pane has room for it on both sides
+   of the centred 744px column (main.tsx measures it) it docks at the right; elsewhere it is a drawer over the chat's
+   right edge that slides in on --drawer and away again when shut. */
 .workspace {
   --ow: 264px;
   --veil: color-mix(in srgb, var(--bg2) 55%, transparent);
 }
+/* Docked, the transcript still scrolls up to Overview's edge, its column centred on the pane. */
 .chat[data-beside] {
-  padding-right: calc(28px + var(--ow));
+  padding-inline: calc(28px + var(--ow));
+}
+.chat[data-beside] .transcript {
+  margin-left: calc(-28px - var(--ow));
+  padding-left: calc(22px + var(--ow));
 }
 
 .overview {
