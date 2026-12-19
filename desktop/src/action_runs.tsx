@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal as Xterm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -79,17 +79,30 @@ export function RunPane({ run, again, theme }: { run: ActionRun; again: () => vo
 
 // The Terminal tool: the person's shell, and beside it a tab for the latest run of each action in this folder. The
 // shell stays open behind a run's output.
-export function TerminalTool({ scope, theme, run, open }: {
+type TerminalProps = {
   scope: ProjectScope & { session?: boolean };
   theme: string;
   run?: number;
   open: (p: Panel) => void;
-}) {
+};
+export function TerminalTool(props: TerminalProps) {
+  return <ProjectTerminal key={JSON.stringify(props.scope)} {...props} />;
+}
+
+function ProjectTerminal({ scope, theme, run, open }: TerminalProps) {
   const [folder, setFolder] = useState<string>();
+  // Terminal is also available without the header's Actions control.
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const showRun = (panel: Panel) => {
+    if (active.current) open(panel);
+  };
   const [pick, choose] = useState<number | "shell">(run ?? "shell");
-  const key = JSON.stringify(scope);
   useEffect(() => {
-    if (scope.session) return;
+    if (scope.session || folder) return;
     let live = true;
     rpc("actions.list", scope).then(
       (l) => {
@@ -102,12 +115,14 @@ export function TerminalTool({ scope, theme, run, open }: {
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [run, folder]);
   useEffect(() => {
     if (run !== undefined) choose(run);
   }, [run]);
-  const all = useRuns(folder ?? runs.get(run ?? -1)?.folder);
-  const shown = pick === "shell" ? undefined : runs.get(pick);
+  // The project picker can change while Terminal stays open. Never rerun a name in another folder.
+  const all = useRuns(folder);
+  const selected = pick === "shell" ? undefined : runs.get(pick);
+  const shown = folder && selected?.folder === folder ? selected : undefined;
   // A run started again takes its action's tab.
   const tabs = shown && !all.some((r) => r.id === shown.id) ? [shown, ...all.filter((r) => r.name !== shown.name)] : all;
   if (scope.session) return <Console scope={scope} theme={theme} />;
@@ -115,7 +130,7 @@ export function TerminalTool({ scope, theme, run, open }: {
     <>
       {tabs.length > 0 && (
         <div className="runTabs" role="tablist" aria-label="Terminal and actions">
-          <button type="button" role="tab" aria-selected={pick === "shell"} onClick={() => choose("shell")}>
+          <button type="button" role="tab" aria-selected={!shown} onClick={() => choose("shell")}>
             <Terminal />
             <span>Shell</span>
           </button>
@@ -128,10 +143,10 @@ export function TerminalTool({ scope, theme, run, open }: {
           ))}
         </div>
       )}
-      <div className="shellPane" hidden={pick !== "shell"}>
+      <div className="shellPane" hidden={!!shown}>
         <Console scope={scope} theme={theme} />
       </div>
-      {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, open, shown.folder)} />}
+      {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, showRun, shown.folder)} />}
     </>
   );
 }
