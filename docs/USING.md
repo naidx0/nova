@@ -82,6 +82,10 @@ GitHub mark, and a project file or folder shows its type's icon and its name, at
 tab to a link to see its whole address; copying the text gives back the address as the reply wrote it. A file outside
 the project is greyed out and opens nothing, and a link whose words name a different site also shows the site it opens.
 
+Tables in a reply read as rows and wrap their text to the reply's width. Short tables under headings that follow
+one another, such as decisions and measurements, sit side by side when the reply is wide enough for both, and stack
+when the pane is narrower or the app is zoomed in. A table wider than the reply scrolls inside it.
+
 **Files** opens a file by its type, and so do a turn's changed files and its artifact chips: pictures (PNG, JPEG,
 GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and
 search, films and sounds (MP4, WebM, MOV, MP3, WAV, Ogg, M4A) with their own controls, CSV and TSV tables, JSON as a

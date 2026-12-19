@@ -6,7 +6,7 @@ import { Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
 import { PilotModel } from "../src/roster";
-import { blocks, createBlockParser } from "../src/markdown";
+import Reply, { blocks, createBlockParser } from "../src/markdown";
 
 vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: true }); });
 vi.mock("../src/file_preview", async (original) => {
@@ -259,6 +259,75 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
     expect(Array.from(pane.querySelectorAll("section .prompt")).at(-1).textContent).toBe("Prompt 99");
     expect(pane.querySelector(".streaming")).toBe(article);
   }
+});
+
+test.each([
+  [0, "enci", ""], [0, "enci", "\n\nSummary"], [2, "Ink", ""], [2, "Ink", "\n\nSummary"],
+])("a selection in cell %i survives the second table settling (%s before %j)", async (index, selected, suffix) => {
+  const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+  const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
+  await render(tables, true);
+  expect(host.querySelector(".mdTables")).toBeNull();
+  const cell = host.querySelectorAll("td")[index].firstChild;
+  const range = document.createRange();
+  const start = cell.textContent.indexOf(selected);
+  range.setStart(cell, start);
+  range.setEnd(cell, start + selected.length);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(selection.toString()).toBe(selected);
+  if (suffix) {
+    await render(tables + suffix, true);
+    expect(selection.toString()).toBe(selected);
+  }
+  await render(tables + suffix, false);
+  expect(selection.toString()).toBe(selected);
+  expect(selection.anchorNode).toBe(cell);
+  selection.removeAllRanges();
+  expect(host.querySelectorAll(".mdTables > section > table")).toHaveLength(2);
+});
+
+test("a selection in cell two survives partial rows, then a table too long to group", async () => {
+  const first = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |";
+  const text = first + "\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+  const render = (suffix, streaming) => act(async () => root.render(<Reply text={text + suffix} streaming={streaming} inline />));
+  await render("", true);
+  const cell = host.querySelectorAll("td")[2].firstChild;
+  const selection = window.getSelection();
+  // A text node has no child nodes to select. Check a real nonempty range before streaming.
+  const range = document.createRange();
+  range.setStart(cell, 0);
+  range.setEnd(cell, 3);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(selection.toString()).toBe("Ink");
+  for (const suffix of ["\nPaper", "\nPaper | 4", "\nPaper | 4".repeat(12)]) {
+    await render(suffix, true);
+    expect(selection.toString()).toBe("Ink");
+    expect(selection.anchorNode).toBe(cell);
+  }
+  await render("\nPaper | 4".repeat(12), false);
+  expect(selection.toString()).toBe("Ink");
+  expect(host.querySelector(".mdTables")).toBeNull();
+  selection.removeAllRanges();
+});
+
+test("a selection in a settled heading survives the table delimiter arriving", async () => {
+  const first = "## First\n\n| Item | Count |\n|---|---|\n| Pencils | 2 |";
+  const text = first + "\n\n## Second\n\n| Item | Cost |";
+  const render = (suffix, streaming) => act(async () => root.render(<Reply text={text + suffix} streaming={streaming} inline />));
+  await render("", true);
+  const heading = host.querySelectorAll("h2")[1];
+  const selection = window.getSelection();
+  selection.selectAllChildren(heading);
+  expect(selection.toString()).toBe("Second");
+  await render("\n|---|---|", true);
+  expect(selection.toString()).toBe("Second");
+  await render("\n|---|---|\n| Ink | 5 |", false);
+  expect(host.querySelectorAll(".mdTables h2")[1]).toBe(heading);
+  expect(selection.toString()).toBe("Second");
+  selection.removeAllRanges();
 });
 
 test("a streaming parser agrees with a fresh split at every partial line and after edits", () => {
