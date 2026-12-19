@@ -2735,6 +2735,7 @@ impl HarnessServer {
     async fn routine_set(
         &self,
         Parameters(a): Parameters<RoutineSetArgs>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let args = RoutineSetArgs {
             prompt: a.prompt.trim().to_string(),
@@ -2750,7 +2751,12 @@ impl HarnessServer {
         if args.every_minutes == 0 {
             return err_text("routine_set requires every_minutes".into());
         }
-        match self.harness.routine_set(&self.caller, &args).await {
+        let result = tokio::select! {
+            biased;
+            _ = context.ct.cancelled() => return err_text("Request cancelled.".into()),
+            result = self.harness.routine_set(&self.caller, &args) => result,
+        };
+        match result {
             Ok(v) => ok_json(v),
             Err(e) => err_text(e.to_string()),
         }
