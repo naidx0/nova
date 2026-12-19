@@ -216,7 +216,9 @@ before(async () => {
     ipcMain.handle("clipboardImage", () => { global.reads++; return null; });
     app.whenReady().then(() => {
       const win = new BrowserWindow({ show: false, width: 1200, height: 800, webPreferences: {
-        backgroundThrottling: false, preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
+        // On Windows, a hidden window can paint at 1 Hz. Playwright waits for two frames before a click.
+        offscreen: process.platform === "win32", backgroundThrottling: false,
+        preload: join(__dirname, "preload.cjs"), additionalArguments: [theme] } });
       win.loadFile(join(__dirname, "index.html"));
     });
   `);
