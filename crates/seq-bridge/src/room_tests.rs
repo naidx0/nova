@@ -5,7 +5,7 @@ use crate::{
 use seq_shell::peers::{commands, net::MemNetwork, testing::MemVault};
 use serde_json::{json, Value};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -16,6 +16,26 @@ pub(crate) fn start(
     vault: Arc<MemVault>,
     name: &'static str,
 ) -> Booted {
+    start_with(dir, net, vault, name, "codex", fake_bin("fake-codex"))
+}
+
+/// The fake agent CLI `bin` in tests/fixtures/fake-bins, as this platform starts it.
+pub(crate) fn fake_bin(bin: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins")
+        .join(bin)
+        .with_extension(if cfg!(windows) { "cmd" } else { "" })
+}
+
+/// [`start`] with the program `path` detected as this engine's `kind` agent CLI.
+pub(crate) fn start_with(
+    dir: &Path,
+    net: &MemNetwork,
+    vault: Arc<MemVault>,
+    name: &'static str,
+    kind: &'static str,
+    path: PathBuf,
+) -> Booted {
     let net = net.clone();
     boot::boot_with(
         boot::open_store(Paths {
@@ -25,13 +45,11 @@ pub(crate) fn start(
             guard_id: None,
         })
         .unwrap(),
-        Some(Box::new(|| {
+        Some(Box::new(move || {
             vec![sequence_core::detect::DetectedCli {
-                kind: "codex".into(),
-                name: "Codex".into(),
-                path: Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../tests/fixtures/fake-bins/fake-codex")
-                    .with_extension(if cfg!(windows) { "cmd" } else { "" }),
+                kind: kind.into(),
+                name: kind.into(),
+                path: path.clone(),
             }]
         })),
         Arc::new(move |dir| {

@@ -409,7 +409,10 @@ for (const choice of ["manual save", "new Connect attempt"]) {
     const newer = "https://new.example.test";
     const calls: string[] = [];
     const was = bridge;
-    bridge = async (method, params) => { calls.push(method === "account_set_url" ? params.url : method); };
+    bridge = async (method, params) => {
+      calls.push(method === "account_set_url" ? params.url : method);
+      if (method === "connect.auth") return { auth: ["github"] };
+    };
     let resolve!: (url: string) => void;
     const slow = new Promise<string>((done) => { resolve = done; });
     g.nova.connectCheck = t.mock.fn((host: string) => host === HOST ? slow : Promise.resolve("https://" + host));
@@ -566,12 +569,13 @@ test("signed out on a saved server, SignIn offers only the sign-ins the server s
   assert.doesNotMatch(draw(undefined), /Sign in with/);
 });
 
-for (const [auth, starts] of [[[], false], [["google"], false], [["github"], true], [null, true]] as const) {
+for (const [auth, starts] of [[[], false], ["unset", false], ["offline", false], [["google"], false], [["github"], true], [null, true]] as const) {
   test(`a GitHub sign-in started for the person asks the server first (${JSON.stringify(auth)})`, async (t) => {
     const calls: string[] = [];
     const was = bridge;
     bridge = async (method, params) => {
       calls.push(method === "account_set_url" ? params.url : method);
+      if (method === "connect.auth" && auth === "offline") throw Error("Offline");
       if (method === "connect.auth") return { auth };
       if (method === "connect.signin_start") return { provider: "github", verification_uri: "https://github.com/login/device",
         user_code: "ABCD-1234", interval: 5, expires_in: 900 };
@@ -597,19 +601,21 @@ for (const [auth, starts] of [[[], false], [["google"], false], [["github"], tru
 }
 
 test("the profile menu signs in with GitHub only where the server offers it, else opens Connect", () => {
-  assert.deepEqual(fleet.offeredSignIns(undefined), ["github", "google", "email"], "not read yet");
+  assert.deepEqual(fleet.offeredSignIns(undefined), [], "not read yet");
   assert.deepEqual(fleet.offeredSignIns(null), ["github", "google", "email"], "a server from before /health named them");
   assert.deepEqual(fleet.offeredSignIns([]), []);
   assert.deepEqual(fleet.offeredSignIns(["google"]), ["google"]);
   // While the menu reads the sign-ins, a plain Sign in that opens Connect: never a GitHub item the server may refuse.
   assert.equal(fleet.menuSignIn(undefined), "open");
+  assert.deepEqual(fleet.offeredSignIns("unset"), []);
+  assert.equal(fleet.menuSignIn("unset"), "setup");
   assert.equal(fleet.menuSignIn(null), "github");
   assert.equal(fleet.menuSignIn(["github", "email"]), "github");
   assert.equal(fleet.menuSignIn(["email"]), "open");
   assert.equal(fleet.menuSignIn([]), "setup");
   const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   const menu = app.slice(app.indexOf('<Menu label="Account"'), app.indexOf("</Menu>", app.indexOf('<Menu label="Account"')));
-  assert.match(menu, /menuSignIn\(signIns\.error \? null : signIns\.data\?\.auth\)/);
+  assert.match(menu, /menuSignIn\(signIns\.error \? undefined : signIns\.data\?\.auth\)/);
   assert.doesNotMatch(menu, /offeredSignIns/, "one rule for the item, menuSignIn's");
   assert.match(menu, /"Finish \w+ Connect setup"/, "no sign-in set up: the item opens the setup step");
 });
@@ -637,4 +643,21 @@ test("Check again asks the account server once: the panel reads its sign-ins aga
   } finally {
     bridge = was;
   }
+});
+
+test("an incoming invite keeps Retry available if the server address could not be read", () => {
+  const link = { status: status(), offered: offer, offer() {}, hold() {}, ask() {} };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.SignIn readError="Address unavailable" />
+  </fleet.ConnectContext.Provider>);
+  assert.match(html, /Address unavailable/);
+  assert.match(html, />Retry</);
+  assert.doesNotMatch(html, /Sign in with/);
+});
+
+test("the address controls cannot start a second write while a server change is busy", () => {
+  const html = renderToStaticMarkup(<pages.ServerSetup server={onHost} open busy toggle={() => {}}
+    saved={async () => {}} fail={assert.fail} />);
+  for (const label of ["Save", "Clear"]) assert.match(html, new RegExp("<button[^>]*disabled[^>]*>" + label + "</button>"));
+  assert.match(html, /<input[^>]*disabled/);
 });

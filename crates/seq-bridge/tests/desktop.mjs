@@ -77,6 +77,21 @@ async function session(t, registry = "") {
   return { call, project, events, socket, unasked, env };
 }
 
+test("discovering and refreshing models never adds providers to a fresh computer", async (t) => {
+  const { call } = await session(t);
+  const catalog = await call("models");
+  assert.ok(catalog.providers.length);
+  assert.deepEqual(catalog.configured, []);
+  await call("models_refresh", { force: true, providers: [] });
+  assert.deepEqual((await call("models")).configured, []);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  assert.deepEqual((await call("models")).configured, ["claude"]);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["removed:claude"] } });
+  const { accounts } = await call("models");
+  assert.equal(accounts[0].accounts.length, 1);
+  assert.deepEqual((await call("settings")).hidden, ["removed:claude"]);
+});
+
 test("child sessions and thread detail name only the remote computer", async (t) => {
   const { call, env, project } = await session(t);
   const { DatabaseSync } = await import("node:sqlite");

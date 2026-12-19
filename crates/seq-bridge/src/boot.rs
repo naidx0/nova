@@ -330,20 +330,10 @@ pub(crate) fn boot_with_seqd(
         peer_start,
     })
 }
-/// Starts the background work the previous app runs (seq_shell::services): teammate routines, the idle archive, the
-/// automation scheduler and, with `cli_updates` (the real app, never a test or capture boot), the CLI update check and
-/// the adoption of the CLIs signed in at their own homes, so Usage lists each of them.
+/// Starts the background services and usage watcher. Only the real app checks for CLI updates.
 pub fn start_services(booted: &Booted, cli_updates: bool) {
     if let Some(live) = booted.api.live.get() {
         seq_shell::services::start(live.clone(), &booted.paths.store, cli_updates);
-    }
-    if cli_updates {
-        let api = booted.api.clone();
-        std::thread::spawn(move || {
-            if api.adopt_signed_in_clis().is_ok_and(|v| !v.is_empty()) {
-                crate::usage_watch::notify_accounts_changed();
-            }
-        });
     }
     // The CLIs' own logs into usage.db, as `seqd watch` did for the previous app (the Usage page's 30 days and limits).
     // A test boot reads no person's logs.
@@ -366,6 +356,7 @@ pub fn start_peers(
     let _one = START.lock().map_err(seq_shell::e)?;
     if live.peers.get().is_none() {
         let p: Peers = Arc::new(peer_start(&live.data.join("peers")));
+        seq_shell::peers::commands::offer_detected_agents(live, &p);
         if connect {
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
         }
@@ -417,6 +408,78 @@ pub fn start_peers(
 mod isolation_tests {
     use super::debug_isolation;
     use std::path::Path;
+
+    /// Exercise the launch branch a debug profile normally skips. Each process owns its service
+    /// loops and releases the profile before the next launch.
+    #[test]
+    fn startup_leaves_cli_accounts_alone() {
+        use crate::room_tests::{call, start, wait};
+        use seq_shell::peers::net::MemNetwork;
+        use std::sync::Arc;
+
+        const ACTION: &str = "NOVA_TEST_ACCOUNT_LAUNCH";
+        if let Ok(action) = std::env::var(ACTION) {
+            let paths = super::Paths::app().unwrap();
+            let accounts = seq_accounts::Accounts::open(paths.data, paths.home.clone()).unwrap();
+            let before = accounts.list().unwrap();
+            let app = start(&paths.home, &MemNetwork::new(), Arc::default(), "Aster");
+            // Block the update job before it can scan PATH or reach the registry.
+            assert!(seq_clis::Clis::open(app.paths.data.join("clis.db")).is_err());
+            super::start_services(&app, true);
+            // A launch worker takes its Api reference before spawning. Let it finish before reading.
+            wait(|| Arc::strong_count(&app.api) == 1);
+            assert_eq!(accounts.list().unwrap(), before, "startup changed accounts");
+            assert!(app.api.provider_status().is_empty(), "no launch probes");
+            if action == "add" {
+                let args = serde_json::json!({"provider":"codex","label":"Work","model":"default"});
+                call(&app, "account", args).unwrap();
+            }
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let data = home.join("data");
+        std::fs::create_dir_all(data.join("clis.db")).unwrap();
+        std::fs::create_dir(home.join(".codex")).unwrap();
+        std::fs::write(home.join(".codex/.signed-in"), "").unwrap();
+        let accounts = seq_accounts::Accounts::open(data.clone(), home.to_owned()).unwrap();
+        let launch = |action: &str| {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            sequence_core::process::hide_console(&mut child);
+            let status = child
+                .args([
+                    "--exact",
+                    "boot::isolation_tests::startup_leaves_cli_accounts_alone",
+                ])
+                .env(ACTION, action)
+                .env("SEQUENCE_DEBUG_PROFILE", home)
+                .env("SEQUENCE_DATA", &data)
+                .env("HOME", home)
+                .env("USERPROFILE", home)
+                .env_remove("ANTIGRAVITY_DATA_DIR")
+                .status()
+                .unwrap();
+            assert!(status.success(), "{action}: {status}");
+            accounts.list().unwrap()
+        };
+        assert!(launch("fresh").is_empty());
+        let added = launch("add");
+        assert_eq!(added.len(), 1);
+        assert!(added[0].imported);
+        assert_eq!(added[0].home, home.join(".codex"));
+        assert_eq!(launch("held"), added);
+        accounts.remove(&added[0].id).unwrap();
+        assert!(launch("removed").is_empty());
+        std::fs::write(
+            data.join("ui-settings.json"),
+            r#"{"providers.off":"codex"}"#,
+        )
+        .unwrap();
+        assert!(launch("off").is_empty());
+        std::fs::remove_file(data.join("ui-settings.json")).unwrap();
+        assert!(launch("on").is_empty());
+    }
 
     #[test]
     fn a_debug_build_opens_only_its_own_throwaway_profile() {

@@ -66,6 +66,9 @@ pub struct V2ThreadRow {
     pub elapsed_secs: u64,
     /// When its running turn began (ms since the epoch); `None` while nothing runs. A view counts its clock from it.
     pub started_at_ms: Option<i64>,
+    /// Stable host identity for matching that computer's provider offers.
+    #[serde(default)]
+    pub machine_key: Option<String>,
     pub machine_name: String,
     pub machine_transport: String,
     /// The agent the thread runs on now (`Store::thread_side`), for the row's provider mark.
@@ -1127,27 +1130,25 @@ impl Api {
             .filter(|t| coding_row(t))
             .map(|t| t.id)
             .collect();
-        let (started, side_devices, agents, pins, owners) = self
-            .reads(move |s| {
-                let agents: HashMap<i64, String> = top_ids
-                    .iter()
-                    .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
-                    .collect();
-                let pins: HashMap<i64, String> = top_ids
-                    .into_iter()
-                    .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
-                    .collect();
-                let started: HashMap<i64, i64> = live_ids
-                    .into_iter()
-                    .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
-                    .collect();
-                let devices: HashMap<i64, String> = side_ids
-                    .into_iter()
-                    .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
-                    .collect();
-                Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
-            })
-            .unwrap_or_default();
+        let (started, side_devices, agents, pins, owners) = self.reads(move |s| {
+            let agents: HashMap<i64, String> = top_ids
+                .iter()
+                .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
+                .collect();
+            let pins: HashMap<i64, String> = top_ids
+                .into_iter()
+                .filter_map(|id| Some((id, crate::peers::devices::run_on(s, id)?)))
+                .collect();
+            let started: HashMap<i64, i64> = live_ids
+                .into_iter()
+                .filter_map(|id| turn_started_at(s, id).map(|at| (id, at)))
+                .collect();
+            let devices: HashMap<i64, String> = side_ids
+                .into_iter()
+                .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
+                .collect();
+            Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
+        })?;
         // Each folder here by its repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = snap
             .threads
@@ -1193,7 +1194,7 @@ impl Api {
             } else {
                 0
             };
-            // The room's host, else the computer the thread is pinned to run on: either way its turns run there.
+            // A synced copy runs on its owner, even before the circle has supplied its key.
             let host = summary
                 .and_then(|r| r.host_device_id.as_deref())
                 .filter(|k| !k.is_empty());
@@ -1201,14 +1202,20 @@ impl Api {
                 .get(&t.id)
                 .map(String::as_str)
                 .filter(|k| !k.is_empty());
-            let target = host.or(pin);
+            let owner = owners.get(&t.id);
+            let target = match owner {
+                Some(o) => o.key.as_deref(),
+                None => host.or(pin),
+            };
             let (machine_name, machine_transport) =
                 match target.and_then(|k| device_by_key.get(k).copied()) {
-                    Some(dev) => (dev.name.clone(), device_transport(dev)),
-                    None if target.is_some() && target != local_key => {
+                    Some(dev) if owner.is_none() || !dev.this => {
+                        (dev.name.clone(), device_transport(dev))
+                    }
+                    _ if owner.is_some() || (target.is_some() && target != local_key) => {
                         ("Another computer".to_string(), "relay".to_string())
                     }
-                    None => (local_name.clone(), "local".to_string()),
+                    _ => (local_name.clone(), "local".to_string()),
                 };
             let branch = t
                 .worktree
@@ -1231,7 +1238,7 @@ impl Api {
             } else {
                 t.title.clone()
             };
-            let (repo, folder) = match owners.get(&t.id) {
+            let (repo, folder) = match owner {
                 Some(o) => (o.project.as_deref().map(project_repo), None),
                 None => (
                     t.project
@@ -1256,6 +1263,9 @@ impl Api {
                 status,
                 elapsed_secs,
                 started_at_ms,
+                machine_key: target
+                    .filter(|_| machine_transport != "local")
+                    .map(str::to_owned),
                 machine_name,
                 machine_transport,
                 agent: agents
@@ -1349,6 +1359,13 @@ impl Api {
     /// [`crate::turn::NO_PROJECT`]. A run that then fails to start leaves the prompt and the reason
     /// in the thread and says so on `thread://event`.
     pub fn v2_send_prompt(&self, req: V2PromptRequest) -> R<String> {
+        self.v2_send_prompt_with_queue(req)
+            .map(|(tid, _)| tid.to_string())
+    }
+
+    /// The desktop steers only the row this submission inserted locally. A start or a remote
+    /// continuation has no such row. The public send reply remains the thread ID string.
+    pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
         self.submit_prompt(req, None, None)?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
@@ -1363,7 +1380,7 @@ impl Api {
         req: V2PromptRequest,
         queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
-    ) -> R<Option<String>> {
+    ) -> R<Option<(i64, Option<i64>)>> {
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1447,6 +1464,14 @@ impl Api {
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
             });
+            // With no pick in the send, the thread's own must hold for this agent: refused here, before anything is
+            // kept or queued, rather than when the run opens.
+            let saved = match &picked_mode {
+                Some(_) => None,
+                None => {
+                    crate::live::thread_mode(&*self.store.lock().map_err(crate::e)?, tid, &agent)?
+                }
+            };
             if owner.is_some()
                 || matches!(
                     self.run_route(tid),
@@ -1454,13 +1479,6 @@ impl Api {
                         | crate::peers::devices::RunRoute::Device(_)
                 )
             {
-                let saved = self
-                    .store
-                    .lock()
-                    .map_err(crate::e)?
-                    .thread_permission_mode(tid)
-                    .filter(|(p, _)| p == &agent)
-                    .map(|(_, m)| m);
                 crate::peers::commands::machine_mode(
                     &agent,
                     picked_mode.as_deref().or(saved.as_deref()),
@@ -1514,7 +1532,7 @@ impl Api {
                         now_ms(),
                     )
                 })?;
-                return Ok(Some(tid.to_string()));
+                return Ok(Some((tid, None)));
             }
             let resolved_project = project.or(thread.project);
             if live_app.is_some() && resolved_project.is_none() && !pilot_dm {
@@ -1586,13 +1604,15 @@ impl Api {
         if queued.is_some() || picked_mode.is_some() {
             let s = self.store.lock().map_err(crate::e)?;
             if let Some(row) = queued {
+                // The ID selects the row. Leave a later edit queued instead of sending stale text.
                 let own = s
                     .queue_list(tid)
                     .map_err(|e| e.message)?
                     .into_iter()
-                    .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
+                    .find(|q| q.id == row)
+                    .is_some_and(|q| q.who.is_none() && q.text.trim() == text);
                 if !own {
-                    return Ok(Some(tid.to_string()));
+                    return Ok(Some((tid, None)));
                 }
             }
             if let Some(m) = &picked_mode {
@@ -1602,14 +1622,15 @@ impl Api {
             // Hold the reservation from the status check through dequeue and into run_agent.
             if let Some(row) = queued {
                 if !s.queue_remove(row).map_err(|e| e.message)? {
-                    return Ok(Some(tid.to_string()));
+                    return Ok(Some((tid, None)));
                 }
             }
         }
 
         if let Some(app) = live_app {
             if is_working {
-                self.queue_add(tid, text).map_err(|e| e.message)?;
+                let item = self.queue_add(tid, text).map_err(|e| e.message)?;
+                return Ok(Some((tid, Some(item.id))));
             } else {
                 if let Some(live) = self.live.get().filter(|_| new_thread) {
                     live.name_new_thread(tid, text.to_owned(), prompt_title(text));
@@ -1657,7 +1678,7 @@ impl Api {
             let _ = s.set_thread_settled(tid, false, now_ms());
         }
 
-        Ok(Some(tid.to_string()))
+        Ok(Some((tid, None)))
     }
 
     /// The permission modes the composer offers for `thread_id` (none: a new thread) on `provider` and `model`: the
@@ -2196,6 +2217,11 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(pinned)).unwrap()["machine_key"],
+            "ab12cd34"
+        );
+        assert!(serde_json::to_value(row(here)).unwrap()["machine_key"].is_null());
         assert_ne!(row(pinned).machine_transport, "local");
         assert_eq!(row(pinned).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
@@ -2229,6 +2255,10 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(hosted)).unwrap()["machine_key"],
+            "unlisted-remote-host"
+        );
         assert_ne!(row(hosted).machine_transport, "local");
         assert_eq!(row(hosted).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
@@ -2891,6 +2921,79 @@ mod tests {
         assert_eq!(
             api.store.lock().unwrap().thread_permission_mode(tid),
             Some(("claude".into(), "plan".into()))
+        );
+    }
+
+    /// A thread's pick belongs to the agent it was made for. Sent on another agent with no pick of its own, a narrower
+    /// mode is refused before anything is kept, never run as that agent's full auto; another agent's full auto carries
+    /// as the new agent's own default. A pick its own agent no longer offers is refused too, and a pick in the send
+    /// itself is checked against the agent it runs on and kept.
+    #[test]
+    fn a_threads_pick_never_reaches_another_agent_as_full_auto() {
+        let api = test_api();
+        let tid = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Fix the rail", "claude", None)
+            .unwrap();
+        let first = |p: &str| {
+            Api::models_for(None).provider(p).unwrap().models[0]
+                .id
+                .clone()
+        };
+        let (codex, claude) = (first("codex"), first("claude"));
+        let send = |provider: &str, model: &str, mode: Option<&str>| {
+            api.v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
+                provider: Some(provider.into()),
+                thread_id: Some(tid.to_string()),
+                project: Some("/work/nova".into()),
+                machine: None,
+                model: model.into(),
+                effort: "high".into(),
+                text: "Go on".into(),
+                worktree: false,
+                permission_mode: mode.map(Into::into),
+            })
+        };
+        let said = |api: &Api| {
+            api.store
+                .lock()
+                .unwrap()
+                .messages(tid, 0, 100)
+                .unwrap()
+                .len()
+        };
+        let keep = |p: &str, m: &str| {
+            api.store
+                .lock()
+                .unwrap()
+                .set_thread_permission_mode(tid, p, m)
+                .unwrap()
+        };
+
+        keep("claude", "plan");
+        let refused = send("codex", &codex, None).unwrap_err();
+        assert!(
+            refused.contains("Choose a permission mode for codex"),
+            "{refused}"
+        );
+        assert_eq!(said(&api), 0, "a refused send says nothing");
+
+        keep("claude", "dontAsk");
+        let stale = send("claude", &claude, None).unwrap_err();
+        assert!(stale.contains("Choose a permission mode"), "{stale}");
+        assert_eq!(said(&api), 0);
+
+        keep("claude", "bypassPermissions");
+        send("codex", &codex, None).expect("full auto carries as Codex's own default");
+
+        keep("claude", "plan");
+        send("codex", &codex, Some("read-only")).expect("a pick in the send is the new agent's");
+        assert_eq!(
+            api.store.lock().unwrap().thread_permission_mode(tid),
+            Some(("codex".into(), "read-only".into()))
         );
     }
 

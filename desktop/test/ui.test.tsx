@@ -802,10 +802,17 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.
   const transcript = rule(".transcript");
-  const pull = -Number(transcript.match(/\n\s*margin-inline:\s*(-\d+)px/)?.[1]);
-  const pad = Number(transcript.match(/\n\s*padding:\s*\d+px (\d+)px/)?.[1]);
+  // One responsive inset keeps the scrollbar visible when the window crosses either breakpoint.
+  // Side threads render directly in Workbench, outside .chat. Keep their original 12px plus the gutter.
+  assert.equal(px(rule(".bench"), "--chat-inset"), 18);
+  assert.equal(px(rule(".chat"), "--chat-inset"), 28);
+  assert.match(rule(".chat"), /\n\s*padding: 0 var\(--chat-inset\) 10px;/);
   assert.match(transcript, /scrollbar-gutter: stable both-edges/);
-  assert.equal(pull, pad + px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(transcript, /margin-inline: calc\(-1 \* var\(--chat-inset\)\);/);
+  const gutter = Number(transcript.match(/padding: 28px calc\(var\(--chat-inset\) - (\d+)px\) 48px;/)?.[1]);
+  assert.equal(gutter, px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(css, /@media \(max-width: 1150px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 16px;/);
+  assert.match(css, /@media \(max-width: 1000px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 14px;/);
   // One inset: the composer's buttons sit --cz-in from its edge, and the strip's first glyph and last figure the same.
   assert.ok(px(rule(".composerArea"), "--cz-in") > 0);
   assert.match(rule(".chat:not(.new) .composer"), /\n\s*padding: var\(--cz-in\);/);
@@ -826,7 +833,12 @@ test("the reply sets on whole-pixel lines, and a step that settles rises in on t
   assert.ok(size >= 14 && size <= 15, "reply size " + size);
   assert.ok(lineHeight >= 1.55 && lineHeight <= 1.6, "line height " + lineHeight);
   assert.ok(Number.isInteger(size * lineHeight), size * lineHeight + "px lines");
-  assert.match(rule(".steps.live > .step:not(.now)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
+  // Changed expectation: a live run's settled lines were its last step alone, beside the live line; every settled line
+  // is now in the run's list, so each rises in there as it lands, and the live line does not.
+  assert.match(rule(".steps.live > .stepList > :is(.step, .stack, .said, .thought)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
+  const live = renderToStaticMarkup(<Steps rows={["Ran  ls", "Ran  cargo test"]} seconds={1} active />);
+  assert.match(live, /^<div class="steps live" aria-live="polite"><div class="stepList"><div class="step" data-kind="run">/);
+  assert.match(live, /<\/div><\/div><div class="step now" data-kind="run">/, "the live line stands outside the list");
   const enter = css.slice(css.indexOf("@keyframes enter {"), css.indexOf("\n}", css.indexOf("@keyframes enter {")));
   assert.deepEqual([...enter.matchAll(/\n\s*([a-z-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
 });
@@ -920,6 +932,33 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
 // Changed expectation: the band was two windows over copies of the words, slid by transforms; on a Retina screen the
 // copies sat a fraction of a pixel off the words and read as a jagged double. The words are now drawn once, in a
 // gradient of neutral ink clipped to them, and the band glides through by the gradient's position.
+// The words happening now are the line to read: even at the band's lowest ink they stay at AAA contrast with room to
+// spare, in light and dark, and held still under reduced motion they take the full ink.
+test("the running line reads at 10:1 or more at every point of the sweep, in light and dark", () => {
+  const theme = (name: "light" | "dark") => {
+    const at = name === "light" ? css.indexOf(":root {") : css.indexOf(':root[data-theme="dark"] {');
+    const body = css.slice(at, css.indexOf("\n}", at));
+    return (token: string) => body.match(new RegExp("\\n\\s*" + token + ": #([0-9a-f]{6});"))![1];
+  };
+  const rgb = (hex: string) => [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const lum = (c: number[]) => c.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: number[], b: number[]) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const ebb = block(".shimmer").match(/--ebb: color-mix\(in srgb, var\(--t1\) (\d+)%, var\(--t2\)\);/);
+  assert.ok(ebb, "the low ink of the band is a mix of the two inks");
+  const share = Number(ebb[1]) / 100;
+  for (const name of ["light", "dark"] as const) {
+    const ink = theme(name);
+    const [t1, t2, bg] = ["--t1", "--t2", "--bg"].map((t) => rgb(ink(t)));
+    const low = t1.map((v, i) => Math.round(v * share + t2[i] * (1 - share)));
+    assert.ok(ratio(low, bg) >= 10, name + ": the lowest ink reads at " + ratio(low, bg).toFixed(1) + ":1");
+    assert.ok(ratio(t1, bg) >= 15, name + ": the peak and the still words read at full ink");
+  }
+});
+
 test("the shimmer is one soft band of neutral ink gliding through the words over 2.4s, drawn once, in low power too", () => {
   const html = renderToStaticMarkup(<Shimmer text="Working" />);
   assert.equal(html, '<span class="shimmer">Working</span>', "the words are said and drawn once");
@@ -927,7 +966,10 @@ test("the shimmer is one soft band of neutral ink gliding through the words over
   const shimmer = block(".shimmer");
   assert.match(shimmer, /--sweep: 2400ms/);
   assert.match(shimmer, /color: var\(--t1\)/, "held still, the words take the peak ink");
-  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    -webkit-text-fill-color: transparent;\n    background: linear-gradient\(110deg, var\(--t2\) 30%, var\(--t1\) 50%, var\(--t2\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
+  // Changed expectation: either side of the band the words fell to --t2, so the line happening now read fainter than
+  // the settled lines above it. They fall only halfway from --t1 to --t2 (the next test measures it).
+  assert.match(shimmer, /--ebb: color-mix\(in srgb, var\(--t1\) 50%, var\(--t2\)\);/);
+  assert.match(css, /@media \(prefers-reduced-motion: no-preference\) \{\n  \.shimmer \{\n    -webkit-text-fill-color: transparent;\n    background: linear-gradient\(110deg, var\(--ebb\) 30%, var\(--t1\) 50%, var\(--ebb\) 70%\) 0 0 \/ 300% 100%;\n    background-clip: text;/);
   assert.doesNotMatch(css, /\.glint|data-text/, "no copies of the words");
   assert.doesNotMatch(css, /\[data-motion="full"\] \.shimmer/, "low power keeps the band moving");
   // Changed expectation: the sweep ran as a script animation, which `animation: none` (the perf probe's control) cannot
@@ -1219,12 +1261,16 @@ test("what the agent says between its steps reads inside the work log, and only 
   assert.ok(opened.indexOf("git worktree add") < at[1] && opened.indexOf("site/next.tsx") < at[2], "in its place among the steps");
   assert.deepEqual([...at].sort((a, b) => a - b), at, "in the order it was said");
   assert.ok(!opened.includes("I've built"), "the reply is not repeated in the log");
-  // While the turn runs, its latest words sit in the live block above the step it is on, never in the transcript.
+  // While the turn runs, its words sit in the live block in order among its steps, never in the transcript.
+  // Changed expectation: older words folded with the older steps, so the person lost what the agent said a moment
+  // ago. Every word said so far stays in view until the turn ends.
   const running = workLog(turn.slice(0, -1), "", { active: true });
   assert.deepEqual(running.reply, []);
   const live = renderToStaticMarkup(<Steps rows={running.log} seconds={9} active />);
-  assert.match(live, /Build is clean/);
-  assert.ok(!live.includes("Setting up"), "older words fold with the older steps");
+  const spoken = narration.map((words) => live.indexOf(words));
+  assert.ok(spoken.every((n) => n >= 0), "every word said so far is in view: " + spoken);
+  assert.deepEqual([...spoken].sort((a, b) => a - b), spoken, "in the order it was said");
+  assert.ok(live.indexOf("git worktree add") < spoken[1] && live.indexOf("site/next.tsx") < spoken[2], "in its place among the steps");
   // Words streaming after the last step are the reply, even before the store has them.
   assert.deepEqual(workLog(turn.slice(0, -1), narration.join("") + "I've built", { active: true }).reply, ["I've built"]);
   // A finished turn that ended on a step keeps its last words as the reply.
@@ -1447,15 +1493,16 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.equal(px(rule(".sideComposer textarea"), "min-height"), px(rule(".chat:not(.new) .composer textarea"), "min-height"));
 });
 
-test("Overview docks beside the full column at a usual window width, and floats over a veiled chat below it", () => {
-  // Changed expectation: this used to ask for a 264px Overview on each side of the centred column (1328px of workspace,
-  // about a 1640px window: a full screen on a 14 inch laptop), so people could hardly ever dock it. Overview is one
-  // panel, on the right: it docks where the 744px column, its 28px gutters and one Overview fit, and the column moves
-  // left of it, never narrower.
-  assert.equal(app.overviewFits(1063), false);
-  assert.equal(app.overviewFits(1064), true);
-  assert.ok(app.overviewFits(1440 - 304 - 2), "the default 1440px window with the default sidebar docks it");
-  assert.match(rule(".chat[data-beside]"), /\n\s*padding-right: calc\(28px \+ var\(--ow\)\);/, "the column clears it");
+test("Overview docks only where the chat stays centred beside it, and floats over a veiled chat below it", () => {
+  // Changed expectation: Overview used to dock from 1064px of workspace and move the column left of it, so opening it
+  // pulled the thread and the composer off the pane's centre. The chat stays centred on its pane: Overview docks only
+  // where the 744px column, its 28px gutters and a 264px Overview fit on each side of the centred column (1328px), and
+  // is a drawer over the chat below that. The column still never narrows.
+  assert.equal(app.overviewFits(1327), false);
+  assert.equal(app.overviewFits(1328), true);
+  assert.equal(app.overviewFits(1440 - 304 - 2), false, "the default 1440px window with the default sidebar draws it");
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-inline: calc\(var\(--chat-inset\) \+ var\(--ow\)\);/,
+    "the column clears it and keeps the pane's centre");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
@@ -1572,6 +1619,24 @@ test("a form a server or agent asks for says who asks and what, above its fields
   assert.match(renderToStaticMarkup(<thread.Approval question={asked} refresh={none} />), /<b>Tracker: Which project\?<\/b>/);
   const other = { ...asked, item: { ...asked.item, label: "AskUserQuestion", tool: "AskUserQuestion" } };
   assert.match(renderToStaticMarkup(<thread.Approval question={other} refresh={none} />), /<b>Question<\/b>/);
+});
+
+test("a linked computer's question offers only Decline and a one-time Approve, with no raw input", () => {
+  const local = { item: { id: "q1", thread_id: 7, label: "Run git fetch", tool: "Bash", input: { command: "git fetch" } }, vendor: false, once: null };
+  const control = renderToStaticMarkup(<thread.Approval question={local} refresh={none} />);
+  assert.match(control, />Always allow</, "control: a local question may be allowed always");
+  assert.match(control, /<pre>/);
+  const device = {
+    item: { id: "device:dev-1:r1:ap1", thread_id: 7, label: "Delete stale.txt?", tool: "device", input: null },
+    vendor: false, fields: null, once: "Asked on Home PC. Your answer covers this request only.",
+    device: { key: "ab", name: "Home PC" },
+  };
+  const html = renderToStaticMarkup(<thread.Approval question={device} refresh={none} />);
+  assert.match(html, /<b>Delete stale\.txt\?<\/b>/);
+  assert.match(html, /<p>Asked on Home PC\. Your answer covers this request only\.<\/p>/);
+  assert.doesNotMatch(html, /Always allow|<pre>/);
+  assert.match(html, />Decline</);
+  assert.match(html, />Approve</);
 });
 
 test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
@@ -1803,8 +1868,9 @@ test("a chosen computer offers only its own providers in the model picker", () =
   // An explicitly advertised empty list offers none; undefined (this computer or unknown) offers all.
   assert.deepEqual(app.offered(list, []), []);
   assert.equal(app.offered(list, undefined), list);
-  assert.match(source, /providers=\{offered\(visibleProviders\(/);
-  assert.match(source, /const there = offered\(providers, m\.providers\);/);
+  // Hosts use their own offers against the catalog. Send and the model picker share this same list.
+  assert.match(source, /providers=\{choices\} model=\{model\}/);
+  assert.match(source, /offered\(catalog, chosen\?\.providers \|\| \[\]\)\.filter\(p => !seat\?\.agent \|\| p\.id === seat\.agent\)/);
 });
 
 test("the plan gauges under an open thread follow that thread's own agent", () => {
@@ -1903,11 +1969,14 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   assert.equal(app.offerNote(here, "claude", [], "Studio"),
     "Studio runs none of the agents set up here. Choose another computer.");
-  assert.match(source, /const chosen = lands === "default" \? machines\.find\(\(m\) => !m\.this && m\.key === machine\) : undefined;/);
+  // A remote follow-up needs the saved key even after a different new-thread destination was picked.
+  assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
+  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
-  assert.match(source, /const canSend = writable && ready && hasDraft && model && !unoffered &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
-  assert.match(source, /if \(!canSend \|\| !model\) return;/);
+  // Human posts use a separate RPC with no model. Coding prompts still need an available model.
+  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(!!model && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
+  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!model\) return;[\s\S]+?call<string>\("send"/);
 });
 
 test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {

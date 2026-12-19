@@ -295,3 +295,37 @@ async fn codex_in_a_project_chat_can_write_files_in_the_project() {
         "# Notes\n"
     );
 }
+
+/// A thread's kept pick as each agent's run takes it: its own agent's offered mode as is; another agent's full auto as
+/// nothing (the new agent's own full auto); another agent's narrower mode, or a mode its own CLI no longer offers,
+/// refused; an ACP agent whose modes this process has not learned gets its pick, for its session to set or refuse.
+#[test]
+fn a_threads_pick_holds_only_for_its_own_agent() {
+    let s = sequence_core::Store::memory_db().unwrap();
+    let t = s.create_thread("Rail", "claude", None).unwrap();
+    let at = |p: &str, m: &str, agent: &str| {
+        s.set_thread_permission_mode(t, p, m).unwrap();
+        thread_mode(&s, t, agent)
+    };
+    assert_eq!(thread_mode(&s, t, "codex"), Ok(None), "no pick, no mode");
+    assert_eq!(at("claude", "plan", "claude"), Ok(Some("plan".into())));
+    assert_eq!(at("claude", "bypassPermissions", "codex"), Ok(None));
+    assert_eq!(at("codex", "full-access", "claude"), Ok(None));
+    for (p, m, agent) in [
+        ("claude", "plan", "codex"),
+        ("codex", "read-only", "claude"),
+        ("claude", "dontAsk", "claude"),
+        ("codex", "workspace-write", "codex"),
+        ("claude", "acceptEdits", "pi"),
+    ] {
+        let refused = at(p, m, agent).unwrap_err();
+        assert!(refused.contains(agent), "{p} {m} on {agent}: {refused}");
+    }
+    let acp = "fake-acp-thread-mode-test";
+    assert_eq!(
+        at(acp, "architect", acp),
+        Ok(Some("architect".into())),
+        "unlearned: the agent's session decides"
+    );
+    assert!(at(acp, "architect", "codex").is_err());
+}

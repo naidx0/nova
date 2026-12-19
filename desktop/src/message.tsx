@@ -246,7 +246,7 @@ export const Message = memo(function Message({
           <span className="truncate">{author}</span>
         </div>
       )}
-      <article className={streaming ? "streaming" : undefined} data-rise={risen && ""}>
+      <article className={streaming ? "streaming" : undefined} data-rise={risen && ""} onCopy={markdown?.copyWritten}>
         {markdown ? (
           <markdown.default text={text} inline={inline} streaming={streaming} />
         ) : (
@@ -275,7 +275,7 @@ export type Step = {
 // A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
 // words the agent said on the way.
 // `kind` is the step event's own kind: a row the agent ran as a step is a step, never prose, whatever its label says.
-export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string };
+export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string; command?: string; detail?: string };
 // Drivers write a step as "Label  target  detail" with a past-tense label; the
 // first word names the glyph and the present tense the live line says.
 const verbs: Record<string, [StepKind, string]> = {
@@ -376,6 +376,10 @@ const toStep = (row: StepInput): Step => {
   if (row.said)
     return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: withoutDirectives(row.text), said: true };
   const step = asStep(row.text, row.kind);
+  if (row.command !== undefined) {
+    step.what = row.command;
+    step.more = row.detail ?? "";
+  }
   return row.failed ? { ...step, failed: true, failures: 1 } : step;
 };
 const eventKind = (row: Data): string | undefined => {
@@ -386,10 +390,19 @@ const rowStep = (row: Data) => asStep(storedText(row), eventKind(row));
 // A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
 const failedRow = (row: Data) => row.kind === "error" || parsedBody(row)?.status === "failed";
 const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].includes(m.kind);
+// Two spaces separate display fields but can also indent a command. Keep its original boundaries.
+function stepInput(row: Data, text: string) {
+  const kind = eventKind(row);
+  const base = { text, failed: failedRow(row), kind };
+  const event = kind === "term" && parsedBody(row);
+  return event && typeof event.target === "string"
+    ? { ...base, command: event.target, detail: typeof event.detail === "string" ? event.detail : "" }
+    : base;
+}
 // The steps of one turn, as Steps takes them: each tool call once, at its latest state.
 export const stepRows = (turn: Data[]): StepInput[] =>
   mergeSteps(turn.filter(work))
-    .map((m) => ({ text: storedText(m), failed: failedRow(m), kind: eventKind(m) }))
+    .map((m) => stepInput(m, storedText(m)))
     .filter((r) => r.text);
 // The same step over and over is one row with a count, and says how many of its runs failed; thoughts in a row read
 // as one.
@@ -622,13 +635,15 @@ export const Log = ({ rows, root }: { rows: StepInput[]; root?: string }) => (
   <List steps={group(rows.map(toStep))} root={root} />
 );
 const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: "", more: "", text: "" };
-// Live: earlier steps fold under a count, the last one stays, then the one line happening now.
-// Done: one line, how long and what it did; it opens to every step. Folds stay mounted
+// Live: every step and word so far stays in view, in order (reads in a row group as one line), then the one line
+// happening now. Done: one line, how long and what it did; it opens to every step. Folds stay mounted
 // once opened so closing animates instead of vanishing.
-export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
+export const Steps = memo(function Steps({ rows, seconds, active, writing, hideThinking, root, waiting }: {
   rows: StepInput[];
   seconds: number;
   active?: boolean;
+  // The live turn's words are streaming under the run: its steps are all done, and the line under the reply ticks.
+  writing?: boolean;
   hideThinking?: boolean;
   // While the turn waits on its subagents, this line stands where the step happening now would.
   waiting?: React.ReactNode;
@@ -638,7 +653,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, 
   const [open, set] = useState(false);
   const [seen, see] = useState(false);
   const clock = useClock(!!active && !hideThinking, seconds);
-  if (hideThinking || (!rows.length && !active)) return null;
+  if (hideThinking || (!rows.length && (!active || writing))) return null;
   const parsed = rows.map(toStep);
   const steps = group(parsed);
   const toggle = (
@@ -665,19 +680,11 @@ export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, 
     </div>
   );
   if (active) {
-    const live = steps.at(-1) ?? thinking;
-    const done = steps.slice(0, -1);
-    const older = done.slice(0, -1);
+    const done = writing ? steps : steps.slice(0, -1);
     return (
       <div className="steps live" aria-live="polite">
-        {!!older.length && (
-          <>
-            {toggle(`${older.length} ${older.length === 1 ? "step" : "steps"}`)}
-            {fold(older)}
-          </>
-        )}
-        {done.slice(-1).map((s) => <Row key={older.length} step={s} root={root} />)}
-        {waiting ?? <Row key="now" step={live} clock={clock} root={root} />}
+        {!!done.length && <List steps={done} root={root} />}
+        {waiting ?? (!writing && <Row key="now" step={steps.at(-1) ?? thinking} clock={clock} root={root} />)}
       </div>
     );
   }
@@ -1079,7 +1086,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
       if (i < end) run++;
     } else if (work(m)) {
       const text = storedText(m);
-      if (text) log.push({ text, failed: failedRow(m), kind: eventKind(m) });
+      if (text) log.push(stepInput(m, text));
     }
   });
   let reply = runs.slice(run).map(withoutDirectives);

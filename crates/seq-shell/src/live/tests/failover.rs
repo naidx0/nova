@@ -1308,3 +1308,114 @@ async fn hotswap_checked_account_survives_missing_or_replaced_card_binding() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A take-over runs in the thread's permission pick as a chat turn on that agent would ([`thread_mode`]): the same
+/// agent resuming after its reset keeps Claude's Plan, and Codex is refused, never started in its own full auto. A
+/// background run never took the pick, so its take-over does not either.
+#[tokio::test]
+async fn a_take_over_keeps_the_threads_permission_pick_or_is_refused() {
+    let dir = scratch("failover-mode");
+    let claude_args = dir.join("claude-args.txt");
+    let codex_start = dir.join("codex-start.json");
+    let claude = fake_with_env(
+        &dir,
+        "fake-claude",
+        &[(
+            "FAKE_ARG_CAPTURE",
+            claude_args.to_string_lossy().into_owned(),
+        )],
+    );
+    let codex = fake_with_env(
+        &dir,
+        "fake-codex",
+        &[(
+            "FAKE_CODEX_START",
+            codex_start.to_string_lossy().into_owned(),
+        )],
+    );
+    let accounts = seq_accounts::Accounts::open(dir.join("data"), dir.join("home")).unwrap();
+    sign_in(&accounts.add("claude", "Main", None, false).unwrap());
+    sign_in(&accounts.add("codex", "Work", None, false).unwrap());
+    drop(accounts);
+    let app = live_app(
+        &dir,
+        vec![("claude", claude.clone()), ("codex", codex.clone())],
+    );
+    let live = &app.live;
+    let thread = live
+        .store
+        .guard()
+        .create_thread("t", "claude", None)
+        .unwrap();
+    (live.store.guard())
+        .set_thread_permission_mode(thread, "claude", "plan")
+        .unwrap();
+    // The fake writes its arguments once its process is up, which may be after the open returns.
+    let started_in = |args: PathBuf| async move {
+        for _ in 0..200 {
+            if let Ok(args) = std::fs::read_to_string(&args) {
+                let args: Vec<&str> = args.lines().collect();
+                return args
+                    .windows(2)
+                    .find(|w| w[0] == "--permission-mode")
+                    .map(|w| w[1].to_string());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("Claude never started");
+    };
+    // The thread's chat turn on Claude starts in Plan.
+    let run_id = live.run_ids.run_id(thread, "claude");
+    live.hub.set_run_mode(&run_id, Mode::Auto);
+    let mut first = live
+        .open_chat("claude", claude.clone(), thread, &run_id, vec![], None)
+        .await
+        .unwrap()
+        .session;
+    assert_eq!(
+        started_in(claude_args.clone()).await.as_deref(),
+        Some("plan")
+    );
+    first.close().await;
+    std::fs::remove_file(&claude_args).unwrap();
+    let host = LiveHost {
+        live: live.clone(),
+        thread_id: thread,
+        run_id: run_id.clone(),
+    };
+    // Claude again after its reset: still Plan, never its full auto.
+    let mut same = fo::Host::open(&host, "claude", &claude).await.unwrap();
+    assert_eq!(
+        started_in(claude_args.clone()).await.as_deref(),
+        Some("plan")
+    );
+    same.close().await;
+    // Codex has no Plan of its own: the take-over is refused and Codex never starts.
+    assert_eq!(
+        agents(&fo::Host::candidates(&host, "claude").await),
+        ["codex"]
+    );
+    let err = fo::Host::open(&host, "codex", &codex)
+        .await
+        .err()
+        .expect("Claude's Plan is never run as Codex's full auto");
+    assert!(err.contains("permission mode for codex"), "{err}");
+    assert!(!codex_start.exists(), "Codex started although refused");
+    // A background run on the same thread never took the pick: its take-over opens Codex as it would have.
+    let background = "background-run";
+    live.hub.set_run_mode(background, Mode::Auto);
+    let mut bg = live
+        .open_in_with_resume("claude", claude, thread, background, 0, vec![], None)
+        .await
+        .unwrap()
+        .session;
+    bg.close().await;
+    let host = LiveHost {
+        live: live.clone(),
+        thread_id: thread,
+        run_id: background.into(),
+    };
+    let mut next = fo::Host::open(&host, "codex", &codex).await.unwrap();
+    next.close().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

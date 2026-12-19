@@ -28,6 +28,10 @@ Open a thread to read its messages, source and model. Nova keeps a local, read-o
 thread** puts the last question and answer in an editable draft in the project. Review the text and choose a
 model before sending.
 
+A new computer starts with no providers. Choose **Settings > Providers > Add provider**, choose a provider and
+finish connecting its account. Checking a CLI or refreshing its models leaves your list unchanged. If Nova already
+has an account from an earlier automatic import, choose **Add** beside it to use it on this computer.
+
 In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
 it back. To keep the card and hide only its models, open the card and turn off **In the model picker**.
@@ -72,6 +76,11 @@ conversation. PDFs open there, too. Use the arrow inside a document chip to prev
 A project file reflects its contents when you open the chat. A published document keeps the version the Pilot showed.
 For a document made of blocks, the preview shows the first 50 blocks and loads up to eight images automatically.
 Choose **Load image** to see any other image in the preview.
+
+Links in a reply show what they open. A GitHub pull request or issue reads as **PR #480** or **Issue #12** with the
+GitHub mark, and a project file or folder shows its type's icon and its name, at the line the link names. Hover over or
+tab to a link to see its whole address; copying the text gives back the address as the reply wrote it. A file outside
+the project is greyed out and opens nothing, and a link whose words name a different site also shows the site it opens.
 
 **Files** opens a file by its type, and so do a turn's changed files and its artifact chips: pictures (PNG, JPEG,
 GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and

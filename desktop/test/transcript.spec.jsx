@@ -57,7 +57,7 @@ test("the review picker offers only visible agents the engine can hold to reads"
     id, name: id, models: [{ id: "default", name: id + " model", efforts: ["low", "high"] }],
   }));
   const review = { state: "idle", findings: [], reviewers: ["claude", "codex"], suggested: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{ hidden: ["codex"] }} />));
   await act(async () => host.querySelector(".reviewBar .model").click());
   await act(async () => document.querySelector(".picker .pickModel").click());
@@ -425,6 +425,45 @@ test("measuring history keeps the end pinned before the browser delivers scroll 
   expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
 });
 
+// A live turn keeps its work in view while the agent talks between steps: commentary streaming after a step used to
+// fold the whole run to "Worked for" until the next step began. Only a finished turn folds, and its last words show once.
+test("a live turn keeps its steps and words open while it talks, and folds once to Worked for with the reply shown once", async () => {
+  let id = 0;
+  const said = (delta) => ({ id: ++id, role: "assistant", kind: "text", body: JSON.stringify({ type: "text", delta }), created_at: id * 1000 });
+  const step = (label, target) => ({ id: ++id, role: "assistant", kind: "step", body: JSON.stringify({ type: "step", label, target }), created_at: id * 1000 });
+  const messages = [
+    { id: ++id, role: "user", kind: "text", body: "Fix the build", created_at: 0 },
+    said("Looking at the failing test first."),
+    step("Read", "src/build.rs"),
+    step("Read", "src/main.rs"),
+    step("Ran", "cargo test"),
+    said("The test expects the old name. Renaming it now."),
+  ];
+  const props = { changes: [], artifacts: [], open: vi.fn(), live: "" };
+  await act(async () => root.render(<Transcript {...props} messages={messages} working />));
+  const run = host.querySelector(".steps");
+  expect(run.classList.contains("live")).toBe(true);
+  expect(run.textContent).not.toMatch(/Worked for/);
+  expect(run.textContent).toMatch(/Looking at the failing test first\./);
+  expect(run.textContent).toMatch(/Read 2 files/);
+  expect(run.textContent).toMatch(/cargo test/);
+  expect(run.querySelector(".now")).toBeNull();
+  expect(host.querySelector(".working")?.textContent).toMatch(/Writing/);
+  // Words still streaming, not yet stored after the step: the line under them says Writing, not the step's verb.
+  await act(async () => root.render(<Transcript {...props} messages={messages.slice(0, -1)} live="The test expects" working />));
+  expect(host.querySelector(".steps.live .now")).toBeNull();
+  expect(host.querySelector(".working")?.textContent).toMatch(/^Writing/);
+  const done = [...messages, step("Edited", "src/build.rs"), said("Renamed it; the build is green.")];
+  await act(async () => root.render(<Transcript {...props} messages={done} working={false} />));
+  const folded = host.querySelector(".steps");
+  expect(folded.classList.contains("live")).toBe(false);
+  expect(folded.querySelector(".head").textContent).toMatch(/^Worked for/);
+  expect(folded.querySelector(".head").getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent.split("Renamed it; the build is green.").length - 1).toBe(1);
+  expect(host.textContent).not.toMatch(/Looking at the failing test first/);
+  expect(host.querySelector(".working")).toBeNull();
+});
+
 test("an expanded prompt stays expanded when the next turn begins", async () => {
   const messages = [{ id: 1, role: "user", body: "long prompt ".repeat(80), created_at: 0 }];
   const props = { working: true, changes: [], artifacts: [], open: vi.fn(), live: "reply" };
@@ -443,7 +482,7 @@ test("a review falls back to a visible reviewer and never sends a hidden suggest
     id, name: id, models: [{ id: "default", name: id + " model", efforts: [] }],
   }));
   const review = { state: "idle", findings: [], reviewers: ["claude", "codex"], suggested: { provider: "claude", model: "hidden" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   const render = hidden => act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{ hidden }} />));
   await render(["claude"]);
   expect(host.querySelector(".reviewBar .model").textContent).toContain("codex");
@@ -457,7 +496,7 @@ test("a review falls back to a visible reviewer and never sends a hidden suggest
 test("Review again waits for the thread's turn", async () => {
   const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
   const review = { state: "done", findings: [], reviewers: ["claude"], suggested: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   for (const working of [true, false]) {
     await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} working={working} />));
     expect(host.querySelector(".reviewBar .sq").disabled).toBe(working);
@@ -469,7 +508,7 @@ test("an offline review keeps the findings visible and stops offering actions", 
   const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
   const finding = { id: "f1", severity: "P1", status: "open", title: "Wrong total", why: "Double discount", file: "src/cart.rs", start: 1, end: 1 };
   const review = { state: "done", findings: [finding], reviewers: ["claude"], suggested: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
   await act(async () => host.querySelector(".finding input").click());
   expect(host.querySelectorAll(".review button:enabled").length).toBeGreaterThan(3);
@@ -625,7 +664,7 @@ test.each([
 
 test("Cancel stops a queued review without opening a side thread", async () => {
   const review = { state: "running", findings: [], reviewers: ["claude"], reviewer: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers: [] } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers: [], configured: [] } : review);
   const open = vi.fn();
   await act(async () => root.render(<ReviewPanel thread="17" open={open} prefs={{}} />));
   const cancel = host.querySelector(".reviewState button");
@@ -641,7 +680,7 @@ test("Cancel is available while the review snapshot is still being read", async 
   let finish;
   const snapshot = new Promise(resolve => { finish = resolve; });
   window.nova.call.mockImplementation(async method =>
-    method === "models" ? { providers } : method === "code_review.start" ? snapshot : review);
+    method === "models" ? { providers, configured: providers.map(p => p.id) } : method === "code_review.start" ? snapshot : review);
   await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
   await act(async () => host.querySelector(".reviewBar .sq").click());
   const cancel = host.querySelector(".reviewState button");

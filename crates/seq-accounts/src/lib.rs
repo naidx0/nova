@@ -702,6 +702,7 @@ fn status_args(provider: &str) -> Option<&'static [&'static str]> {
 
 pub struct Accounts {
     db: Connection,
+    active_login: Option<String>,
     data_dir: PathBuf,
     user_home: PathBuf,
     /// Where endpoint keys are kept: the OS credential store, or a debug profile's test-only store
@@ -788,6 +789,7 @@ impl Accounts {
             "model",
             "wire_api",
             "brought",
+            "pending_login",
         ] {
             let has: bool = tx
                 .prepare("SELECT 1 FROM pragma_table_info('accounts') WHERE name=?1")?
@@ -805,6 +807,7 @@ impl Accounts {
         tx.commit()?;
         Ok(Accounts {
             db,
+            active_login: None,
             data_dir,
             user_home: user_home.into(),
             store: seq_vault::default_store(),
@@ -826,10 +829,45 @@ impl Accounts {
         color: Option<&str>,
         import_default: bool,
     ) -> Result<Account> {
-        let a = self.draft(provider.into(), label, color, import_default)?;
+        self.insert(
+            self.draft(provider.into(), label, color, import_default)?,
+            None,
+        )
+    }
+
+    /// Reserve a private CLI home without advertising an unfinished sign-in to other readers.
+    pub fn begin_login(&self, provider: &str, label: &str) -> Result<Account> {
+        self.insert(self.draft(provider.into(), label, None, false)?, Some(""))
+    }
+
+    /// The empty marker means the CLI is still working. Only after success can the matching
+    /// Add dialog accept the result. Non-interactive callers accept a completed login directly.
+    pub fn finish_login(&self, id: &str, request: Option<&str>) -> Result<()> {
+        self.advance_login(id, "", request)
+    }
+
+    pub fn confirm_login(&self, id: &str, request: &str) -> Result<()> {
+        if request.is_empty() {
+            return Err(Error::Invalid("Missing sign-in request".into()));
+        }
+        self.advance_login(id, request, None)
+    }
+
+    fn advance_login(&self, id: &str, expected: &str, next: Option<&str>) -> Result<()> {
+        if self.db.execute(
+            "UPDATE accounts SET pending_login=?3 WHERE id=?1 AND pending_login=?2",
+            params![id, expected, next],
+        )? != 1
+        {
+            return Err(Error::Invalid("Sign-in is no longer open".into()));
+        }
+        Ok(())
+    }
+
+    fn insert(&self, a: Account, pending: Option<&str>) -> Result<Account> {
         self.db.execute(
-            "INSERT INTO accounts(id,provider,label,color,home,imported,created_at,kind,base_url,provider_name) \
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO accounts(id,provider,label,color,home,imported,created_at,kind,base_url,provider_name,pending_login) \
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
             params![
                 a.id,
                 a.provider,
@@ -840,7 +878,8 @@ impl Accounts {
                 a.created_at,
                 (a.kind == AccountKind::Custom).then_some("custom"),
                 a.base_url,
-                a.provider_name
+                a.provider_name,
+                pending
             ],
         )?;
         Ok(a)
@@ -876,7 +915,11 @@ impl Accounts {
         let provider = provider.id();
         let mut id = format!("acc_{provider}_{}", slug(label));
         let mut n = 1;
-        while self.get(&id).is_ok() {
+        while self
+            .db
+            .prepare("SELECT 1 FROM accounts WHERE id=?1")?
+            .exists([&id])?
+        {
             n += 1;
             id = format!("acc_{provider}_{}_{n}", slug(label));
         }
@@ -971,7 +1014,7 @@ impl Accounts {
 
     pub fn list(&self) -> Result<Vec<Account>> {
         let mut st = self.db.prepare(&format!(
-            "SELECT {COLS} FROM accounts ORDER BY created_at, rowid"
+            "SELECT {COLS} FROM accounts WHERE pending_login IS NULL ORDER BY created_at, rowid"
         ))?;
         let v = st
             .query_map([], Self::row)?
@@ -979,11 +1022,41 @@ impl Accounts {
         Ok(v)
     }
 
+    /// Only the worker holding the account it just reserved can use that home during login.
+    pub fn for_login(mut self, account: &Account) -> Self {
+        self.active_login = Some(account.id.clone());
+        self
+    }
+
+    /// Add can offer to recover an interrupted attempt without making it a selectable account.
+    pub fn unfinished(&self) -> Result<Vec<(String, String, String)>> {
+        let mut rows = self.db.prepare(
+            "SELECT id,provider,label FROM accounts WHERE pending_login IS NOT NULL ORDER BY created_at, rowid",
+        )?;
+        let found = rows
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(found)
+    }
+
+    pub fn recover_login(&self, id: &str) -> Result<()> {
+        if self.db.execute(
+            "UPDATE accounts SET pending_login=NULL WHERE id=?1 AND pending_login IS NOT NULL",
+            [id],
+        )? != 1
+        {
+            return Err(Error::Invalid("Sign-in is no longer open".into()));
+        }
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Result<Account> {
         self.db
             .query_row(
-                &format!("SELECT {COLS} FROM accounts WHERE id=?1"),
-                [id],
+                &format!(
+                    "SELECT {COLS} FROM accounts WHERE id=?1 AND (pending_login IS NULL OR id=?2)"
+                ),
+                params![id, self.active_login],
                 Self::row,
             )
             .optional()?
@@ -999,6 +1072,14 @@ impl Accounts {
     /// default next time, never on an account Nova picks), and every default naming the account goes with it. An
     /// endpoint account's key leaves the credential store.
     pub fn remove_with_pins(&self, id: &str) -> Result<Removed> {
+        if self.active_login.as_deref() != Some(id)
+            && self
+                .db
+                .prepare("SELECT 1 FROM accounts WHERE id=?1 AND pending_login IS NOT NULL")?
+                .exists([id])?
+        {
+            return Err(Error::NoAccount(id.into()));
+        }
         let key_ref: Option<String> = self
             .db
             .query_row("SELECT key_ref FROM accounts WHERE id=?1", [id], |r| {

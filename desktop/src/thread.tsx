@@ -135,7 +135,7 @@ export function Approval({
             )}
           </fieldset>
         ))
-      ) : !vendor ? (
+      ) : question.device ? null : !vendor ? (
         <pre>{JSON.stringify(q.input, null, 2)}</pre>
       ) : (
         <p>Private answers cannot be entered here.</p>
@@ -244,7 +244,8 @@ const TurnSection = memo(function TurnSection({
         rows={log}
         hideThinking={!!conversation}
         root={root}
-        active={active && !reply.length}
+        active={active}
+        writing={!!reply.length}
         waiting={waiting.length || command ? (
           <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
             stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
@@ -504,7 +505,8 @@ export const Transcript = memo(function Transcript({
             face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
         ) : working && (writing || conversation || !groups.length) && (
-          <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
+          <Working since={groups.at(-1)?.[0]?.created_at}
+            verb={conversation ? "Working" : writing ? "Writing" : liveVerb(groups.at(-1) ?? [])} />
         )}
         {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
           <Suspense fallback={null}>

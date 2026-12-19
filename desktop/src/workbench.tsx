@@ -1234,8 +1234,8 @@ export function Overview({
     <aside className={drawer ? "overview" : "overview enter"} aria-label="Overview"
       data-drawer={drawer ? (drawer.open ? "open" : "shut") : undefined} inert={drawer && !drawer.open}
       onMouseEnter={drawer && (() => drawer.hover(true))} onMouseLeave={drawer && (() => drawer.hover(false))}>
+      {/* The pressed Overview button above names the panel; its head holds only the control that shuts it. */}
       <div className="ovHead">
-        <span>Overview</span>
         <button title={drawer ? "Close overview" : "Minimize overview"} onClick={close}>
           <PanelRight />
         </button>
