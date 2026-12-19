@@ -952,10 +952,30 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const localPath = project || home.projects[0]?.path;
   const checkouts = useQuery<Checkouts>(newThread && localPath ? "project_checkouts" : "", {}, rev,
     { workspace: JSON.stringify(home.projects.map(p => p.path)) });
-  const localCheckout = checkouts.data?.projects?.find(p => p.path === localPath);
+  const checkoutByPath = useMemo(() => new Map(checkouts.data?.projects?.map(p => [p.path, p])), [checkouts.data]);
+  const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
   const origin = localCheckout?.remote;
-  const projectTitle = origin && projectName(origin);
+  const projectTitle = origin ? projectName(origin) : "";
+  const projectOptions = useMemo(() => {
+    const choices = home.projects.map(({ name, path }) => {
+      const remote = checkoutByPath.get(path)?.remote;
+      return { path, remote, name: remote ? projectName(remote) : name };
+    });
+    return choices.map(p => {
+      const same = choices.filter(q => q.name === p.name);
+      const label = same.length > 1 && p.remote ? p.remote.split("/").slice(1).join("/") : p.name;
+      const hint = same.some(q => q.path !== p.path && q.remote === p.remote) ? p.path : undefined;
+      return { path: p.path, label, hint };
+    });
+  }, [home.projects, checkoutByPath]);
   const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
+  function changeDestination(key: string, selected?: typeof destination) {
+    // Enter applies to the project and computer the person saw at that moment.
+    editDraft();
+    locate(selected);
+    computer(key);
+    menu("");
+  }
   const MachineIcon = machineIcon(machine === "local" ? localForm || "monitor" : chosen?.form);
   // Host paths are opaque here. Only the send RPC gets one, never local project tools.
   const devices = useQuery<DesktopRpc["devices_list"][1]>(newThread && !origin && (remote || popup === "Machine") ? "devices_list" : "");
@@ -1578,7 +1598,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (failed || !writable) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
-    if (queued.current === queries.submissionSession && canSend) void send();
+    if (!remoteStart && queued.current === queries.submissionSession && canSend) void send();
     queued.current = undefined;
   }, [ready, failed, writable]);
   async function send() {
@@ -1616,11 +1636,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           call<Checkouts>("project_checkouts"),
           call<Checkouts>("env_call", projectList(machine)),
         ]);
-        if (session.aborted || place.current.visit !== visit || selection !== placement.current) return;
+        if (session.aborted || place.current.visit !== visit || selection !== placement.current || draftVersion.current !== version) return;
         if (!local.projects.some(p => p.path === localPath && p.remote === destination.origin) ||
             !host.projects.some(p => p.path === path && p.remote === destination.origin)) {
           queries.refresh(["project_checkouts"]);
-          return say("The checkout changed. Choose the computer again.");
+          throw Error("The checkout changed. Choose the computer again.");
         }
       }
       if (!thread && !remoteStart && !path) {
@@ -1917,6 +1937,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       );
   };
   function useProject(path: string) {
+    editDraft();
     repo(path);
     queries.refresh(["home"]);
     computer("local");
@@ -2650,7 +2671,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         anchorSetup(under(e.currentTarget));
                         menu("Project");
                       }}>
-                        {localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle!, repo: "git:" + origin, folder: localPath } : localPath).mark} /> : <Repo />}
+                        {localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle, repo: "git:" + origin, folder: localPath } : localPath).mark} /> : <Repo />}
                         <span className="truncate">
                           {projectTitle || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
                         </span>
@@ -2669,13 +2690,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <ChevronDown />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={worktree} disabled={machine !== "local"} title="Run in a new git worktree" onClick={() => branch(!worktree)}>
+                    <button aria-pressed={worktree} disabled={machine !== "local"} title="Run in a new git worktree" onClick={() => { editDraft(); branch(!worktree); }}>
                       <Worktree />
                       New worktree
                       <span className="toggle" aria-hidden />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"} onClick={() => multiplayer(!multi)}>
+                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"} onClick={() => { editDraft(); multiplayer(!multi); }}>
                       {machine === "local" && multi ? "Multiplayer" : "Private"}<span className="toggle" aria-hidden />
                     </button>
                   </div>
@@ -2686,18 +2707,17 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 {popup === "Project" && (
                   <Menu label="Repository" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Repository</div>
-                    {home.projects.map((p) => (
+                    {projectOptions.map((p) => (
                       <Item
                         key={p.path}
                         icon={Repo}
-                        label={checkouts.data?.projects?.find(c => c.path === p.path)?.remote?.split("/").at(-1) || p.name}
+                        label={p.label}
+                        hint={p.hint}
                         title={p.path}
                         current={p.path === localPath}
                         onClick={() => {
-                          computer("local");
-                          locate(undefined);
+                          changeDestination("local");
                           repo(p.path);
-                          menu("");
                         }}
                       />
                     ))}
@@ -2712,23 +2732,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       icon={machineIcon(localForm || "monitor")}
                       label="This computer"
                       current={machine === "local"}
-                      onClick={() => {
-                        computer("local");
-                        locate(undefined);
-                        sayInComposer("");
-                        menu("");
-                      }}
+                      onClick={() => changeDestination("local")}
                     />
                     {machines
                       .filter((m) => !m.this && (!m.connection || m.state === "Active"))
                       .map((m) => origin ? (
                         <ProjectComputer key={m.key} host={m} origin={origin}
                           selected={machine === m.key ? hostFolder : undefined} choose={path => {
-                            locate({ key: m.key, origin, path });
                             branch(false);
-                            computer(m.key);
-                            sayInComposer("");
-                            menu("");
+                            changeDestination(m.key, { key: m.key, origin, path });
                           }} />
                       ) : (
                         <Item
@@ -2740,10 +2752,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           disabled={!m.online || (!!localPath && (!localCheckout || !!checkouts.error))}
                           current={machine === m.key}
                           onClick={() => {
-                            locate(undefined);
                             branch(false);
-                            computer(m.key);
-                            menu("");
+                            changeDestination(m.key);
                           }}
                         />
                       ))}
