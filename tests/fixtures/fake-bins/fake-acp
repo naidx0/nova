@@ -204,7 +204,9 @@ while True:
                          "content": [{"type": "content", "content": {"type": "text", "text": "Exit code 101\nerror: test failed\n"}}]})
         if "mcp" in text: chunk(sid, " mcp=" + json.dumps(mcp, sort_keys=True))
         if "publish" in text:
-            if not mcp: chunk(sid, " the artifact tool isn't available here")
+            # A harness whose seqd is not built (a bridge test's engine) is a tool not available, as with none.
+            import shutil
+            if not mcp or not shutil.which(mcp[0]["command"]): chunk(sid, " the artifact tool isn't available here")
             else:
                 import fake_mcp
                 c = fake_mcp.Client([mcp[0]["command"]] + mcp[0].get("args", []), fake_mcp.configured_env(mcp[0].get("env")))

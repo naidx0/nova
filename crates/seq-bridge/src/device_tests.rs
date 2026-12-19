@@ -1,4 +1,4 @@
-use crate::room_tests::{call, start, stop, wait};
+use crate::room_tests::{call, start, start_with, stop, wait};
 use seq_shell::peers::{net::MemNetwork, testing::MemVault};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -304,6 +304,239 @@ fn a_room_or_friend_code_under_computers_is_refused_and_never_joins() {
         !guest.with(|m| Ok(m.consented())).unwrap(),
         "a code only checked is no yes"
     );
+    stop(b);
+    stop(a);
+}
+
+/// The other computer's key as `a` lists it.
+fn other_key(a: &crate::boot::Booted) -> String {
+    devices(a)["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["this"] == false)
+        .unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The approvals Home shows on `app` that a linked computer's run raised.
+fn remote_pending(app: &crate::boot::Booted) -> Vec<Value> {
+    call(app, "home", json!({})).unwrap()["pending"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| {
+            q["item"]["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("device:"))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Every event `app` said since the last call, kept in `seen`.
+fn heard(app: &crate::boot::Booted, seen: &mut Vec<(String, Value)>) {
+    while let Ok(e) = app.events.try_recv() {
+        seen.push(e);
+    }
+}
+
+/// How many `peers://device_question` events `seen` holds (Home reloads on each).
+fn said(seen: &[(String, Value)]) -> usize {
+    seen.iter()
+        .filter(|(t, _)| t == "peers://device_question")
+        .count()
+}
+
+/// `a` asks the linked computer's fake Gemini (ACP) in Ask mode for a run that asks to delete a file, bound to a fresh thread on `a`.
+fn ask_remote(a: &crate::boot::Booted) -> i64 {
+    let tid = a
+        .api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Remote", "gemini", None)
+        .unwrap();
+    let key = other_key(a);
+    // The linked computer's roster says which agents it runs; an ask before it is refused.
+    wait(|| {
+        devices(a)["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["key"] == key && d["agents"].as_array().is_some_and(|g| !g.is_empty()))
+    });
+    let peers = a.api.live.get().unwrap().peers.get().unwrap().clone();
+    peers
+        .with(|m| {
+            m.device_ask(
+                &key,
+                "gemini",
+                "approve leaving plan mode",
+                sequence_core::approval::Mode::Ask,
+                Some((tid, "task-remote".into())),
+                None,
+                seq_shell::peers::commands::now_ms(),
+            )
+        })
+        .unwrap();
+    tid
+}
+
+/// B2: a question a linked computer's run raises reaches this computer's Home in `pending`, bound to the thread
+/// that asked, with only Deny and a one-time Approve; an answer from another thread, a choice it cannot carry or a
+/// forged id sends nothing and leaves it waiting; Approve answers it once, and it leaves Home.
+#[test]
+fn a_linked_computers_question_reaches_home_and_is_answered_once() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let (a, b) = (
+        start_with(
+            &root.path().join("a"),
+            &net,
+            Arc::default(),
+            "Aster",
+            "gemini",
+            "fake-acp",
+        ),
+        start_with(
+            &root.path().join("b"),
+            &net,
+            Arc::default(),
+            "Birch",
+            "gemini",
+            "fake-acp",
+        ),
+    );
+    link(&a, &b);
+    // `b` joined with `a`'s code, so `a` runs what `b` asks.
+    let (a, b) = (b, a);
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    call(&b, "devices_set_folder", json!({ "folder": work })).unwrap();
+    assert!(remote_pending(&a).is_empty(), "control: nothing asked yet");
+    let tid = ask_remote(&a);
+    // Control: the engine holds the question (`device_questions`); Home must show the same one.
+    wait(|| {
+        call(&a, "device_questions", json!({}))
+            .unwrap()
+            .as_array()
+            .is_some_and(|q| !q.is_empty())
+    });
+    wait(|| !remote_pending(&a).is_empty());
+    let pending = remote_pending(&a);
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    let q = &pending[0];
+    let id = q["item"]["id"].as_str().unwrap().to_string();
+    assert_eq!(q["item"]["thread_id"], json!(tid), "{q}");
+    assert_eq!(q["vendor"], false, "{q}");
+    assert!(
+        q["once"].is_string(),
+        "no Always allow for a linked computer: {q}"
+    );
+    assert_eq!(
+        q["device"]["name"],
+        devices(&a)["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["this"] == false)
+            .unwrap()["name"],
+        "{q}"
+    );
+    assert!(
+        q["item"]["label"].as_str().is_some_and(|l| !l.is_empty()),
+        "{q}"
+    );
+    // The desktop sends the thread as a string.
+    let answer = |thread: i64, id: &str, decision: &str| {
+        call(
+            &a,
+            "answer",
+            json!({ "thread": thread.to_string(), "id": id, "decision": decision }),
+        )
+    };
+    // Fail closed: another thread, a choice it cannot carry, a forged id.
+    assert!(answer(tid + 1, &id, "allow").is_err());
+    for decision in ["always", "reply", "decline", "maybe"] {
+        assert!(answer(tid, &id, decision).is_err(), "{decision}");
+    }
+    assert!(answer(tid, &format!("{id}x"), "allow").is_err());
+    assert!(answer(tid, "device:forged:r:q", "deny").is_err());
+    assert_eq!(
+        remote_pending(&a).len(),
+        1,
+        "still waiting after refused answers"
+    );
+    // Local control: the same route still answers nothing that is not open here.
+    assert!(answer(tid, "q-not-here", "allow").is_err());
+    let mut seen = Vec::new();
+    heard(&a, &mut seen);
+    let arrived = said(&seen);
+    assert!(arrived >= 1, "its arrival is said, so Home reloads");
+    answer(tid, &id, "allow").unwrap();
+    wait(|| remote_pending(&a).is_empty());
+    // The yes reached the run on the other computer: its agent left plan mode.
+    wait(|| {
+        heard(&a, &mut seen);
+        seen.iter().any(|(t, v)| {
+            t == "peers://device_run" && v["events"].to_string().contains("Left plan mode.")
+        })
+    });
+    assert!(said(&seen) > arrived, "its answer is said, so Home reloads");
+    assert!(
+        answer(tid, &id, "allow").is_err(),
+        "a late answer sends nothing"
+    );
+    stop(b);
+    stop(a);
+}
+
+/// B2: unlinking the computer a question came from withdraws it from Home, and its answer is refused.
+#[test]
+fn unlinking_withdraws_a_linked_computers_question_from_home() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let (a, b) = (
+        start_with(
+            &root.path().join("a"),
+            &net,
+            Arc::default(),
+            "Aster",
+            "gemini",
+            "fake-acp",
+        ),
+        start_with(
+            &root.path().join("b"),
+            &net,
+            Arc::default(),
+            "Birch",
+            "gemini",
+            "fake-acp",
+        ),
+    );
+    link(&a, &b);
+    // `b` joined with `a`'s code, so `a` runs what `b` asks.
+    let (a, b) = (b, a);
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    call(&b, "devices_set_folder", json!({ "folder": work })).unwrap();
+    let tid = ask_remote(&a);
+    wait(|| !remote_pending(&a).is_empty());
+    let id = remote_pending(&a)[0]["item"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    call(&a, "devices_remove", json!({ "key": other_key(&a) })).unwrap();
+    wait(|| remote_pending(&a).is_empty());
+    assert!(call(
+        &a,
+        "answer",
+        json!({ "thread": tid.to_string(), "id": id, "decision": "deny" })
+    )
+    .is_err());
     stop(b);
     stop(a);
 }

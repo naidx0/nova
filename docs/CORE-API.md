@@ -6319,6 +6319,13 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `accounts://connect` and `connectors://sign_in` carry an id and progress step. A code login takes a matching
   provider on submit or cancel. `answer` binds each decision to the pending id and thread. Vendor replies require
   validated fields. A once-only card cannot grant an ongoing permission.
+- `home.pending` also lists each question a linked computer's run asks here (`device_questions`, oldest first, after
+  this computer's own): `{item: {id: "device:<chat>:<run>:<id>", thread_id, label, tool: "device", input: null},
+  fields: null, vendor: false, once: "Asked on <name>. Your answer covers this request only.", device: {key, name}}`.
+  `answer {thread, id, decision}` with such an id takes only `allow` or `deny` (`Api::device_question_answer_in`):
+  any other decision, an id not listed now, or a thread other than the question's `thread_id` sends nothing and
+  leaves it listed; an answer that cannot leave keeps it listed with the `device_question_answer` error. The app
+  reads `home` again at once on `peers://device_question` (arrival, answer, run end, reset, unlink).
 - `chat_members({chat_id})` returns joined members. `chat_invites({chat_id})` returns pending invitations, or
   all pending invitations when the id is omitted. `chat_add_teammate({chat_id,teammate_id})` returns the added
   Pilot member or null for a missing Pilot. `chats://members` and `chats://invites` identify the changed chat by

@@ -1613,6 +1613,24 @@ test("a form a server or agent asks for says who asks and what, above its fields
   assert.match(renderToStaticMarkup(<thread.Approval question={other} refresh={none} />), /<b>Question<\/b>/);
 });
 
+test("a linked computer's question offers only Decline and a one-time Approve, with no raw input", () => {
+  const local = { item: { id: "q1", thread_id: 7, label: "Run git fetch", tool: "Bash", input: { command: "git fetch" } }, vendor: false, once: null };
+  const control = renderToStaticMarkup(<thread.Approval question={local} refresh={none} />);
+  assert.match(control, />Always allow</, "control: a local question may be allowed always");
+  assert.match(control, /<pre>/);
+  const device = {
+    item: { id: "device:dev-1:r1:ap1", thread_id: 7, label: "Delete stale.txt?", tool: "device", input: null },
+    vendor: false, fields: null, once: "Asked on Home PC. Your answer covers this request only.",
+    device: { key: "ab", name: "Home PC" },
+  };
+  const html = renderToStaticMarkup(<thread.Approval question={device} refresh={none} />);
+  assert.match(html, /<b>Delete stale\.txt\?<\/b>/);
+  assert.match(html, /<p>Asked on Home PC\. Your answer covers this request only\.<\/p>/);
+  assert.doesNotMatch(html, /Always allow|<pre>/);
+  assert.match(html, />Decline</);
+  assert.match(html, />Approve</);
+});
+
 test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
   const one = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7", title: "Fix the tests", model: "opus", running: true }]}
     pending={[]} open={none} />);

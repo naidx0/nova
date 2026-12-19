@@ -135,7 +135,7 @@ export function Approval({
             )}
           </fieldset>
         ))
-      ) : !vendor ? (
+      ) : question.device ? null : !vendor ? (
         <pre>{JSON.stringify(q.input, null, 2)}</pre>
       ) : (
         <p>Private answers cannot be entered here.</p>

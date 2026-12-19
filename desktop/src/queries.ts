@@ -401,6 +401,8 @@ export class QueryStore {
     if (topic === "thread://renamed" || topic === "thread://pinned" || topic === "thread://unread")
       return this.refresh(["home", "archived_threads"], id, 100);
     if (topic === "threads://live") return this.refresh(["home", "detail"], undefined, 100);
+    // A linked computer's question came, was answered or went away: Home's approvals read again at once.
+    if (topic === "peers://device_question") this.refresh(["home"]);
     const area = areaOf(topic);
     if (area === "threads") {
       if (payload?.parent != null) this.refresh(["detail"], String(payload.parent), 100);

@@ -1364,6 +1364,26 @@ impl Api {
             .with(|m| m.answer_device_question(chat_id, run, id, allow))
     }
 
+    /// B2: answer a linked computer's question from the thread it shows in, as Home and the thread's card do. Only
+    /// `allow` and `deny` carry (the link takes one yes or no, never a standing grant); the id must be one listed now
+    /// and bound to `thread`. Anything else sends nothing and leaves the question waiting.
+    pub fn device_question_answer_in(&self, thread: i64, id: &str, decision: &str) -> R<()> {
+        let (chat, run, q) = device_ask(id).ok_or(QUESTION_GONE)?;
+        let allow = match decision {
+            "allow" => true,
+            "deny" => false,
+            _ => return Err("A linked computer's question takes only Approve or Deny.".into()),
+        };
+        if !self
+            .device_questions()
+            .iter()
+            .any(|w| w.waiting().id == id && w.thread_id == Some(thread))
+        {
+            return Err(QUESTION_GONE.into());
+        }
+        self.device_question_answer(chat, run, q, allow)
+    }
+
     /// 617 remote reads: the asks of every linked computer parked for this person's yes, drawn as the Devices
     /// card's held-read rows. Peer chats not started is an empty list.
     pub fn remote_reads_held(&self) -> R<Vec<HeldReadRow>> {
