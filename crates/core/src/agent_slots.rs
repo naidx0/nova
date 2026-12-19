@@ -383,6 +383,71 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_parent_can_resume_with_two_live_children() {
+        let s = AgentSlots::new(4);
+        let parent = s.try_acquire(0).unwrap();
+        let children = [s.try_acquire(1).unwrap(), s.try_acquire(1).unwrap()];
+        drop(parent);
+        assert_eq!(s.running(), 2);
+        let resumed = s.try_acquire(0).expect("children already hold their slots");
+        assert!(s.try_acquire(0).is_none());
+        assert!(s.try_acquire(1).is_none());
+        let leaf = s.try_acquire(2).expect("a grandchild can still run");
+        assert_eq!(s.running(), 4);
+        drop((children, resumed, leaf));
+        assert_eq!(s.running(), 0);
+    }
+
+    #[test]
+    fn every_admission_order_respects_each_depth_limit() {
+        fn visit(s: &Arc<AgentSlots>, mut counts: [usize; 3]) {
+            let cap = s.cap();
+            for depth in 0..=MAX_DEPTH {
+                counts[depth] += 1;
+                let [roots, children, leaves] = counts;
+                let fits = roots <= cap.saturating_sub(2)
+                    && roots + children <= cap - 1
+                    && roots + children + leaves <= cap;
+                let slot = s.try_acquire(depth as u32);
+                assert_eq!(slot.is_some(), fits, "cap {cap}, counts {counts:?}");
+                if let Some(slot) = slot {
+                    visit(s, counts);
+                    drop(slot);
+                }
+                counts[depth] -= 1;
+                assert_eq!(s.running(), counts.iter().sum::<usize>());
+                assert!(s.peak() <= cap);
+            }
+        }
+        for cap in 1..=MIN_CAP + 1 {
+            visit(&AgentSlots::new(cap), [0; 3]);
+        }
+    }
+
+    #[tokio::test]
+    async fn renewal_counts_the_new_depth_and_only_the_new_process_probe() {
+        let s = AgentSlots::new(4);
+        let slot = s.try_acquire(0).unwrap();
+        slot.watch_dead(Box::new(|| true));
+        slot.release();
+        assert!(slot.renew(1, 1).await);
+        assert!(!slot.renew(1, 0).await);
+        assert!(!s.reap_dead(), "the previous process exited");
+        let roots = [s.try_acquire(0).unwrap(), s.try_acquire(0).unwrap()];
+        assert!(s.try_acquire(1).is_none());
+        let standalone = s.acquire_unthreaded().await;
+        assert!(s.try_acquire(u32::MAX).is_none());
+        slot.watch_dead(Box::new(|| true));
+        assert!(s.reap_dead());
+        assert_eq!(s.running(), 3);
+        let child = s.try_acquire(1).unwrap();
+        slot.release();
+        assert_eq!(s.running(), 4);
+        drop((slot, roots, child, standalone));
+        assert_eq!(s.running(), 0);
+    }
+
     #[tokio::test]
     async fn a_top_level_turn_leaves_room_for_the_levels_below() {
         let s = AgentSlots::new(4);
