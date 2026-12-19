@@ -842,6 +842,7 @@ pub fn supervise<C: Clock>(
     }
 }
 
+#[cfg(test)]
 #[test]
 fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
     let dir = tempfile::tempdir().unwrap();
