@@ -1535,7 +1535,8 @@ fn desktop_profile_private_name_survives_first_link_and_boot() {
     let boot = || start(&root.path().join("a"), &net, vault.clone(), "Aster");
     let a = boot();
     let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
-    let profile = |app| call(app, "settings", json!({})).unwrap()["profile"].clone();
+    let profile =
+        |app: &crate::boot::Booted| call(app, "settings", json!({})).unwrap()["profile"].clone();
     save_name(&a, "River");
     save_name(&a, "A/B");
     assert!(!started(&a));
