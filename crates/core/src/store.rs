@@ -7943,6 +7943,50 @@ mod tests {
         }
     }
 
+    /// A reply's phase is the one its pieces declared, so words declaring another phase start a reply of their own even
+    /// when undeclared words sit between them: commentary, undeclared words, then the answer are two replies, and the
+    /// answer keeps its phase in the store and on the person's other computers.
+    #[test]
+    fn undeclared_words_never_join_two_declared_phases_into_one_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let record = |json: &str| {
+            let ev = crate::json_from_str::<AgentEvent>(json).unwrap();
+            s.record_run_event_id("r", t, "codex", "d0", &ev).unwrap();
+        };
+        record(r#"{"type":"text","delta":"A","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"B"}"#);
+        record(r#"{"type":"text","delta":"C","phase":"final_answer"}"#);
+        record(r#"{"type":"done","summary":""}"#);
+        let texts: Vec<serde_json::Value> = s
+            .messages(t, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "text")
+            .map(|m| serde_json::from_str(&m.body).unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                serde_json::json!({"type": "text", "delta": "AB", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "C", "phase": "final_answer"}),
+            ]
+        );
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.body)
+            .collect();
+        assert_eq!(travelled.len(), 2, "one message per reply: {travelled:?}");
+        assert!(
+            travelled[1].contains("\\\"phase\\\":\\\"final_answer\\\""),
+            "{travelled:?}"
+        );
+    }
+
     /// A reply's uid is bound when its first row is written, so its live events can carry it while it streams. It is the
     /// uid of the one row the reply is folded into and of the `msg` operation that row travels as; the next reply gets
     /// its own.
