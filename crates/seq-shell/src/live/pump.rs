@@ -306,7 +306,7 @@ impl fo::Host for LiveHost {
     }
 
     async fn approve(&self, tool: &str, input: Value) -> Decision {
-        self.live.hub.request(&self.run_id, tool, input).await
+        self.approve_why(tool, input).await.0
     }
 
     /// A held run's question that waited out its hold (an automation, a routine) is denied with how to carry on.

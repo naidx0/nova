@@ -543,6 +543,8 @@ pub struct ApprovalHub {
 #[derive(Default)]
 struct RunState {
     policy: Option<RunPolicy>,
+    /// The active provider session forwards its own permission prompts to the person.
+    driver_asks: bool,
     /// The Pilot it runs as, (id, name) ([`ApprovalHub::set_run_pilot_id`]): its own "Always allow" rules answer it.
     pilot_id: Option<(String, String)>,
     /// Who started it (`inherit_run`): a sub-agent's questions show in its lead's chat too.
@@ -1339,7 +1341,14 @@ impl ApprovalHub {
             .await
     }
 
-    /// Only the driver gets a typed decline. Harness and connector callers keep the ordinary refusal.
+    /// Set on each session open, including reuse and takeover. This is independent of the hub's legacy mode.
+    pub fn set_driver_asks(&self, run_id: &str, asks: bool) {
+        if let Some(state) = self.states.lock().unwrap().get_mut(run_id) {
+            state.driver_asks = asks;
+        }
+    }
+
+    /// Forward permission prompts from a selected provider mode. Only the driver gets a typed decline.
     pub async fn request_driver(
         &self,
         run_id: &str,
@@ -1392,10 +1401,15 @@ impl ApprovalHub {
     ) -> (Decision, Option<String>) {
         // A run no start seated ([`has_policy`](Self::has_policy)) is refused, never judged at the default mode: fail
         // closed for every hub, a library user's included.
-        if !self.has_policy(run_id) {
+        let Some((seat, driver_asks)) = self
+            .states
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .and_then(|st| st.policy.map(|p| (p.seat, st.driver_asks)))
+        else {
             return (Decision::Deny, Some(Refusal::Unseated.message()));
-        }
-        let seat = self.policy_of(run_id).seat;
+        };
         // Computer use drives the person's own screen through Nova's own tool, which no provider permission covers: only
         // a run the person is at (theirs here, or their own paired computer's) gets it.
         if is_computer_tool(tool) && !matches!(seat, Seat::Attended | Seat::Device(_)) {
@@ -1411,13 +1425,16 @@ impl ApprovalHub {
                 return (Decision::Deny, Some(why.into()));
             }
         }
-        if question && matches!(seat, Seat::Unattended | Seat::Declining) {
+        // The provider already decided which calls need permission. A later harness check is not a second prompt.
+        let prompt = question
+            || (driver_asks && seat != Seat::Peer && matches!(source, RequestSource::Driver));
+        if prompt && matches!(seat, Seat::Unattended | Seat::Declining) {
             return (Decision::Deny, Some(NOBODY_TO_ANSWER.into()));
         }
         // The harness asks the owner about this call itself, naming the thread: one card, not two. A shared chat's
         // roster and task board are on every member's machine: nothing of this person's to ask about.
         let friend = seat == Seat::Peer && tool != TEAM && !harness_asks_owner(tool, &input);
-        if !question && !friend {
+        if !prompt && !friend {
             return (Decision::Allow, None);
         }
         let label = label_for(tool, &input);
@@ -1426,7 +1443,7 @@ impl ApprovalHub {
         } else {
             label
         };
-        let once = if question { ONCE_ASK } else { ONCE_REMOTE };
+        let once = if prompt { ONCE_ASK } else { ONCE_REMOTE };
         let answer = self
             .ask_with(run_id, tool, input, label.clone(), Some(once))
             .await;
@@ -1630,7 +1647,16 @@ impl ApprovalHub {
                     // Every attached sink was closed too: fail closed instead of waiting forever.
                     return self.expire_pending(&id, rx);
                 }
-                (&mut *rx).await.unwrap_or_else(|_| Answer::denied(false))
+                // Delivery can succeed just before the last listener leaves. Held cards have their own durable route.
+                tokio::select! {
+                    answer = &mut *rx => answer.unwrap_or_else(|_| Answer::denied(false)),
+                    _ = async {
+                        self.asks.closed().await;
+                        for sink in &cleanup.sinks {
+                            sink.closed().await;
+                        }
+                    }, if hold.is_none() => self.expire_pending(&id, rx),
+                }
             };
             match deadline {
                 Some(deadline) => match tokio::time::timeout_at(deadline, awaiting_answer).await {
@@ -2227,6 +2253,22 @@ mod tests {
             assert_eq!(hub.run_mode(run), Mode::Ask, "{run}");
         }
     }
+    #[tokio::test]
+    async fn provider_prompts_cannot_override_a_refusal_or_ask_an_absent_owner() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Skip);
+        hub.set_run_mode("plan", Mode::Skip);
+        hub.set_run_plan("plan");
+        hub.set_run_unattended("away");
+        for (run, reason) in [("plan", PLAN_ONLY_READS), ("away", NOBODY_TO_ANSWER)] {
+            hub.set_driver_asks(run, true);
+            assert_eq!(
+                hub.request_driver(run, "Bash", bash("echo check")).await,
+                (Decision::Deny, Some(reason.into()))
+            );
+        }
+        assert!(asks.try_recv().is_err());
+    }
+
     /// A run that only reads stays read only where its agent asks to write (an ACP agent has no read-only switch): a
     /// read only Pilot, a Leave this plan turn and a run outside a coding thread are refused each write ask, case aside,
     /// with no question, and still read. A plan turn's child is refused too, so the plan cannot build by delegating; a

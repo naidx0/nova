@@ -175,13 +175,10 @@ Renaming the routine or changing how it handles missed runs keeps the answer val
 
 ## Approvals
 
-New Pilots start at full autonomy (**Full access**), and so does every run of your own: Nova adds no permission layer
-of its own and offers no permission choice. There is no access level in the model menu, no mode to cycle with
-Shift+Tab, and no Auto or Ask first for a Pilot. Your own run does not ask, whatever the step: pushing, deleting files
-or remote data, sending, publishing, paying, installing, signing in or entering a secret on the person's behalf. Each
-agent runs on its own permissions (Claude Code with bypass permissions, Codex with no approval prompts and full
-access), and every step it takes is logged in the chat. Claude Code's own deny rules and hooks, and Codex's own rules,
-still hold.
+Your own runs start with full access by default. Press **Shift+Tab** in the composer to choose a permission mode
+for the agent. For example, choose **Ask** for Claude Code to review its requests to edit files or run commands.
+When the agent asks for permission, **Approve** lets that call run once. **Decline** refuses it. **Stop** cancels the
+turn and closes the card.
 
 Some runs only read, and their agent is started so: a Pilot set to **Read only** in Settings > Pilots, a plan you have
 not left yet, and a chat that is not a coding thread (it hands the change to a coding thread instead).

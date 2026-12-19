@@ -1160,6 +1160,13 @@ impl Live {
         if let Some(mode) = &mode {
             seq_providers::modes::apply(&mut spec, mode);
         }
+        // Claude and Codex omit their full-access presets. ACP can omit a selected mode that is already current.
+        self.hub.set_driver_asks(
+            run_id,
+            spec.permission_mode.is_some()
+                || (mode.is_some()
+                    && seq_providers::transport_for(agent) == seq_providers::Transport::Acp),
+        );
         let vault = self.provider_vault.guard().clone();
         provider_env_into(&mut spec, &self.store.guard(), vault.as_ref(), agent);
         spec.setup_tools = self.hub.run_setup_tools(run_id);
