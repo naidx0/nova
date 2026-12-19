@@ -110,11 +110,11 @@ test("a script's restart lines cut it into launches of the same world, each endi
 test("a restart's launch reads the log from its own byte on, whatever came before", () => {
   const d = tmp("logfrom");
   const f = path.join(d, "app.log");
-  fs.writeFileSync(f, "first launch: café ✓\n");
+  fs.writeFileSync(f, "first launch: cafÃ© âœ“\n");
   const from = fs.statSync(f).size;
   fs.appendFileSync(f, "script 1: Theme(true)\n");
   assert.equal(vn.logSince(f, from), "script 1: Theme(true)\n", "the second launch's lines only, none cut");
-  assert.equal(vn.logSince(f, 0), "first launch: café ✓\nscript 1: Theme(true)\n", "control: from the start, all of it");
+  assert.equal(vn.logSince(f, 0), "first launch: cafÃ© âœ“\nscript 1: Theme(true)\n", "control: from the start, all of it");
   assert.equal(vn.logSince(path.join(d, "none.log"), 0), "", "no log yet is empty");
 });
 
@@ -173,8 +173,9 @@ test("the desktop driver captures the complete scene set in both themes and unkn
   const src = fs.readFileSync(path.join(REPO, "desktop", "test", "capture.mjs"), "utf8");
   assert.deepEqual(desktopScenes(src), [
     // Both states must show the adjacent launcher when the first document opens in chat.
+    // chat-narrow checks the scrollbar at an actual 940px window, below both responsive breakpoints.
     // chat-file-link: a reply's link to a project file opens it in the Files pane.
-    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
+    "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chat-narrow", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "machines", "memory", "mentions", "missing-file-menu",
