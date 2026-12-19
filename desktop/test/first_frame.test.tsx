@@ -155,7 +155,11 @@ before(async () => {
         global.folder = args.folder;
         return null;
       }
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", name: "Desk", online: true, running: [], queued: 0, providers: global.catalog.providers }, ...(global.hosts || []).map(m => ({ running: [], queued: 0, ...m }))] };
+      if (op === "machines" && global.folders) return { machines: [
+        { this: true, key: "local", name: "Desk", online: true, running: [], queued: 0 },
+        { this: false, key: "birch", name: "Birch", online: true, running: [], queued: 0 },
+      ] };
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
@@ -1053,10 +1057,13 @@ test("a linked refusal after send succeeds stays with the sending thread", async
 });
 
 test("Machines changes only this computer's work folder after an explicit choice", async t => {
-  const { app, page } = await remoteComposer(t);
+  const { app, page, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await commit();
   await app.evaluate(({ ipcMain }) => {
     const engine = globalThis as any;
     engine.folders = [];
+    engine.startEngine([]);
     const picks = [undefined, "/denied", "/studio"];
     ipcMain.handle("folder", (_, project) => project === false ? picks.shift() : "/unexpected");
   });
