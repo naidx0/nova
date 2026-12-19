@@ -1292,7 +1292,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         queued.current = undefined;
         archiveVersion.current++;
       }
+      const previous = queries.submissionSession;
       const ended = queries.dispatch(topic, payload, schedule);
+      // Account and connection changes also invalidate unsent and queued attachments in every draft.
+      if (previous.aborted && topic !== "thread://deleted") {
+        setChips(new Map());
+        setPhotos(new Map());
+      }
       if (ended) settle(ended);
     });
     const onError = (e: PromiseRejectionEvent) => {
@@ -2693,10 +2699,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   onDrop={(e) => {
                     if (!e.dataTransfer.types.includes("Files")) return;
                     e.preventDefault();
-                    if (!busy || newThread) {
-                      editDraft();
-                      attach(imageFiles(e.dataTransfer));
-                    }
+                    if (!busy) editDraft();
+                    if (!busy || newThread) attach(imageFiles(e.dataTransfer));
                     input.current?.focus();
                   }}
                 >
@@ -2705,10 +2709,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       if (busy) {
                         if (e.clipboardData.types.includes("Files")) {
                           e.preventDefault();
-                          if (newThread) {
-                            editDraft();
-                            attach(imageFiles(e.clipboardData));
-                          }
+                          // A follow-up image changes the attachments, not the text being sent.
+                          if (newThread) attach(imageFiles(e.clipboardData));
                         }
                         return;
                       }
