@@ -77,7 +77,7 @@ before(async () => {
         ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
       if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
-        pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
+        pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
@@ -91,6 +91,7 @@ before(async () => {
       if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
+      if (op === "post") { global.post = args; return null; }
       if (op === "send") {
         global.payload = args;
         sends.push(args.text);
@@ -494,6 +495,30 @@ test("a replacement draft keeps even a shared prefix when dispatch succeeds", as
   await page.getByPlaceholder("Send a follow-up…").waitFor();
   assert.equal(await box.inputValue(), "first draft");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+});
+
+test("a human channel post needs no provider while a new coding thread still does", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.channels = [{ id: "n4", title: "Design" }];
+    engine.catalog = { configured: [], providers: [], defaults: {} };
+    engine.startEngine([]);
+  });
+  await page.getByText("Add a provider to start", { exact: true }).waitFor();
+  await box.fill("Keep this draft");
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  await page.getByTitle("Workspace", { exact: true }).click();
+  await page.getByText("Design", { exact: true }).first().click();
+  await page.locator("header").getByText("Design", { exact: true }).waitFor();
+  await box.fill("Hi everyone");
+  await page.locator(".composer .send:enabled").click({ timeout: 2000 });
+  await page.waitForFunction(() => !document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value);
+  const post = await app.evaluate(() => (globalThis as any).post);
+  assert.equal(post.thread, "4");
+  assert.equal(post.text, "Hi everyone");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });
 
 async function threadPair(t: TestContext, delayDetail = false, working = false) {
