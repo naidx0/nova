@@ -1590,7 +1590,8 @@ try {
     for (const words of notes) assert.ok(!shown.includes(words), "folded away: " + words);
     assert.equal(shown.split("June has the highest projected revenue.").length - 1, 1, "the answer shows once");
     assert.ok(!(await run.innerText()).includes("June has the highest"), "the answer is not repeated in the run");
-    assert.equal(await turn.locator(".inlineFile").count(), 4);
+    // totals.json was removed for the missing-file menu above, so three of the four previews draw.
+    assert.equal(await turn.locator(".inlineFile").count(), 3);
     const answer = await turn.getByText("June has the highest projected revenue.").boundingBox();
     assert.ok((await turn.locator(".inlineFile").last().boundingBox()).y < answer.y, "the previews sit before the answer");
     await run.locator(".head").scrollIntoViewIfNeeded();
