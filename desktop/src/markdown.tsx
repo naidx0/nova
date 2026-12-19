@@ -346,14 +346,14 @@ const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: strin
 const headingLine = /^ {0,3}(#{1,6})[ \t]+\S/;
 const ruleRow = /^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const cells = (row: string) => row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
-const shown = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~]/g, "").trim();
+const shown = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`~]/g, "").trim();
 // A cell past this many characters wraps in its column. A table's character is about 0.72ch of the reply's text and
 // the space between its columns 2.5ch; a row holds tables of up to 36ch each, two of them in the widest reply column.
 const wrapAt = 22, glyph = 0.72, between = 2.5, roomFor = 36;
 function shortTable(rows: string[]) {
   if (rows.length < 2 || rows.length > 14 || !ruleRow.test(rows[1]) || !rows.every((r) => r.includes("|"))) return null;
   const width = cells(rows[1]).map(() => 0);
-  if (width.length > 4) return null;
+  if (width.length > 4 || cells(rows[0]).length !== width.length) return null;
   for (const row of [rows[0], ...rows.slice(2)])
     cells(row).forEach((c, i) => {
       if (i < width.length) width[i] = Math.max(width[i], shown(c).length);
@@ -373,22 +373,21 @@ function unitAt(list: string[], i: number) {
   const ch = size === 1 ? shortTable(first.slice(1)) : i + 1 < list.length ? shortTable(filled(list[i + 1])) : null;
   return ch === null ? null : { size, level, ch };
 }
-// The reply's blocks in reading order, a run of units as one row. Blocks from `settled` on may still grow, so none
-// of them joins a row.
-type Part = { at: number; blocks: string[]; ch?: number };
+// Keep a growing table in its final section so selecting text survives the switch to a grid.
+type Part = { at: number; blocks: string[]; ch?: number; growing?: boolean };
 function layout(list: string[], settled: number, startedLive: boolean): Part[] {
   const out: Part[] = [];
   for (let i = 0; i < list.length; ) {
     const run: string[][] = [];
     let j = i, level = 0, ch = 0;
-    for (let unit; j < settled && (unit = unitAt(list, j)) && j + unit.size <= settled && (!run.length || unit.level === level); j += unit.size) {
+    for (let unit; j < list.length && (unit = unitAt(list, j)) && (!run.length || unit.level === level); j += unit.size) {
       run.push(list.slice(j, j + unit.size));
       level = unit.level;
-      ch = Math.max(ch, unit.ch);
+      if (j + unit.size <= settled) ch = Math.max(ch, unit.ch);
     }
-    // Reserve a settled table's parent through the end of a stream. Adding a sibling then keeps the selected DOM.
+    const growing = j > settled;
     if (run.length > 1 || (startedLive && run.length === 1)) {
-      out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch });
+      out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch: run.length > (growing ? 2 : 1) ? ch : 0, growing });
       i = j;
     } else out.push({ at: i, blocks: [list[i++]] });
   }
@@ -404,9 +403,12 @@ export default memo(function Reply({ text, inline = false, streaming = false }: 
   return layout(list, streaming ? list.length - 1 : list.length, startedLive).map((p) => p.ch === undefined
     ? draw(p.blocks[0], p.at, streaming && p.at === list.length - 1)
     : (
-      <div key={"tables" + p.at} className={p.blocks.length > 1 ? "mdTables" : undefined}
-        style={p.blocks.length > 1 ? { "--tables-min": p.ch + "ch" } as React.CSSProperties : undefined}>
-        {p.blocks.map((b, k) => <section key={k}>{draw(b, 0, false)}</section>)}
+      <div key={"tables" + p.at} className={p.ch ? "mdTables" : undefined}
+        style={p.ch ? { "--tables-min": p.ch + "ch" } as React.CSSProperties : undefined}>
+        {p.blocks.map((b, k) => {
+          const live = !!p.growing && k === p.blocks.length - 1;
+          return <section key={k} style={live ? { gridColumn: "1 / -1" } : undefined}>{draw(b, 0, live)}</section>;
+        })}
       </div>
     ));
 });
