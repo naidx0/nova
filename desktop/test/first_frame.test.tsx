@@ -582,7 +582,7 @@ async function remoteComposer(t: TestContext) {
     ];
     engine.catalog = { configured: ["codex"], providers: [
       { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] },
-      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"] }] },
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"] }, { id: "three", name: "Three", efforts: ["high"] }] },
     ], defaults: { efforts: {} } };
     engine.detailGate = Promise.resolve();
     engine.startEngine([
@@ -604,10 +604,14 @@ test("new remote sends use only the host offers and leave local choices alone", 
   await target("Birch");
   await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
   await model.click();
+  // The current pick opens effort first. Change models to exercise the default write guard.
+  await page.locator(".picker .pickModel").click();
   const rows = page.locator(".picker .modelRow button.grow");
   await rows.first().waitFor();
-  assert.equal(await rows.count(), 1);
-  await rows.click();
+  assert.deepEqual(await page.locator(".pickProvider h4").allTextContents(), ["Claude"]);
+  assert.deepEqual(await rows.allTextContents(), ["Two", "Three"]);
+  await rows.filter({ hasText: "Three" }).click();
+  await page.keyboard.press("Escape");
   assert.equal(await app.evaluate(() => (globalThis as any).savedDefault), undefined);
   await target("This computer");
   await model.filter({ hasText: "Other" }).waitFor();
@@ -617,6 +621,7 @@ test("new remote sends use only the host offers and leave local choices alone", 
   await page.locator(".composer .send[aria-busy=true]").waitFor();
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.machine, "birch");
+  assert.equal(payload.model, "three");
   assert.equal(payload.provider, "claude");
 });
 
