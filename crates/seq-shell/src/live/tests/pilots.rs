@@ -707,7 +707,7 @@ async fn routine_set_over_mcp_requires_the_local_dm_lead_and_a_person() {
                 retired,
                 Ok(Some(AgentEvent::ApprovalResolved { id, decision: Decision::Deny })) if id == cancelled
             ));
-            assert_eq!(live.hub.pending_ids(), [pending.clone()]);
+            assert_eq!(live.hub.pending_ids(), std::slice::from_ref(&pending));
             assert!(live.hub.respond(&pending, Decision::Deny));
             assert!(sibling.await.unwrap());
             assert!(routine("atlas").is_none());
