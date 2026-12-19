@@ -674,6 +674,12 @@ impl Api {
             }
         }
         let braked = tm::braked(s.seen_at(), now_ms, s.brake_hours());
+        // Resolve the roster once. Run now requires the built-in placement, even for a local sandbox.
+        let mut local_by_pilot = HashMap::new();
+        for sandbox in s.sandboxes_list().map_err(e)? {
+            let local = sandbox.id == sequence_core::sandboxes::LOCAL;
+            local_by_pilot.extend(sandbox.pilots.into_iter().map(|id| (id, local)));
+        }
         let mut rows = Vec::new();
         for t in s.teammates_in_workspace(workspace.as_deref()).map_err(e)? {
             let looks = t.routine.as_ref().is_some_and(|r| tm::only_looks(&t, r));
@@ -710,6 +716,7 @@ impl Api {
                 needs_you,
                 looks,
                 pilot_reads_only,
+                pilot_local: local_by_pilot.get(&t.id).copied(),
                 id: t.id,
                 pilot: t.name,
                 agent: t.agent,
@@ -753,6 +760,7 @@ pub struct RoutineRow {
     pub looks: bool,
     /// Its Pilot is Read only, so the routine cannot make changes whatever it was saved with.
     pub pilot_reads_only: bool,
+    pub pilot_local: Option<bool>,
 }
 
 pub fn state(s: &Store) -> Value {
@@ -1760,6 +1768,40 @@ mod overview_tests {
             .routines_overview_at(None, now, &jiff::tz::TimeZone::UTC)
             .unwrap();
         assert_eq!(off[0].next_at, None);
+    }
+
+    #[test]
+    fn routine_rows_report_the_local_placement_required_for_run_now() {
+        let api = api();
+        let routine = Routine {
+            prompt: "Check CI".into(),
+            enabled: true,
+            every_minutes: Some(30),
+            ..Default::default()
+        };
+        {
+            let s = api.store.lock().unwrap();
+            let mut defaults = s.pilot_defaults().unwrap();
+            defaults.sandbox = Some("auto".into());
+            s.set_pilot_defaults(&defaults).unwrap();
+            pilot(&s, "atlas", "Atlas", Some(routine.clone()));
+            let mut local = pilot(&s, "fern", "Fern", Some(routine.clone()));
+            local.pilot.sandbox = Some("This computer".into());
+            s.put_teammate(&local).unwrap();
+            let mut linked = pilot(&s, "tide", "Tide", Some(routine));
+            linked.pilot.sandbox = Some("local".into());
+            linked.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: "Desk".into(),
+            });
+            s.put_teammate(&linked).unwrap();
+        }
+        let rows = api.routines_overview(None).unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            let value = serde_json::to_value(&row).unwrap();
+            assert_eq!(value["pilot_local"], row.id == "fern", "{}", row.id);
+        }
     }
 
     /// A row says what a run may really do: a routine saved to make changes only looks once its Pilot is Read only.
