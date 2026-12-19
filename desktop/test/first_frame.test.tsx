@@ -130,6 +130,7 @@ before(async () => {
         sends.push(args.text);
         if (global.holdSend || args.text === "first") return new Promise((resolve, reject) => {
           global.finish = (ok = true) => ok ? resolve(args.thread_id || "7") : reject(Error("Test refusal"));
+          global.sendStarted?.();
         });
         throw Error("Test refusal");
       }
@@ -1098,6 +1099,61 @@ for (const boundary of ["account switch", "disconnect"]) for (const stage of ["s
     await app.evaluate(() => (globalThis as any).finish());
   });
 }
+
+test("Compose keeps follow-up attachments out of the next account while awaiting a reply", async t => {
+  const pair = await pendingSend(t, "new");
+  const { app, box, page } = pair;
+  await box.fill("next @thr");
+  await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+  await page.getByRole("button", { name: "Remove thread Thread 2" }).waitFor();
+  await attachPicture(pair, "next.png");
+  await deliver(pair, switched);
+  await box.fill("unrelated");
+  await pair.finish(true);
+  await page.locator(".composer .send:enabled").waitFor();
+  await box.press("Enter");
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.deepEqual(await app.evaluate(() => {
+    const { payload, saves } = globalThis as any;
+    return [payload.text, payload.mentions, saves || 0];
+  }), ["unrelated", [], 0]);
+});
+
+test("Compose drops a queued image when the account changes before readiness", async t => {
+  const pair = await open(t, "light");
+  const { app, box, page } = pair;
+  await pair.commit();
+  await box.fill("first");
+  await attachPicture(pair);
+  await box.press("Enter");
+  await deliver(pair, switched);
+  await app.evaluate(() => (globalThis as any).startEngine());
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("unrelated");
+  await box.press("Enter");
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["unrelated"]);
+});
+
+test("Compose does not resend submitted words with an image pasted during upload", async t => {
+  const pair = await sendingAttachments(t, true);
+  const { app, box, page } = pair;
+  await attachPicture(pair, "follow-up.png");
+  await app.evaluate(async () => {
+    const engine = globalThis as any;
+    const dispatched = new Promise(resolve => engine.sendStarted = resolve);
+    engine.releaseImage();
+    await dispatched;
+    engine.finish();
+  });
+  await page.locator(".composer .send:enabled").waitFor();
+  await page.getByRole("button", { name: "Remove follow-up.png" }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  assert.equal(await app.evaluate(() => (globalThis as any).payload.text), "@/studio/image.png");
+  await app.evaluate(() => (globalThis as any).finish());
+});
 
 test("Compose releases submitted attachments at account switch before the reply", async t => {
   const pair = await sendingAttachments(t);
