@@ -530,8 +530,8 @@ fn status_with<'a>(
     http: &dyn IdHttp,
     current_peers: impl Fn() -> Option<&'a Peers>,
 ) -> R<AccountStatus> {
-    let peers = current_peers();
     let session = session_lock();
+    let peers = current_peers();
     let started = peers.map(|p| generation(p, |g| g.n));
     let Some(b) = id_url(store)
         .filter(|u| seq_http_bridge::url_allowed(u).is_ok())
@@ -551,13 +551,15 @@ fn status_with<'a>(
     let still_current = || peers.map(|p| generation(p, |g| g.n)) == started;
     let unauthorized = || {
         let _session = session_lock();
-        // A read can also start before the peer runtime exists.
+        // A second read may have started peers and admitted the same session during I/O.
+        // Only a refusal for the saved session can revoke that admission.
+        let live = current_peers();
         if !still_current()
-            || token(secrets).inspect_err(|_| invalidate(peers))?.as_ref() != Some(&t)
+            || token(secrets).inspect_err(|_| invalidate(live))?.as_ref() != Some(&t)
         {
             return Err(ACCOUNT_CHANGED.into());
         }
-        invalidate(peers);
+        invalidate(live);
         drop_token(secrets);
         Ok(unsigned(store))
     };
@@ -710,7 +712,8 @@ fn status_with<'a>(
             })
             .unwrap_or_default();
     }
-    if !still_current() {
+    // A read without peers predates the refresh that established their admission.
+    if !still_current() || (peers.is_none() && current_peers().is_some()) {
         return Err(ACCOUNT_CHANGED.into());
     }
     Ok(AccountStatus {
