@@ -941,13 +941,15 @@ test.each(["Address these review comments:", "Review comments to address, each w
   await act(async () => toggle.click());
   expect(host.textContent).not.toContain("Fix the total");
 });
-test.each(["", "gone.html"])("HTML chip previews the saved page in Nova for path %s", async path => {
+test.each(["", "gone.html", "live.html"])("HTML chip previews the resolved page for path %s", async path => {
+  const stored = path !== "live.html";
   window.nova.platform = "win32";
-  window.nova.outputAction = vi.fn(async () => ({ stored: true }));
+  window.nova.outputAction = vi.fn(async () => stored ? { stored } : { path });
   const html = "<h1>Benchmark</h1>";
   window.nova.call.mockImplementation(async method => {
-    if (method === "output_file") return { opens: false, stored: true, path: "Site benchmark.html" };
-    if (method === "artifact") return html;
+    if (method === "output_file") return { opens: false, stored, path: stored ? "Site benchmark.html" : path };
+    if (method === "artifact") return stored ? html : "Old version";
+    if (method === "thread_file") return { mime: "text/html", data: btoa(html) };
     throw Error(method);
   });
   const open = vi.fn();
@@ -957,9 +959,12 @@ test.each(["", "gone.html"])("HTML chip previews the saved page in Nova for path
     live="" changes={[]} artifacts={artifacts} open={open} />));
   const menu = () => act(async () => host.querySelector('.artifactChipGroup [aria-haspopup="menu"]').click());
   await menu();
-  expect(document.querySelector(".outputMenu").textContent).toContain("Saved copy");
+  if (stored) expect(document.querySelector(".outputMenu").textContent).toContain("Saved copy");
+  else expect(document.querySelector(".outputMenu").textContent).not.toContain("Saved copy");
   expect(document.querySelector('.outputMenu [aria-label="Open With"]:enabled')).toBeNull();
+  // product-copy: begin
   await act(async () => document.querySelector('[aria-label="Open in Nova"]').click());
+  // product-copy: end
   await act(() => vi.dynamicImportSettled());
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ tool: "Browser", html }));
   expect(window.nova.outputAction).not.toHaveBeenCalled();
@@ -968,7 +973,8 @@ test.each(["", "gone.html"])("HTML chip previews the saved page in Nova for path
   await act(() => vi.dynamicImportSettled());
   expect(window.nova.outputAction).toHaveBeenCalledWith({ thread: "7", artifact_id: 9 }, "look", undefined);
   await vi.waitFor(() => expect(host.querySelector(".inlineFile iframe")?.srcdoc).toContain(html));
-  expect(window.nova.call).toHaveBeenCalledWith("artifact", { thread: "7", id: 9 });
+  if (stored) expect(window.nova.call).toHaveBeenCalledWith("artifact", { thread: "7", id: 9 });
+  else expect(window.nova.call).toHaveBeenCalledWith("thread_file", { thread: "7", path });
   delete window.nova.outputAction;
   delete window.nova.platform;
 });
