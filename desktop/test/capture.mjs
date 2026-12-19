@@ -680,6 +680,20 @@ try {
     await page.screenshot({ path: join(evidence, "shots", "toast-" + theme + ".png") });
     await toast.getByRole("button", { name: "Undo", exact: true }).click();
     await mine.waitFor();
+    await toast.waitFor({ state: "detached" });
+
+    const header = page.locator("main > header");
+    const settle = header.getByRole("button", { name: "Settle thread", exact: true });
+    const glyph = (button) => button.locator("svg path").getAttribute("d");
+    const check = await glyph(mine.getByTitle("Settle", { exact: true }));
+    assert.notEqual(check, await glyph(mine.getByTitle("Archive", { exact: true })));
+    assert.equal(await glyph(settle), check, "Settle uses the sidebar checkmark");
+    await settle.click();
+    await mine.waitFor({ state: "detached" });
+    assert.equal(await glyph(header.getByRole("button", { name: "Unsettle thread", exact: true })), check);
+    await toast.getByRole("button", { name: "Undo", exact: true }).click();
+    await mine.waitFor();
+    await settle.waitFor();
   }
   // A click pins the card. Open Usage is a choice inside it.
   await snap("quota-tooltip");
