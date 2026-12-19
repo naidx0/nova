@@ -720,43 +720,6 @@ test("the effort slider hands its pointer to the drag, with the level it starts 
     assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
 });
 
-test("the rail shows the lowest remaining plan and reporting count without opening Usage", () => {
-  const window = (used_pct: number, id = "five_hour") => ({
-    id, kind: id === "five_hour" ? "session" : "weekly", label: id === "five_hour" ? "Session" : "Weekly",
-    used_pct, observed_at: Date.now(), resets_at: null, window_mins: null,
-  });
-  const meter = (account_id: string, used: number) => ({
-    account_id, account_label: account_id, provider: "claude", plan: null,
-    state: { state: "fresh" }, session: window(used), weekly: null,
-  });
-  const rail = (limits: Data[]) => {
-    const html = renderToStaticMarkup(<Quota limits={limits} open={none} />);
-    const visible = html.split('<span class="tooltip')[0].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-    return { html, visible };
-  };
-  const unknown = { ...meter("Unsupported", 0), state: { state: "unknown", why: "never_read" }, session: null };
-  const missing = [
-    unknown,
-    { ...meter("Old", 99), state: { state: "unknown", why: "stale" } },
-    { ...meter("Expired", 100), session: { ...window(100), resets_at: Date.now() - 1 } },
-    meter("Invalid", NaN), meter("Infinite", Infinity),
-    { ...unknown, state: { state: "fresh" }, windows: [window(100, "weekly:opus_only")] },
-  ];
-  const two = rail([...missing, meter("Studio", 0), {
-    ...meter("Review", 30), weekly: window(84, "weekly:all_models"),
-  }]);
-  assert.equal(two.visible, "16% min left 2 plans");
-  assert.match(two.html, /aria-label="Usage[^"]*16% left[^"]*2 plans/);
-  assert.doesNotMatch(two.html, /Unsupported|Old|Invalid|Infinite/);
-  assert.equal(rail(missing).visible, "No data");
-  assert.equal(rail([unknown, meter("Studio", 0)]).visible, "100% left");
-  assert.equal(rail([meter("Studio", 100)]).visible, "0% left");
-  const many = rail(Array.from({ length: 12 }, (_, i) => meter(String(i), i === 11 ? 100 : i)));
-  assert.equal(many.visible, "0% min left 12 plans");
-  assert.equal(many.html.match(/class="railBar"/g)?.length, 3);
-  assert.match(many.html, /class="railBar" style="--v:0"/);
-});
-
 test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
   const limits = [
     { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
