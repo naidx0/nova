@@ -295,7 +295,7 @@ try {
       await target.click({ button: theme === "light" ? "left" : "right" });
       await menu.waitFor();
       const header = menu.locator(".menu-h");
-      await header.filter({ hasText: "Checking file…" }).waitFor({ state: "hidden" });
+      await header.filter({ hasText: "Checking fileâ€¦" }).waitFor({ state: "hidden" });
       assert.ok(await menu.isVisible(), `${scene} (${theme}): menu closed before the file check finished`);
       const status = await header.allTextContents();
       if (scene === "missing-file-menu") {
@@ -912,7 +912,7 @@ try {
       b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
       (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
         Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--fill")) / 100) < 1
-        : b.innerText.includes("—"));
+        : b.innerText.includes("â€”"));
   })));
   await foot.evaluate((el) => { el.style.width = "280px"; });
   assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
@@ -920,7 +920,7 @@ try {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
     // The plan shows what is left, "N% left". Context still has a label.
-    if (!/^(\d+% left|—)$/.test(reading.textContent)) return false;
+    if (!/^(\d+% left|â€”)$/.test(reading.textContent)) return false;
     reading.textContent = "100% left";
     const context = sample.querySelector(".context .gaugeReading");
     context.lastChild.textContent = "100%";
@@ -981,6 +981,13 @@ try {
     assert.ok(Math.abs(g.edge - g.room) <= 1, at + ": the scrollbar is at the chat's outer edge: " + g.edge + " " + g.room);
     assert.ok(g.room >= g.composerRight && g.room >= g.text, at + ": nothing is under Overview");
   };
+  // The chat inset responds to window width. Pane-only tests can miss both breakpoints with the sidebar open.
+  for (const width of [1151, 1150, 1001, 1000, 940]) {
+    await wide.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    assert.equal(await page.evaluate(() => innerWidth), width);
+    checkGeometry(await steady(geometry), width + "px window");
+    if (width === 940) await snap("chat-narrow");
+  }
   for (const pane of [1024, 1134, 1304, 1600]) {
     const docks = pane >= 1328;
     await paneAt(pane);

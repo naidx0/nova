@@ -802,12 +802,15 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.
   const transcript = rule(".transcript");
-  const pull = -Number(transcript.match(/\n\s*margin-inline:\s*(-\d+)px/)?.[1]);
-  const pad = Number(transcript.match(/\n\s*padding:\s*\d+px (\d+)px/)?.[1]);
+  // One responsive inset keeps the scrollbar visible when the window crosses either breakpoint.
+  assert.equal(px(rule(".chat"), "--chat-inset"), 28);
+  assert.match(rule(".chat"), /\n\s*padding: 0 var\(--chat-inset\) 10px;/);
   assert.match(transcript, /scrollbar-gutter: stable both-edges/);
-  assert.equal(pull, pad + px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
-  // It reaches the chat's own edge, so its scrollbar runs along the outer edge of the chat, outside the text.
-  assert.equal(pull, Number(rule(".chat").match(/\n\s*padding: \d+(?:px)? (\d+)px/)?.[1]), "the scrollbar is at the chat's edge");
+  assert.match(transcript, /margin-inline: calc\(-1 \* var\(--chat-inset\)\);/);
+  const gutter = Number(transcript.match(/padding: 28px calc\(var\(--chat-inset\) - (\d+)px\) 48px;/)?.[1]);
+  assert.equal(gutter, px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(css, /@media \(max-width: 1150px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 16px;/);
+  assert.match(css, /@media \(max-width: 1000px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 14px;/);
   // One inset: the composer's buttons sit --cz-in from its edge, and the strip's first glyph and last figure the same.
   assert.ok(px(rule(".composerArea"), "--cz-in") > 0);
   assert.match(rule(".chat:not(.new) .composer"), /\n\s*padding: var\(--cz-in\);/);
@@ -1457,7 +1460,7 @@ test("Overview docks only where the chat stays centred beside it, and floats ove
   assert.equal(app.overviewFits(1327), false);
   assert.equal(app.overviewFits(1328), true);
   assert.equal(app.overviewFits(1440 - 304 - 2), false, "the default 1440px window with the default sidebar draws it");
-  assert.match(rule(".chat[data-beside]"), /\n\s*padding-inline: calc\(28px \+ var\(--ow\)\);/,
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-inline: calc\(var\(--chat-inset\) \+ var\(--ow\)\);/,
     "the column clears it and keeps the pane's centre");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
