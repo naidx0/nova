@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false, holdInterrupts = false } = {}) {
+async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false, holdInterrupts = false, agentCap = 0 } = {}) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
@@ -34,6 +34,7 @@ async function session(t, registry = "", traceClaude = false, { profile = "", wi
   }
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
+  if (agentCap) env.SEQUENCE_AGENT_CAP = String(agentCap);
   if (holdInterrupts) {
     env.FAKE_CODEX_HANDSHAKE = join(world, "requests");
     env.FAKE_HOLD_ON = "turn/interrupt";
@@ -796,7 +797,8 @@ test("explicit Stop during the version probe cancels pending desktop steers", { 
 });
 
 test("explicit Stop with a queued follow-up leaves the other thread running", { timeout: 30000 }, async (t) => {
-  const { call, project, env, events } = await chosenSession(t, ["codex"], { holdInterrupts: true });
+  // The fewest agent slots any computer gets, the macOS runner's: two chat turns and their two naming CLIs.
+  const { call, project, env, events } = await chosenSession(t, ["codex"], { holdInterrupts: true, agentCap: 4 });
   const model = (await call("models")).providers.find(p => p.id === "codex").models[0];
   const send = (text, thread_id) => call("send", {
     project, provider: "codex", model: model.id, effort: model.recommended || "", text, thread_id,
@@ -807,7 +809,7 @@ test("explicit Stop with a queued follow-up leaves the other thread running", { 
   const started = id => events.some(e => e.topic === "thread://event" && String(e.payload?.thread_id) === id
     && e.payload.event?.type === "text");
   for (let i = 0; i < 150 && !(started(thread) && started(other)); i++) await delay(50);
-  assert.ok(started(thread) && started(other));
+  assert.ok(started(thread) && started(other), JSON.stringify(events.filter(e => e.topic === "thread://agent_slot")));
   assert.equal(turnPrompts(env).length, 2);
   await send("cancel this steer", thread);
   await send("keep this steer", other);
