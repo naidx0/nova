@@ -1,8 +1,8 @@
 /**
  * THE SITE KEEPS ITS OWN TOKENS, IN STEP WITH THE APP. site/src/brand/brand.css holds every colour the
  * pages use; its neutral steps are the app's (docs/brand/v2/tokens.json, equal to desktop/src/theme.css).
- * Icons are a vendored Hugeicons set, the type is four faces served from this origin, and every outside
- * address is a known one.
+ * Icons are Phosphor, as in the app; the type is Geist and Geist Mono served from this origin; the one
+ * accent is the app's violet; and every outside address is a known one.
  *
  * What it reads: site/src, the three html pages, public/brand and public/fonts. It does not look at
  * pixels; tests/browser.test.mjs drives the built pages.
@@ -31,19 +31,14 @@ test('the source set is real: brand, landing, app and pages are all in it', () =
   for (const dir of ['src/brand/', 'src/landing/', 'src/app/', 'src/pages/']) assert.ok(SOURCES.some((f) => f.startsWith(dir)), dir);
 });
 
-test('every icon a page draws is in the vendored set, each a path on the 24 grid', async () => {
-  const { ICON_PATHS } = await load('@/brand/icons.gen');
-  for (const [name, paths] of Object.entries(ICON_PATHS)) {
-    assert.ok(paths.length > 0, name);
-    for (const d of paths) assert.match(d, /^M[\d\s.,MmLlHhVvCcSsQqTtAaZzeE-]+$/, `${name}: a path on the 24 grid`);
+test('icons are Phosphor, as in the app: no page draws a vendored Hugeicons set', () => {
+  const pages = ['src/install.tsx', 'src/join.tsx', 'src/landing/Desktop.tsx'];
+  for (const f of pages) assert.match(read(SITE, f), /from '@phosphor-icons\/react'/, `${f} draws its icons with Phosphor`);
+  for (const f of HAND_WRITTEN) {
+    const text = read(SITE, f);
+    assert.doesNotMatch(text, /@\/brand\/Icon\b|icons\.gen|hugeicons/i, `${f} reaches for the old Hugeicons set`);
   }
-  // Each use in the source names a vendored icon (tsc checks the same; this catches a name built at run time).
-  const used = new Set();
-  for (const f of HAND_WRITTEN.filter((x) => x.endsWith('.tsx'))) {
-    for (const m of read(SITE, f).matchAll(/<Icon\s+name="([\w-]+)"/g)) used.add(m[1]);
-  }
-  assert.ok(used.size >= 2, 'the icon scan found the icons the pages draw');
-  for (const name of used) assert.ok(name in ICON_PATHS, `<Icon name="${name}"> is not in icons.gen.ts`);
+  assert.ok(!fs.existsSync(path.join(SITE, 'src/brand/icons.gen.ts')), 'the vendored Hugeicons file is still shipped');
 });
 
 /** Every hex colour written in `text`, lower-case. */
@@ -70,30 +65,42 @@ test('the site’s neutral steps are the app’s, in light and in dark', () => {
   const light = props(css.match(/:root \{([\s\S]*?)\n\}/)[1]);
   const dark = props(css.match(/:root\[data-mode='dark'\] \{([\s\S]*?)\n\}/)[1]);
   const app = json(ROOT, 'docs/brand/v2/tokens.json');
-  const same = { '--ground': '--bg', '--grey': '--s1', '--selected': '--s2', '--text': '--t1', '--text2': '--t2', '--text3': '--t3', '--bad': '--del-text' };
+  const same = { '--ground': '--bg', '--sidebar': '--bg2', '--grey': '--s1', '--selected': '--s2', '--text': '--t1', '--text2': '--t2', '--text3': '--t3', '--ok': '--add-text', '--bad': '--del-text', '--sky': '--plan' };
   for (const [site, token] of Object.entries(same)) {
     assert.equal(light[site], app.light[token], `light ${site} is the app's ${token}`);
     assert.equal(dark[site], app.dark[token], `dark ${site} is the app's ${token}`);
   }
-  assert.equal(light['--sidebar'], app.light['--bg2'], "light --sidebar is the app's --bg2");
 });
 
-test('four typefaces, served from this origin, used only through tokens', () => {
+test('the one accent is the app’s violet: no sky blue or peach is left, and links read as ink', () => {
+  const css = read(SITE, 'src/brand/brand.css');
+  for (const old of ['#7cc4ff', '#0b63bd', '#ffd9c4', '#bfe1ff']) {
+    for (const f of HAND_WRITTEN) assert.ok(!hexes(read(SITE, f)).includes(old), `${f} still paints Good Company's ${old}`);
+  }
+  const light = props(css.match(/:root \{([\s\S]*?)\n\}/)[1]);
+  const dark = props(css.match(/:root\[data-mode='dark'\] \{([\s\S]*?)\n\}/)[1]);
+  assert.equal(light['--link'], 'var(--text)', 'a link is ink in light');
+  assert.ok(!('--link' in dark) || dark['--link'] === 'var(--text)', 'a link is ink in dark');
+});
+
+test('two typefaces, Geist and Geist Mono, served from this origin, used only through tokens', () => {
   const css = read(SITE, 'src/brand/brand.css');
   const faces = [...css.matchAll(/@font-face\s*{[^}]*font-family:\s*'([^']+)'[^}]*url\('([^']+)'\)/g)].map((m) => ({ family: m[1], file: m[2] }));
-  assert.deepEqual(faces.map((f) => f.family).sort(), ['Funnel Display', 'Geist', 'Geist Mono', 'Inter Tight']);
+  assert.deepEqual(faces.map((f) => f.family).sort(), ['Geist', 'Geist Mono']);
   for (const f of faces) {
     assert.match(f.file, /^\/fonts\/[\w-]+\.woff2$/, `${f.family} is served from /fonts`);
     assert.ok(fs.existsSync(path.join(SITE, 'public', f.file)), `${f.file} is missing`);
   }
   const shipped = fs.readdirSync(path.join(SITE, 'public/fonts')).sort();
-  assert.deepEqual(shipped, ['LICENSES.txt', ...faces.map((f) => path.basename(f.file))].sort(), 'public/fonts holds the four faces and their licence, nothing else');
+  assert.deepEqual(shipped, ['LICENSES.txt', ...faces.map((f) => path.basename(f.file))].sort(), 'public/fonts holds the two faces and their licence, nothing else');
   // The Open Font License asks that its text and each copyright notice travel with the files.
   const licence = read(SITE, 'public/fonts/LICENSES.txt');
   assert.match(licence, /SIL OPEN FONT LICENSE Version 1\.1/);
   for (const f of faces) assert.ok(licence.includes(`${f.family} (${path.basename(f.file)})`), `${f.family} is named in LICENSES.txt`);
-  assert.equal(licence.match(/^Copyright \d{4} The .+ Project Authors/gm)?.length, 4, 'four copyright notices');
-  // A family is named in brand.css (the faces and the four tokens) and nowhere else.
+  assert.doesNotMatch(licence, /Funnel Display|Inter Tight/, 'LICENSES.txt names a face the site no longer ships');
+  assert.equal(licence.match(/^Copyright \d{4} The .+ Project Authors/gm)?.length, 2, 'two copyright notices');
+  // Every family token is Geist or Geist Mono; a family is named in brand.css and nowhere else.
+  for (const m of css.matchAll(/--(display|read|desktop|mono):\s*([^;]+);/g)) assert.match(m[2], /^(var\(--desktop\)|'Geist'|'Geist Mono')/, `--${m[1]}: ${m[2]}`);
   for (const f of HAND_WRITTEN.filter((x) => x.endsWith('.css') && x !== 'src/brand/brand.css')) {
     const text = read(SITE, f);
     assert.doesNotMatch(text, /font-family:\s*(?!var\(--(display|read|mono|desktop)\))/, `${f}: a font-family that is not a brand token`);

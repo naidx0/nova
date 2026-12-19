@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Icon } from '@/brand/Icon';
+import { Check, Copy, DownloadSimple } from '@phosphor-icons/react';
 import { Card, mount } from '@/pages/shell';
 
 /**
@@ -93,7 +93,7 @@ function Install() {
         <div className="command">
           <code id="command">{c.command}</code>
           <button id="copy" type="button" className="btn btn-fill btn-sm" onClick={copy} aria-label={copied ? 'Copied' : 'Copy the command'}>
-            <Icon name={copied ? 'check' : 'copy'} size={16} />
+            {copied ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
             <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
@@ -103,7 +103,7 @@ function Install() {
       </div>
       <div className="get-zip">
         <a id="zip" className="btn btn-line btn-sm" href={c.zip}>
-          <Icon name="download" size={16} />
+          <DownloadSimple size={16} aria-hidden />
           Download the .zip
         </a>
         <p className="fine">Not signed yet, so the first open asks once.</p>

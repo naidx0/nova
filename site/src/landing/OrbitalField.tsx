@@ -43,7 +43,7 @@ export function OrbitalField({ moving, mode }: { moving: boolean; mode: string }
     let active = false;
     const style = getComputedStyle(canvas);
     const color = style.getPropertyValue(mode === 'dark' ? '--paper' : '--ink');
-    const accent = style.getPropertyValue('--sky');
+    const accent = style.getPropertyValue('--text2');
     const pointer = { x: 0, y: 0, strength: 0, target: 0 };
     const aim = (e: PointerEvent) => {
       const box = canvas.getBoundingClientRect();

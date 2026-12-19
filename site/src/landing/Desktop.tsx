@@ -89,6 +89,7 @@ export function Desktop() {
             <a href="#project">Project Kite</a>
             <a href={repo}>GitHub <ArrowUpRight size={14} /></a>
           </div>
+          <p className="owners">Product names and logos belong to their owners.</p>
         </div>
       </footer>
     </div>
