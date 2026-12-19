@@ -916,7 +916,15 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
             .collect();
         assert_eq!(
             columns,
-            ["id", "device", "project", "key", "guess", "dropped"]
+            [
+                "id",
+                "device",
+                "project",
+                "key",
+                "guess",
+                "dropped",
+                "local_base_hash"
+            ]
         );
         let device: String = s
             .conn
@@ -993,7 +1001,9 @@ fn linked_profile_preserves_a_local_settlement_across_replay_before_the_next_wak
 #[test]
 fn linked_copy_keeps_local_edits_until_its_owner_changes_it() {
     let pc = Store::memory_db().unwrap();
-    let mac = Store::memory_db().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.db");
+    let mac = Store::open(&path).unwrap();
     let t = pc.create_thread("Review", "codex", None).unwrap();
     pc.add_message(t, "user", "text", "check").unwrap();
     pc.log_linked_conversations().unwrap();
@@ -1008,6 +1018,8 @@ fn linked_copy_keeps_local_edits_until_its_owner_changes_it() {
     mac.mem_rebuild().unwrap();
     assert_eq!(state(&mac, copy), local);
     mac.log_linked_conversations().unwrap();
+    drop(mac);
+    let mac = Store::open(&path).unwrap();
     mac.mem_rebuild().unwrap();
     assert_eq!(state(&mac, copy), local);
     assert_eq!(sync(&mac, &pc), 0, "the copy never published its edits");
@@ -1016,7 +1028,17 @@ fn linked_copy_keeps_local_edits_until_its_owner_changes_it() {
         pc.mem_device().unwrap()
     );
 
+    // A new operation counts even when the owner changed the title back while offline.
     pc.rename_thread(t, "Final review").unwrap();
+    pc.log_linked_conversations().unwrap();
+    pc.rename_thread(t, "Review").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    assert_eq!(state(&mac, copy), state(&pc, t));
+
+    // A pending edit must not hide a new owner change arriving before the next wake.
+    mac.set_thread_pinned(copy, true).unwrap();
+    pc.rename_thread(t, "Approved").unwrap();
     pc.log_linked_conversations().unwrap();
     sync(&pc, &mac);
     assert_eq!(state(&mac, copy), state(&pc, t));

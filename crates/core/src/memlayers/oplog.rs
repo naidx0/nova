@@ -493,7 +493,7 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
-CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER, dropped INTEGER);
+CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER, dropped INTEGER, local_base_hash TEXT);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
 -- A thread deleted here stays deleted: its portable id is kept as gone, so no op makes it again ([`home`]), and goes
@@ -676,21 +676,24 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     }))
 }
 
-/// The newest `thread` op of thread `uid`: its body as logged and as read.
+/// The newest `thread` op of thread `uid`: its hash, state and writer.
 fn newest_thread(
     c: &rusqlite::Connection,
     uid: &str,
 ) -> rusqlite::Result<Option<(String, ThreadBody, String)>> {
-    Ok(c
-        .prepare_cached(
-            "SELECT body, device FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
-        )?
-        .query_row([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .optional()?
-        .map(|(b, by)| {
-            let t = crate::json_from_str(&b).unwrap_or_default();
-            (b, t, by)
-        }))
+    c.prepare_cached(
+        "SELECT hash, body, device FROM mem_ops WHERE uid=?1 AND kind='thread'
+         ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
+    )?
+    .query_row([uid], |r| {
+        let body: String = r.get(1)?;
+        Ok((
+            r.get(0)?,
+            crate::json_from_str(&body).unwrap_or_default(),
+            r.get(2)?,
+        ))
+    })
+    .optional()
 }
 
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
@@ -1082,6 +1085,7 @@ pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
             ("key", "TEXT"),
             ("guess", "INTEGER"),
             ("dropped", "INTEGER"),
+            ("local_base_hash", "TEXT"),
         ] {
             if !c
                 .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
@@ -1163,10 +1167,15 @@ pub(crate) fn owners_from_log(c: &rusqlite::Connection) -> rusqlite::Result<()> 
 /// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state;
 /// its owner is folded apart ([`fold_owner`]), so an older op that names one still counts under a newer one that does
 /// not.
-fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
+fn thread_fold(
+    c: &rusqlite::Connection,
+    uid: &str,
+    body: &str,
+    hash: &str,
+) -> rusqlite::Result<()> {
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
     let newest = newest_thread(c, uid)?;
-    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(body) {
+    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(hash) {
         if let (Some(_), Some(id), Some((_, n, _))) = (&b.origin, mapped(c, uid)?, &newest) {
             fold_owner(c, uid, id, n.dm.is_some())?;
         }
@@ -1183,6 +1192,11 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
     };
     // Whose it is: another computer's (a copy here), or this one's own coming back.
     fold_owner(c, uid, id, b.dm.is_some())?;
+    if c.prepare_cached("SELECT 1 FROM sync_thread_owner WHERE id=?1 AND local_base_hash=?2")?
+        .exists(params![id, hash])?
+    {
+        return Ok(());
+    }
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     let kind = Some(b.kind.clone()).filter(|k| crate::store::THREAD_KINDS.contains(&k.as_str()));
     let topic = Some(b.topic.clone()).filter(|t| crate::naming::is_topic(t));
@@ -2031,6 +2045,7 @@ impl Fold {
         uid: &str,
         kind: &str,
         body: &str,
+        hash: &str,
     ) -> rusqlite::Result<()> {
         if self.gone.contains(uid) {
             return Ok(());
@@ -2057,7 +2072,7 @@ impl Fold {
             return Ok(());
         }
         if kind == "thread" {
-            return thread_fold(c, uid, body);
+            return thread_fold(c, uid, body, hash);
         }
         if kind == "pilot" {
             return pilot_fold(c, uid, body);
@@ -2307,10 +2322,10 @@ pub(crate) fn rebuild_from(
         }
         None => 0,
     };
-    for (uid, kind, body, _) in &ops[start..] {
+    for (uid, kind, body, hash) in &ops[start..] {
         #[cfg(test)]
         STEPS.with(|n| n.set(n.get() + 1));
-        f.step(c, uid, kind, body)?;
+        f.step(c, uid, kind, body, hash)?;
     }
     c.execute(
         "INSERT OR REPLACE INTO app_kv(key,value) VALUES(?1,'1')",
@@ -2853,7 +2868,7 @@ impl Store {
                             .map_err(db)?,
                         false => o.body.clone(),
                     };
-                    f.step(&tx, &o.uid, &o.kind, &body).map_err(db)?;
+                    f.step(&tx, &o.uid, &o.kind, &body, &o.hash).map_err(db)?;
                 }
             } else {
                 rebuild_from(&tx, trust).map_err(db)?;
