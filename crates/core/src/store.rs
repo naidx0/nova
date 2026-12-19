@@ -4192,8 +4192,12 @@ impl Store {
     }
 
     pub fn threads(&self) -> Result<Vec<Thread>> {
+        // A linked child waiting for its parent has no local parent_id yet. Keep its history
+        // available by id without listing it as a lead.
         let mut s = self.conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLS} FROM threads WHERE {} AND {} ORDER BY updated_at DESC, id DESC",
+            "SELECT {THREAD_COLS} FROM threads WHERE {} AND {}
+             AND NOT EXISTS (SELECT 1 FROM sync_waiting_parent WHERE child=threads.id)
+             ORDER BY updated_at DESC, id DESC",
             crate::memlayers::oplog::not_dropped("threads.id"),
             crate::memlayers::oplog::not_dropped("threads.parent_id"),
         ))?;

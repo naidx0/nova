@@ -1304,10 +1304,26 @@ fn msg_logged(
     let t = match threads.entry(tid) {
         std::collections::hash_map::Entry::Occupied(t) => t.into_mut(),
         std::collections::hash_map::Entry::Vacant(v) => {
-            let (title, agent): (String, String) = c
-                .prepare_cached("SELECT title, agent FROM threads WHERE id=?1")?
-                .query_row([tid], |r| Ok((r.get(0)?, r.get(1)?)))
+            let (title, agent, side): (String, String, bool) = c
+                .prepare_cached(
+                    "SELECT title, agent, parent_id IS NOT NULL FROM threads WHERE id=?1",
+                )?
+                .query_row([tid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .unwrap_or_default();
+            // A batch can end at the first message. Send a linked child's parent link ahead of it
+            // so the receiver never mistakes a new subagent for a top-level conversation.
+            if side
+                && c.prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
+                    .exists([LINKED_CONVERSATIONS])?
+                && c.prepare_cached(
+                    "SELECT 1 FROM sync_threads_dirty WHERE id=?1
+                     AND NOT EXISTS (SELECT 1 FROM sync_thread_owner WHERE id=?1)",
+                )?
+                .exists([tid])?
+            {
+                log_thread_changes(c, vec![tid])?;
+                *tail = Tail::read(c, false)?;
+            }
             v.insert(MsgThread {
                 uid: uid_of(c, "thread", &tid.to_string())?,
                 title,
