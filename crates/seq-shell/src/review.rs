@@ -418,6 +418,7 @@ impl Live {
         let mut session = seq_providers::open(spec).await.map_err(|_| NOT_FINISHED)?;
         let mut text = String::new();
         let read = async {
+            self.require_provider(agent).map_err(|_| NOT_FINISHED)?;
             session.prompt(&prompt).await.map_err(|_| NOT_FINISHED)?;
             while let Some(event) = session.events().recv().await {
                 match event {
