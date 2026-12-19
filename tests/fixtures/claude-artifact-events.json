@@ -13,6 +13,11 @@
     "delta": "I will read the Figma frame, build the pricing page and publish it."
   },
   {
+    "type": "text",
+    "delta": "",
+    "phase": "commentary"
+  },
+  {
     "type": "step",
     "kind": "tool",
     "label": "Got design context in Figma",
@@ -110,6 +115,11 @@
   {
     "type": "text",
     "delta": "\n\nPublished the **Pricing page** artifact.\n\n1. Three plan cards from the Figma frame, the team plan highlighted.\n2. The build step failed (`vite` is not installed), so the page is plain HTML.\n3. Open it at https://claude.ai/code/artifact/00000000-0000-4000-8000-000000000001 or see [the plan notes](https://example.com/notes).\n\n```bash\nnpm i -D vite\n```"
+  },
+  {
+    "type": "text",
+    "delta": "",
+    "phase": "final_answer"
   },
   {
     "type": "usage",

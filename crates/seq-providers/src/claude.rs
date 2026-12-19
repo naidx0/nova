@@ -2380,7 +2380,13 @@ mod tests {
             end,
             result.to_string(),
         ]);
-        assert_eq!(texts(&rest), ["\n\nDone."], "{rest:?}");
+        // Changed contract (reply phase, CORE-API): the turn's end now declares the words before it the answer with an
+        // empty mark, so the words are unchanged and one mark follows them.
+        assert_eq!(texts(&rest), ["\n\nDone.", ""], "{rest:?}");
+        assert!(
+            matches!(rest.iter().rev().nth(1), Some(AgentEvent::Text { delta, phase: Some(TextPhase::FinalAnswer) }) if delta.is_empty()),
+            "{rest:?}"
+        );
         assert!(
             !rest
                 .iter()
@@ -2453,7 +2459,9 @@ mod tests {
                     tool,
                     text_block("m1", 2, &["Found ", "it."], "Found it."),
                 ]),
-                vec!["Let me ", "look.", "Found ", "it."],
+                // Changed contract (reply phase, CORE-API): the tool call after the first words marks them narration with
+                // an empty Text, so one empty piece sits between the two blocks' words.
+                vec!["Let me ", "look.", "", "Found ", "it."],
             ),
             (
                 "a block of spaces, then the answer",
