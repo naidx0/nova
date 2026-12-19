@@ -1668,7 +1668,8 @@ try {
       .filter({ hasText: "June has the highest projected revenue." });
     await turn.waitFor();
     await page.locator(".working").waitFor({ state: "detached" });
-    const run = turn.locator(".steps");
+    // A report or preview can split the work into sections with a single duration button.
+    const run = turn.locator(".steps").filter({ has: page.locator(".head") });
     assert.equal(await run.getAttribute("class"), "steps");
     assert.equal(await run.locator(".head").getAttribute("aria-expanded"), "false");
     const notes = ["Let me look at the folder first.", "Found it: the folder is empty.", "Confirmed. One more search",
@@ -1682,7 +1683,7 @@ try {
     });
     for (const words of notes) assert.ok(!shown.includes(words), "folded away: " + words);
     assert.equal(shown.split("June has the highest projected revenue.").length - 1, 1, "the answer shows once");
-    assert.ok(!(await run.innerText()).includes("June has the highest"), "the answer is not repeated in the run");
+    assert.ok(!(await turn.locator(".steps").allInnerTexts()).join("").includes("June has the highest"), "the answer is not repeated in the run");
     // totals.json was removed for the missing-file menu above, so three of the four previews draw.
     assert.equal(await turn.locator(".inlineFile").count(), 3);
     const answer = await turn.getByText("June has the highest projected revenue.").boundingBox();
