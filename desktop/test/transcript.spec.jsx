@@ -271,6 +271,7 @@ test.each(["", "\n\nSummary"])("a selection survives the second table settling b
   range.setStart(cell, 1);
   range.setEnd(cell, 5);
   const selection = window.getSelection();
+  selection.removeAllRanges();
   selection.addRange(range);
   expect(selection.toString()).toBe("enci");
   if (suffix) {

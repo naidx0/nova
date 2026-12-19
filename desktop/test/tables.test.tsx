@@ -45,13 +45,13 @@ test("tables keep their Markdown inside the row: alignment, links, code chips an
   assert.match(html, /<a href="https:\/\/example.com\/guide"[^>]*>guide/);
 });
 
-test("a paragraph or long identifier keeps even a two-column table out of a row", () => {
-  for (const value of ["These notes explain the design in detail. ".repeat(6), "a".repeat(500)]) {
+for (const [kind, value] of [["paragraph", "These notes explain the design in detail. ".repeat(6)], ["long identifier", "a".repeat(500)]]) {
+  test("a " + kind + " keeps even a two-column table out of a row", () => {
     const html = draw(decisions + "\n" + decisions.replace("Side by side", value));
     assert.equal(html.match(/<table>/g)?.length, 2);
     assert.equal(groups(html).length, 0, html);
-  }
-});
+  });
+}
 
 test("everything else stays one column: lone, unheaded, wide, long, separated or mixed-level tables and any prose", () => {
   const wide = "## Wide\n\n| Area | Decision | Why it was chosen over the alternatives |\n|---|---|---|\n| Layout | Two columns when the reply has room for both | Each table keeps its natural reading width |\n";
