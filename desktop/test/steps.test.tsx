@@ -454,7 +454,8 @@ test("a finished turn with previews folds its commentary into the log, and shows
   const finished = workLog(trailing, "");
   assert.deepEqual(finished.reply, [fence, "Done."], "an earlier visual cannot hide the last answer behind cleanup");
   assert.ok(!finished.log.some((r) => typeof r !== "string" && r.text === "Done."));
-  assert.deepEqual(workLog(trailing, "", { active: true }).reply, [fence]);
+  // During a run the log sits above the visual, so moving later words into it would reverse their order.
+  assert.deepEqual(workLog(trailing, "", { active: true }).reply, [fence, "Done."]);
   assert.ok(!drawn.log.some((r) => typeof r !== "string" && r.text === fence));
   assert.ok(drawn.log.some((r) => typeof r !== "string" && r.text === "Looking."));
 });
