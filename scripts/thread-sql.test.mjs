@@ -25,8 +25,8 @@ const existing = {
   "crates/core/src/memfacts.rs": "85a53f4e9752bc9e",
   "crates/core/src/memlayers.rs": "bac0f8fef6a14948",
   // The reply-binding triggers there split a reply where the declared phase changes (CORE-API, Reply phase), reading
-  // the reply's phase past its undeclared pieces; no new query, the same triggers under new names.
-  "crates/core/src/memlayers/oplog.rs": "3f58bc2631acf638",
+  // past undeclared pieces only as far as the previous completion mark. The new names replace the old triggers.
+  "crates/core/src/memlayers/oplog.rs": "93d7f790ba3f9cbe",
   "crates/core/src/memlayers/oplog/sweep_tests.rs": "29f814c3c378b856",
   "crates/core/src/memlayers/oplog/threads_tests.rs": "c5f9ff431cc740ac",
   "crates/core/src/memlayers/oplog/uid_tests.rs": "1565c6c608821dba",
