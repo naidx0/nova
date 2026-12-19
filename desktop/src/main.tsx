@@ -791,7 +791,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     [fileRefresh, refreshFiles] = useState(0),
     [error, report] = useState("");
   // What the composer could not do with the draft: a line under it, in place, until the next edit.
-  const [composerError, sayInComposer] = useState("");
+  const [draftError, sayInComposer] = useState("");
+  // A linked send can return before the owner refuses it, even after a switch to another thread.
+  const [refusals, setRefusals] = useState<Record<string, string>>({});
+  const composerError = draftError || (thread && refusals[thread]);
   // The transcript's module loads as the window opens. One that cannot load says so, not an empty thread forever.
   const [, viewIn] = useState(!!view);
   useEffect(() => {
@@ -1198,6 +1201,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [chips, setChips] = useState(new Map<string, Chip[]>());
   // A Connect refresh can change the account without a window event.
   useEffect(() => queries.onSessionReset(() => {
+    setRefusals({});
     setChips(new Map());
     setPhotos(new Map());
   }), []);
@@ -1335,6 +1339,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         // Archive cancels preparation here. A dispatched request still owns its reply.
         queued.current = undefined;
         archiveVersion.current++;
+      }
+      if (topic === "thread://deleted") setRefusals({});
+      if (topic === "peers://device_done" && payload?.thread_id != null && payload.task_id == null) {
+        const id = String(payload.thread_id);
+        if (payload.ok === false) {
+          const why = payload.text || "The other computer could not finish this request.";
+          const help = /has no work folder yet|outside the linked computer's work folder/.test(why)
+            ? " On the computer that owns this thread, open Machines and choose the original project as the work folder."
+            : "";
+          setRefusals(prev => ({ ...prev, [id]: why + help }));
+        }
+        queries.refresh(["home", "detail"], id);
       }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
@@ -1589,6 +1605,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         drafts.delete(draftKey);
         setText("");
       }
+      if (thread && refusals[thread]) setRefusals(prev => {
+        const next = { ...prev };
+        delete next[thread];
+        return next;
+      });
       const tid = await call<string>("send", {
         ...promptLocation(thread, path, machine, worktree),
         provider: provider.id,
