@@ -3,6 +3,146 @@ use seq_shell::peers::{net::MemNetwork, testing::MemVault};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[test]
+fn provider_choices_survive_restart_on_this_computer_only() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let boot = |path: &std::path::Path| start(path, &MemNetwork::new(), Arc::default(), "Aster");
+    let models = |app: &crate::boot::Booted| call(app, "models", json!({})).unwrap();
+    let prefs = |app: &crate::boot::Booted| call(app, "settings", json!({})).unwrap();
+    let a = boot(root.path());
+    assert_eq!(models(&a)["configured"], json!([]));
+    assert!(!models(&a)["providers"].as_array().unwrap().is_empty());
+    // Older versions silently imported the CLI's own sign-in. Keep the row without granting consent.
+    call(
+        &a,
+        "account",
+        json!({"provider":"codex","label":"CLI","model":"default"}),
+    )
+    .unwrap();
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("accounts.adopted", "codex")
+        .unwrap();
+    assert_eq!(models(&a)["configured"], json!([]));
+    for label in ["Work", "Home"] {
+        call(
+            &a,
+            "accounts_add",
+            json!({"provider":"claude","label":label,"kind":"cli"}),
+        )
+        .unwrap();
+    }
+    assert_eq!(models(&a)["configured"], json!(["claude"]));
+    let accounts = models(&a)["accounts"].clone();
+    call(
+        &a,
+        "settings.save",
+        json!({"patch":{"added":["codex"],"hidden":["removed:claude"]}}),
+    )
+    .unwrap();
+    // No device operation started the peer service, so dropping the engine releases this profile.
+    assert!(!started(&a));
+    drop(a);
+    let a = boot(root.path());
+    assert_eq!(prefs(&a)["added"], json!(["codex"]));
+    assert_eq!(prefs(&a)["hidden"], json!(["removed:claude"]));
+    assert_eq!(models(&a)["accounts"], accounts);
+    let b = boot(other.path());
+    assert!(prefs(&b)["added"].is_null());
+    assert_eq!(models(&b)["configured"], json!([]));
+}
+
+#[test]
+fn an_unconfirmed_provider_login_stays_private_across_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let boot = || start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    let models = |app: &crate::boot::Booted| call(app, "models", json!({})).unwrap();
+    let login = |app: &crate::boot::Booted, request: &str| {
+        call(
+            app,
+            "accounts_connect_own",
+            json!({"provider":"codex","request":request}),
+        )
+        .unwrap();
+        let mut result = None;
+        wait(|| {
+            while let Ok((topic, event)) = app.events.try_recv() {
+                if topic != "accounts://connect" {
+                    continue;
+                }
+                let step = &event["progress"];
+                assert_ne!(step["step"], "failed", "{step}");
+                if step["step"] == "connected" {
+                    result = Some(step["account_id"].clone());
+                    return true;
+                }
+            }
+            false
+        });
+        result.unwrap()
+    };
+
+    let first = boot();
+    let cancelled = login(&first, "cancelled");
+    assert_eq!(models(&first)["configured"], json!([]));
+    assert_eq!(models(&first)["accounts"], json!([]));
+    drop(first);
+    let second = boot();
+    assert_eq!(models(&second)["configured"], json!([]));
+    let accepted = login(&second, "accepted");
+    assert_ne!(accepted, cancelled);
+    assert!(call(
+        &second,
+        "accounts_confirm_login",
+        json!({"account_id":cancelled,"request":"accepted"})
+    )
+    .is_err());
+    assert_eq!(models(&second)["accounts"], json!([]));
+    call(
+        &second,
+        "accounts_confirm_login",
+        json!({"account_id":accepted,"request":"accepted"}),
+    )
+    .unwrap();
+    drop(second);
+    let third = boot();
+    let saved = models(&third);
+    assert_eq!(saved["configured"], json!(["codex"]));
+    assert_eq!(
+        saved["accounts"][0]["accounts"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(saved["accounts"][0]["accounts"][0]["id"], accepted);
+
+    let db = seq_accounts::Accounts::open(root.path().join("data"), root.path()).unwrap();
+    let id = cancelled.as_str().unwrap();
+    assert!(
+        db.get(id).is_err(),
+        "a stale pin cannot select an unfinished account"
+    );
+    assert!(db.run_env(id).is_err());
+    let pending = call(&third, "accounts_unfinished", json!({})).unwrap();
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["id"], cancelled);
+    assert!(call(&third, "accounts_recover", json!({"account_id":accepted})).is_err());
+    call(&third, "accounts_recover", json!({"account_id":cancelled})).unwrap();
+    assert!(db.get(id).is_ok());
+    assert_eq!(
+        models(&third)["accounts"][0]["accounts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        call(&third, "accounts_unfinished", json!({})).unwrap(),
+        json!([])
+    );
+}
+
 fn devices(app: &crate::boot::Booted) -> Value {
     call(app, "devices_list", json!({})).unwrap()
 }

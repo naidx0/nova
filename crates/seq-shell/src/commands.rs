@@ -751,16 +751,20 @@ impl Api {
         reg
     }
 
-    /// Ask every installed CLI for its models (in parallel, each with a timeout), update the cache, and return
+    /// Ask the selected installed CLIs for their models (in parallel, each with a timeout), update the cache, and return
     /// the merged registry. A CLI that fails keeps its cached or static list. `force` ignores a fresh cache.
     pub async fn models_refresh(
         &self,
         force: Option<bool>,
+        providers: Option<Vec<String>>,
     ) -> R<sequence_core::providers::Registry> {
         let data = live::data_dir();
         let path = seq_providers::models::cache_path(&data);
         // The boot's detector (the repo's fakes on a test back end), never a second scan of PATH.
-        let found = self.detected();
+        let mut found = self.detected();
+        if let Some(ids) = providers {
+            found.retain(|cli| ids.contains(&cli.kind));
+        }
         let versions = crate::rt::spawn_blocking({
             let found = found.clone();
             move || cli_versions(&found)

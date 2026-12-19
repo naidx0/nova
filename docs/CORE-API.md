@@ -151,7 +151,7 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 | App command | args | returns |
 |---|---|---|
 | `list_models` | | `Registry` |
-| `models_refresh` | `{ force?: bool }` | `Registry` or command error |
+| `models_refresh` | `{ force?: bool, providers?: string[] }` | `Registry` or command error |
 | `project_info` | `{ path?: string }` | `ProjectInfo` or command error |
 | `project_checkout` | `{ path: string, branch: string }` | `ProjectInfo` or command error |
 | `pick_folder` | | `string` or `null`, or command error |
@@ -501,6 +501,9 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
   newest first (at most 200) and `docs_list("recent", 100)`.
 
 ## The line under the chat box (`seq_shell::v2_bridge`, NovaV2)
+
+The workbench row's `machine_key` is the remote computer's key or null for local work. A controller matches
+provider offers by this key, never by the computer's display name. A missing or offline host cannot accept a send.
 
 `v2_thread_detail` carries what that line draws besides the computer (the workbench row's `machine_name`, or
 `machine_by_thread` for a side thread): `context_used` and `context_max`, the thread's context meter
@@ -2250,7 +2253,7 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
   account.
   `plan`: its account's plan when known ("Max"). `done`: the first run was finished or skipped on this data folder.
 - `first_run_set_done(done)` writes or clears `<data>/first-run.json`; "Run setup again" passes `false`.
-- Sign in is `accounts_connect(provider)`: the CLI's own login (`claude auth login`, `codex login --device-auth`), one
+- Sign in is `accounts_connect(provider, request)`: the CLI's own login (`claude auth login`, `codex login --device-auth`), one
   line of progress; nothing reads or copies a token. Its plan name arrives on the account (`accounts_read_plans`).
 - `accounts_refresh { account_id }` (app command) reads that one account again: its CLI's own status (sign-in,
   identity, plan; someone else's login replaces the plan, never keeps the last one's) and its plan limits. It returns
@@ -2263,7 +2266,7 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 App commands (app shell, not `seqd`). Models are discovered from the installed CLIs, never only from `providers.json`.
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
-- `models_refresh { force? }` asks each installed CLI (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
+- `models_refresh { force?, providers? }` asks the installed CLIs in `providers` (all if omitted, none for `[]`). Settings sends only the providers added on this computer. It runs the checks (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
   - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`. Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
   - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`. More than five levels drop `ultra` first.
   - Pi: a short-lived `pi --mode rpc --no-session --offline` answers `get_state` and `get_available_models`. Slugs are Pi's `provider/model` ids; `default` means Pi's configured model. `reasoning` gates the effort levels, with `xhigh` and `max` only when the model's `thinkingLevelMap` opts in; the active model's `thinkingLevel` is the recommended one.
@@ -6260,8 +6263,20 @@ parameter object with the response type. The bridge test checks the names agains
 Methods named after shell functions use their Rust parameter names. Existing desktop operations such as `detail`
 use a string `thread` while shell operations take numeric `thread_id`.
 
+- `models` returns `{providers, accounts, defaults, configured}`. The catalog in `providers` is for Add provider.
+  `configured` lists provider IDs with local accounts, excluding a lone CLI default imported by older automatic
+  discovery. The desktop combines those IDs with the explicit local `added` choices and applies removals last.
+  Neither model discovery nor a default model selects a provider. Account rows remain available for re-adding.
+- Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
+  `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
+  acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account
+  stays out of lists and provider choices, including after a restart. Cancelling or closing the dialog discards
+  the pending request. Signing an existing account in again preserves its identity and needs no acknowledgement.
+  Add provider can recover an unfinished local sign-in. `accounts_unfinished` returns only `[{id, provider, name}]`
+  for idle providers. `accounts_recover({account_id})` explicitly adds one of those accounts, which may still
+  need sign-in. Until recovery, ordinary account lookup and launch by ID also exclude that account.
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
-  preference, key bindings and `hidden`. This string array accepts `<provider>` and `<provider>/<model>` to hide
+  preference, key bindings, `added` (provider IDs chosen on this computer) and `hidden`. The latter string array accepts `<provider>` and `<provider>/<model>` to hide
   picker entries, and `removed:<provider>` to also hide the Settings card and exclude the provider from new chats
   and Pilot model controls. **Add provider > Restore** clears only the matching removal entry. Accounts, CLI
   configuration and existing thread assignments stay intact. Model defaults and per-thread permissions use the

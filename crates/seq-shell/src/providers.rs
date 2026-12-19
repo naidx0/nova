@@ -342,6 +342,18 @@ pub async fn connect_with(
     offer_existing: bool,
     on: impl Fn(Connect) + Send + Sync + 'static,
 ) -> R<Option<seq_accounts::Account>> {
+    connect_request(db, provider, program, extra_env, offer_existing, None, on).await
+}
+
+async fn connect_request(
+    db: impl Fn() -> R<seq_accounts::Accounts>,
+    provider: &str,
+    program: PathBuf,
+    extra_env: Vec<(String, String)>,
+    offer_existing: bool,
+    request: Option<&str>,
+    on: impl Fn(Connect) + Send + Sync + 'static,
+) -> R<Option<seq_accounts::Account>> {
     login_args(provider).ok_or_else(|| format!("{provider} has no one-click sign-in"))?;
     let on = std::sync::Arc::new(on);
     on(Connect::Starting);
@@ -351,6 +363,8 @@ pub async fn connect_with(
             return Ok(None);
         }
     }
+    // Keep a new reservation out of recovery for the entire lifetime of its CLI.
+    let _lease = crate::provider_install::sign_in_lease(provider);
     let account = {
         let db = db()?;
         let n = db
@@ -360,14 +374,12 @@ pub async fn connect_with(
             .filter(|a| a.provider == provider)
             .count()
             + 1;
-        crate::accounts::add(
-            &db,
-            provider,
-            &format!("Account {n}"),
-            crate::accounts::NewAccount::CliSignIn,
-        )?
+        db.begin_login(provider, &format!("Account {n}"))
+            .map_err(e)?
     };
-    login_account(db, account, true, program, extra_env, on)
+    let reserved = account.clone();
+    let login_db = move || db().map(|db| db.for_login(&reserved));
+    login_account(login_db, account, true, request, program, extra_env, on)
         .await
         .map(Some)
 }
@@ -452,6 +464,7 @@ pub async fn sign_in_again(
         db,
         account,
         false,
+        None,
         program,
         extra_env,
         std::sync::Arc::new(on),
@@ -465,11 +478,12 @@ async fn login_account(
     db: impl Fn() -> R<seq_accounts::Accounts>,
     account: seq_accounts::Account,
     new: bool,
+    request: Option<&str>,
     program: PathBuf,
     extra_env: Vec<(String, String)>,
     on: std::sync::Arc<impl Fn(Connect) + Send + Sync + 'static>,
 ) -> R<seq_accounts::Account> {
-    let _sign_in_lease = crate::provider_install::sign_in_lease(&account.provider);
+    let _sign_in_lease = (!new).then(|| crate::provider_install::sign_in_lease(&account.provider));
     let args = login_args(&account.provider).ok_or("no one-click sign-in")?;
     let mut env = {
         let seq_providers::LoginFlow::Pty { env, .. } = db()?
@@ -522,6 +536,9 @@ async fn login_account(
                 let _ = db.rename(&account.id, who);
             }
             let account = db.get(&account.id).map_err(e)?;
+            if new {
+                db.finish_login(&account.id, request).map_err(e)?;
+            }
             on(Connect::Connected {
                 account_id: account.id.clone(),
                 plan: st.plan.map(|p| p.name).or_else(|| account.plan.clone()),
@@ -805,13 +822,21 @@ impl Api {
 
     /// Connect `provider` (Settings > Providers): the CLI's own login, headless, on a new account; every step comes on
     /// the receiver, the last one `Connected` or `Failed`.
-    pub fn accounts_connect(&self, provider: &str) -> R<async_channel::Receiver<Connect>> {
-        self.connect_rx(provider, true)
+    pub fn accounts_connect(
+        &self,
+        provider: &str,
+        request: String,
+    ) -> R<async_channel::Receiver<Connect>> {
+        self.connect_rx(provider, true, request)
     }
 
     /// "Sign in as someone else": Connect that does not offer the login the CLI already holds.
-    pub fn accounts_connect_own(&self, provider: &str) -> R<async_channel::Receiver<Connect>> {
-        self.connect_rx(provider, false)
+    pub fn accounts_connect_own(
+        &self,
+        provider: &str,
+        request: String,
+    ) -> R<async_channel::Receiver<Connect>> {
+        self.connect_rx(provider, false, request)
     }
 
     /// "Add this account": the person's yes to the login the CLI already holds; only now is the account added.
@@ -827,10 +852,36 @@ impl Api {
         )
     }
 
+    pub fn accounts_unfinished(&self) -> R<Vec<(String, String, String)>> {
+        let mut attempts = crate::accounts::db(self)?.unfinished().map_err(e)?;
+        attempts.retain(|(_, provider, _)| !crate::provider_install::signing_in(provider));
+        Ok(attempts)
+    }
+
+    pub fn accounts_recover(&self, account_id: &str) -> R<()> {
+        if !self
+            .accounts_unfinished()?
+            .iter()
+            .any(|(id, _, _)| id == account_id)
+        {
+            return Err("Sign-in is not available for recovery.".into());
+        }
+        crate::accounts::db(self)?
+            .recover_login(account_id)
+            .map_err(e)
+    }
+
+    pub fn accounts_confirm_login(&self, account_id: &str, request: &str) -> R<()> {
+        crate::accounts::db(self)?
+            .confirm_login(account_id, request)
+            .map_err(e)
+    }
+
     fn connect_rx(
         &self,
         provider: &str,
         offer_existing: bool,
+        request: String,
     ) -> R<async_channel::Receiver<Connect>> {
         login_args(provider).ok_or_else(|| format!("{provider} has no one-click sign-in"))?;
         let program = self
@@ -841,9 +892,17 @@ impl Api {
         let provider = provider.to_string();
         crate::rt::spawn(async move {
             let db = move || seq_accounts::Accounts::open(data.clone(), home.clone()).map_err(e);
-            let _ = connect_with(db, &provider, program, vec![], offer_existing, move |c| {
-                let _ = tx.try_send(c);
-            })
+            let _ = connect_request(
+                db,
+                &provider,
+                program,
+                vec![],
+                offer_existing,
+                Some(&request),
+                move |c| {
+                    let _ = tx.try_send(c);
+                },
+            )
             .await;
         });
         Ok(rx)

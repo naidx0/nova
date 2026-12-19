@@ -233,9 +233,7 @@ pub fn dispatch(
                 "pending":pending
             })
         }
-        "models" => {
-            json!({"providers":Api::list_models().providers,"defaults":api.v2_model_defaults()?,"accounts":api.accounts_list()?})
-        }
+        "models" => views::models(api)?,
         "default" => json!(api.v2_set_default_model(s("provider")?, s("model")?, s("effort")?)?),
         "account" => {
             let a = api.accounts_use_default(&s("provider")?, &s("label")?, &s("model")?)?;
@@ -632,18 +630,40 @@ pub fn dispatch(
             } else {
                 s("provider")?
             };
+            let request = s("request")?;
+            if request.is_empty() || request.len() > 128 {
+                return Err("Invalid sign-in request".into());
+            }
             let progress = match method {
-                "accounts_connect" => api.accounts_connect(&key)?,
-                "accounts_connect_own" => api.accounts_connect_own(&key)?,
+                "accounts_connect" => api.accounts_connect(&key, request.clone())?,
+                "accounts_connect_own" => api.accounts_connect_own(&key, request.clone())?,
                 _ => api.accounts_sign_in_again(&key)?,
             };
             let events = api.events.clone();
             seq_shell::rt::spawn(async move {
                 while let Ok(step) = progress.recv().await {
-                    events.emit("accounts://connect", json!({"id":key,"progress":step}));
+                    events.emit(
+                        "accounts://connect",
+                        json!({"id":key,"request":request,"progress":step}),
+                    );
                 }
                 crate::usage_watch::notify_accounts_changed();
             });
+            Value::Null
+        }
+        "accounts_unfinished" => json!(api
+            .accounts_unfinished()?
+            .into_iter()
+            .map(|(id, provider, name)| json!({"id":id, "provider":provider, "name":name}))
+            .collect::<Vec<_>>()),
+        "accounts_recover" => {
+            api.accounts_recover(&s("account_id")?)?;
+            crate::usage_watch::notify_accounts_changed();
+            Value::Null
+        }
+        "accounts_confirm_login" => {
+            api.accounts_confirm_login(&s("account_id")?, &s("request")?)?;
+            crate::usage_watch::notify_accounts_changed();
             Value::Null
         }
         "accounts_read_plans" => json!(api.accounts_read_plans()?.recv_blocking().map_err(e)?),

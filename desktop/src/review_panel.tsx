@@ -8,8 +8,10 @@ import {
   reason,
   rpc,
   useQuery,
+  localProviders,
   visibleProviders,
   type CodeReview,
+  type DesktopRpc,
   type Panel,
   type Prefs,
   type Provider,
@@ -68,10 +70,10 @@ export function ReviewPanel({ thread, open, prefs, working }: {
     [thread],
   );
   const { data, error } = useQuery<CodeReview>("code_review", { thread }, rev);
-  const models = useQuery<{ providers: Provider[] }>("models");
+  const models = useQuery<DesktopRpc["models"][1]>("models");
   const providers = useMemo(
-    () => visibleProviders(models.data?.providers || [], prefs.hidden).filter((p) => p.models.length && data?.reviewers.includes(p.id)),
-    [models.data, prefs.hidden, data?.reviewers],
+    () => visibleProviders(localProviders(models.data, prefs), prefs.hidden).filter((p) => p.models.length && data?.reviewers.includes(p.id)),
+    [models.data, prefs, data?.reviewers],
   );
   const [picked, pick] = useState<Reviewer & { effort?: string }>();
   const [picking, showPicker] = useState<Point>();
