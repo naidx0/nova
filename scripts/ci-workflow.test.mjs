@@ -287,6 +287,9 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
     s["working-directory"] === "${{ env.DEV_DRIVE_WORKSPACE }}/desktop");
   assert.ok(electron > winSteps.findIndex((s) => /npm ci --prefix desktop/.test(s.run ?? "")), "electron-windows: Electron's binary after the install");
   assert.ok(electron < winSteps.findIndex((s) => /npm test --prefix desktop/.test(s.run ?? "")), "electron-windows: and before the tests");
+  assert.equal(winSteps[electron].id, "electron");
+  assert.equal(winSteps.find(s => s.run === "npm test --prefix desktop").if,
+    "${{ !cancelled() && steps.electron.outcome == 'success' }}", "a failed download must not start another pretest");
   for (const line of winRun.split("\n")) assert.ok(!(/cargo nextest run/.test(line) && !/--no-run/.test(line)) && !/cargo test/.test(line), `electron-windows runs no cargo test: ${line}`);
   // The launch budget is the production build's own: vite.config.ts fails a build whose launch chunk passes it.
   const vite = fs.readFileSync(path.join(ROOT, "desktop", "vite.config.ts"), "utf8");
