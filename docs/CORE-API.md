@@ -6267,6 +6267,11 @@ use a string `thread` while shell operations take numeric `thread_id`.
   `configured` lists provider IDs with local accounts, excluding a lone CLI default imported by older automatic
   discovery. The desktop combines those IDs with the explicit local `added` choices and applies removals last.
   Neither model discovery nor a default model selects a provider. Account rows remain available for re-adding.
+- Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
+  `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
+  acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account
+  stays out of lists and provider choices, including after a restart. Cancelling or closing the dialog discards
+  that attempt. Signing an existing account in again preserves its identity and needs no acknowledgement.
 - `settings` and `settings.save({patch})` read and merge the local theme, motion, diff, favorites, permission
   preference, key bindings, `added` (provider IDs chosen on this computer) and `hidden`. The latter string array accepts `<provider>` and `<provider>/<model>` to hide
   picker entries, and `removed:<provider>` to also hide the Settings card and exclude the provider from new chats

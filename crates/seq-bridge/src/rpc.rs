@@ -656,18 +656,34 @@ pub fn dispatch(
             } else {
                 s("provider")?
             };
-            let progress = match method {
-                "accounts_connect" => api.accounts_connect(&key)?,
-                "accounts_connect_own" => api.accounts_connect_own(&key)?,
-                _ => api.accounts_sign_in_again(&key)?,
+            let request = s("request")?;
+            if request.is_empty() || request.len() > 128 {
+                return Err("Invalid sign-in request".into());
+            }
+            let progress = if method == "accounts_sign_in_again" {
+                api.accounts_sign_in_again(&key)?
+            } else {
+                api.accounts_connect_request(
+                    &key,
+                    method == "accounts_connect",
+                    Some(request.clone()),
+                )?
             };
             let events = api.events.clone();
             seq_shell::rt::spawn(async move {
                 while let Ok(step) = progress.recv().await {
-                    events.emit("accounts://connect", json!({"id":key,"progress":step}));
+                    events.emit(
+                        "accounts://connect",
+                        json!({"id":key,"request":request,"progress":step}),
+                    );
                 }
                 crate::usage_watch::notify_accounts_changed();
             });
+            Value::Null
+        }
+        "accounts_confirm_login" => {
+            api.accounts_confirm_login(&s("account_id")?, &s("request")?)?;
+            crate::usage_watch::notify_accounts_changed();
             Value::Null
         }
         "accounts_read_plans" => json!(api.accounts_read_plans()?.recv_blocking().map_err(e)?),
