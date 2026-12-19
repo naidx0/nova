@@ -388,3 +388,9 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .askDemo .acts { display: flex; gap: 8px; }
 .askDemo .acts button.sq { min-width: 0; min-height: 32px; padding: 0 16px; font-size: 12px; }
 .ghostCz .ph { padding: 4px 10px; }
+
+/* Print has no backdrop blur, so on paper glass and washes take the fill the blur would have made. */
+@media print {
+  .glass, .updateSheet, .toast { background: var(--pop); }
+  button.sq:not(.solid) { background: color-mix(in srgb, var(--t1) 12%, var(--pop)); }
+}

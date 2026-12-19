@@ -397,6 +397,12 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .askDemo .acts button.sq { min-width: 0; min-height: 32px; padding: 0 16px; font-size: 12px; }
 .ghostCz .ph { padding: 4px 10px; }
 
+/* Print has no backdrop blur, so on paper glass and washes take the fill the blur would have made. */
+@media print {
+  .glass, .updateSheet, .toast { background: var(--pop); }
+  button.sq:not(.solid) { background: color-mix(in srgb, var(--t1) 12%, var(--pop)); }
+}
+
 @keyframes reel-orbit { to { transform: translateY(-100%); } } .spin.orbit > i { animation: reel-orbit 960ms steps(12) infinite; }
 @keyframes reel-swell { to { transform: translateY(-100%); } } .spin.swell > i { animation: reel-swell 1600ms steps(16) infinite; }
 @keyframes reel-scan { to { transform: translateY(-100%); } } .spin.scan > i { animation: reel-scan 660ms steps(6) infinite; }
