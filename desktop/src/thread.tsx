@@ -208,7 +208,7 @@ const TurnSection = memo(function TurnSection({
 }: TurnProps) {
   const channel = !!conversation;
   const { rows, log, reply, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
-  const [preview, select] = useState<{ id: number; path?: string; stored?: boolean }>();
+  const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
     ? <Visual key={key} data={data} />
     : thread && <Preview key={key} data={data} thread={thread} open={open} />;
@@ -285,7 +285,7 @@ const TurnSection = memo(function TurnSection({
             return (
               <OutputCard className="artifactChipGroup" key={a.id} name={label}
                 file={thread ? { thread, artifact_id: a.id } : undefined} openPage={page ? show : undefined}
-                preview={(path) => select({ id: a.id, path, stored: !path })}>
+                preview={(path) => select((prev) => ({ id: a.id, path, stored: !path, request: (prev?.request ?? 0) + 1 }))}>
                 {(trigger) => <>
                   <ArtifactChip artifact={a} label={label} onOpen={() => show()} />
                   {thread && (
@@ -302,7 +302,7 @@ const TurnSection = memo(function TurnSection({
           })}
         </div>
       )}
-      {thread && selected && <Preview key={preview?.id} thread={thread} open={open}
+      {thread && selected && <Preview key={`${preview?.id}:${preview?.request ?? 0}`} thread={thread} open={open}
         data={preview?.path && selected.page ? { ...selected.saved, pagePath: preview.path }
           : preview?.stored ? selected.saved : selected.data} />}
       {switches && <Switches turn={turn} all={shown} late />}

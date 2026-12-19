@@ -602,6 +602,19 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         )
     };
     // Windows can authenticate to a remote share during canonicalization, before containment is checked.
+    // Published files can carry Rust's canonical drive prefix. Do not unwrap UNC or device paths.
+    #[cfg(windows)]
+    let path = match path.strip_prefix(r"\\?\") {
+        Some(local)
+            if matches!(
+                local.as_bytes(),
+                [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
+            ) =>
+        {
+            local.to_owned()
+        }
+        _ => path,
+    };
     let drive = cfg!(windows)
         && matches!(
             path.as_bytes(),
