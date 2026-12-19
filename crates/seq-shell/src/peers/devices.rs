@@ -12711,6 +12711,23 @@ mod tests {
             Some("Home PC"),
             "the copy names Home"
         );
+        // The sync stores this binding for the workbench, which backs the desktop sidebar.
+        store
+            .lock()
+            .unwrap()
+            .key_thread_owners(|d| (d == dev).then(|| hk.to_hex()))
+            .unwrap();
+        let sidebar = api.v2_workbench_snapshot().unwrap();
+        let row = |id: i64| {
+            sidebar
+                .threads
+                .iter()
+                .find(|t| t.id == id.to_string())
+                .unwrap()
+        };
+        assert_eq!(row(copy).machine_name, "Home PC");
+        assert_ne!(row(copy).machine_transport, "local");
+        assert_eq!(row(mine).machine_transport, "local");
         let run = |id: i64| {
             crate::rt::block_on(api.run_agent(
                 id,
