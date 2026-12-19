@@ -851,13 +851,26 @@ fn removing_a_provider_while_waiting_for_slots_stops_both_the_turn_and_its_namer
                 .iter()
                 .any(|(topic, row)| topic == "thread://renamed" && row["thread_id"] == tid)
     });
-    assert_eq!(turns_with(&log, denied), Turns::default());
+    assert!(!log.exists(), "neither session received a prompt");
     assert_eq!(status(tid), "failed");
     pick(&["codex"]);
     let allowed = "Check spacing after adding again";
     let next = send(allowed);
     wait(|| status(next) == "done" && turns_with(&log, allowed).naming == 1);
-    assert_eq!(turns_with(&log, allowed).runs, 1);
+    // A local turn can prepend packed context. The linked-run counter matches bare or peer-wrapped text only.
+    let prompts = std::fs::read_to_string(&log).unwrap();
+    let texts: Vec<Value> = prompts
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|p| p["text"].as_str().unwrap().ends_with(allowed))
+            .count(),
+        1,
+        "{texts:?}"
+    );
 }
 
 /// The composer's `send` with `machine` set (`v2_send_prompt` under it) starts a new thread's turn on that linked
