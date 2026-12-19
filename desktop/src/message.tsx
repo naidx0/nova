@@ -275,7 +275,7 @@ export type Step = {
 // A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
 // words the agent said on the way.
 // `kind` is the step event's own kind: a row the agent ran as a step is a step, never prose, whatever its label says.
-export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string };
+export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string; command?: string; detail?: string };
 // Drivers write a step as "Label  target  detail" with a past-tense label; the
 // first word names the glyph and the present tense the live line says.
 const verbs: Record<string, [StepKind, string]> = {
@@ -376,6 +376,10 @@ const toStep = (row: StepInput): Step => {
   if (row.said)
     return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: withoutDirectives(row.text), said: true };
   const step = asStep(row.text, row.kind);
+  if (row.command !== undefined) {
+    step.what = row.command;
+    step.more = row.detail ?? "";
+  }
   return row.failed ? { ...step, failed: true, failures: 1 } : step;
 };
 const eventKind = (row: Data): string | undefined => {
@@ -386,10 +390,19 @@ const rowStep = (row: Data) => asStep(storedText(row), eventKind(row));
 // A failed tool call, an error, or a call the person declined: the row a transcript must never fold away.
 const failedRow = (row: Data) => row.kind === "error" || parsedBody(row)?.status === "failed";
 const work = (m: Data) => m.role !== "user" && ["step", "thinking", "error"].includes(m.kind);
+// Two spaces separate display fields but can also indent a command. Keep its original boundaries.
+function stepInput(row: Data, text: string) {
+  const kind = eventKind(row);
+  const base = { text, failed: failedRow(row), kind };
+  const event = kind === "term" && parsedBody(row);
+  return event && typeof event.target === "string"
+    ? { ...base, command: event.target, detail: typeof event.detail === "string" ? event.detail : "" }
+    : base;
+}
 // The steps of one turn, as Steps takes them: each tool call once, at its latest state.
 export const stepRows = (turn: Data[]): StepInput[] =>
   mergeSteps(turn.filter(work))
-    .map((m) => ({ text: storedText(m), failed: failedRow(m), kind: eventKind(m) }))
+    .map((m) => stepInput(m, storedText(m)))
     .filter((r) => r.text);
 // The same step over and over is one row with a count, and says how many of its runs failed; thoughts in a row read
 // as one.
@@ -1073,7 +1086,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
       if (i < end) run++;
     } else if (work(m)) {
       const text = storedText(m);
-      if (text) log.push({ text, failed: failedRow(m), kind: eventKind(m) });
+      if (text) log.push(stepInput(m, text));
     }
   });
   let reply = runs.slice(run).map(withoutDirectives);

@@ -2124,6 +2124,7 @@ article .mdLink[aria-disabled="true"] {
   font: 12px/1.4 var(--mono);
 }
 .steps .aside {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
