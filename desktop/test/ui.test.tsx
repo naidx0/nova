@@ -806,6 +806,8 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   const pad = Number(transcript.match(/\n\s*padding:\s*\d+px (\d+)px/)?.[1]);
   assert.match(transcript, /scrollbar-gutter: stable both-edges/);
   assert.equal(pull, pad + px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  // It reaches the chat's own edge, so its scrollbar runs along the outer edge of the chat, outside the text.
+  assert.equal(pull, Number(rule(".chat").match(/\n\s*padding: \d+(?:px)? (\d+)px/)?.[1]), "the scrollbar is at the chat's edge");
   // One inset: the composer's buttons sit --cz-in from its edge, and the strip's first glyph and last figure the same.
   assert.ok(px(rule(".composerArea"), "--cz-in") > 0);
   assert.match(rule(".chat:not(.new) .composer"), /\n\s*padding: var\(--cz-in\);/);
