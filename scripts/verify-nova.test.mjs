@@ -177,11 +177,11 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
-    "limit-paused", "machines", "memory", "mentions", "missing-file-menu",
+    "limit-paused", "live-work", "machines", "memory", "mentions", "missing-file-menu",
     "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-fixing", "review-idle",
     "review-long-text", "review-nothing-left", "review-offline", "review-running", "routines", "search", "settings", "skills",
-    "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d",
+    "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d", "worked-for",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src.replace('"chip-menu"', '"transcript-menu"')), /duplicate scene/);

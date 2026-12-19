@@ -1,8 +1,7 @@
 //! Provider status checks the person asks for, one provider at a time. A pick in Add provider, its Retry and an added
 //! row's Check again run the free probe (`seq_providers::probe::check`, after T3 Code's provider snapshot, MIT, T3
 //! Tools Inc.): installed and version, signed in or out with the fix, how it is signed in, and its models. No check
-//! spends a token or polls at idle; the one boot check is adoption's, of a CLI Nova holds no account for
-//! ([`Api::adopt_signed_in_clis`]).
+//! spends a token, polls at idle or registers an account.
 
 use crate::Api;
 use seq_providers::probe::ProbeResult;
@@ -14,8 +13,6 @@ use std::sync::LazyLock;
 
 /// The rows by data folder: one app has one set of providers, and test apps never share theirs.
 static BOOKS: LazyLock<Mutex<BTreeMap<PathBuf, Book>>> = LazyLock::new(Mutex::default);
-/// The `app_kv` key listing the providers [`Api::adopt_signed_in_clis`] has added, one per line.
-const ADOPTED_KEY: &str = "accounts.adopted";
 /// One check at a time: two presses never spawn the same CLI together.
 static CHECKING: Mutex<()> = Mutex::new(());
 
@@ -207,53 +204,6 @@ impl Api {
             .map_or_else(crate::live::data_dir, |live| live.data.clone())
     }
 
-    /// Every agent CLI signed in at its own home joins the usage set once, as Use CLI account adds it. Usage lists the
-    /// accounts Nova holds, so a Claude Code signed in before Nova was (on a Mac its sign-in is in the Keychain, never
-    /// a file) did not show beside a Codex the person had added. Signed in is what the CLI's own check says; a provider
-    /// turned off, one already held and one adopted before (the person may have removed it since) are left alone.
-    /// The real app runs this once per launch, off the UI thread (seq-bridge `boot::start_services`).
-    pub fn adopt_signed_in_clis(&self) -> crate::R<Vec<seq_accounts::Account>> {
-        use crate::e;
-        let off = crate::limits_probe::providers_off(&self.status_book_key());
-        let before = self.store.lock().map_err(e)?.kv(ADOPTED_KEY).map_err(e)?;
-        let mut once: std::collections::BTreeSet<String> = before
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
-            .collect();
-        let db = crate::accounts::db(self)?;
-        let held: Vec<String> = db
-            .list()
-            .map_err(e)?
-            .into_iter()
-            .map(|a| a.provider)
-            .collect();
-        let mut adopted = Vec::new();
-        for kind in self.installed_ids() {
-            if held.contains(&kind)
-                || once.contains(&kind)
-                || off.contains(&kind)
-                || !sequence_core::providers::shown(&kind)
-            {
-                continue;
-            }
-            let st = self.provider_status_check_one(&kind);
-            if st.result.auth.status != seq_providers::probe::AuthStatus::Authenticated {
-                continue;
-            }
-            let label = st.result.auth.email.unwrap_or(st.name);
-            adopted.push(crate::accounts::use_default(&db, &kind, &label, "default")?);
-            once.insert(kind);
-            let list = once.iter().cloned().collect::<Vec<_>>().join("\n");
-            self.store
-                .lock()
-                .map_err(e)?
-                .set_kv(ADOPTED_KEY, &list)
-                .map_err(e)?;
-        }
-        Ok(adopted)
-    }
-
     /// The environment a CLI's check runs with: the account a new chat runs on (its default home without one).
     fn status_account(&self, kind: &str) -> seq_providers::AccountEnv {
         match self.live.get() {
@@ -270,7 +220,6 @@ impl Api {
 mod tests {
     #[cfg(unix)]
     use super::*;
-    #[cfg(unix)]
     use seq_providers::probe::AuthStatus;
     use sequence_core::detect::DetectedCli;
 
@@ -683,12 +632,9 @@ mod tests {
         );
     }
 
-    /// Usage listed only the CLIs a person had added by hand: Claude Code signed in on a Mac (its sign-in is in the
-    /// Keychain, so its home holds no credential file) beside an added Codex showed Codex alone. Each CLI the CLI's own
-    /// check finds signed in at its own home joins the usage set, once: a signed-out one, a provider turned off and one
-    /// the person removed afterwards stay out.
+    /// A CLI's sign-in belongs to that CLI. Only saving it in Add account puts it in Nova's usage set.
     #[test]
-    fn signed_in_clis_join_the_usage_set_once() {
+    fn signed_in_clis_join_usage_only_when_added() {
         let bin = |name: &str| {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tests/fixtures/fake-bins")
@@ -713,8 +659,8 @@ mod tests {
             },
         ];
         let api = api_with_detect(dir.path(), Box::new(move || detected.clone()));
+        let accounts = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
         let usage = || -> Vec<String> {
-            let accounts = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
             crate::limits_probe::usage_accounts(&data, accounts.list().unwrap())
                 .into_iter()
                 .map(|a| a.provider)
@@ -722,26 +668,22 @@ mod tests {
         };
         assert!(usage().is_empty());
 
-        let adopted = api.adopt_signed_in_clis().unwrap();
-        assert_eq!(
-            adopted
-                .iter()
-                .map(|a| a.provider.as_str())
-                .collect::<Vec<_>>(),
-            ["claude"],
-            "only the signed-in CLI joins"
-        );
-        assert!(adopted[0].imported, "the CLI's own home, never a copy");
+        let check = |kind| api.provider_status_check_one(kind).result.auth.status;
+        assert_eq!(check("claude"), AuthStatus::Authenticated);
+        assert_eq!(check("codex"), AuthStatus::Unauthenticated);
+        assert!(accounts.list().unwrap().is_empty());
+        let claude = api
+            .accounts_use_default("claude", "Work", "default")
+            .unwrap();
+        assert!(claude.imported, "the CLI's own home, never a copy");
+        assert_eq!(claude.home, home.join(".claude"));
         assert_eq!(usage(), ["claude"], "Usage lists Claude Code");
-        assert!(
-            api.adopt_signed_in_clis().unwrap().is_empty(),
-            "held already"
-        );
+        assert_eq!(check("claude"), AuthStatus::Authenticated);
+        assert_eq!(accounts.list().unwrap(), std::slice::from_ref(&claude));
 
-        // Removed by the person: it stays removed on the next launch.
-        let accounts = seq_accounts::Accounts::open(data.clone(), home.clone()).unwrap();
-        accounts.remove(&adopted[0].id).unwrap();
-        assert!(api.adopt_signed_in_clis().unwrap().is_empty());
+        api.accounts_remove(&claude.id).unwrap();
+        assert_eq!(check("claude"), AuthStatus::Authenticated);
+        assert!(accounts.list().unwrap().is_empty());
         assert!(usage().is_empty());
 
         // A provider turned off is never adopted, even once signed in.
@@ -752,16 +694,16 @@ mod tests {
             r#"{"providers.off":"codex"}"#,
         )
         .unwrap();
-        assert!(api.adopt_signed_in_clis().unwrap().is_empty());
+        assert_eq!(check("codex"), AuthStatus::Authenticated);
+        assert!(accounts.list().unwrap().is_empty());
         std::fs::remove_file(data.join("ui-settings.json")).unwrap();
-        let codex = api.adopt_signed_in_clis().unwrap();
-        assert_eq!(
-            codex
-                .iter()
-                .map(|a| a.provider.as_str())
-                .collect::<Vec<_>>(),
-            ["codex"],
-            "turned back on and signed in, it joins"
-        );
+        assert_eq!(check("codex"), AuthStatus::Authenticated);
+        assert!(accounts.list().unwrap().is_empty());
+        let codex = api
+            .accounts_use_default("codex", "Work", "default")
+            .unwrap();
+        assert!(codex.imported);
+        assert_eq!(accounts.list().unwrap(), [codex]);
+        assert_eq!(usage(), ["codex"]);
     }
 }

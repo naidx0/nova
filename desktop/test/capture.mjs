@@ -348,6 +348,35 @@ try {
     await page.locator("textarea").getAttribute("placeholder"),
     "Describe a task or ask a question\u2026",
   );
+  // Release keeps the exact width, including between the old presets. Reload reads it back.
+  const edge = page.locator('[role=separator][aria-label="Sidebar width"]');
+  const sideWidth = () => page.locator(".sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  const dragEdge = async (by) => {
+    const b = await edge.boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + 240);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + by, b.y + 240, { steps: 8 });
+    assert.equal(await sideWidth(), Math.round(b.x - 52 + by), "the edge follows the pointer 1:1 while dragged");
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+  };
+  assert.equal(await sideWidth(), 304);
+  for (const width of [264, 232, 382, 440, 310, 287]) {
+    await dragEdge(width - await sideWidth());
+    assert.equal(await sideWidth(), width);
+    assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), String(width));
+  }
+  await page.reload();
+  await page.locator(".setup").getByText("Studio").waitFor();
+  await edge.waitFor();
+  assert.equal(await sideWidth(), 287, "the sidebar keeps its released width across reload");
+  await click("Toggle sidebar");
+  await page.locator('.edge[aria-valuenow="0"]').waitFor();
+  await click("Toggle sidebar");
+  await page.waitForTimeout(700);
+  assert.equal(await sideWidth(), 287, "opening the folded sidebar restores its width");
+  await dragEdge(17);
+  assert.equal(await sideWidth(), 304);
   await snap("new");
   assert.equal(await page.locator(".model i").count(), 0);
   await click("Add");
@@ -541,27 +570,6 @@ try {
   // on a thread that finished while another was open; checked below.)
   assert.equal(await page.locator(".threadRow[data-current=true] .Done").count(), 0);
   await snap("coding");
-  // The sidebar's edge follows the pointer, and on release settles on the nearest of 232, 304 and 440px, kept for
-  // next time.
-  const edge = page.locator('[role=separator][aria-label="Sidebar width"]');
-  const sideWidth = () => page.locator(".sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
-  const dragEdge = async (by) => {
-    const b = await edge.boundingBox();
-    await page.mouse.move(b.x + b.width / 2, b.y + 240);
-    await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2 + by, b.y + 240, { steps: 8 });
-    assert.equal(await sideWidth(), Math.round(b.x - 52 + by), "the edge follows the pointer 1:1 while dragged");
-    await page.mouse.up();
-    await page.waitForTimeout(700);
-  };
-  assert.equal(await sideWidth(), 304);
-  await dragEdge(-40);
-  assert.equal(await sideWidth(), 232, "264px settles on 232");
-  await dragEdge(150);
-  assert.equal(await sideWidth(), 440, "382px settles on 440");
-  assert.equal(await page.evaluate(() => localStorage.getItem("sidebarWidth")), "440");
-  await dragEdge(-130);
-  assert.equal(await sideWidth(), 304, "310px settles on 304");
   // Settle slides the row out and says so in one quiet line in place of the thread's title in the top bar, the update
   // sheet's glass, covering no control and nothing in the sidebar; Undo puts it back. The person clicked: the window is theirs, whatever the
   // desktop's focus is while this runs (in-app notices wait for a window in front).
@@ -1326,6 +1334,31 @@ try {
     await page.locator(".sidebar").innerText(),
     /Pico|Ember|Pilots/,
   );
+  // A live turn talking after a step keeps its run open: every word it said and every step, in order, reads grouped
+  // under the request, and its newest words stream under the run. Done, the run folds to one Worked for line and the
+  // answer shows once.
+  {
+    const hold = join(world, "narrate-hold");
+    await page.locator("textarea").fill("NARRATE UNTIL " + hold);
+    await click("Send");
+    await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
+    const run = page.locator(".transcript section[data-turn]").last().locator(".steps");
+    assert.equal(await run.getAttribute("class"), "steps live");
+    const said = await run.innerText();
+    assert.doesNotMatch(said, /Worked for|\d steps?\n/);
+    const order = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
+      "Confirmed. One more search"].map((words) => said.indexOf(words));
+    assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || n > order[i - 1]), "every step and word in order: " + order);
+    await snap("live-work");
+    writeFileSync(hold, "");
+    await page.locator(".working").waitFor({ state: "detached" });
+    const folded = page.locator(".transcript section[data-turn]").last().locator(".steps");
+    assert.equal(await folded.getAttribute("class"), "steps");
+    assert.match(await folded.locator(".head").innerText(), /^Worked for/);
+    const brief = "The research brief is ready: a native serving layer with a pluggable training step.";
+    assert.equal((await page.locator(".transcript section[data-turn]").last().innerText()).split(brief).length - 1, 1, "the answer shows once");
+    await snap("worked-for");
+  }
   await page.locator("textarea").fill("NARRATE ASK");
   await click("Send");
   await page.getByText("Which runtime should the brief assume?").waitFor();
