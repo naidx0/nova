@@ -1146,7 +1146,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 |---|---|
 | `artifact`, `memory`, `repo`, `run_read`, `run_search`, `show` | always (also at the depth cap) |
 | `bot_create` | the lead run only (depth 0); refused below it; not direct-message runs |
-| `routine_set` | the lead run only (depth 0); a Pilot's own chat only. Deferred behind `find_tools`/`use_tool` where a run has the pair (the lead lists it directly where it has none), so it adds nothing to the count |
+| `routine_set` | listed directly for the lead (depth 0) in its own local Pilot DM when the host grants `Caps.routine` (default false) |
 | `delegate`, `await`, `thread`, `handoff`, `inbox` | depth below the cap |
 | `worktree` | git project and depth below the cap |
 | `request_tools` | a browser or screen is switched off and depth below the cap |
@@ -1154,7 +1154,7 @@ The one list of the `seq` server's tools (`seq_mcp::lists`; pinned by `crates/se
 | `computer` | the host has it |
 | `teammate_memory` | a teammate's run, a direct message included |
 | `chats`, `query_user_brain`, `corpus` | the person's own seat, depth 0 only (`query_user_brain` also needs imported history, `corpus` a `corpus.db`) |
-| `workspace` | a teammate's direct message (it lists only this and `teammate_memory`) |
+| `workspace` | a teammate's direct message, alongside its own `teammate_memory`, `delegate`, `await` and, when eligible, `routine_set` |
 | `team` | an agent's turn in a chat shared with other people (a peer seat on that agent's thread of the chat), depth 0 only; never together with the person's own seat tools, so the most a run lists stays 20 |
 | `thread_read`, `memory_query`, `settings_read` | a run whose turn has a thread scope (the `sequence` server's tools merged into `seq`, ticket 1053) |
 | `thread_post`, `thread_child`, `approval_ask`, `tickets_create`, `settings_change` | a thread-scoped run that is not read-only (`SEQUENCE_THREAD_READ_ONLY`, or the run's `Caps::read_only`: either leaves them out); a read-only run's call to one is refused. The standalone `sequence` server (`seqd mcp thread`) lists the same reads alone under the flag |
@@ -1191,8 +1191,10 @@ Pilot's, a Pilot that already has a routine (replacing one is done in its Detail
 anyone is asked. Then the person is asked on an approval card (tool `routine_set`, input `{pilot, prompt, every_minutes,
 access: "read"}`) in every mode, Skip included, and only a yes saves it; the answer is `{pilot, every_minutes, enabled}`.
 The routine runs enabled, on that interval, only looking (its `access` is left unset, never `work`), in the chat's
-folder. A read only run may call it, because of that and the card. `seqd`'s own harness answers that routines are
-unavailable.
+folder. The DM's read-only thread scope still allows this proposal. Only an attended local run bound to the DM's
+Pilot without an existing routine can propose one. Plan turns, explicitly read-only Pilots, children, shared chats,
+remote seats and Pilots on other computers cannot. The host rechecks eligibility before saving. The standalone
+daemon does not offer it.
 
 **`bot_create` contract.** Input: `{name: string, instructions: string, provider?: string, model?: string}`.
 Values are trimmed; name and instructions must be present and nonblank, optional fields must be nonblank when supplied,

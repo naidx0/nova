@@ -338,10 +338,12 @@ pub struct Caps {
     /// two is still off, so the default list grows by that one small tool and not by `browser` and `computer`.
     #[serde(default)]
     pub ask_tools: bool,
-    /// The run is an AI teammate's direct message (UI wave 2 slice 10): it lists `workspace` and its own `teammate_memory`, and
-    /// every other harness tool is refused in code, whatever else the host has.
+    /// A Pilot's direct message has its own limited tool list.
     #[serde(default)]
     pub dm: bool,
+    /// The local Pilot may propose a routine for the person to approve in this DM.
+    #[serde(default)]
+    pub routine: bool,
     /// The run is the person's own seat in their own chat, or a bot's run (scoped to its chat or project,
     /// every read logged); never a routine's, a brief's or a peer's. Its lead lists the read-only `chats` tool, and a call is refused in code
     /// whenever the host no longer says so.
@@ -459,12 +461,9 @@ const UNLISTED: &[&str] = &[
 ];
 
 /// The tools a run with the `find_tools`/`use_tool` pair finds through it rather than in its list: the browser's, the
-/// build preview's, the project's actions and `routine_set` (used once in a Pilot's life, so it costs no request).
+/// build preview's and the project's actions.
 fn deferred(tool: &str) -> bool {
-    tool.starts_with("browser_")
-        || tool == "preview_inspect"
-        || tool == "project_actions"
-        || tool == "routine_set"
+    tool.starts_with("browser_") || tool == "preview_inspect" || tool == "project_actions"
 }
 
 /// Whether a run on a host with `caps` finds any tool through the `find_tools`/`use_tool` pair.
@@ -478,6 +477,9 @@ fn finds(caps: Caps) -> bool {
 pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
     // A teammate's direct message reads the workspace, keeps its own memory, and starts coding work only through
     // `delegate` (with `await` for its result); no other run lists `workspace`.
+    if tool == "routine_set" {
+        return depth == 0 && caps.dm && caps.teammate && !caps.team && caps.routine;
+    }
     if caps.dm || tool == "workspace" {
         return caps.dm
             && (tool == "workspace"
@@ -510,7 +512,6 @@ pub fn lists(tool: &str, depth: u32, max_depth: u32, caps: Caps) -> bool {
         "chats" => caps.chats && depth == 0,
         "team" => caps.team && depth == 0,
         "bot_create" => depth == 0,
-        "routine_set" => depth == 0,
         "query_user_brain" => caps.brain && depth == 0,
         "corpus" => caps.corpus && depth == 0,
         t => !UNLISTED.contains(&t),
@@ -2729,7 +2730,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Set this Pilot's own routine: a prompt run every N minutes. For recurring work use this, not a session timer; it shows in Details. The person approves."
+        description = "Propose this Pilot's read-only routine every 5 or more minutes. Use for recurring work instead of a session timer. The person approves."
     )]
     async fn routine_set(
         &self,
@@ -2743,9 +2744,6 @@ impl HarnessServer {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
         };
-        if self.caller.depth > 0 {
-            return err_text("routine_set is for the lead run only".into());
-        }
         if args.prompt.is_empty() {
             return err_text("routine_set requires a non-empty prompt".into());
         }
@@ -3266,7 +3264,12 @@ impl ServerHandler for HarnessServer {
             let tcc = rmcp::handler::server::tool::ToolCallContext::new(t, request, context);
             return t.tool_router.call(tcc).await;
         }
-        if caps.dm
+        if request.name == "routine_set" {
+            if !lists(&request.name, self.caller.depth, self.max_depth, caps) {
+                return err_text("routine_set is for the lead run only in a local Pilot DM".into())
+                    .map(Into::into);
+            }
+        } else if caps.dm
             && !matches!(
                 &*request.name,
                 "workspace" | "teammate_memory" | "delegate" | "await"
@@ -3942,9 +3945,7 @@ mod tool_count {
     /// carries it: 13,452 measured, the cap just above. `thread` then gained `rename {title, thread_id?}` and
     /// `settle {thread_id?}` and paid for them: its optional fields lost the `"default":null` an `Option` never needed
     /// and `limit`'s default moved into the description: 13,440 measured, the cap lowered just above. Changed contract
-    /// (`routine_set`): a Pilot sets its own routine in Nova instead of a session timer Nova cannot list (three short
-    /// fields, one sentence: 444 bytes). It defers behind `find_tools` like the browser's, so no turn's list carries it:
-    /// 13,884 measured, the cap just above.
+    /// (`routine_set`): only a Pilot DM lists it, covered by the separate DM budget.
     #[test]
     fn the_full_tool_listing_stays_under_its_byte_cap() {
         const CAP: usize = 13_890;
@@ -3961,6 +3962,7 @@ mod tool_count {
             corpus: true,
             research: true,
             preview: true,
+            routine: false,
             actions: true,
             read_only: false,
         };
@@ -4003,6 +4005,7 @@ mod tool_count {
             corpus: true,
             research: true,
             preview: true,
+            routine: false,
             actions: true,
             read_only: false,
         };

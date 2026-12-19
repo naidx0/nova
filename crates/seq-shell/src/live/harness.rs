@@ -80,6 +80,31 @@ impl AppHarness {
         }
     }
 
+    /// DM launches route code elsewhere. A separate plan or Pilot read restriction
+    /// still bars proposals, even if a caller goes straight to the socket.
+    fn routine_pilot(
+        &self,
+        s: &Store,
+        caller: &Caller,
+        thread: i64,
+        id: &str,
+    ) -> Option<sequence_core::teammates::Teammate> {
+        let hub = &self.0.hub;
+        let run = &caller.run_id;
+        if caller.depth != 0
+            || !own_seat(hub, run, false)
+            || hub.run_read_only(run)
+            || hub.run_pilot_id(run).as_deref() != Some(id)
+            || crate::dm::dm_thread(s, id) != Some(thread)
+        {
+            return None;
+        }
+        s.teammate(id).ok().flatten().filter(|t| {
+            t.device.is_none()
+                && t.pilot.permission != Some(sequence_core::pilots::Permission::ReadOnly)
+        })
+    }
+
     /// The caller's lead thread, for a run still under the delegation depth cap.
     fn lead_within_depth(&self, caller: &Caller) -> Result<i64, HarnessError> {
         if caller.depth >= seq_mcp::DEFAULT_MAX_DEPTH {
@@ -600,10 +625,15 @@ impl Harness for AppHarness {
                 self.0.computer.get().is_some(),
             )
         };
-        // A teammate's direct message reads the workspace and nothing else (UI wave 2 slice 10).
-        let dm = mapped_run_thread(&self.0.runs, &caller.run_id)
+        let (dm, routine) = mapped_run_thread(&self.0.runs, &caller.run_id)
             .ok()
-            .is_some_and(|t| crate::dm::teammate_of(&self.0.store.guard(), t).is_some());
+            .and_then(|thread| {
+                let s = self.0.store.guard();
+                let id = crate::dm::teammate_of(&s, thread)?;
+                let pilot = self.routine_pilot(&s, caller, thread, &id);
+                Some((true, pilot.is_some_and(|t| t.routine.is_none())))
+            })
+            .unwrap_or_default();
         // The person's own chats, read-only, for the person's own seat and a bot's run (scoped); never a routine's, a brief's,
         // a peer's or a teammate's direct message's (`chat_access`).
         let chats = mapped_run_thread(&self.0.runs, &caller.run_id).is_ok()
@@ -622,6 +652,7 @@ impl Harness for AppHarness {
             teammate,
             worktree,
             dm,
+            routine,
             chats,
             team,
             brain,
@@ -1708,7 +1739,6 @@ impl Harness for AppHarness {
     ) -> Result<Value, HarnessError> {
         use sequence_core::teammates as tm;
         let caller = &self.at(caller);
-        self.require_seated_caller(caller)?;
         let thread = self.lead_of(caller)?;
         let fail = |m: &str| HarnessError::Failed(m.into());
         // Read before the store is held below: the lock is not re-entrant.
@@ -1718,9 +1748,6 @@ impl Harness for AppHarness {
                 return Err(fail(
                     "This Pilot already has a routine. Change it in its Details.",
                 ));
-            }
-            if t.device.is_some() {
-                return Err(fail(crate::routines::READ_ONLY_HERE));
             }
             let r = tm::Routine {
                 every_minutes: Some(a.every_minutes),
@@ -1732,16 +1759,16 @@ impl Harness for AppHarness {
             };
             tm::check_routine_at(None, &r, crate::routines::now_ms()).map_err(|m| fail(&m))
         };
+        let pilot = |s: &Store| {
+            crate::dm::teammate_of(s, thread)
+                .and_then(|id| self.routine_pilot(s, caller, thread, &id))
+                .ok_or_else(|| fail("routine_set is for a local Pilot's own chat"))
+        };
         let (id, name) = {
             let s = self.0.store.guard();
-            let id = crate::dm::teammate_of(&s, thread)
-                .ok_or_else(|| fail("routine_set is for a Pilot's own chat"))?;
-            let t = s
-                .teammate(&id)
-                .map_err(|e| fail(&e.to_string()))?
-                .ok_or_else(|| fail("That Pilot is gone."))?;
+            let t = pilot(&s)?;
             draft(&t)?;
-            (id, t.name)
+            (t.id, t.name)
         };
         let ask = json!({
             "pilot": name, "prompt": a.prompt, "every_minutes": a.every_minutes, "access": "read"
@@ -1759,10 +1786,10 @@ impl Harness for AppHarness {
         // added by hand while the card was open, is never overwritten.
         let saved = {
             let s = self.0.store.guard();
-            let mut t = s
-                .teammate(&id)
-                .map_err(|e| fail(&e.to_string()))?
-                .ok_or_else(|| fail("That Pilot is gone."))?;
+            let mut t = pilot(&s)?;
+            if t.id != id {
+                return Err(fail("The Pilot changed while waiting for approval."));
+            }
             t.routine = Some(draft(&t)?);
             s.put_teammate(&t).map_err(|e| fail(&e.to_string()))?;
             t
