@@ -31,8 +31,8 @@ interface Handlers {
 }
 [ComImport, Guid("F04061AC-1659-4A3F-A954-775AA57FC083"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface Handler {
-  void GetName([MarshalAs(UnmanagedType.LPWStr)] out string name);
-  void GetUIName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+  [PreserveSig] int GetName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+  [PreserveSig] int GetUIName([MarshalAs(UnmanagedType.LPWStr)] out string name);
 }
 public static class Associations {
   [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, PreserveSig=false)]
@@ -45,8 +45,8 @@ public static class Associations {
     uint count;
     while (items.Next(1, out item, out count) == 0 && count == 1) {
       string id, name;
-      item.GetName(out id);
-      item.GetUIName(out name);
+      // A stale association can fail even while the Shell still lists other working handlers.
+      if (item.GetName(out id) < 0 || item.GetUIName(out name) < 0) continue;
       if (String.IsNullOrEmpty(id) || String.IsNullOrEmpty(name)) continue;
       apps.Add(new { id, name });
     }
