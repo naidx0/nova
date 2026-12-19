@@ -256,38 +256,34 @@ impl Store {
         let mut parts: Vec<String> = vec![];
         // The phase the words read so far declare; only an answer (a cut) ends where it changes.
         let mut said: Option<crate::TextPhase> = None;
-        let phase = |body: &str| match crate::json_from_str::<Value>(body) {
-            Ok(v) if !cut.is_empty() => crate::TextPhase::of_wire(&v["phase"]),
-            _ => None,
-        };
         for row in rows {
             let (role, kind, author, body) = row?;
             let agent_text = role == "agent" && kind == "text";
-            if !cut.is_empty()
-                && agent_text
-                && !parts.is_empty()
-                && crate::json_from_str::<Value>(&body).is_ok_and(|v| {
+            let event = (!cut.is_empty() && agent_text)
+                .then(|| crate::json_from_str::<Value>(&body).ok())
+                .flatten();
+            if !parts.is_empty()
+                && event.as_ref().is_some_and(|v| {
                     v["reply_end"] == true || (v["delta"] == "" && v["phase"].is_string())
                 })
             {
                 break;
             }
+            let phase = event.and_then(|v| crate::TextPhase::of_wire(&v["phase"]));
             match &who {
                 None if agent_text => {
-                    said = phase(&body);
+                    said = phase;
                     parts.push(text_of(&body));
                     who = Some(author);
                 }
                 None => {}
                 Some(a)
-                    if agent_text
-                        && *a == author
-                        && !crate::TextPhase::continues(said, phase(&body)) =>
+                    if agent_text && *a == author && !crate::TextPhase::continues(said, phase) =>
                 {
                     break
                 }
                 Some(a) if agent_text && *a == author => {
-                    said = said.or(phase(&body));
+                    said = said.or(phase);
                     parts.push(text_of(&body))
                 }
                 // Only blanks since the cut: the words before it.

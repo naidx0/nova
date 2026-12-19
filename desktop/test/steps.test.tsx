@@ -621,6 +621,10 @@ test("reconnecting inside an answer keeps its stored suffix once and preserves r
   const answer = phased(2, "The parser is fixed.", "final_answer");
   const stream = { active: true, phases: ["final_answer" as const] };
   assert.deepEqual(workLog([asked, answer], "is fixed.", stream).reply, ["The parser is fixed."]);
+  assert.deepEqual(workLog([asked, phased(2, "The parser is fixed."), phased(3, "", "final_answer")],
+    "is fixed.", stream).reply, ["The parser is fixed."]);
+  assert.deepEqual(workLog([asked, phased(2, "Good job", "final_answer")], "object ready", stream).reply,
+    ["Good job", "object ready"]);
   assert.deepEqual(workLog([asked, answer], "is fixed. Again.", stream).reply, ["The parser is fixed. Again."]);
   assert.deepEqual(workLog([asked, answer, checked(3)], "is fixed.", stream).reply,
     ["The parser is fixed.", "is fixed."]);

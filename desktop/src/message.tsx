@@ -1053,19 +1053,16 @@ function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] =
     // Where the words the store has not caught up with start: after the whole turn the stream holds, else (a page that
     // joined mid-turn) after the replies the store already holds of it. Nothing stored of it yet starts a reply of its own.
     let start = live.startsWith(snapshot) ? snapshot.length : stored(runs, live);
-    // A reconnect can start inside the still-open reply. Only overlap its first live part,
-    // never across a step, a completed reply, or a change of phase.
-    if (!start && open && joins(open.phase, phases[0])) {
+    // Reconnecting inside the last reply can replay just its suffix, even after its mark is stored.
+    // For a growing suffix require two matching words so a shared letter cannot consume a new reply.
+    const tail = rows.at(-1)?.kind === "text" ? runs.at(-1) : undefined;
+    if (!start && tail && joins(tail.phase, phases[0])) {
       const first = live.slice(0, breaks[0]);
-      const offset = open.text.length - first.length;
-      if (offset > 0 && open.text.endsWith(first)) start = first.length;
-      else {
-        for (let i = Math.max(1, offset); i < open.text.length - 1; i++) {
-          if (open.text[i] === first[0] && first.startsWith(open.text.slice(i))) {
-            start = open.text.length - i;
-            break;
-          }
-        }
+      if (tail.text.endsWith(first)) start = first.length;
+      else if (open) {
+        const words = first.match(/^\S+\s+\S+/)?.[0];
+        const offset = words ? open.text.indexOf(words, Math.max(1, open.text.length - first.length)) : -1;
+        if (offset > 0 && first.startsWith(open.text.slice(offset))) start = open.text.length - offset;
       }
     }
     if (!start) open = undefined;

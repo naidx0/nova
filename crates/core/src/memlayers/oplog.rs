@@ -524,6 +524,8 @@ macro_rules! ended {
     };
 }
 
+pub(crate) use ended;
+
 /// Whether row `$x` continues the reply before it: it is a streamed piece ([`piece`]) and so is the row before it in its
 /// thread, by the same writer, one author and one run, and `$x` declares no phase other than the reply's
 /// (`TextPhase::continues`: Codex's narration and the answer right after it are two replies). The reply's phase is the one
@@ -540,7 +542,7 @@ macro_rules! continues {
             $crate::memlayers::oplog::piece!("x"),
             " AND ",
             $crate::memlayers::oplog::piece!("p"),
-            " AND NOT ", ended!("p"),
+            " AND NOT ", $crate::memlayers::oplog::ended!("p"),
             " AND p.author IS x.author
               AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=p.id)
                IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
@@ -549,14 +551,14 @@ macro_rules! continues {
                 ELSE NOT COALESCE(json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') <> (
                   SELECT CASE WHEN ",
             $crate::memlayers::oplog::piece!("d"),
-            " AND NOT ", ended!("d"),
+            " AND NOT ", $crate::memlayers::oplog::ended!("d"),
             " AND d.author IS x.author
                       AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
                        IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
                     THEN json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') END
                   FROM messages d WHERE d.thread_id=x.thread_id AND d.id<x.id AND NOT (",
             $crate::memlayers::oplog::piece!("d"),
-            " AND NOT ", ended!("d"),
+            " AND NOT ", $crate::memlayers::oplog::ended!("d"),
             " AND json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') IS NULL
                     AND d.author IS x.author
                     AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)

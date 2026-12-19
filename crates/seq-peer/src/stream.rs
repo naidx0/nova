@@ -954,6 +954,25 @@ mod tests {
             phase: None,
         }
     }
+    #[test]
+    fn completion_marks_survive_peer_coalescing() {
+        let mark = |phase| AgentEvent::Text {
+            delta: String::new(),
+            phase: Some(phase),
+        };
+        let pieces = [
+            text("Checking."),
+            mark(TextPhase::Commentary),
+            text("Fixed."),
+            mark(TextPhase::FinalAnswer),
+        ];
+        let mut folded = vec![];
+        for piece in &pieces {
+            coalesce(&mut folded, piece.clone());
+        }
+        assert_eq!(folded, pieces);
+    }
+
     fn step(id: &str, status: StepStatus, detail: &str) -> AgentEvent {
         AgentEvent::Step {
             place: None,
