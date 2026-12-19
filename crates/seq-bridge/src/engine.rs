@@ -999,4 +999,55 @@ fn the_preview_lookup_can_select_a_side_thread_without_listing_it_in_the_sidebar
     assert_eq!(selected[0]["thread_id"], child);
     assert_eq!(selected[0]["preview_uid"], uid);
     assert!(rows(json!({"preview_thread":"999"})).is_empty());
+    let remote = {
+        let db = api.store.lock().unwrap();
+        let parent_id = parent.parse().unwrap();
+        db.create_remote_task_on(
+            "Remote",
+            "codex",
+            parent_id,
+            None,
+            "show it",
+            "",
+            Some("Studio"),
+            None,
+        )
+        .unwrap()
+        .0
+    };
+    assert!(
+        rows(json!({"preview_thread":remote.to_string()})).is_empty(),
+        "the delegated thread has no authorized preview owner"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn a_thread_pinned_to_a_linked_computer_cannot_offer_local_loopback() {
+    let (_dir, api) = test_api();
+    let id = api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Pinned", "codex", None)
+        .unwrap();
+    let lookup = || {
+        dispatch(
+            &api,
+            "v2_mesh_threads",
+            &json!({"preview_thread":id.to_string()}),
+        )
+        .unwrap()
+    };
+    let pin = |key| {
+        api.store
+            .lock()
+            .unwrap()
+            .set_kv(&format!("run_on:{id}"), key)
+            .unwrap()
+    };
+    pin("linked");
+    assert_eq!(lookup()["projects"], json!([]));
+    pin("");
+    assert_eq!(lookup()["projects"][0]["threads"][0]["this_machine"], true);
 }
