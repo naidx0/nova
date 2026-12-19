@@ -1349,6 +1349,13 @@ impl Api {
     /// [`crate::turn::NO_PROJECT`]. A run that then fails to start leaves the prompt and the reason
     /// in the thread and says so on `thread://event`.
     pub fn v2_send_prompt(&self, req: V2PromptRequest) -> R<String> {
+        self.v2_send_prompt_with_queue(req)
+            .map(|(tid, _)| tid.to_string())
+    }
+
+    /// The desktop steers only the row this submission inserted locally. A start or a remote
+    /// continuation has no such row. The public send reply remains the thread ID string.
+    pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
         self.submit_prompt(req, None, None)?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
@@ -1363,7 +1370,7 @@ impl Api {
         req: V2PromptRequest,
         queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
-    ) -> R<Option<String>> {
+    ) -> R<Option<(i64, Option<i64>)>> {
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1514,7 +1521,7 @@ impl Api {
                         now_ms(),
                     )
                 })?;
-                return Ok(Some(tid.to_string()));
+                return Ok(Some((tid, None)));
             }
             let resolved_project = project.or(thread.project);
             if live_app.is_some() && resolved_project.is_none() && !pilot_dm {
@@ -1586,13 +1593,15 @@ impl Api {
         if queued.is_some() || picked_mode.is_some() {
             let s = self.store.lock().map_err(crate::e)?;
             if let Some(row) = queued {
+                // The ID selects the row. Leave a later edit queued instead of sending stale text.
                 let own = s
                     .queue_list(tid)
                     .map_err(|e| e.message)?
                     .into_iter()
-                    .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
+                    .find(|q| q.id == row)
+                    .is_some_and(|q| q.who.is_none() && q.text.trim() == text);
                 if !own {
-                    return Ok(Some(tid.to_string()));
+                    return Ok(Some((tid, None)));
                 }
             }
             if let Some(m) = &picked_mode {
@@ -1602,14 +1611,15 @@ impl Api {
             // Hold the reservation from the status check through dequeue and into run_agent.
             if let Some(row) = queued {
                 if !s.queue_remove(row).map_err(|e| e.message)? {
-                    return Ok(Some(tid.to_string()));
+                    return Ok(Some((tid, None)));
                 }
             }
         }
 
         if let Some(app) = live_app {
             if is_working {
-                self.queue_add(tid, text).map_err(|e| e.message)?;
+                let item = self.queue_add(tid, text).map_err(|e| e.message)?;
+                return Ok(Some((tid, Some(item.id))));
             } else {
                 if let Some(live) = self.live.get().filter(|_| new_thread) {
                     live.name_new_thread(tid, text.to_owned(), prompt_title(text));
@@ -1657,7 +1667,7 @@ impl Api {
             let _ = s.set_thread_settled(tid, false, now_ms());
         }
 
-        Ok(Some(tid.to_string()))
+        Ok(Some((tid, None)))
     }
 
     /// The permission modes the composer offers for `thread_id` (none: a new thread) on `provider` and `model`: the
