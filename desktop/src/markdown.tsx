@@ -433,7 +433,7 @@ function Paragraph({ children }: React.PropsWithChildren) {
   const [step, setStep] = useState(0);
 
   useLayoutEffect(() => {
-    if (!batch.stops.length) return;
+    if (!streaming || !batch.stops.length) return;
     const start = performance.now();
     let frame = requestAnimationFrame(advance);
     function advance(now: number) {
@@ -442,8 +442,8 @@ function Paragraph({ children }: React.PropsWithChildren) {
       if (next < batch.stops.length) frame = requestAnimationFrame(advance);
     }
     return () => cancelAnimationFrame(frame);
-  }, [batch]);
-  if (batch.text !== text || (!streaming && step < batch.stops.length)) {
+  }, [batch, streaming]);
+  if (batch.text !== text) {
     const stops = streaming ? proseStops(batch.text, text) : [];
     setBatch({ text, stops });
     if (step) setStep(0);
@@ -452,7 +452,7 @@ function Paragraph({ children }: React.PropsWithChildren) {
   if (!batch.stops.length) return <p>{children}</p>;
   // Append sibling text nodes. Replacing the selected prefix clears Chromium's selection.
   const ends = [...batch.stops, text.length];
-  return <p>{ends.slice(0, step + 1).map((end, i) => text.slice(ends[i - 1] ?? 0, end))}</p>;
+  return <p>{ends.slice(0, streaming ? step + 1 : ends.length).map((end, i) => text.slice(ends[i - 1] ?? 0, end))}</p>;
 }
 
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
