@@ -932,7 +932,7 @@ test("a link cannot follow a reused thread number, even on the same computer", a
     const mesh = { projects: [{ threads: [
       { thread_id: "2", this_machine: local, machine_key: peer.key, preview_uid: "replacement" },
     ] }] };
-    await assert.rejects(fleet.previewUrl("http://localhost:4321", "2", mesh, "original"));
+    await assert.rejects(fleet.previewUrl("http://localhost:4321", "2", mesh, "original"), /Preview unavailable/);
   }
   assert.equal(forward.mock.callCount(), 0);
 });

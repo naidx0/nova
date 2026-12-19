@@ -592,13 +592,15 @@ Pilots with custom approval words stay local until the remote protocol can enfor
 `v2_thread_action(thread_id, action)` accepts `Pin`, `Unpin`, `Rename(title)`, `Settle`, `Unsettle` or `Archive`.
 Settling preserves pin and activity time. Unsettling returns a pinned thread to Pinned and other threads to their project.
 
-`v2_mesh_threads` -> `{projects: [V2MeshProject], machines: [{key, name, this, online, live_runs, projects:
+`v2_mesh_threads` `{preview_thread?: string}` -> `{projects: [V2MeshProject], machines: [{key, name, this, online, live_runs, projects:
 [V2MeshProject]}]}`, where `V2MeshProject` is `{id, name, remote: string | null, threads: [{thread_id, preview_uid, title, status,
 machine_key, machine_name, this_machine, updated_at}]}` and `status` is a `V2ThreadStatus`. The v2 sidebar's
 top-level threads (not archived, not `member` or `handoff`) on every one of the person's computers, from what the mesh
 already syncs; call it off the UI thread (store reads go through the read owner, folders' git remotes are read on the
 blocking pool).
 
+- With `preview_thread`, return only that thread. This includes an open chat side thread, which resolves its own
+  links independently of its parent. A missing or archived row gives no match.
 - A thread's computer: the mesh checks the sidebar against `Store::thread_routes` and omits copies dropped since
   the sidebar read. Only a present row without a copy owner can be local. A copy uses its owner's machine key
   (confirmed `key`, else grouped by the log's `device` id with an empty row `machine_key`). A copy always has

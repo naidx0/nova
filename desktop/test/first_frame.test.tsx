@@ -115,10 +115,13 @@ before(async () => {
             {id:2, role:"agent", kind:"text", body:"[Preview site](http://localhost:4321/docs)"}
           ]
         };
-        if (op === "v2_mesh_threads") return {projects:[{threads:[
+        if (op === "v2_mesh_threads") {
+          global.previewThread = args.preview_thread;
+          return {projects:[{threads:[
           {thread_id:"1", preview_uid:"local-parent", this_machine:true},
           {thread_id:"2", preview_uid:"remote-child", this_machine:false, machine_key:"mac"}
-        ]}]};
+          ]}]};
+        }
         if (op === "connect.port_forward") {
           global.forwarded = args;
           throw Error("Mac offline");
@@ -1826,6 +1829,7 @@ test("a side thread opens its own preview even with a local parent", async t => 
   await page.getByText("Remote child", { exact:true }).first().click();
   await page.getByText("Preview site", { exact:true }).click();
   await page.getByText("Mac offline", { exact:true }).first().waitFor();
+  assert.equal(await app.evaluate(() => (globalThis as any).previewThread), "2");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).forwarded),
     { key:"mac", port:4321, thread:"2", preview_uid:"remote-child" });
 });

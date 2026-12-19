@@ -794,7 +794,12 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         }
         "usage_by_person" => json!(api.usage_by_person(get(p, "from")?, get(p, "to")?)?),
         "v2_memory_snapshot" => json!(api.v2_memory_snapshot()?),
-        "v2_mesh_threads" => json!(api.v2_mesh_threads()?),
+        "v2_mesh_threads" => {
+            let id = get::<Option<String>>(p, "preview_thread")?
+                .map(|s| s.parse::<i64>().map_err(|_| "Invalid preview thread"))
+                .transpose()?;
+            json!(api.mesh_for_preview(id)?)
+        }
         "v2_set_model_effort" => {
             api.v2_set_model_effort(get(p, "provider")?, get(p, "model")?, get(p, "effort")?)?;
             Value::Null

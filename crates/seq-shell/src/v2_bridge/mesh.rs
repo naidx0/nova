@@ -80,6 +80,11 @@ const NO_PROJECT: &str = "No project";
 impl Api {
     /// Every thread on every one of the person's computers, by project across them and by Machine / Project.
     pub fn v2_mesh_threads(&self) -> R<V2MeshThreads> {
+        self.mesh_for_preview(None)
+    }
+
+    /// A link in an open side conversation resolves only that thread, including when its parent is local.
+    pub fn mesh_for_preview(&self, preview: Option<i64>) -> R<V2MeshThreads> {
         let devices = self.devices_list()?.devices;
         let linked: Vec<String> = devices
             .iter()
@@ -118,18 +123,24 @@ impl Api {
                 online: d.online || d.this,
             })
             .collect();
-        self.mesh_threads_with(machines)
+        match preview {
+            Some(id) => {
+                self.mesh_from_snapshot(machines, &self.sidebar_summary_snapshot(), Some(id))
+            }
+            None => self.mesh_threads_with(machines),
+        }
     }
 
     /// [`Api::v2_mesh_threads`] over the computers `machines`.
     pub(crate) fn mesh_threads_with(&self, machines: Vec<MeshMachine>) -> R<V2MeshThreads> {
-        self.mesh_from_snapshot(machines, &self.sidebar_summary_snapshot())
+        self.mesh_from_snapshot(machines, &self.sidebar_summary_snapshot(), None)
     }
 
     fn mesh_from_snapshot(
         &self,
         mut machines: Vec<MeshMachine>,
         snap: &crate::sidebar::SidebarSnapshot,
+        preview: Option<i64>,
     ) -> R<V2MeshThreads> {
         // A thread number can be reused. Never join old titles or folders to a new routing table.
         let (updated, routes) = self.reads(|s| -> R<_> {
@@ -160,7 +171,17 @@ impl Api {
         let rows: Vec<_> = snap
             .threads
             .iter()
-            .filter(|t| super::coding_row(t) && routes.contains_key(&t.id))
+            .filter(|t| {
+                let eligible = match preview {
+                    Some(id) => {
+                        t.id == id
+                            && (super::coding_row(t)
+                                || (t.parent_id.is_some() && !t.archived && t.kind == "chat"))
+                    }
+                    None => super::coding_row(t),
+                };
+                eligible && routes.contains_key(&t.id)
+            })
             .collect();
         // This computer's folders by their repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = rows
@@ -605,7 +626,7 @@ mod tests {
         let api = api(mac);
         let snap = api.sidebar_summary_snapshot();
         let rows = || {
-            api.mesh_from_snapshot(vec![], &snap)
+            api.mesh_from_snapshot(vec![], &snap, None)
                 .unwrap()
                 .projects
                 .into_iter()

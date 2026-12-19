@@ -1737,7 +1737,7 @@ export interface DesktopRpc {
   update_check: [{ current: string }, Data];
   usage_by_person: [{ from: number; to: number }, Array<Data>];
   v2_memory_snapshot: [NoArgs, MemorySnapshot];
-  v2_mesh_threads: [NoArgs, Data];
+  v2_mesh_threads: [{ preview_thread?: string }, Data];
   v2_set_model_effort: [
     { provider: string; model: string; effort: string },
     null,

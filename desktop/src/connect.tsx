@@ -232,10 +232,10 @@ export function HandoffItem({ machine, thread, begin, done, fail }: {
 export async function previewUrl(address: string, thread: string, mesh: Data, previewUid: string | null | undefined) {
   const owner = mesh.projects.flatMap((p: Data) => p.threads)
     .find((t: Data) => t.thread_id === thread);
-  if (!previewUid || owner?.preview_uid !== previewUid) throw Error("Could not find this thread’s computer.");
+  if (!previewUid || owner?.preview_uid !== previewUid) throw Error("Preview unavailable.");
   if (owner.this_machine) return address;
   const url = new URL(address);
-  if (!owner?.machine_key) throw Error("Could not find this thread’s computer.");
+  if (!owner?.machine_key) throw Error("Preview unavailable.");
   if (url.protocol !== "http:" || Number(url.port) < 1024)
     throw Error("Remote previews need an HTTP port from 1024 to 65535.");
   const local = new URL((await connect.port_forward(owner.machine_key, Number(url.port), thread, previewUid)).url);
