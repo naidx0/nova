@@ -13899,6 +13899,63 @@ mod tests {
         );
     }
 
+    /// A thread started on a linked computer and the repository it reported are kept together: when the repository
+    /// cannot be written, no thread is left pinned to that computer.
+    #[test]
+    fn a_remote_start_that_cannot_keep_its_repository_makes_no_thread() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        for _ in 0..1500 {
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.online && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        // A store on disk whose repository writes fail, as a full disk or a locked file would.
+        let db = dir.path().join("sequence.db");
+        *api.store.lock().unwrap() = sequence_core::Store::open(&db).unwrap();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_repo BEFORE INSERT ON app_kv WHEN NEW.key LIKE 'run_on_repo:%'
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+            )
+            .unwrap();
+        let sent = api.v2_send_prompt(crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some("/srv/comet".into()),
+            project_remote: Some("github.com/acme/comet".into()),
+            machine: Some(key),
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: "start there".into(),
+            worktree: false,
+            permission_mode: None,
+        });
+        assert!(sent.is_err(), "the send reported success: {sent:?}");
+        assert!(
+            api.list_threads().unwrap().is_empty(),
+            "a thread was left without its repository"
+        );
+    }
+
     #[test]
     fn linked_stop_from_the_harness_reaches_just_the_selected_child() {
         stop_linked_branch(true);
