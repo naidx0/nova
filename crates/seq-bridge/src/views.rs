@@ -75,7 +75,7 @@ pub fn refresh_offers(live: &seq_shell::live::Live) {
     let Some(peers) = live.peers.get() else {
         return;
     };
-    static REFRESH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static REFRESH: Mutex<()> = Mutex::new(());
     let _guard = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
     let allowed = live
         .api()
