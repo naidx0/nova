@@ -369,7 +369,7 @@ pub fn dispatch(
             } else {
                 return Ok(json!(api.v2_send_prompt(req)?));
             }
-            json!(api.v2_send_desktop(req)?)
+            json!(api.v2_send_prompt_with_queue(req)?.0.to_string())
         }
         m if m.starts_with("preview.") => crate::preview::dispatch(api, m, &p)?,
         m if m.starts_with("actions.") => crate::actions::dispatch(api, m, &p)?,

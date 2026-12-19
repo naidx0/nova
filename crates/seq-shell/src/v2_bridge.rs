@@ -1366,14 +1366,15 @@ impl Api {
     /// [`crate::turn::NO_PROJECT`]. A run that then fails to start leaves the prompt and the reason
     /// in the thread and says so on `thread://event`.
     pub fn v2_send_prompt(&self, req: V2PromptRequest) -> R<String> {
-        self.v2_send_prompt_with_queue(req)
+        self.submit_prompt(req, None, None)?
             .map(|(tid, _)| tid.to_string())
+            .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
     /// The desktop steers only the row this submission inserted locally. A start or a remote
     /// continuation has no such row. The public send reply remains the thread ID string.
     pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
-        self.submit_prompt(req, None, None)?
+        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
@@ -1383,12 +1384,6 @@ impl Api {
     }
 
     /// Desktop has no open chat to drain queued turns. Keep only its own receipts, in insertion order.
-    pub fn v2_send_desktop(&self, req: V2PromptRequest) -> R<String> {
-        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
-            .map(|(tid, _)| tid.to_string())
-            .ok_or_else(|| "A turn is already starting on this thread.".into())
-    }
-
     async fn drain_steers(weak: std::sync::Weak<Api>, tid: i64) {
         while let Some(api) = weak.upgrade() {
             let Some(live) = api.live.get() else { return };
