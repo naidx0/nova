@@ -618,6 +618,12 @@ for line in turns:
                 _said = ", ".join(f"{k}: {v}" for k, v in ((_r.get("updatedInput") or {}).get("answers") or {}).items())
                 out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said or "No answer.", "is_error": not _said}]}})
                 _pause()
+        # "NARRATE UNTIL <path>": after its last call it says one more line and holds there until that file exists (two
+        # minutes at most), so a capture can shoot a live turn talking after a step, then lets the answer come.
+        _hold = _re.search(r"\bNARRATE UNTIL (\S+)", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S))
+        if _hold:
+            out({"type": "assistant", "message": {"id": f"msg_{n}h", "content": [{"type": "text", "text": "Nothing matched, so the brief starts from the notes alone. "}]}})
+            pace(120000, _hold.group(1))
         if _asks:
             out({"type": "assistant", "message": {"id": f"msg_{n}n9", "content": [{"type": "text", "text": "Reading the notes once more."}]}})
             _pause()
