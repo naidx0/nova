@@ -898,6 +898,7 @@ fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
     assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
 }
 
+#[cfg(test)]
 #[test]
 fn reimport_recovers_usage_without_transcript_folders() {
     for provider in ["opencode", "antigravity"] {

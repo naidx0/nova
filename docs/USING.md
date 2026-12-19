@@ -328,6 +328,10 @@ In **Command Center > Usage**, choose **Tokens**, then **Account** under **Break
 or 7, 30 or 90 days. The table ranks accounts by tokens processed on this computer. Removing an account or
 turning off its provider excludes its usage from the table and the totals.
 
+A new private account starts with no usage, even if you reuse a name. When you add the CLI's own profile
+again, Nova restores usage it can trace to that profile on this computer. That history can span several
+sign-ins if you switched accounts inside the CLI.
+
 The API estimate includes only tokens with a known price. A partial estimate lists how many tokens are unpriced.
 **Unpriced** means Nova has no price for any of that account's usage in the range.
 
