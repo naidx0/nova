@@ -13334,15 +13334,26 @@ mod tests {
 
     #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
-        continue_on_owner(false);
+        continue_on_owner(ReplyCase::Original);
     }
 
     #[test]
     fn v2_reply_on_a_copy_refuses_a_worktree_before_spawning_in_the_checkout() {
-        continue_on_owner(true);
+        continue_on_owner(ReplyCase::Worktree);
     }
 
-    fn continue_on_owner(worktree: bool) {
+    #[test]
+    fn v2_reply_on_a_copy_cannot_launch_after_its_thread_id_is_reused_during_a_slot_wait() {
+        continue_on_owner(ReplyCase::Reused);
+    }
+
+    enum ReplyCase {
+        Original,
+        Worktree,
+        Reused,
+    }
+
+    fn continue_on_owner(case: ReplyCase) {
         use super::super::commands::run_thread;
 
         let Pair {
@@ -13431,7 +13442,44 @@ mod tests {
         *store.lock().unwrap() = s;
         let live = desktop.live.get().unwrap();
         let peers = live.peers.get().unwrap().clone();
-        if worktree {
+        if matches!(case, ReplyCase::Reused) {
+            let slots = sequence_core::agent_slots::global();
+            let held: Vec<_> = std::iter::from_fn(|| slots.try_acquire(0)).collect();
+            super::super::commands::start_run(live, peers.clone(), run);
+            assert!(pump_until(&api, &desktop, &mut now, || events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, _)| n == "thread://agent_slot")));
+            assert!(desktop.thread_delete(original).unwrap());
+            let replacement = {
+                let s = store.lock().unwrap();
+                let id = s
+                    .create_thread_as("New", "claude", None, "chat", folder.to_str())
+                    .unwrap();
+                assert_eq!(id, original);
+                assert!(!s.placed_run(id).unwrap());
+                assert_ne!(s.sync_uid("thread", &id.to_string()).unwrap(), uid);
+                id
+            };
+            drop(held);
+            assert!(pump_until(&api, &desktop, &mut now, || heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, _)| n == "peers://device_done")));
+            assert!(
+                !laptop_spawns(desktop_data.path()).exists(),
+                "an old reply launched in replacement thread {replacement}"
+            );
+            assert!(heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, v)| n == "peers://device_done" && v["ok"] == false));
+            return;
+        }
+        if matches!(case, ReplyCase::Worktree) {
             let separate = tempfile::tempdir().unwrap();
             assert_ne!(separate.path(), folder);
             assert!(store
