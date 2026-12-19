@@ -2397,6 +2397,45 @@ mod tests {
             replies(&got),
             [("Looking now.".to_string(), vec!["commentary".to_string()])]
         );
+
+        // A response that stops with end_turn is not the answer until the turn ends: a Stop hook or the CLI itself can
+        // go on to more work, and only the turn's result says the last words were the answer.
+        let pending = Mutex::new(HashMap::new());
+        let response = |id: &str, said: &str, stop: &str| {
+            vec![
+                partial(
+                    json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","content":[]}}),
+                ),
+                partial(
+                    json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+                ),
+                partial(
+                    json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":said}}),
+                ),
+                partial(json!({"type":"content_block_stop","index":0})),
+                partial(json!({"type":"message_delta","delta":{"stop_reason":stop}})),
+                partial(json!({"type":"message_stop"})),
+            ]
+        };
+        let lines: Vec<String> = [
+            response("m6", "The brief is ready.", "end_turn"),
+            vec![call("m7", "t7"), result("t7")],
+            response("m8", "June leads.", "end_turn"),
+            vec![done.to_string()],
+        ]
+        .concat();
+        let got: Vec<AgentEvent> = lines.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            replies(&got),
+            [
+                ("The brief is ready.".to_string(), vec![]),
+                (
+                    "\n\nJune leads.".to_string(),
+                    vec!["final_answer".to_string()]
+                ),
+            ],
+            "{got:?}"
+        );
     }
 
     fn partial(event: Value) -> String {
