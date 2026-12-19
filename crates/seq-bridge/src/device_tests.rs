@@ -1504,10 +1504,22 @@ fn unreadable_profile(raw: &str) {
     {
         let db = a.api.store.lock().unwrap();
         assert_eq!(db.kv("desktop.preferences").unwrap().as_deref(), Some(raw));
-        db.set_kv("desktop.preferences", r#"{"profile":{"name":"A/B"}}"#)
-            .unwrap();
+        if raw == "{" {
+            db.set_kv("desktop.preferences", r#"{"profile":{"name":"A/B"}}"#)
+                .unwrap();
+        }
+    }
+    let profile = call(&a, "settings", json!({})).unwrap()["profile"].clone();
+    if raw == r#"{"profile":false}"# {
+        choices(&a, json!({"profile":{"portrait":"black"}}));
+    } else if raw != "{" {
+        save_name(&a, "River");
+        assert_eq!(room_card_name(&a, &guest, &thread), "River");
+        choices(&a, json!({"profile":{}}));
     }
     assert_eq!(room_card_name(&a, &guest, &thread), "Me");
+    assert!(profile.is_null() || profile.is_object());
+    assert!(profile["name"].is_null() || profile["name"].is_string());
     stop(a);
     stop(guest);
 }
