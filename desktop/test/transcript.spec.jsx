@@ -1392,3 +1392,17 @@ test.each([true, false])("finished stream flushes a pending paragraph with saved
   expect(host.querySelector("article").textContent).toBe(line);
   expect(host.querySelector("article.streaming")).toBeNull();
 });
+
+test("done between frames finishes the paragraph without replacing selected words", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} />));
+  await render("Hello", true);
+  const line = "Hello from the last frame before completion";
+  await render(line, true);
+  const node = host.querySelector("p").firstChild;
+  window.getSelection().setBaseAndExtent(node, 0, node, 5);
+  await render(line, false);
+  expect(host.textContent).toBe(line);
+  expect(window.getSelection().toString()).toBe("Hello");
+  expect(host.querySelector("p").firstChild).toBe(node);
+});
