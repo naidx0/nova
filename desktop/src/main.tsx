@@ -1234,7 +1234,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         report("Engine disconnected. Restart Nova.");
       }
       if (topic === "thread://archived" && payload?.archived !== false &&
-        String(payload?.thread_id) === opened.current) queued.current = undefined;
+        String(payload?.thread_id) === opened.current) queries.cancelSubmissions();
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1411,6 +1411,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       setCaret(undefined);
       return;
     }
+    const session = queries.submissionSession;
     const version = draftVersion.current;
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
@@ -1436,6 +1437,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
+      if (session !== queries.submissionSession || place.current.visit !== visit) return;
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;

@@ -79,6 +79,10 @@ export class QueryStore {
     return this.session;
   }
 
+  cancelSubmissions() {
+    this.session = Symbol();
+  }
+
   get speakers() {
     return Object.fromEntries(this.authors);
   }
@@ -237,8 +241,6 @@ export class QueryStore {
     } else {
       this.authors.clear();
       if (active) {
-        // Account changes, disconnects and cascading deletions can reuse the current thread id.
-        this.session = Symbol();
         this.pending.clear();
         this.turns.clear();
         this.streams.forEach((_, key) => this.publish(key));
@@ -353,6 +355,9 @@ export class QueryStore {
       : this.account;
     const changed = person !== this.account;
     if (topic === "offline" || changed) {
+      // The first status describes the current session. A later switch can reuse its thread ids.
+      if (topic !== "connect://status" || this.account !== undefined || !payload.signed_in)
+        this.cancelSubmissions();
       if (topic === "offline") this.offline = true;
       this.account = person;
       // Advance every detail generation, including detached reads, on either side of sign-in.
@@ -375,7 +380,10 @@ export class QueryStore {
         }
       } else if (id) this.forget(id);
       // Deletion cascades to descendants whose IDs can be reused. The event only names the root.
-      if (topic === "thread://deleted") this.forget(undefined, true);
+      if (topic === "thread://deleted") {
+        this.cancelSubmissions();
+        this.forget(undefined, true);
+      }
       return this.refresh(["home", "archived_threads"]);
     }
     if (topic === "thread://report" || topic === "thread://settlement") {

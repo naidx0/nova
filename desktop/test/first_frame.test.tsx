@@ -117,7 +117,11 @@ before(async () => {
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
     ipcMain.handle("roomLink", () => theme === "dark" ? "sequence://join/abcd-efgh-ijkl-mnop" : undefined);
     ipcMain.handle("connectLink", () => {});
-    ipcMain.handle("saveImage", () => "/studio/image.png");
+    ipcMain.handle("saveImage", async () => {
+      global.savingImage = true;
+      await global.imageGate;
+      return "/studio/image.png";
+    });
     global.reads = 0;
     ipcMain.handle("clipboardImage", () => { global.reads++; return null; });
     app.whenReady().then(() => {
@@ -514,9 +518,30 @@ test("a loading thread keeps the Send button's steer on the running thread", asy
   await app.evaluate(() => (globalThis as any).finish());
 });
 
+// A main-process RPC can overtake webContents.send. Release the blocked read only after delivery.
+async function deliver(pair: Awaited<ReturnType<typeof threadPair>>, events: object[]) {
+  await pair.page.evaluate(() => {
+    const unlisten = window.nova.listen(({ topic }) => {
+      if (topic !== "test://delivered") return;
+      unlisten();
+      document.documentElement.dataset.delivered = "yes";
+    });
+  });
+  await pair.app.evaluate(({ BrowserWindow }, events) => {
+    const win = BrowserWindow.getAllWindows()[0].webContents;
+    for (const event of events) win.send("event", event);
+    win.send("event", { topic: "test://delivered" });
+  }, events);
+  await pair.page.waitForFunction(() => document.documentElement.dataset.delivered === "yes");
+}
+
+const switched = ["a", "b"].map(id => ({ topic: "account://changed", payload: { signed_in: true, person: { id } } }));
+const archivedThread = (archived: boolean) => ({ topic: "thread://archived", payload: { thread_id: 1, archived } });
+
 for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry while offline", "account switch", "archive and restore", "ancestor deletion"]) {
   test("a loading thread drops the pending send after " + cancel, async t => {
-    const { app, page, box, visit, release } = await loadingThread(t);
+    const pair = await loadingThread(t);
+    const { app, page, box, visit, release } = pair;
     if (cancel === "edit") {
       await box.fill("changed");
       await box.fill("first");
@@ -525,14 +550,9 @@ for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry whil
       await visit("2");
       await visit("1");
     } else if (["account switch", "archive and restore", "ancestor deletion"].includes(cancel)) {
-      await app.evaluate(({ BrowserWindow }, reason) => {
-        const win = BrowserWindow.getAllWindows()[0].webContents;
-        if (reason === "account switch") {
-          for (const id of ["a", "b"]) win.send("event", { topic: "account://changed", payload: { signed_in: true, person: { id } } });
-        } else if (reason === "archive and restore") {
-          for (const archived of [true, false]) win.send("event", { topic: "thread://archived", payload: { thread_id: "1", archived } });
-        } else win.send("event", { topic: "thread://deleted", payload: { thread_id: "2" } });
-      }, cancel);
+      await deliver(pair, cancel === "account switch" ? switched :
+        cancel === "archive and restore" ? [true, false].map(archivedThread) :
+          [{ topic: "thread://deleted", payload: { thread_id: 2 } }]);
     } else {
       if (cancel === "error") {
         await app.evaluate(() => (globalThis as any).failDetail());
@@ -553,13 +573,40 @@ for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry whil
   });
 }
 
-test("a loading thread keeps the pending send when another thread is archived", async t => {
-  const { app, release } = await loadingThread(t);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("event",
-    { topic: "thread://archived", payload: { thread_id: "2", archived: true } }));
-  await release();
-  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
-  await app.evaluate(() => (globalThis as any).finish());
+for (const change of ["initial status", "unrelated archive"]) {
+  test("a loading thread keeps the pending send after " + change, async t => {
+    const pair = await loadingThread(t);
+    await deliver(pair, change === "initial status" ? [{ ...switched[0], topic: "connect://status" }] :
+      [{ topic: "thread://archived", payload: { thread_id: 2, archived: true } }]);
+    await pair.release();
+    assert.deepEqual(await pair.app.evaluate(() => (globalThis as any).sends), ["first"]);
+    await pair.app.evaluate(() => (globalThis as any).finish());
+  });
+}
+
+test("an archive while saving an image cancels dispatch", async t => {
+  const pair = await threadPair(t);
+  const { app, page, visit, box } = pair;
+  await visit("1");
+  await box.fill("first");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.imageGate = new Promise(resolve => engine.releaseImage = resolve);
+  });
+  await box.evaluate(el => {
+    const data = new DataTransfer();
+    data.items.add(new File(["image"], "image.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Remove image.png" }).waitFor();
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  await deliver(pair, [true, false].map(archivedThread));
+  assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
+  await app.evaluate(() => (globalThis as any).releaseImage());
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+  assert.equal(await box.inputValue(), "first");
 });
 
 async function pendingSend(t: TestContext, from: "1" | "new") {
