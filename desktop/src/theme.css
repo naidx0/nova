@@ -1185,7 +1185,8 @@ header .tb[aria-pressed="true"] {
   height: auto !important;
 }
 .chat {
-  padding: 0 28px 10px;
+  --chat-inset: 28px;
+  padding: 0 var(--chat-inset) 10px;
   container-type: inline-size;
 }
 .measure {
@@ -1722,8 +1723,8 @@ footer[inert] {
    edge, so the scrollbar runs along that edge, outside the text; its padding and
    a gutter make up the chat's, so the column is exactly the composer's width. */
 .transcript {
-  margin-inline: -28px;
-  padding: 28px 22px 48px;
+  margin-inline: calc(-1 * var(--chat-inset));
+  padding: 28px calc(var(--chat-inset) - 6px) 48px;
   overflow-anchor: none;
   user-select: text;
   scrollbar-gutter: stable both-edges;
@@ -4990,11 +4991,11 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 }
 /* Docked, the transcript still scrolls up to Overview's edge, its column centred on the pane. */
 .chat[data-beside] {
-  padding-inline: calc(28px + var(--ow));
+  padding-inline: calc(var(--chat-inset) + var(--ow));
 }
 .chat[data-beside] .transcript {
-  margin-left: calc(-28px - var(--ow));
-  padding-left: calc(22px + var(--ow));
+  margin-left: calc(-1 * var(--chat-inset) - var(--ow));
+  padding-left: calc(var(--chat-inset) - 6px + var(--ow));
 }
 
 .overview {
@@ -5966,7 +5967,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
 }
 @media (max-width: 1150px) {
   .chat {
-    padding-inline: 16px;
+    --chat-inset: 16px;
   }
   .setup {
     gap: 0;
@@ -5980,7 +5981,7 @@ header .tb.actionsButton[data-state="failed"] > svg {
     padding-inline: 20px;
   }
   .chat {
-    padding-inline: 14px;
+    --chat-inset: 14px;
   }
 }
 
