@@ -40,6 +40,8 @@ export function resolveFileRef(text: string, files: readonly string[]): FileRef 
   const ref = !/\s/.test(text.trim()) && parseRef(text);
   return ref ? listed(ref, files) : null;
 }
+// Markdown percent-encodes backslashes before the URL filter and link renderer see a Windows path.
+export const fileUrlOrDrive = /^(?:file:|[a-z]:(?:[\\/]|%5c))/i;
 // A Markdown link's target as a file of the project in `root`: a path from the folder, percent-encoded or not, a
 // `file:` URL or an absolute path inside it. A listed file wins as for a chip; any other path inside the folder names
 // itself (a file the list leaves out, an ignored one), and the engine keeps every read inside the folder. An absolute
