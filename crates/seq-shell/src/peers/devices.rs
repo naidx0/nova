@@ -13981,6 +13981,15 @@ mod tests {
     /// hears why.
     #[test]
     fn a_linked_computer_refuses_a_folder_that_is_no_longer_the_reported_repository() {
+        check_linked_checkout(true);
+    }
+
+    #[test]
+    fn a_joined_computer_runs_selected_checkout_without_a_default_work_folder() {
+        check_linked_checkout(false);
+    }
+
+    fn check_linked_checkout(set_default: bool) {
         let net = MemNetwork::new();
         let Pair {
             home,
@@ -14014,9 +14023,13 @@ mod tests {
         checkout(same.path(), "https://github.com/acme/comet.git");
         checkout(swapped.path(), "https://github.com/fork/comet.git");
         laptop.set_runner(true);
-        laptop
-            .choose_device_folder(same.path().to_path_buf(), now)
-            .unwrap();
+        if set_default {
+            laptop
+                .choose_device_folder(same.path().to_path_buf(), now)
+                .unwrap();
+        } else {
+            assert!(laptop.dev.folder.is_none());
+        }
         laptop.set_device_agents(vec![(
             "claude".into(),
             "Claude Code".into(),
