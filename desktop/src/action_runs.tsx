@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal as Xterm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -91,6 +91,15 @@ export function TerminalTool(props: TerminalProps) {
 
 function ProjectTerminal({ scope, theme, run, open }: TerminalProps) {
   const [folder, setFolder] = useState<string>();
+  // Terminal is also available without the header's Actions control.
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const showRun = (panel: Panel) => {
+    if (active.current) open(panel);
+  };
   const [pick, choose] = useState<number | "shell">(run ?? "shell");
   useEffect(() => {
     if (scope.session) return;
@@ -137,7 +146,7 @@ function ProjectTerminal({ scope, theme, run, open }: TerminalProps) {
       <div className="shellPane" hidden={!!shown}>
         <Console scope={scope} theme={theme} />
       </div>
-      {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, open, shown.folder)} />}
+      {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, showRun, shown.folder)} />}
     </>
   );
 }
