@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
+import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
@@ -41,10 +41,12 @@ export function openLink(href: string, follow: (url: string) => void, files: Pro
   const hit = files && linkedFile(href, files.list, files.root);
   if (hit) files.open(hit.path, hit.line);
 }
-// A link's words, when they are plain text.
-const textOf = (children: React.ReactNode) =>
-  typeof children === "string" ? children
-    : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : undefined;
+// A destination warning must survive emphasis and code spans without flattening their display.
+function textOf(children: React.ReactNode): string {
+  if (typeof children === "string") return children;
+  if (Array.isArray(children)) return children.map(textOf).join("");
+  return isValidElement<React.PropsWithChildren>(children) ? textOf(children.props.children) : "";
+}
 // A link that names something wears its mark before its words: a GitHub page, a file by its format, a folder. Written
 // as its own address it reads as the short name (a pull request's number, `notes.md:12`) and copies as the address
 // (copyWritten). Words that hide the host it opens get that host beside them; a file the project cannot open is marked
@@ -54,7 +56,10 @@ function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }
     files = useContext(ProjectFiles);
   const text = textOf(children);
   const face = linkFace(href, text, files);
-  const words = face?.label ?? text;
+  const plain = typeof children === "string" || (Array.isArray(children) && children.every(c => typeof c === "string"));
+  const words = plain ? face?.label ?? text : undefined;
+  const folder = face?.mark === "folder";
+  const disabled = face?.missing || folder;
   const Mark = face?.mark && marks[face.mark];
   const mark = Mark && <Mark className="linkMark" />;
   // The mark keeps the first letter on its line, so it never ends one alone.
@@ -62,14 +67,15 @@ function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }
   return (
     <a
       href={href}
-      title={face?.missing ? "Not in this project: " + face.title : face?.title ?? href}
+      title={face?.missing ? "Not in this project: " + face.title : folder ? "Folder: " + face.title : face?.title ?? href}
       className={face ? "mdLink" : undefined}
       data-mark={face?.mark}
-      aria-disabled={face?.missing}
-      data-copy={face?.label === undefined ? undefined : text}
+      aria-disabled={disabled || undefined}
+      data-copy={!plain || face?.label === undefined ? undefined : text}
+      tabIndex={disabled ? -1 : undefined}
       onClick={(e) => {
         e.preventDefault();
-        openLink(href, follow, files);
+        if (!disabled) openLink(href, follow, files);
       }}
     >
       {mark && first ? (
@@ -94,6 +100,7 @@ export function copyWritten(e: Pick<React.ClipboardEvent<HTMLElement>, "currentT
     picked = doc.getSelection();
   if (!picked || picked.isCollapsed || !picked.rangeCount) return;
   const part = picked.getRangeAt(0).cloneContents();
+  for (const hint of part.querySelectorAll(".linkHost")) hint.remove();
   const short = part.querySelectorAll<HTMLElement>("[data-copy]");
   if (!short.length) return;
   const rich = doc.createElement("div");

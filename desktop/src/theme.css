@@ -1966,6 +1966,7 @@ article .chipMark {
 }
 /* The host a link really opens, beside words that name another: it reads as the warning it is. */
 article .linkHost {
+  user-select: none;
   margin-left: var(--space-6);
   font: var(--f12) var(--mono);
   color: var(--warn);

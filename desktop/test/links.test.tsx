@@ -148,6 +148,17 @@ test("a disguised link shows its real host inside the link, and a link out of th
     /<a href="..\/secret.env" title="Not in this project: ..\/secret.env" class="mdLink" data-mark="file" aria-disabled="true" data-copy="..\/secret.env">/);
 });
 
+test("formatting cannot hide the actual destination or turn folders into file actions", () => {
+  for (const words of ["`https://github.com/acme`", "**paypal.com**", "git**hub**.com"]) {
+    assert.match(html("[" + words + "](https://evil.example/login)"), /<span class="linkHost">evil.example<\/span>/);
+  }
+  assert.doesNotMatch(html("[**github.com**](https://github.com/acme)"), /linkHost/);
+  assert.match(html("[**github.com**](https://github.com/acme)"), /<strong>github.com<\/strong>/);
+  for (const folder of ["drone-rl-3d", "drone-rl-3d/"]) {
+    assert.match(html("[folder](" + folder + ")"), /data-mark="folder" aria-disabled="true"/);
+  }
+});
+
 test("commands and addresses in code stay code, never links", () => {
   const out = html("Run `gh pr view https://github.com/acme/rocket/pull/480` or `open README.md --app x`.\n\n```sh\ncurl https://github.com/acme/rocket/pull/480\ncat README.md\n```");
   assert.doesNotMatch(out, /<a /);
@@ -200,4 +211,10 @@ test("copying a reply gives back the addresses its short labels stand for, and l
   assert.deepEqual(copy(), { data: {}, stopped: false });
   doc.getSelection()!.removeAllRanges();
   assert.deepEqual(copy(), { data: {}, stopped: false });
+  article.innerHTML = html("See [github.com](https://evil.example/) and https://github.com/acme/rocket/pull/480");
+  range.selectNodeContents(article.querySelector("p")!);
+  doc.getSelection()!.addRange(range);
+  const mixed = copy().data;
+  assert.equal(mixed["text/plain"], "See github.com and https://github.com/acme/rocket/pull/480");
+  assert.doesNotMatch(mixed["text/html"], /linkHost/);
 });

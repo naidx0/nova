@@ -417,8 +417,8 @@ Never recolour it with an accent, stretch it or add effects.
   on hover and on keyboard focus, and a copy gives back the address as written.
 - A link whose words name another host than the one it opens, with a name before `@`, or with a host in look-alike
   letters shows the host it opens beside its words in Geist Mono `--warn`. Only `github.com` itself wears the GitHub
-  mark. A file link that leaves the project is drawn quiet in `--t3` with a dotted underline and opens nothing. A plain
-  web link keeps no mark.
+  mark. Formatting the words as code or emphasis keeps the warning visible. The warning stays out of copied text.
+  Folders and files outside the project use `--t3` and a dotted underline while unavailable. A plain web link keeps no mark.
 
 ### Settings and live views
 
