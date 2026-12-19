@@ -757,6 +757,8 @@ test("only a local picker can write a speed, including when a remote thread is o
   const speed = page.getByRole("radiogroup", { name: "Speed" });
   const writes = () => app.evaluate(() => (globalThis as any).speedWrites);
   await model.click();
+  // A hidden Windows window can deliver its first stable frame well after the picker opens.
+  await page.waitForFunction(() => document.querySelector(".picker")?.getAnimations().length === 0);
   await speed.getByRole("radio", { name: /Fast/ }).click({ timeout: 3000 });
   await page.keyboard.press("Escape");
   const local = [{ provider: "codex", model: "other", speed: "fast", machine: "local", thread_id: undefined }];
