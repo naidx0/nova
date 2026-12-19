@@ -2535,13 +2535,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
-                    speed={keptSpeed(models.data?.defaults, provider, model)}
-                    pickSpeed={(speed) =>
+                    speed={model ? keptSpeed(models.data?.defaults, provider, model) : ""}
+                    pickSpeed={model && ((speed) =>
                       rpc("v2_set_model_speed", { provider: provider.id, model: model.id, speed }).then(
                         () => queries.refresh(["models"]),
                         (e) => notice.background("fail", reason(e)),
                       )
-                    }
+                    )}
                     close={() => {
                       menu("");
                       showModes(false);
