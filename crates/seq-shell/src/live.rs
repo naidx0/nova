@@ -1200,6 +1200,7 @@ impl Live {
                     .await;
                 return failed_open(open_guard, error).await;
             }
+            self.require_provider(agent)?;
             if let Some(warm) = self.take_warm(key, run_id, resume.clone()).await {
                 if let Some(guard) = open_guard {
                     guard.disarm();
@@ -1322,7 +1323,7 @@ impl Live {
             // A run another of the person's computers placed in a folder here starts only in a folder this computer
             // still shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
             crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)?;
-            open_native_session(spec).await
+            open_native_session(spec, Some(self)).await
         };
         let (session, resumed) = match started.await {
             Ok(opened) => opened,
@@ -1391,7 +1392,14 @@ async fn failed_open<T>(open_guard: Option<RunGuard>, error: String) -> Result<T
     Err(error)
 }
 
-async fn open_native_session(mut spec: SessionSpec) -> Result<(Box<dyn Session>, bool), String> {
+async fn open_native_session(
+    mut spec: SessionSpec,
+    live: Option<&Live>,
+) -> Result<(Box<dyn Session>, bool), String> {
+    // A slot wait or a rejected resume can outlast the person's choice.
+    if let Some(live) = live {
+        live.require_provider(&spec.account.provider)?;
+    }
     // Each driver settles a resume before any prompt (Codex `thread/resume`, ACP `session/load`, Claude's own
     // transcript of the session) and fails its start when it cannot confirm it.
     let requested_resume = spec.resume.is_some();
@@ -1401,6 +1409,9 @@ async fn open_native_session(mut spec: SessionSpec) -> Result<(Box<dyn Session>,
             // A rejected resume has not started a turn, so retrying once as a new session is safe.
             // The consumed token cannot be replayed, and callers must send packed history.
             spec.resume = None;
+            if let Some(live) = live {
+                live.require_provider(&spec.account.provider)?;
+            }
             seq_providers::open(spec)
                 .await
                 .map(|session| (session, false))

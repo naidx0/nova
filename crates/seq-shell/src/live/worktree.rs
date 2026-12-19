@@ -795,7 +795,8 @@ impl Live {
         let prompt = sequence_core::writing::prompt(&instructions, title, &change);
         let account = self.account_for(tid, agent);
         let _active = ACTIVE.begin(agent);
-        let raw = crate::naming::ask_raw(program, account, args, &prompt, WRITE_WAIT).await?;
+        let raw =
+            crate::naming::ask_on(Some(self), program, account, args, &prompt, WRITE_WAIT).await?;
         sequence_core::writing::clean(&raw)
     }
 
