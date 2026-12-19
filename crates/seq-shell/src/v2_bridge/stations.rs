@@ -511,8 +511,8 @@ impl V2UsageSnapshot {
 }
 
 /// A [`V2UsageSnapshot`] taken a row at a time, in the rows' order: the rows need not be held.
-struct UsageTally<'a> {
-    accounts: BTreeMap<(&'a str, &'a str), AccountUsage>,
+struct UsageTally {
+    accounts: Vec<AccountUsage>,
     start: i64,
     now: i64,
     daily: Vec<u64>,
@@ -520,10 +520,10 @@ struct UsageTally<'a> {
     periods: [seq_usage::CostTally; 3],
 }
 
-impl<'a> UsageTally<'a> {
+impl UsageTally {
     fn new(now: i64) -> Self {
         UsageTally {
-            accounts: BTreeMap::new(),
+            accounts: Vec::new(),
             start: now - 90 * DAY_MS,
             now,
             daily: vec![0; 90],
@@ -532,15 +532,19 @@ impl<'a> UsageTally<'a> {
         }
     }
 
-    fn enable(&mut self, provider: &'a str, id: &'a str, label: &str) {
-        self.accounts
-            .entry((provider, id))
-            .or_insert_with(|| AccountUsage {
+    fn enable(&mut self, provider: &str, id: &str, label: &str) {
+        if !self
+            .accounts
+            .iter()
+            .any(|a| a.account_id == id && a.provider == provider)
+        {
+            self.accounts.push(AccountUsage {
                 provider: provider.into(),
                 account_id: id.into(),
                 account_label: label.into(),
                 ..Default::default()
             });
+        }
     }
 
     fn add(&mut self, e: seq_usage::EventRef<'_>) {
@@ -553,7 +557,11 @@ impl<'a> UsageTally<'a> {
             cost_usd,
         } = e;
         // Only accounts still enabled on this computer contribute to any total.
-        let Some(account) = self.accounts.get_mut(&(provider, account_id)) else {
+        let Some(account) = self
+            .accounts
+            .iter_mut()
+            .find(|a| a.account_id == account_id && a.provider == provider)
+        else {
             return;
         };
         if !(self.start..=self.now).contains(&ts) {
@@ -594,7 +602,7 @@ impl<'a> UsageTally<'a> {
             d90,
             daily: self.daily,
             daily_models: self.daily_models,
-            accounts: self.accounts.into_values().collect(),
+            accounts: self.accounts,
         }
     }
 }
