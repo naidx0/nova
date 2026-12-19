@@ -1920,7 +1920,8 @@ test("sidebar threads keep their agent's mark and the composer model button show
   // computer alone. It never shrinks while a long computer name truncates beside it.
   const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
   assert.ok(bottom, "the row's bottom line");
-  assert.match(bottom, /^\s*<Monitor \/>/);
+  // Linked rows lead with the owner's reported form. Only local rows always use Monitor.
+  assert.match(bottom, /^\s*<OwnerIcon \/>\s*<span className="truncate">\s*\{t\.machine_name \|\| "This computer"\}/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
   assert.equal(bottom.match(/<Glyph/g)?.length, 1);
   const mark = rule(".rowMeta .glyph");
