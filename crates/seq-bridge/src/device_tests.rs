@@ -799,6 +799,22 @@ fn turns_with(log: &std::path::Path, text: &str) -> Turns {
 
 #[test]
 fn removing_a_provider_while_waiting_for_slots_stops_both_the_turn_and_its_namer() {
+    // Agent slots belong to the whole process. No parallel test may return a slot mid-assertion.
+    const CHILD: &str = "NOVA_TEST_ISOLATED_PROVIDER_SLOTS";
+    if std::env::var_os(CHILD).is_none() {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        sequence_core::process::hide_console(&mut cmd);
+        let out = cmd.args(["--exact", "device_tests::removing_a_provider_while_waiting_for_slots_stops_both_the_turn_and_its_namer"])
+            .env(CHILD, "1")
+            .output().unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && log.contains("1 passed"),
+            "{log}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
     let (cli, log) = logged_codex(&root.path().join("bin"));
     let app = start_with(
