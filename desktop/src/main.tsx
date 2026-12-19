@@ -79,6 +79,7 @@ import {
   reason,
   keptSpeed,
   useQuery,
+  useEach,
   useLive,
   queries,
   tools,
@@ -511,9 +512,51 @@ function ProjectComputer({ host, origin, selected, choose }: {
     current={selected === p.path} onClick={() => choose(p.path)} />);
 }
 
-function groupLabel(t: Thread) {
-  // Keep forks distinct without displaying the host or a raw remote URL.
-  return t.repo?.match(/^git:[\w.-]+\/([\w.-]+\/[\w.-]+)$/)?.[1] || projectName(t.workspace);
+// A repository (`host/owner/repo`, the owner possibly `group/subgroup`) by its name. Its owner shows only when
+// another project shares that name, never the host or a raw remote URL.
+function repoLabel(remote: string, clash: boolean) {
+  const owner = remote.split("/").slice(1, -1).join("/");
+  return clash && owner ? owner + "/" + projectName(remote) : projectName(remote);
+}
+
+export function groupLabels(threads: MarkThread[]) {
+  const name = (t: MarkThread) => projectName(t.repo?.startsWith("git:") ? t.repo : t.workspace);
+  const keys = new Map<string, Set<string>>();
+  for (const t of threads) keys.set(name(t), (keys.get(name(t)) || new Set()).add(sidebarKey(t)));
+  return (t: MarkThread) => t.repo?.startsWith("git:") ? repoLabel(t.repo.slice(4), keys.get(name(t))!.size > 1) : name(t);
+}
+
+export type ProjectChoice = {
+  id: string; label: string; hint?: string; path?: string; origin?: string; hosts: { key: string; path: string }[];
+};
+// One choice per repository across this computer and the linked ones. This computer's checkouts keep a row each; a
+// repository found only elsewhere lists the computers that have it, in order. Folders without a remote stay on theirs.
+export function projectChoices(
+  local: { name: string; path: string; remote?: string | null }[],
+  linked: { key: string; name: string; projects?: Checkouts["projects"] }[],
+): ProjectChoice[] {
+  const rows: { name: string; path?: string; remote?: string; hosts: ProjectChoice["hosts"]; on: string[] }[] =
+    local.map(p => ({ name: p.remote ? projectName(p.remote) : p.name, path: p.path, remote: p.remote || undefined, hosts: [], on: [] }));
+  for (const host of linked) for (const p of host.projects || []) {
+    if (!p.remote || !p.path.trim() || local.some(l => l.remote === p.remote)) continue;
+    let row = rows.find(r => !r.path && r.remote === p.remote);
+    if (!row) rows.push(row = { name: projectName(p.remote), remote: p.remote, hosts: [], on: [] });
+    if (!row.hosts.some(h => h.key === host.key)) {
+      row.hosts.push({ key: host.key, path: p.path });
+      row.on.push(host.name);
+    }
+  }
+  return rows.map(r => {
+    const same = rows.filter(q => q.name === r.name);
+    return {
+      id: r.path ?? "git:" + r.remote,
+      label: r.remote ? repoLabel(r.remote, same.some(q => q.remote !== r.remote)) : r.name,
+      hint: !r.path ? r.on.join(", ") : same.some(q => q !== r && q.path && q.remote === r.remote) ? r.path : undefined,
+      path: r.path,
+      origin: r.remote,
+      hosts: r.hosts,
+    };
+  });
 }
 
 export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>) {
@@ -949,25 +992,22 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const remote = !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
   const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
   const remoteStart = newThread && remote;
-  const localPath = project || home.projects[0]?.path;
-  const checkouts = useQuery<Checkouts>(newThread && localPath ? "project_checkouts" : "", {}, rev,
+  // A repository chosen from another computer's projects, with no checkout here.
+  const [elsewhere, away] = useState<string>();
+  const localPath = elsewhere ? undefined : project || home.projects[0]?.path;
+  const checkouts = useQuery<Checkouts>(newThread && home.projects.length ? "project_checkouts" : "", {}, rev,
     { workspace: JSON.stringify(home.projects.map(p => p.path)) });
   const checkoutByPath = useMemo(() => new Map(checkouts.data?.projects?.map(p => [p.path, p])), [checkouts.data]);
   const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
-  const origin = localCheckout?.remote;
+  const origin = elsewhere || localCheckout?.remote;
   const projectTitle = origin ? projectName(origin) : "";
-  const projectOptions = useMemo(() => {
-    const choices = home.projects.map(({ name, path }) => {
-      const remote = checkoutByPath.get(path)?.remote;
-      return { path, remote, name: remote ? projectName(remote) : name };
-    });
-    return choices.map(p => {
-      const same = choices.filter(q => q.name === p.name);
-      const label = same.length > 1 && p.remote ? p.remote.split("/").slice(1).join("/") : p.name;
-      const hint = same.some(q => q.path !== p.path && q.remote === p.remote) ? p.path : undefined;
-      return { path: p.path, label, hint };
-    });
-  }, [home.projects, checkoutByPath]);
+  // Each linked computer's projects, read once per visit and again when a picker opens.
+  const linkedHosts = machines.filter(m => !m.this && m.online && (!m.connection || m.state === "Active"));
+  const linked = useEach<Checkouts>(newThread ? "env_call" : "", linkedHosts.map(m => projectList(m.key)));
+  const projectOptions = useMemo(() => projectChoices(
+    home.projects.map(p => ({ ...p, remote: checkoutByPath.get(p.path)?.remote })),
+    linkedHosts.map((m, i) => ({ key: m.key, name: m.name, projects: linked.answers[i]?.data?.projects })),
+  ), [home.projects, checkoutByPath, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
   const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
   function changeDestination(key: string, selected?: typeof destination) {
     // Enter applies to the project and computer the person saw at that moment.
@@ -975,6 +1015,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     locate(selected);
     computer(key);
     menu("");
+  }
+  function chooseProject(p: ProjectChoice) {
+    const host = p.hosts[0];
+    if (p.path || !p.origin || !host) {
+      changeDestination("local");
+      away(undefined);
+      if (p.path) repo(p.path);
+      return;
+    }
+    // Only another computer has it: start there, in its checkout.
+    branch(false);
+    away(p.origin);
+    changeDestination(host.key, { key: host.key, origin: p.origin, path: host.path });
   }
   const MachineIcon = machineIcon(machine === "local" ? localForm || "monitor" : chosen?.form);
   // Host paths are opaque here. Only the send RPC gets one, never local project tools.
@@ -1592,7 +1645,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
   const canQueue = writable && !remoteStart && !ready && !failed && (hasDraft || !!pendingPastes);
-  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) &&
+  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) && !(elsewhere && !remote) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
     if (failed || !writable) queued.current = undefined;
@@ -1637,7 +1690,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           call<Checkouts>("env_call", projectList(machine)),
         ]);
         if (session.aborted || place.current.visit !== visit || selection !== placement.current || draftVersion.current !== version) return;
-        if (!local.projects.some(p => p.path === localPath && p.remote === destination.origin) ||
+        if ((!elsewhere && !local.projects.some(p => p.path === localPath && p.remote === destination.origin)) ||
             !host.projects.some(p => p.path === path && p.remote === destination.origin)) {
           queries.refresh(["project_checkouts"]);
           throw Error("The checkout changed. Choose the computer again.");
@@ -1752,6 +1805,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)));
     });
   }
+  const groupLabel = groupLabels(rows);
   function shelf(s: string, i: number) {
     const items = rows.filter((t) => (t.pinned ? 0 : t.settled ? 2 : 1) === i);
     if (!items.length) return null;
@@ -1938,6 +1992,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   };
   function useProject(path: string) {
     editDraft();
+    away(undefined);
     repo(path);
     queries.refresh(["home"]);
     computer("local");
@@ -2604,6 +2659,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               {detail.data?.imported ? (
                 <Suspense fallback={null}>
                   <ImportedThread source={detail.data.imported} messages={messages} start={draft => {
+                    away(undefined);
                     repo(detail.data?.imported?.folder ?? current?.folder);
                     computer("local");
                     branch(false);
@@ -2669,9 +2725,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ) : (
                       <button data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={e => {
                         anchorSetup(under(e.currentTarget));
+                        linked.refresh();
                         menu("Project");
                       }}>
-                        {localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle, repo: "git:" + origin, folder: localPath } : localPath).mark} /> : <Repo />}
+                        {origin || localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle, repo: "git:" + origin, folder: localPath ?? "" } : localPath!).mark} /> : <Repo />}
                         <span className="truncate">
                           {projectTitle || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
                         </span>
@@ -2681,6 +2738,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     <i aria-hidden />
                     <button data-trigger aria-expanded={popup === "Machine"} onClick={e => {
                         anchorSetup(under(e.currentTarget));
+                        linked.refresh();
                         menu("Machine");
                       }}>
                       <MachineIcon />
@@ -2709,16 +2767,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     <div className="menu-h">Repository</div>
                     {projectOptions.map((p) => (
                       <Item
-                        key={p.path}
+                        key={p.id}
                         icon={Repo}
                         label={p.label}
                         hint={p.hint}
                         title={p.path}
-                        current={p.path === localPath}
-                        onClick={() => {
-                          changeDestination("local");
-                          repo(p.path);
-                        }}
+                        current={p.path ? p.path === localPath : p.origin === elsewhere}
+                        onClick={() => chooseProject(p)}
                       />
                     ))}
                     <i className="menu-sep" />
@@ -2732,6 +2787,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       icon={machineIcon(localForm || "monitor")}
                       label="This computer"
                       current={machine === "local"}
+                      disabled={!!elsewhere}
+                      hint={elsewhere ? "Open this repo there first" : undefined}
                       onClick={() => changeDestination("local")}
                     />
                     {machines
