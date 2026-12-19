@@ -931,14 +931,17 @@ test("preview uses the thread owner key, keeps the route and never falls back to
   const mesh = { projects: [{ threads: [
     { thread_id: "1", this_machine: true, machine_key: "here" },
     { thread_id: "2", this_machine: false, machine_key: peer.key },
+    { thread_id: "3", this_machine: false, machine_key: "" },
   ] }] };
   const url = "http://localhost:4321//docs?a=1#intro";
   assert.equal(await fleet.previewUrl("http://localhost:4321", "1", mesh), "http://localhost:4321");
   assert.equal(await fleet.previewUrl(url, "1", mesh), url);
   assert.equal(forward.mock.callCount(), 0);
   assert.equal(await fleet.previewUrl(url, "2", mesh), "http://127.0.0.1:56422//docs?a=1#intro");
-  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321]);
+  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321, "2"]);
   await assert.rejects(fleet.previewUrl(url, "missing", mesh));
+  await assert.rejects(fleet.previewUrl(url, "3", mesh));
+  assert.equal(forward.mock.callCount(), 1);
   forward.mock.mockImplementation(async () => { throw Error("Offline"); });
   await assert.rejects(fleet.previewUrl(url, "2", mesh), /Offline/);
 });

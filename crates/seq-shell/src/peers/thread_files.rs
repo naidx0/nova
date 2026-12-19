@@ -47,7 +47,10 @@ pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
 /// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A
 /// copy whose computer or portable id is not known yet is offline: nothing is read from this disk in its place.
 pub fn host_of(api: &Api, id: i64) -> R<Option<Host>> {
-    let s = api.store.lock().map_err(e)?;
+    host_in(&*api.store.lock().map_err(e)?, id)
+}
+
+pub(super) fn host_in(s: &Store, id: i64) -> R<Option<Host>> {
     let Some(owner) = s.thread_owner(id)? else {
         return Ok(None);
     };

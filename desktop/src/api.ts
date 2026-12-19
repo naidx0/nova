@@ -973,7 +973,7 @@ export interface DesktopRpc {
   "connect.machines": [NoArgs, ConnectMachine[]];
   "connect.admit": [{ key: string; code: string }, ConnectStatus];
   "connect.revoke": [{ key: string }, ConnectStatus];
-  "connect.port_forward": [{ key: string; port: number }, { url: string }];
+  "connect.port_forward": [{ key: string; port: number; thread?: string }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
   "connect.update": [{ key: string; version: string }, { queued: boolean }];
   "connect.ping": [{ key: string }, ConnectPing];
@@ -1782,7 +1782,7 @@ export const connect = {
   machines: () => rpc("connect.machines"),
   admit: (key: string, code: string) => rpc("connect.admit", { key, code }),
   revoke: (key: string) => rpc("connect.revoke", { key }),
-  port_forward: (key: string, port: number) => rpc("connect.port_forward", { key, port }),
+  port_forward: (key: string, port: number, thread?: string) => rpc("connect.port_forward", { key, port, thread }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),
   ping: (key: string) => rpc("connect.ping", { key }),
   invite_start: () => rpc("connect.invite_start"),

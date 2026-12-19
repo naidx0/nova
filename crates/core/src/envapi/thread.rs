@@ -41,7 +41,7 @@ pub struct Page {
 }
 
 /// Thread `uid`, one this computer owns and that is not imported: its id here.
-fn owned(store: &Store, uid: &str) -> Result<i64, ApiError> {
+pub fn owned(store: &Store, uid: &str) -> Result<i64, ApiError> {
     let id = (store.thread_with_uid(uid).map_err(ApiError::invalid)?)
         .ok_or_else(|| ApiError::not_found(NO_THREAD))?;
     if store.imported_key(id)?.is_some() {

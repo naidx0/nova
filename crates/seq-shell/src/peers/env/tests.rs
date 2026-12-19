@@ -1517,7 +1517,7 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
         id
     };
     let here = start(&laptop);
-    let _there = start(&studio);
+    let there = start(&studio);
     let other = start(&writer);
     laptop.peers.connect.update(&[writer.key, studio.key]);
     for p in [&writer, &studio] {
@@ -1525,9 +1525,28 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
         here.call(p.key, "env_describe", json!({}), WAIT).unwrap();
     }
     let api = api_of(&laptop);
+    let preview_key = || {
+        api.v2_mesh_threads()
+            .unwrap()
+            .projects
+            .into_iter()
+            .flat_map(|p| p.threads)
+            .find(|t| t.thread_id == copy.to_string())
+            .unwrap()
+            .machine_key
+    };
+    assert_ne!(preview_key(), writer.key.to_hex());
+    assert!(preview_key().is_empty());
+    let service = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = service.local_addr().unwrap().port();
+    let preview =
+        |id, key: KeyId| crate::peers::connect::thread_port_forward(&api, &key.to_hex(), port, id);
+    announce(&writer, port);
     // A refusal at the receiving end would still disclose the thread id to the writer.
     let before = other.served.load(SeqCst);
     assert_eq!(before, 1);
+    assert!(preview(copy, writer.key).is_err());
+    assert!(preview(copy, studio.key).is_err());
     assert_eq!(files::owner_folder(&api, copy, &writer.key.to_hex()), None);
     assert_eq!(other.served.load(SeqCst), before);
     assert_eq!(files::host_of(&api, copy).unwrap_err(), HOST_OFFLINE);
@@ -1547,6 +1566,48 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     }
     let host = files::host_of(&api, copy).unwrap().unwrap();
     assert_eq!(host.key, studio.key);
+    assert_eq!(preview_key(), studio.key.to_hex());
+    assert!(preview(copy, writer.key).is_err());
+    assert!(preview(i64::MAX, writer.key).is_err());
+    // A different thread announced this port. Its machine listener must not authorize this copy.
+    announce(&studio, port);
+    let machine = crate::peers::connect::port_forward(&api, &studio.key.to_hex(), port).unwrap();
+    assert!(preview(copy, studio.key).is_err());
+    let set_preview = |port| {
+        let st = studio.store.lock().unwrap();
+        let id = st.thread_with_uid(&uid).unwrap().unwrap();
+        st.set_kv(
+            &crate::live::app_url_key(id),
+            &format!("http://localhost:{port}/"),
+        )
+        .unwrap();
+    };
+    set_preview(port);
+    let url = preview(copy, studio.key).unwrap();
+    assert_ne!(url, machine);
+    assert_eq!(preview(copy, studio.key).unwrap(), url);
+    // A cached listener must also send the thread on connect.open.
+    set_preview(port - 1);
+    let mut browser = std::net::TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+    browser.set_read_timeout(Some(WAIT)).unwrap();
+    assert_eq!(std::io::Read::read(&mut browser, &mut [0]).unwrap(), 0);
+    service.set_nonblocking(true).unwrap();
+    assert!(service.accept().is_err());
+    assert!(preview(copy, studio.key).is_err());
+    assert!(here
+        .call(
+            studio.key,
+            "connect.open",
+            json!({"thread":uid,"port":port}),
+            WAIT
+        )
+        .unwrap_err()
+        .message
+        .contains("not a preview"));
+    set_preview(port);
+    studio.peers.connect.update(&[]);
+    assert!(preview(copy, studio.key).is_err());
+    studio.peers.connect.update(&[laptop.key]);
     assert_eq!(
         files::owner_folder(&api, copy, &studio.key.to_hex()),
         Some(s(&studio.app))
@@ -1557,6 +1618,13 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
         files::thread_artifact(&api, &host, id).unwrap(),
         "<h1>Artifact</h1>"
     );
+    let served = there.served.load(SeqCst);
+    laptop.peers.connect.update(&[writer.key]);
+    assert!(preview(copy, studio.key).is_err());
+    laptop.peers.connect.update(&[writer.key, studio.key]);
+    net.cut(laptop.key, studio.key);
+    assert_eq!(preview(copy, studio.key).unwrap_err(), HOST_OFFLINE);
+    assert_eq!(there.served.load(SeqCst), served);
     assert_eq!(other.served.load(SeqCst), before);
 }
 

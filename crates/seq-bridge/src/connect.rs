@@ -184,9 +184,20 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                 }
                 _ if m.state != MachineState::Active => Err("That computer is not active".into()),
                 "connect.revoke" => Ok(status(&api.account_revoke(key)?)),
-                "connect.port_forward" => Ok(
-                    json!({"url":connect::port_forward(api, key,serde_json::from_value(p["port"].clone()).map_err(|_|"Invalid port")?)?}),
-                ),
+                "connect.port_forward" => {
+                    let port =
+                        serde_json::from_value(p["port"].clone()).map_err(|_| "Invalid port")?;
+                    let url = match p.get("thread") {
+                        Some(_) => connect::thread_port_forward(
+                            api,
+                            key,
+                            port,
+                            arg("thread")?.parse().map_err(e)?,
+                        )?,
+                        None => connect::port_forward(api, key, port)?,
+                    };
+                    Ok(json!({"url":url}))
+                }
                 "connect.handoff" => connect::handoff(api, key, arg("thread")?.parse().map_err(e)?),
                 "connect.update" => connect::update(api, key, arg("version")?),
                 _ => Err("Invalid Connect request".into()),

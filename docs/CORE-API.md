@@ -600,8 +600,10 @@ already syncs; call it off the UI thread (store reads go through the read owner,
 blocking pool).
 
 - A thread's computer: a copy of another computer's thread (`Store::thread_owners`) is its owner's, by its machine key
-  (`key`, else the log's `device` id); else the computer `room_summary.host_device_id` names; else this computer. A
-  computer Devices does not list is added as `Another computer`, offline.
+  (confirmed `key`, else grouped by the log's `device` id with an empty row `machine_key`). A copy always has
+  `this_machine: false`, including when only a reply writer is known. Other threads use the computer named by
+  `room_summary.host_device_id` or this computer if none is named. A computer missing from Devices appears as
+  `Another computer`, offline.
 - A thread's project is its repository: `project_repo` of its folder's `project_key` here, or of the copy's synced
   `project`. One git repository is one project on every computer, whatever its remote's spelling or the folder's
   path, so `projects` holds one `nova` with this computer's and the linked computers' threads, each naming its
@@ -5966,7 +5968,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
-| `connect.port_forward` | `{key,port}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
+| `connect.port_forward` | `{key,port,thread?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
 | `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
@@ -5974,6 +5976,11 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.invite_cancel` | `{}` | `null`; emits `connect://invite` with `state:"cancelled"` when an invite was open |
 | `connect.invite_allow` | `{key}`, the `key` of a `pending_allow` event | `ConnectStatus`; emits `connect://invite` with `state:"done"` (or `"cancelled"` when the admit failed) |
 | `connect.invite_join` | `{link}` from the other computer's Add a device | `{state:"sent",host}`; refused unless this computer is signed in to that server and waiting |
+
+A localhost link in a synced thread requires `thread` (the local thread id as a string) and the expected owner
+`key`. Only explicit machine previews omit `thread`. Before asking, after the reply and at each stream, Nova checks
+the copy's confirmed owner, portable id, link and admission. The host must confirm the portable id and serve the
+port announced by that very thread. A missing or stale match fails without trying another computer or a local URL.
 
 Add a device admits a computer with no typed code. `connect.invite_start` mints 128 random bits held in memory only,
 for ten minutes and one use, and listens on the account server's relay in the room `SHA-256("nova-connect-invite-v1\n"

@@ -16,7 +16,7 @@ pub struct V2MeshThread {
     pub thread_id: String,
     pub title: String,
     pub status: V2ThreadStatus,
-    /// The computer it runs on: its key (empty for this one while peer chats are off) and name.
+    /// The computer it runs on: its key (empty while unknown or peer chats are off here) and name.
     pub machine_key: String,
     pub machine_name: String,
     /// It runs on this computer.
@@ -169,6 +169,7 @@ impl Api {
             let owner = owners.get(&t.id);
             // A copy is its owner's; a thread placed on a linked computer is that one's; else this computer's.
             let named = owner
+                .filter(|o| o.confirmed)
                 .and_then(|o| o.key.clone())
                 .or_else(|| owner.map(|o| o.device.clone()))
                 .or_else(|| summary.and_then(|r| r.host_device_id.clone()));
@@ -224,9 +225,13 @@ impl Api {
                     t.title.clone()
                 },
                 status: row_status(t, summary, settled),
-                machine_key: machine.key.clone(),
+                // A log device id groups copies in the sidebar but cannot route a preview.
+                machine_key: match owner {
+                    Some(o) if !o.confirmed || o.key.is_none() => String::new(),
+                    _ => machine.key.clone(),
+                },
                 machine_name: machine.name.clone(),
-                this_machine: machine.this,
+                this_machine: owner.is_none() && machine.this,
                 updated_at: t.updated_at,
             };
             let name = || project_name(&id, folder, &machine.name);
@@ -596,6 +601,8 @@ mod tests {
             .expect("the copy's computer");
         assert_eq!((far.name.as_str(), far.online), (UNKNOWN_MACHINE, false));
         assert_eq!(far.projects[0].threads[0].title, "Far");
+        assert!(far.projects[0].threads[0].machine_key.is_empty());
+        assert!(!far.projects[0].threads[0].this_machine);
         let none = api.mesh_threads_with(vec![]).unwrap();
         assert!(none.machines[0].this);
     }

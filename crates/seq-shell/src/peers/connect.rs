@@ -1,5 +1,6 @@
 //! Connect runs inside the sealed env channel. Both ends additionally require a current account admission.
 use super::commands::Peers;
+use super::thread_files::{host_in, host_of, HOST_OFFLINE};
 use crate::{e, Api, R};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use seq_peer::{
@@ -37,7 +38,7 @@ pub(crate) struct Connect {
 struct State {
     active: Vec<KeyId>,
     sockets: HashMap<(KeyId, u32), (TcpStream, Instant)>,
-    listeners: HashMap<(KeyId, u16), u16>,
+    listeners: HashMap<Preview, u16>,
     /// One per snapshot in flight, so a computer can hand off two threads at once.
     uploads: HashMap<(KeyId, String), (Vec<u8>, Instant)>,
     /// Preview stream round trips answered: what an idle stream costs the relay.
@@ -52,7 +53,8 @@ struct State {
 
 impl State {
     fn retain(&mut self) {
-        self.listeners.retain(|(k, _), _| self.active.contains(k));
+        self.listeners
+            .retain(|preview, _| self.active.contains(&preview.key));
         self.sockets
             .retain(|(k, _), (_, at)| self.active.contains(k) && at.elapsed() < IDLE);
         self.uploads
@@ -200,7 +202,17 @@ impl Connect {
         let target = match method {
             "connect.open" | "connect.preview" => {
                 let port = serde_json::from_value(args["port"].clone()).map_err(e)?;
-                let allowed = self.previews(store, port)?;
+                let allowed = if let Some(thread) = args.get("thread") {
+                    let uid = thread.as_str().ok_or("Missing thread")?;
+                    let db = store.lock().map_err(e)?;
+                    let id =
+                        sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
+                    let url =
+                        crate::live::thread_app_url(&db, id).ok_or("No preview for this thread")?;
+                    vec![loopback_port(&url).ok_or("Invalid preview")?]
+                } else {
+                    self.previews(store, port)?
+                };
                 Some(
                     LoopbackGuard::with_allowed_ports(from, allowed)
                         .validate_port(port)
@@ -266,7 +278,7 @@ impl Connect {
             Ok((from, serde_json::from_value(args["id"].clone()).map_err(e)?))
         };
         match (method, target) {
-            ("connect.preview", Some(_)) => Ok(Value::Null),
+            ("connect.preview", Some(_)) => Ok(args["thread"].clone()),
             ("connect.open", Some(target)) => {
                 if state.sockets.len() >= MAX_ACTIVE_TUNNELS {
                     return Err("Too many preview streams".into());
@@ -568,14 +580,83 @@ pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
     Ok(reply)
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct Preview {
+    key: KeyId,
+    port: u16,
+    // The local id for rechecking ownership, the portable id for the host.
+    thread: Option<(i64, String)>,
+}
+
+impl Preview {
+    fn args(&self) -> Value {
+        match &self.thread {
+            Some((_, uid)) => json!({"port":self.port,"thread":uid}),
+            None => json!({"port":self.port}),
+        }
+    }
+
+    fn check(&self, peers: &Peers, store: &Mutex<Store>) -> R<()> {
+        if let Some((id, uid)) = &self.thread {
+            let db = store.lock().map_err(e)?;
+            let host = host_in(&db, *id)?.ok_or(HOST_OFFLINE)?;
+            if host.key != self.key || host.uid != *uid || db.thread_with_uid(uid)? != Some(*id) {
+                return Err(HOST_OFFLINE.into());
+            }
+            drop(db);
+            if !super::env::links(peers).contains_key(&self.key) {
+                return Err(HOST_OFFLINE.into());
+            }
+        }
+        peers.connect.check(peers, self.key)
+    }
+}
+
+pub fn thread_port_forward(api: &Api, expected: &str, port: u16, id: i64) -> R<String> {
+    let host = host_of(api, id)?.ok_or(HOST_OFFLINE)?;
+    if host.key.to_hex() != expected {
+        return Err(HOST_OFFLINE.into());
+    }
+    listen(
+        api,
+        Preview {
+            key: host.key,
+            port,
+            thread: Some((id, host.uid)),
+        },
+    )
+}
+
 pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
     let key = KeyId::from_hex(key).ok_or("Invalid machine key")?;
+    listen(
+        api,
+        Preview {
+            key,
+            port,
+            thread: None,
+        },
+    )
+}
+
+fn listen(api: &Api, preview: Preview) -> R<String> {
+    let Preview { key, port, .. } = preview;
     LoopbackGuard::new(key).validate_port(port).map_err(e)?;
     let peers = api.peers()?;
     // The other computer says why it will not serve a port now, not the browser later.
-    ask(&peers, key, "connect.preview", json!({"port":port}))?;
+    preview.check(&peers, &api.store)?;
+    let reply = ask(&peers, key, "connect.preview", preview.args())?;
+    // Older hosts only check the machine-wide port list and return null.
+    if preview
+        .thread
+        .as_ref()
+        .is_some_and(|(_, uid)| reply != *uid)
+    {
+        return Err("The host did not confirm this thread's preview".into());
+    }
+    preview.check(&peers, &api.store)?;
     let mut state = peers.connect.state.lock().map_err(e)?;
-    if let Some(local) = state.listeners.get(&(key, port)) {
+    if let Some(local) = state.listeners.get(&preview) {
         return Ok(format!("http://127.0.0.1:{local}"));
     }
     if state.listeners.len() >= MAX_ACTIVE_TUNNELS {
@@ -585,7 +666,8 @@ pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
     listener.set_nonblocking(true).map_err(e)?;
     let addr = listener.local_addr().map_err(e)?;
     let p = peers.clone();
-    state.listeners.insert((key, port), addr.port());
+    let store = std::sync::Arc::downgrade(&api.store);
+    state.listeners.insert(preview.clone(), addr.port());
     drop(state);
     std::thread::spawn(move || {
         let mut last = Instant::now();
@@ -596,8 +678,12 @@ pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
                 Ok((tcp, _)) if workers.len() < MAX_ACTIVE_TUNNELS => {
                     last = Instant::now();
                     let p = p.clone();
+                    let preview = preview.clone();
+                    let store = store.clone();
                     workers.push(std::thread::spawn(move || {
-                        let _ = forward(&p, key, port, tcp);
+                        if let Some(store) = store.upgrade() {
+                            let _ = forward(&p, &preview, &store, tcp);
+                        }
                     }));
                 }
                 Err(err) if err.kind() == ErrorKind::WouldBlock => {
@@ -608,22 +694,24 @@ pub fn port_forward(api: &Api, key: &str, port: u16) -> R<String> {
             }
         }
         if let Ok(mut s) = p.connect.state.lock() {
-            if s.listeners.get(&(key, port)) == Some(&addr.port()) {
-                s.listeners.remove(&(key, port));
+            if s.listeners.get(&preview) == Some(&addr.port()) {
+                s.listeners.remove(&preview);
             }
         }
     });
     Ok(format!("http://{addr}"))
 }
 
-fn forward(peers: &Peers, key: KeyId, port: u16, mut tcp: TcpStream) -> R<()> {
+fn forward(peers: &Peers, preview: &Preview, store: &Mutex<Store>, mut tcp: TcpStream) -> R<()> {
+    let key = preview.key;
     // Accepted from a nonblocking listener, the socket is nonblocking too on Windows, and a read would not wait.
     tcp.set_nonblocking(false).map_err(e)?;
     let mut wait = FAST;
     tcp.set_read_timeout(Some(wait)).map_err(e)?;
     tcp.set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(e)?;
-    let id = ask(peers, key, "connect.open", json!({"port":port}))?;
+    preview.check(peers, store)?;
+    let id = ask(peers, key, "connect.open", preview.args())?;
     let mut run = || -> R<()> {
         let mut buf = vec![0; MAX_TUNNEL_CHUNK];
         let mut pending = Vec::new();

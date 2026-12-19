@@ -237,7 +237,7 @@ export async function previewUrl(address: string, thread: string, mesh: Data) {
   if (!owner?.machine_key) throw Error("Could not find this thread’s computer.");
   if (url.protocol !== "http:" || Number(url.port) < 1024)
     throw Error("Remote previews need an HTTP port from 1024 to 65535.");
-  const local = new URL((await connect.port_forward(owner.machine_key, Number(url.port))).url);
+  const local = new URL((await connect.port_forward(owner.machine_key, Number(url.port), thread)).url);
   if (local.protocol !== "http:" || local.hostname !== "127.0.0.1" || !local.port)
     throw Error("Invalid forwarded address.");
   local.pathname = url.pathname;
