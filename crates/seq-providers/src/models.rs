@@ -200,6 +200,7 @@ fn claude_extras(have: &[Model], resolved: &BTreeMap<String, String>) -> Vec<Mod
                     desc: format!("{} with the 1M window", b.name),
                     context: 1_000_000,
                     label: None,
+                    speeds: vec![],
                     ..b.clone()
                 });
             }
@@ -1475,6 +1476,19 @@ mod tests {
         assert_eq!(of("sonnet"), []);
         assert_eq!(of("haiku"), []);
         assert_eq!(of("opusplan"), [], "Opus plans, Sonnet builds");
+    }
+
+    #[test]
+    fn only_advertised_claude_aliases_have_speeds() {
+        let models = parse_claude_models(&json!([
+            {"value":"opus", "resolvedModel":"claude-opus-4-6", "supportsFastMode":true},
+            {"value":"sonnet[1m]", "supportsFastMode":true}
+        ]));
+        let speeds = |id: &str| &models.iter().find(|m| m.id == id).unwrap().speeds;
+        assert_eq!(speeds("opus")[0].id, "fast");
+        assert_eq!(speeds("sonnet[1m]")[0].id, "fast");
+        assert!(speeds("opusplan").is_empty());
+        assert!(speeds("opus[1m]").is_empty());
     }
 
     #[test]
