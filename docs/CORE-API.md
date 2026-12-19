@@ -189,7 +189,7 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 |---|---|---|
 | `accounts_list` | | `Account[]` |
 | `accounts_add` | `{ provider, label, color?, import_default? }` | `Account` |
-| `accounts_remove` | `{ id }` | v9 `Removed` `{ removed, unpinned }` (was `bool`; deletes our row only; never deletes the config dir) |
+| `accounts_remove` | `{ id }` | v9 `Removed` `{ removed, unpinned }` (was `bool`; retires the ID, removes a private home and leaves an imported home intact) |
 | `accounts_status` | `{ id? }` | `SignInStatus[]` |
 | `accounts_login` | `{ id }` | `LoginFlow` (UI runs it in a PTY pane); v2: marks the account `signing_in`. For an ACP agent (gemini, opencode) the flow is the first `authMethod` the agent advertised at `initialize` (`terminal`: its own argv and env; `agent`: the provider default); the agent is asked first, so a dead one fails the command instead of holding a `signing_in` mark it never used |
 | `accounts_login_cancel` (v2) | `{ id }` | `SignInStatus` (clears `signing_in`, re-checks) |

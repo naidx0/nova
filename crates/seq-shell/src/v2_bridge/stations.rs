@@ -1049,6 +1049,19 @@ mod tests {
         let wire = serde_json::to_value(remaining).unwrap();
         assert_eq!(wire["accounts"].as_array().unwrap().len(), 1);
         assert_eq!(wire["accounts"][0]["account_id"], work);
+
+        let replacement = accounts("Team");
+        let after = api.v2_usage_snapshot().unwrap();
+        assert_eq!(after.d90.tokens, 303, "a new login inherited removed usage");
+        assert_eq!(after.d90.usd, first.d90.usd);
+        let fresh = after
+            .accounts
+            .iter()
+            .find(|a| a.account_id == replacement)
+            .unwrap();
+        assert_eq!(fresh.d90, AccountPeriod::default());
+        assert_ne!(replacement, team);
+
         std::fs::write(
             data.join("ui-settings.json"),
             r#"{"providers.off":"claude"}"#,

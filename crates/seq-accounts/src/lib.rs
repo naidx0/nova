@@ -713,6 +713,14 @@ pub struct Accounts {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, provider TEXT NOT NULL, label TEXT NOT NULL,
   color TEXT NOT NULL, home TEXT NOT NULL, imported INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS retired_accounts(id TEXT PRIMARY KEY, imported_home TEXT);
+CREATE TRIGGER IF NOT EXISTS reject_retired_account BEFORE INSERT ON accounts
+  WHEN EXISTS (SELECT 1 FROM retired_accounts WHERE id=NEW.id) BEGIN
+  SELECT RAISE(ABORT, 'account id retired');
+END;
+CREATE TRIGGER IF NOT EXISTS retire_account AFTER DELETE ON accounts BEGIN
+  INSERT INTO retired_accounts VALUES(OLD.id, CASE WHEN OLD.imported THEN OLD.home END);
+END;
 CREATE TABLE IF NOT EXISTS thread_pins(thread_id INTEGER PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
   pinned_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS account_state(account_id TEXT PRIMARY KEY, expired_since INTEGER, login_started_at INTEGER);
@@ -885,6 +893,37 @@ impl Accounts {
         Ok(a)
     }
 
+    // Defer the one-time ledger read until allocation. Opening existing accounts must
+    // still work when usage.db is unavailable.
+    fn reserve_legacy_ids(&self) -> Result<()> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? != 0 {
+            return Ok(());
+        }
+        // Older removals left no record in accounts.db. Reserve their ids once without
+        // guessing which login owned the rows or changing the usage ledger.
+        let usage = self.data_dir.join("usage.db");
+        if usage.try_exists()? {
+            let old =
+                Connection::open_with_flags(usage, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            if old.table_exists(None, "usage_events")? {
+                let mut ids = old.prepare("SELECT DISTINCT account_id FROM usage_events")?;
+                let mut reserve = tx.prepare(
+                    "INSERT OR IGNORE INTO retired_accounts(id) SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE id=?1)",
+                )?;
+                for id in ids.query_map([], |r| r.get::<_, String>(0))? {
+                    reserve.execute([id?])?;
+                }
+            }
+        }
+        tx.execute_batch("PRAGMA user_version=1")?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The account [`add`](Self::add) would store, its home ready, but not stored.
     fn draft(
         &self,
@@ -913,13 +952,13 @@ impl Accounts {
             }
         };
         let provider = provider.id();
+        self.reserve_legacy_ids()?;
         let mut id = format!("acc_{provider}_{}", slug(label));
         let mut n = 1;
-        while self
-            .db
-            .prepare("SELECT 1 FROM accounts WHERE id=?1")?
-            .exists([&id])?
-        {
+        let mut taken = self.db.prepare(
+            "SELECT 1 FROM accounts WHERE id=?1 UNION ALL SELECT 1 FROM retired_accounts WHERE id=?1",
+        )?;
+        while taken.exists([&id])? {
             n += 1;
             id = format!("acc_{provider}_{}_{n}", slug(label));
         }
@@ -1063,7 +1102,18 @@ impl Accounts {
             .ok_or_else(|| Error::NoAccount(id.into()))
     }
 
-    /// Removes our record only. The config dir (and the CLI's login in it) is left on disk.
+    /// Only a CLI's own home can pass its existing logs on to a later import.
+    pub fn previous_imports(&self, home: &Path) -> Result<Vec<String>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT id FROM retired_accounts WHERE imported_home=?1")?;
+        let ids = stmt
+            .query_map([home.to_string_lossy()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    /// Retires the id and removes the private home. An imported home stays with its CLI.
     pub fn remove(&self, id: &str) -> Result<bool> {
         Ok(self.remove_with_pins(id)?.removed)
     }
@@ -1110,8 +1160,6 @@ impl Accounts {
             .execute("DELETE FROM account_state WHERE account_id=?1", [id])?;
         let home = self.get(id).ok().filter(|a| !a.imported).map(|a| a.home);
         let removed = self.db.execute("DELETE FROM accounts WHERE id=?1", [id])? > 0;
-        // The home goes with the account: a later account takes the same id, and a left-over login in it would be
-        // "added" without the CLI asking anything.
         if let Some(h) = home.filter(|h| h.starts_with(self.data_dir.join("accounts"))) {
             let _ = std::fs::remove_dir_all(h);
         }
@@ -1816,8 +1864,7 @@ impl Accounts {
     ) -> Result<(Account, SignInStatus)> {
         let a = self.draft(provider.into(), label, None, import_default)?;
         let st = self.check(&a, program, STATUS_CAP, (None, None));
-        // The fresh home goes, as `remove_with_pins` takes a removed account's: a later account takes the same id. An
-        // adopted home is the CLI's own and stays.
+        // A probe never reserves its id. Only its temporary home goes.
         if !a.imported && a.home.starts_with(self.data_dir.join("accounts")) {
             let _ = std::fs::remove_dir_all(&a.home);
         }

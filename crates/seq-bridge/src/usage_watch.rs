@@ -716,8 +716,12 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
             let roots_now = || {
                 let r = or_last(roots(&data, &home), &mut last_roots.borrow_mut());
                 if *claimed.borrow() != keys(&r) {
-                    let moved =
-                        claim_default_homes(&db, &r, &seq_usage::habits::default_roots(&home));
+                    let moved = claim_default_homes(
+                        &data,
+                        &home,
+                        &r,
+                        &seq_usage::habits::default_roots(&home),
+                    );
                     if moved > 0 {
                         claim_events
                             .emit("usage://ingested", serde_json::json!({ "count": moved }));
@@ -746,12 +750,13 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     seq_usage::same_folder(&norm(a), &norm(b))
 }
 
-/// A CLI's default home (`~/.claude`, `~/.codex`) read before as `default`, `default-<cli>`, or a removed account id
-/// and now an active account's home: its unowned rows move to that account (`Usage::claim_unowned`) without touching
-/// any other active account's rows. Without it the adopted or re-added account showed only chats begun after adoption,
-/// since `ingest_cursors` and `dedupe_key` already hold the history (Nov 24, "Claude usage shows one chat").
-pub fn claim_default_homes(db: &Path, roots: &[LogRoot], defaults: &[LogRoot]) -> usize {
-    let Ok(u) = seq_usage::Usage::open(db, jiff::tz::TimeZone::system()) else {
+/// A file cursor stays at EOF across imports. Only history known to belong to this default
+/// home can follow it, since a removed private login can have logs for the same provider.
+fn claim_default_homes(data: &Path, home: &Path, roots: &[LogRoot], defaults: &[LogRoot]) -> usize {
+    let Ok(accounts) = seq_accounts::Accounts::open(data, home) else {
+        return 0;
+    };
+    let Ok(u) = seq_usage::Usage::open(data.join("usage.db"), jiff::tz::TimeZone::system()) else {
         return 0;
     };
     let mut moved = 0;
@@ -760,14 +765,19 @@ pub fn claim_default_homes(db: &Path, roots: &[LogRoot], defaults: &[LogRoot]) -
             .iter()
             .any(|d| d.provider == r.provider && same_dir(&d.dir, &r.dir))
     }) {
-        let keep: Vec<&str> = roots
-            .iter()
-            .filter(|x| x.provider == r.provider)
-            .map(|x| x.account_id.as_str())
-            .collect();
-        moved += u
-            .claim_unowned(&r.provider, &keep, &r.account_id)
-            .unwrap_or(0);
+        let Ok(account) = accounts.get(&r.account_id) else {
+            continue;
+        };
+        if !account.imported {
+            continue;
+        }
+        let Ok(mut from) = accounts.previous_imports(&account.home) else {
+            continue;
+        };
+        from.push("default".into());
+        from.push(format!("default-{}", r.provider));
+        let ids: Vec<_> = from.iter().map(String::as_str).collect();
+        moved += u.claim(&r.provider, &ids, &r.account_id).unwrap_or(0);
     }
     moved
 }
@@ -830,4 +840,37 @@ pub fn supervise<C: Clock>(
             }
         }
     }
+}
+
+#[test]
+fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let home = dir.path().join("home");
+    let db = data.join("usage.db");
+    let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+    let private = accounts.add("claude", "Work", None, false).unwrap();
+    let imported = accounts.add("claude", "Default", None, true).unwrap();
+    let usage = seq_usage::Usage::open(&db, jiff::tz::TimeZone::UTC).unwrap();
+    for a in [&private, &imported] {
+        let root = LogRoot::claude(&a.id, &a.home);
+        std::fs::create_dir_all(&root.dir).unwrap();
+        let line = serde_json::json!({
+            "timestamp": "2025-01-01T00:00:00Z",
+            "message": {"id": a.id, "usage": {"input_tokens": 15}}
+        });
+        std::fs::write(root.dir.join("chat.jsonl"), format!("{line}\n")).unwrap();
+        assert_eq!(usage.scan(&root).unwrap(), 1);
+        assert!(accounts.remove(&a.id).unwrap());
+    }
+    let new = accounts.add("claude", "Personal", None, true).unwrap();
+    let roots = roots(&data, &home).unwrap();
+    assert_eq!(usage.scan(&roots[0]).unwrap(), 0, "cursor already at EOF");
+    let defaults = [LogRoot::claude("default", &imported.home)];
+    assert_eq!(claim_default_homes(&data, &home, &roots, &defaults), 1);
+    assert_eq!(
+        usage.events(0, Some(&new.id)).unwrap()[0].request_id,
+        imported.id
+    );
+    assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
 }
