@@ -632,6 +632,30 @@ test("reconnecting inside an answer keeps its stored suffix once and preserves r
     ["The parser is fixed.The parser is fixed."]);
 });
 
+test("a reconnect in narration keeps a single answer as the stored turn catches up", () => {
+  const plan = "Looking at the parser.", suffix = "at the parser.", answer = "\n\nIt is fixed.";
+  const stream = { active: true, breaks: [suffix.length], phases: ["commentary" as const, "final_answer" as const] };
+  const rows = [asked, phased(2, plan), phased(3, "", "commentary"),
+    phased(4, "\n\nIt is "), phased(5, "fixed."), phased(6, "", "final_answer")];
+  for (const turn of [rows.slice(0, 3), rows.slice(0, 4), rows.slice(0, 5), rows,
+    [asked, phased(2, plan, "commentary"), phased(4, answer, "final_answer")]]) {
+    const { reply, replyKeys, log } = workLog(turn, suffix + answer, stream);
+    assert.deepEqual([reply, replyKeys, logText(log)], [[answer], [1], [plan]]);
+  }
+  const other = [asked, phased(2, plan, "commentary"), phased(3, "A different answer.", "final_answer")];
+  assert.deepEqual(workLog(other, suffix + answer, stream).reply, ["A different answer.", answer]);
+});
+
+test("a reconnect at a word boundary retains the rest of a growing reply", () => {
+  const rows = [asked, phased(2, "The parser is fixed.", "final_answer")];
+  assert.deepEqual(workLog(rows, " fixed. Again.", { active: true, phases: ["final_answer"] }).reply,
+    ["The parser is fixed. Again."]);
+});
+
+test("a history page starting with the previous reply's marker still shows its own answer", () => {
+  assert.deepEqual(workLog([phased(2, "", "commentary"), phased(3, "Done.", "final_answer")], "").reply, ["Done."]);
+});
+
 test("adjacent completion marks end only their own reply, including while the store catches up", () => {
   const turn = [asked, phased(2, "Reading."), phased(3, "", "commentary"), phased(4, "It is "), phased(5, "fixed."),
     phased(6, "", "final_answer")];
