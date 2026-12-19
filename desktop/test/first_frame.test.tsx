@@ -487,6 +487,32 @@ async function hideDefault(t: TestContext) {
   return { app, page, model, settings };
 }
 
+test("Pilot DM input gives a short draft extra room and grows above the controls with an image", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.pilot = { id: "scout", name: "Scout", role: "Reviews changes", agent: "claude", model: "one" };
+    engine.startEngine();
+  });
+  await page.getByTitle("Workspace", { exact: true }).click();
+  await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
+  await page.locator(".profile").waitFor();
+  await attachPicture({ page, box });
+  for (const width of [1024, 1440]) {
+    await page.setViewportSize({ width, height: 680 });
+    await box.fill("Review this");
+    const short = (await box.boundingBox())!;
+    assert.ok(short.height >= 36, `Pilot input at ${width} is only ${short.height}px tall`);
+    await box.fill("Review this\nCheck spacing\nSuggest edits");
+    const draft = (await box.boundingBox())!;
+    assert.ok(draft.height > short.height);
+    assert.equal(await box.evaluate(el => el.scrollHeight), draft.height);
+    const strip = (await page.locator(".draftImages").boundingBox())!;
+    assert.ok(strip.y + strip.height <= draft.y);
+  }
+});
+
 test("Pilot Details, DM and editor offer only visible alternatives to a hidden provider", async t => {
   const { app, page, settings } = await hideDefault(t);
   await page.getByTitle("Workspace", { exact: true }).click();
