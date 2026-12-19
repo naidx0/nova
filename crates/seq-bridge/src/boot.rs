@@ -318,7 +318,12 @@ pub(crate) fn boot_with_seqd(
         if on.consent
             && (on.devices || account || seq_shell::peers::store::has_rooms(&dir.join("peers.db")))
         {
-            start_peers(&live, peer_start, account).map_err(BootError::Failed)?;
+            let mode = if account {
+                PeerMode::Account
+            } else {
+                PeerMode::Pairing
+            };
+            start_peers(&live, peer_start, mode).map_err(BootError::Failed)?;
         }
     }
     // A signed-in machine binds its session and takes a waiting circle without Settings ever opening.
@@ -352,21 +357,33 @@ pub fn start_services(booted: &Booted, cli_updates: bool) {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum PeerMode {
+    Pairing,
+    #[default]
+    Account,
+    Headless,
+}
+
 /// Start the same sealed peer services on first enrollment and on subsequent launches.
 pub fn start_peers(
     live: &Arc<seq_shell::live::Live>,
     peer_start: PeerStart,
-    connect: bool,
+    mode: PeerMode,
 ) -> Result<(), String> {
+    let connect = !matches!(mode, PeerMode::Pairing);
     static START: Mutex<()> = Mutex::new(());
     let _one = START.lock().map_err(seq_shell::e)?;
     if live.peers.get().is_none() {
         let p: Peers = Arc::new(peer_start(&live.data.join("peers")));
-        seq_shell::peers::commands::offer_detected_agents(live, &p);
         if connect {
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
         }
         if live.peers.set(p.clone()).is_ok() {
+            match mode {
+                PeerMode::Headless => seq_shell::peers::commands::offer_detected_agents(live, &p),
+                PeerMode::Account | PeerMode::Pairing => crate::views::refresh_offers(live),
+            }
             // A name peer chats refuse keeps the one they have; peer chats still start.
             if let Err(why) = crate::views::name_peers(&live.store, &p) {
                 eprintln!("Peer chats kept their name: {why}");

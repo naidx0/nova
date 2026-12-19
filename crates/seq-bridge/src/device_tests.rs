@@ -455,14 +455,188 @@ fn agents(app: &crate::boot::Booted, this: bool) -> Vec<String> {
         .unwrap()
         .iter()
         .find(|d| d["this"] == this)
-        .map_or(vec![], |d| {
-            d["agents"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|g| g["provider"].as_str().unwrap().to_string())
-                .collect()
+        .expect("the computer is still linked")["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["provider"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn choices(app: &crate::boot::Booted, patch: Value) {
+    call(app, "settings.save", json!({"patch":patch})).unwrap();
+}
+
+#[test]
+fn headless_connect_keeps_detected_offers_without_desktop_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let server = start(&root.path().join("server"), &net, Arc::default(), "Server");
+    let desktop = start(&root.path().join("desktop"), &net, Arc::default(), "Desk");
+    use crate::connect::Client;
+    for (app, mode) in [
+        (&server, Client::headless().mode),
+        (&desktop, Client::default().mode),
+    ] {
+        crate::boot::start_peers(
+            app.api.live.get().unwrap(),
+            app.peer_start.clone().unwrap(),
+            mode,
+        )
+        .unwrap();
+    }
+    assert!(agents(&desktop, true).is_empty());
+    assert_eq!(agents(&server, true), ["codex"]);
+    stop(desktop);
+    stop(server);
+}
+
+#[test]
+fn a_slow_cli_scan_never_keeps_a_removed_provider_available() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let pause = Arc::new(AtomicBool::new(false));
+    let armed = pause.clone();
+    let (entered, scan) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = sequence_core::sync::Mutex::new(wait);
+    let app = crate::room_tests::start_detecting(
+        root.path(),
+        &MemNetwork::new(),
+        Arc::default(),
+        "Desk",
+        move || {
+            if armed.swap(false, Ordering::SeqCst) {
+                entered.send(()).unwrap();
+                wait.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+            }
+            vec![sequence_core::detect::DetectedCli {
+                kind: "codex".into(),
+                name: "codex".into(),
+                path: fake_bin("fake-codex"),
+            }]
+        },
+    );
+    choices(&app, json!({"added":["codex","claude"]}));
+    call(&app, "devices_pair", json!({})).unwrap();
+    assert_eq!(agents(&app, true), ["codex"]);
+    pause.store(true, Ordering::SeqCst);
+    let api = app.api.clone();
+    let removal = std::thread::spawn(move || {
+        crate::views::settings(&api, Some(&json!({"hidden":["removed:codex"]}))).unwrap();
+    });
+    scan.recv_timeout(Duration::from_secs(10)).unwrap();
+    let during = agents(&app, true);
+    release.send(()).unwrap();
+    removal.join().unwrap();
+    assert!(agents(&app, true).is_empty());
+    assert!(
+        during.is_empty(),
+        "still offered during detection: {during:?}"
+    );
+    stop(app);
+}
+
+#[test]
+fn completing_a_managed_install_reoffers_an_already_selected_provider() {
+    let root = tempfile::tempdir().unwrap();
+    let app = start(root.path(), &MemNetwork::new(), Arc::default(), "Desk");
+    choices(&app, json!({"added":["codex"]}));
+    call(&app, "devices_pair", json!({})).unwrap();
+    assert_eq!(agents(&app, true), ["codex"]);
+    // The previously missing CLI is now detectable. No preference changed during reinstall.
+    let live = app.api.live.get().unwrap();
+    live.peers
+        .get()
+        .unwrap()
+        .with(|m| {
+            m.set_device_agents(vec![]);
+            Ok(())
         })
+        .unwrap();
+    let progress = |phase: &str| {
+        let payload = json!({"provider":"codex","phase":phase});
+        let frame = crate::event_frame(
+            &app.api,
+            seq_shell::provider_install::INSTALL_PROGRESS_TOPIC,
+            payload.clone(),
+        );
+        assert_eq!(frame["params"]["payload"], payload);
+    };
+    progress("failed");
+    assert!(agents(&app, true).is_empty());
+    progress("succeeded");
+    wait(|| agents(&app, true) == ["codex"]);
+    stop(app);
+}
+
+#[test]
+fn linked_offers_follow_provider_choices_on_both_sides() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    call(
+        &b,
+        "account",
+        json!({"provider":"codex","label":"CLI","model":"default"}),
+    )
+    .unwrap();
+    b.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("accounts.adopted", "codex")
+        .unwrap();
+    assert!(!started(&a) && !started(&b));
+    link(&a, &b);
+    for app in [&a, &b] {
+        assert!(agents(app, true).is_empty());
+    }
+    for (local, remote) in [(&a, &b), (&b, &a)] {
+        choices(local, json!({"added":["codex"],"hidden":["codex"]}));
+        wait(|| agents(remote, false) == ["codex"]);
+        choices(local, json!({"hidden":["removed:codex"]}));
+        assert!(agents(local, true).is_empty());
+        wait(|| agents(remote, false).is_empty());
+        choices(local, json!({"hidden":[]}));
+        wait(|| agents(remote, false) == ["codex"]);
+        choices(local, json!({"added":[]}));
+        wait(|| agents(remote, false).is_empty());
+    }
+    let account = call(
+        &a,
+        "accounts_add",
+        json!({"provider":"codex","label":"Work","kind":"cli"}),
+    )
+    .unwrap();
+    wait(|| agents(&b, false) == ["codex"]);
+    choices(&b, json!({"added":["codex"]}));
+    wait(|| agents(&a, false) == ["codex"]);
+    // Even with an explicit account, an unreadable removal list must withdraw the offer.
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("desktop.preferences", r#"{"hidden":false}"#)
+        .unwrap();
+    choices(&a, json!({"added":[]}));
+    wait(|| agents(&b, false).is_empty());
+    assert_eq!(agents(&a, false), ["codex"]);
+    choices(&a, json!({"hidden":[]}));
+    wait(|| agents(&b, false) == ["codex"]);
+    call(&a, "accounts_remove", json!({"account_id":account["id"]})).unwrap();
+    wait(|| agents(&b, false).is_empty());
+    assert_eq!(agents(&a, false), ["codex"]);
+    stop(b);
+    stop(a);
 }
 
 /// A linked computer offers the agent CLIs its app detected (fakes here), never what the machine running it has on
@@ -482,6 +656,9 @@ fn a_linked_computer_offers_the_agents_its_app_detected() {
         ),
         start(&root.path().join("b"), &net, Arc::default(), "Birch"),
     );
+    for app in [&a, &b] {
+        choices(app, json!({"added":["codex","gemini"]}));
+    }
     link(&a, &b);
     assert_eq!(agents(&a, true), ["gemini"]);
     assert_eq!(agents(&b, true), ["codex"]);
@@ -592,6 +769,7 @@ fn a_linked_computers_question_reaches_home_and_is_answered_once() {
             fake_bin("fake-acp"),
         ),
     );
+    choices(&a, json!({"added":["gemini"]}));
     link(&a, &b);
     // `b` joined with `a`'s code, so `a` runs what `b` asks.
     let (a, b) = (b, a);
@@ -700,6 +878,7 @@ fn unlinking_withdraws_a_linked_computers_question_from_home() {
             fake_bin("fake-acp"),
         ),
     );
+    choices(&a, json!({"added":["gemini"]}));
     link(&a, &b);
     // `b` joined with `a`'s code, so `a` runs what `b` asks.
     let (a, b) = (b, a);
@@ -918,16 +1097,8 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
         "codex",
         codex_b,
     );
-    // What a computer offers its links comes from the CLIs on PATH: pin it to codex, never this machine's own.
     for app in [&a, &b] {
-        call(app, "devices_pair", json!({})).unwrap();
-        let peers = app.api.live.get().unwrap().peers.get().unwrap();
-        peers
-            .with(|m| {
-                m.set_device_agents(vec![("codex".into(), "codex".into(), "codex".into())]);
-                Ok(())
-            })
-            .unwrap();
+        choices(app, json!({"added":["codex"]}));
     }
     link(&a, &b);
     // Only the computer that executes the prompt needs a local provider.

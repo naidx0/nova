@@ -34,6 +34,19 @@ use tokio_tungstenite::{
     },
 };
 
+fn event_frame(api: &seq_shell::Api, topic: &str, payload: Value) -> Value {
+    // A managed install finishes after the request returns.
+    if topic == seq_shell::provider_install::INSTALL_PROGRESS_TOPIC
+        && payload["phase"] == "succeeded"
+    {
+        if let Some(live) = api.live.get().filter(|live| live.peers.get().is_some()) {
+            let live = live.clone();
+            seq_shell::rt::spawn_blocking(move || views::refresh_offers(&live));
+        }
+    }
+    json!({"jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":payload}})
+}
+
 fn allowed(value: Option<&str>, origin: bool, expected: &str) -> bool {
     !origin && !expected.is_empty() && value == Some(expected)
 }
@@ -208,7 +221,7 @@ async fn run() -> R<()> {
         let out = tokio::select! {
             biased;
             _=parent.next_line()=>break,
-            Ok((topic,payload))=app.events.recv()=>json!({"jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":payload}}),
+            Ok((topic,payload))=app.events.recv()=>event_frame(&app.api, &topic, payload),
             Some(reply)=rx.recv()=>reply,
             packet=receive.next()=>{
                 let Some(Ok(frame))=packet else{break};

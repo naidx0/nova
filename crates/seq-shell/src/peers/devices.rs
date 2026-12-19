@@ -456,6 +456,8 @@ pub struct DeviceState {
     pub(crate) addrs: BTreeMap<KeyId, seq_peer::transport::PeerAddr>,
     /// The agents this computer offers in a link's chat (`(id, name, provider)`).
     pub agents: Vec<(String, String, String)>,
+    /// Desktop CLI offers to remove, including from restored rosters and late acknowledgements.
+    withdrawn: Vec<&'static str>,
     /// Advertised [`seq_clis::MachineCapabilities`] for a linked computer. Absent means this
     /// computer has not been told, and a send does not consult them. A stored unknown snapshot refuses.
     peer_capabilities: BTreeMap<KeyId, seq_clis::MachineCapabilities>,
@@ -2028,6 +2030,46 @@ impl Machine {
         Ok(())
     }
 
+    pub(super) fn check_device_offer(&self, chat: &str, from: &KeyId, provider: &str) -> R<()> {
+        if self.dev.withdrawn.contains(&provider) && self.device_chat(from) == chat {
+            return Err(format!("This computer no longer offers {provider}."));
+        }
+        Ok(())
+    }
+
+    pub(super) fn update_device_offers(
+        &mut self,
+        detected: Option<&[String]>,
+        allowed: Option<&[String]>,
+    ) {
+        let (offered, withdrawn): (Vec<_>, Vec<_>) =
+            ["claude", "codex", "gemini", "opencode", "cursor"]
+                .into_iter()
+                .partition(|a| {
+                    let available = match detected {
+                        Some(kinds) => kinds.iter().any(|k| k == a),
+                        None => self.dev.agents.iter().any(|(id, _, _)| id == a),
+                    };
+                    available && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
+                });
+        if allowed.is_some() {
+            self.set_withdrawn_agents(withdrawn);
+        }
+        self.set_device_agents(
+            offered
+                .into_iter()
+                .map(|a| (a.to_string(), a.to_string(), a.to_string()))
+                .collect(),
+        );
+    }
+
+    pub(super) fn set_withdrawn_agents(&mut self, withdrawn: Vec<&'static str>) {
+        if self.dev.withdrawn != withdrawn {
+            self.dev.agents_sent.clear();
+            self.dev.withdrawn = withdrawn;
+        }
+    }
+
     pub fn set_device_agents(&mut self, agents: Vec<(String, String, String)>) {
         self.dev.agents = agents
             .into_iter()
@@ -2864,13 +2906,50 @@ impl Machine {
             .collect()
     }
 
-    /// Offer this computer's agents into every link's chat this one is a member of (the host's go in when it hosts
-    /// the chat): then each side's roster names what the other can run, and a prompt for one of them routes here
-    /// (`may_run_here` needs it billing this machine's person). Sent once per (chat, agent) while the process runs —
-    /// the roster itself holds what landed — and `agent@<this key's short>` ids keep two computers' `claude` apart.
+    /// Only withdraw this computer's own CLI entries. The other side can offer the same provider.
+    fn withdraw_device_agents(&mut self, chat: &str, host: bool, now: i64) {
+        let Some(roster) = self.chat_roster(chat) else {
+            return;
+        };
+        let Some(me) = roster.person_by_key(&self.key()) else {
+            return;
+        };
+        let mut stale = Vec::new();
+        for agent in &roster.agents {
+            let Some(id) = agent.agent.as_deref() else {
+                continue;
+            };
+            if self.dev.withdrawn.contains(&id)
+                && (if host {
+                    agent.id == id
+                } else {
+                    agent.id == format!("{id}@{}", self.key().short())
+                })
+                && roster.billing(&agent.id).person() == Some(me.id.as_str())
+            {
+                stale.push(agent.id.clone());
+            }
+        }
+        for member_id in stale {
+            let sent = (chat.to_string(), member_id.clone());
+            if !self.dev.agents_sent.contains(&sent)
+                && self
+                    .member_op(chat, MemberOp::Remove { member_id }, now)
+                    .is_ok()
+            {
+                self.dev.agents_sent.insert(sent);
+            }
+        }
+    }
+
+    /// Update each link's roster once per (chat, agent) until the desktop choices change.
+    /// A member's `agent@<this key's short>` ids keep two computers' `claude` apart.
     pub(crate) fn offer_device_agents(&mut self, now: i64) {
         for link in self.social.devices().to_vec() {
             let chat = self.device_chat(&link.key);
+            if !self.dev.withdrawn.is_empty() {
+                self.withdraw_device_agents(&chat, link.host, now);
+            }
             if link.host {
                 // This machine hosts the link's chat: an agent offered after it opened joins the roster it writes.
                 for (id, name, provider) in self.dev.agents.clone() {
@@ -7870,6 +7949,44 @@ mod tests {
             }
         }
         panic!("the laptop's prompt never reached the home computer's runner");
+    }
+
+    #[test]
+    fn a_withdrawn_provider_refuses_an_already_received_device_ask() {
+        use super::super::commands::{run_thread, PeersApp};
+
+        for reopen in [false, true] {
+            let net = MemNetwork::new();
+            let mut p = paired(&net, None);
+            let (_, mut req) = ask(&mut p, "check the report", Mode::Auto);
+            let offered = p.home.dev.agents.clone();
+            if reopen {
+                p.home.pump(p.now + 20).unwrap();
+                restart(&mut p.home, &net, p.now + 40);
+                req = p
+                    .home
+                    .take_runs()
+                    .into_iter()
+                    .find(|r| r.run == req.run)
+                    .unwrap();
+            }
+            // The request reached the host before removal. Its sender still sees the old roster.
+            p.home.set_withdrawn_agents(vec!["claude"]);
+            p.home.set_device_agents(vec![]);
+            let peers = std::sync::Arc::new(PeersApp::on(p.home));
+            let store = sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+            let open = || run_thread(&peers, &store, &req, "claude", p.dir.path());
+            assert!(open().is_err_and(|why| why.contains("no longer offers claude")));
+            assert!(store.lock().unwrap().threads().unwrap().is_empty());
+            peers
+                .with(|m| {
+                    m.set_withdrawn_agents(vec![]);
+                    m.set_device_agents(offered);
+                    Ok(())
+                })
+                .unwrap();
+            assert!(open().is_ok());
+        }
     }
 
     #[test]

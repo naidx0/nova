@@ -1615,7 +1615,7 @@ impl Machine {
     }
 
     /// The roster of `chat` from whichever session holds it here (a member's before its first snapshot: none).
-    fn chat_roster(&self, chat: &str) -> Option<&seq_peer::roster::Roster> {
+    pub(super) fn chat_roster(&self, chat: &str) -> Option<&seq_peer::roster::Roster> {
         self.hosted
             .get(chat)
             .map(|h| h.s.roster())
