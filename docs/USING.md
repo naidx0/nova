@@ -32,9 +32,10 @@ A new computer starts with no providers. Choose **Settings > Providers > Add pro
 finish connecting its account. Checking a CLI or refreshing its models leaves your list unchanged. If Nova already
 has an account from an earlier automatic import, choose **Add** beside it to use it on this computer.
 
-In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
+In **Settings > Providers**, open a provider row to manage accounts, models and CLI updates.
+Choose **Hide** beside a provider to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
-it back. To keep the card and hide only its models, open the card and turn off **In the model picker**.
+it back. To keep the row and hide only its models, open the row and turn off **In the model picker**.
 
 ## Threads and channels
 

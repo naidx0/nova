@@ -1364,11 +1364,11 @@ try {
         await page.waitForTimeout(200);
       }
       if (name === "Providers") {
-        // The grid first, every card closed; then the first card's detail open across both columns under its row.
+        // Open the first provider by keyboard. Keep the closed scene name for comparisons.
         const card = page.locator(".sheet .providerCard").first();
         assert.equal(await card.getAttribute("aria-expanded"), "false");
         await page.screenshot({ path: join(evidence, "shots", "providers-grid-" + theme + ".png") });
-        await card.click();
+        await card.press("Enter");
         await page.locator(".sheet .providerPanel").waitFor();
         assert.equal(await card.getAttribute("aria-expanded"), "true");
         assert.match(

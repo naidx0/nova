@@ -2706,7 +2706,7 @@ article .mdLink[aria-disabled="true"] {
 .switchLine[data-failed] {
   color: var(--del-text);
 }
-/* Settings > Providers: Continuity follows the provider grid. */
+/* Settings > Providers: Continuity follows the provider list. */
 .continuity {
   border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--s1) 72%, transparent);
@@ -4166,76 +4166,31 @@ button.sq.solid.danger:disabled {
 .group > .line + .line {
   border-top: 1px solid var(--line);
 }
-/* Settings > Providers: a card per provider, two to a row; the open one's detail spans both columns under its row. */
-.providerGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+.providerList > .providerPanel + .line {
+  border-top: 1px solid var(--line);
 }
 .providerCard {
-  width: 100%;
+  flex: 1;
   min-width: 0;
-  flex-direction: column;
-  align-items: stretch;
+  min-height: 44px;
   gap: 12px;
-  min-height: 160px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--card18);
   color: var(--t1);
-  text-align: left;
-  transition:
-    background-color var(--t-hover) var(--easeout),
-    border-color var(--t-hover) var(--easeout);
 }
-.providerCard:not(:disabled):hover {
-  background: var(--hov);
-  border-color: var(--line2);
-}
-.providerCard[aria-expanded="true"],
-.providerCard[aria-expanded="true"]:not(:disabled):hover {
-  background: var(--sel);
-  border-color: var(--line2);
-}
-.providerCardHead,
-.providerCardFoot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.providerCardHead b {
-  min-width: 0;
+.providerCard b {
   font-size: var(--f14);
   font-weight: 550;
 }
-.providerCardBody {
+.providerStatus {
+  margin-left: auto;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.providerCardBody small,
-.providerCardFoot {
-  display: flex;
-  gap: 2px 8px;
-  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--quiet);
   font-size: var(--f12);
   font-weight: 400;
-  color: var(--quiet);
-}
-/* A badge is 24 px tall: rows with and without one line up across the grid. */
-.providerCardBody > .accountMeta,
-.providerCardFoot {
-  min-height: 24px;
-}
-.providerCardFoot {
-  margin-top: auto;
 }
 .providerChevron {
-  margin-left: auto;
-  color: var(--t3);
+  color: var(--quiet);
   transition: transform var(--t-hover) var(--easeout);
 }
 .providerCard[aria-expanded="true"] .providerChevron {
@@ -4257,7 +4212,6 @@ button.sq.solid.danger:disabled {
   box-shadow: none;
 }
 .providerPanel {
-  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -4265,10 +4219,8 @@ button.sq.solid.danger:disabled {
   padding: 8px 0 20px;
   animation: enter var(--t-fold) var(--easeout);
 }
-.providerPanel > .line h2 {
-  font-size: 19px;
-  font-weight: 550;
-  letter-spacing: -0.025em;
+.providerPanel > .line > .ghost {
+  margin-left: auto;
 }
 .providerPanel > .line h3 {
   margin: 16px 0 0;
@@ -4282,7 +4234,6 @@ button.sq.solid.danger:disabled {
   align-items: center;
   gap: 2px 8px;
 }
-.providerCard .modelName,
 .providerPanel .modelName {
   font: 400 var(--f12) / 1.5 var(--mono);
   color: var(--t1);
