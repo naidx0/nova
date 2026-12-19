@@ -230,8 +230,9 @@ impl Store {
     }
 
     /// The words the newest agent message ended on, for a thread's sidebar line: [`Store::last_reply`] from the run's
-    /// last step on. What it said on the way to a tool call ("Let me look at the folder first.") is its work's, not
-    /// its answer. A run that ends on a step, or says only blanks after it, gives its words before that step.
+    /// last step on, and from where the phase its words declare changes (Codex's narration, then the answer with no step
+    /// between). What it said on the way to a tool call ("Let me look at the folder first.") is its work's, not its
+    /// answer. A run that ends on a step, or says only blanks after it, gives its words before that step.
     pub fn last_answer(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
         self.newest_words(thread_id, "step")
     }
@@ -253,16 +254,33 @@ impl Store {
         })?;
         let mut who: Option<Option<String>> = None;
         let mut parts: Vec<String> = vec![];
+        // The phase the words read so far declare; only an answer (a cut) ends where it changes.
+        let mut said: Option<crate::TextPhase> = None;
+        let phase = |body: &str| match crate::json_from_str::<Value>(body) {
+            Ok(v) if !cut.is_empty() => crate::TextPhase::of_wire(&v["phase"]),
+            _ => None,
+        };
         for row in rows {
             let (role, kind, author, body) = row?;
             let agent_text = role == "agent" && kind == "text";
             match &who {
                 None if agent_text => {
+                    said = phase(&body);
                     parts.push(text_of(&body));
                     who = Some(author);
                 }
                 None => {}
-                Some(a) if agent_text && *a == author => parts.push(text_of(&body)),
+                Some(a)
+                    if agent_text
+                        && *a == author
+                        && !crate::TextPhase::continues(said, phase(&body)) =>
+                {
+                    break
+                }
+                Some(a) if agent_text && *a == author => {
+                    said = said.or(phase(&body));
+                    parts.push(text_of(&body))
+                }
                 // Only blanks since the cut: the words before it.
                 Some(_) if kind == cut && parts.iter().all(|p| p.trim().is_empty()) => {
                     parts.clear();
