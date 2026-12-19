@@ -52,6 +52,10 @@ fn row(s: &AccountStatus, m: &Machine) -> Value {
     // A pending computer's code is read off its own screen and typed on the approver, never handed to the approver.
     if this || m.state != MachineState::Pending {
         v["fingerprint"] = json!(m.key.fingerprint());
+    } else {
+        // Already linked here (by the person's GitHub account or a pairing code): the link proved its key, so the
+        // approver offers one Allow (`connect.allow`) instead of the typed code.
+        v["linked"] = json!(device.is_some_and(|d| d.linked));
     }
     v
 }
@@ -188,6 +192,9 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
             match method {
                 "connect.admit" if m.state == MachineState::Pending => {
                     Ok(status(&api.account_admit(key, arg("code")?)?))
+                }
+                "connect.allow" if m.state == MachineState::Pending => {
+                    Ok(status(&api.account_allow_linked(key)?))
                 }
                 _ if m.state != MachineState::Active => Err("That computer is not active".into()),
                 "connect.revoke" => Ok(status(&api.account_revoke(key)?)),
@@ -431,5 +438,38 @@ mod tests {
         assert_eq!(pending.len(), 2);
         assert!(pending[1].get("fingerprint").is_none(), "{}", pending[1]);
         assert_eq!(row(&s, &active)["fingerprint"], active.key.fingerprint());
+    }
+
+    /// Another computer's pending row says whether this computer already links it (by the person's GitHub account or
+    /// a pairing code): only then does the approver offer one Allow instead of a typed code.
+    #[test]
+    fn a_pending_row_says_whether_this_computer_already_links_it() {
+        let (me, linked, other) = (
+            machine(0, MachineState::Active),
+            machine(1, MachineState::Pending),
+            machine(2, MachineState::Pending),
+        );
+        let device = |m: &Machine, linked: bool| seq_shell::account::DeviceState {
+            key: m.key.to_hex(),
+            linked,
+            ..Default::default()
+        };
+        let s = AccountStatus {
+            url: None,
+            signed_in: true,
+            bound: true,
+            person: None,
+            machine: Some(me.clone()),
+            machines: vec![me.clone(), linked.clone(), other.clone()],
+            devices: vec![device(&linked, true), device(&other, false)],
+        };
+        let v = status(&s);
+        let pending = v["pending"].as_array().unwrap();
+        assert_eq!(pending[0]["linked"], true, "{}", pending[0]);
+        assert_eq!(pending[1]["linked"], false, "{}", pending[1]);
+        assert!(
+            row(&s, &me).get("linked").is_none(),
+            "only another computer's pending row"
+        );
     }
 }

@@ -5990,6 +5990,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.signin_cancel` | `{attempt}` from GitHub start (opaque string) | `null`. Cancel and leaving the panel retire that attempt only. A new start or sign-out also invalidates an outstanding GitHub poll. The attempt stays cancellable through machine lookup and the registration nonce. Commit rechecks the attempt, machine key, registry and expiry. Registration (or session save for an active machine) starts the irreversible step. Sign-out waits for it. Cancellation never signs out an enrolled account. |
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
+| `connect.allow` | `{key}` of another computer's pending row with `linked:true` | `ConnectStatus`; admits it as `connect.admit` does with its own fingerprint, since this computer's link to it (the person's GitHub account, or a pairing code) already proved the key. A computer not linked here is refused before the registry is asked (`account::allow_linked`) |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
 | `connect.port_forward` | `{key,port,thread?,preview_uid?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<room_uid>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
@@ -6038,7 +6039,9 @@ one with a user, a query or a fragment is refused.
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two
 seconds. Signing in and becoming active are separate steps. The desktop sends `connect://status` on background
 refreshes. Each `ConnectMachine` carries `key,name,this,fingerprint,online,state,transport,os,providers,rtt_ms,version`,
-except that another computer's pending row has no `fingerprint`: its code is read off that computer.
+except that another computer's pending row has no `fingerprint`: its code is read off that computer. That row carries
+`linked` instead, true when this computer already links it (by the person's GitHub account or a pairing code), and
+then the approver offers one Allow (`connect.allow`) in place of the typed code.
 State is Active, Pending or Revoked. Transport is Direct P2P or Relay when known. The fleet call probes online
 computers over the sealed channel for OS, providers, the Nova release it runs (`version`) and round-trip time in milliseconds. Unknown measurements
 are null and unknown providers are an empty list.

@@ -989,6 +989,40 @@ pub fn admit(
     Ok(s)
 }
 
+/// "Allow" on a trusted computer for a waiting computer this one already links (the person's GitHub account linked
+/// them, or a typed pairing code did): that link proved the key, so the person types no code. Any other waiting
+/// computer is refused before the registry is asked; it still needs its code or Add a device.
+pub fn allow_linked(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    events: &dyn Events,
+    peers: Option<&Peers>,
+    key: &str,
+) -> R<AccountStatus> {
+    let k = KeyId::from_hex(key).ok_or("Invalid machine key")?;
+    let linked = (peers.filter(|p| p.running()))
+        .and_then(|p| p.with_quiet(|m| Ok(m.is_linked(key))).ok())
+        .unwrap_or(false);
+    if !linked {
+        return Err(
+            "This computer is not linked here yet. Type the code it shows, or use Add a device."
+                .into(),
+        );
+    }
+    admit(
+        store,
+        secrets,
+        keys,
+        http,
+        events,
+        peers,
+        key,
+        &k.fingerprint(),
+    )
+}
+
 /// "Remove" on a trusted computer (a lost laptop): the machine is un-registered, and this computer ends
 /// its link — the removal enters the device circle and reaches every member. The registry takes it only with this
 /// computer's fresh signature over the removal, so a session token alone removes nothing.
@@ -1169,6 +1203,21 @@ impl Api {
     }
 
     /// "Admit" beside a pending computer, on one the account already trusts.
+    /// Allow a waiting computer this one already links ([`allow_linked`]).
+    pub fn account_allow_linked(&self, key: &str) -> R<AccountStatus> {
+        self.registry_read(|store| {
+            allow_linked(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                &*self.events,
+                self.account_peers().as_ref(),
+                key,
+            )
+        })
+    }
+
     pub fn account_admit(&self, key: &str, code: &str) -> R<AccountStatus> {
         self.registry_read(|store| {
             admit(
@@ -2556,6 +2605,82 @@ pub(crate) mod tests {
         ] {
             delayed_status(path, false, true);
         }
+    }
+
+    /// A later computer the person's GitHub account (or a typed pairing code) already linked to this one waits in the
+    /// account: that link proved its key, so one Allow admits it with no code typed. A waiting computer this one has
+    /// not linked is refused before the registry is asked; it still needs its code or Add a device.
+    #[test]
+    fn a_waiting_computer_already_linked_here_is_allowed_with_one_click_and_no_other_is() {
+        let (port, mail) = boot();
+        let http = TcpId(port);
+        let store = Store::memory_db().unwrap();
+        let ev = NoEvents;
+        set_url(&store, &format!("http://127.0.0.1:{port}")).unwrap();
+        let sign_in = |sec: &seq_vault::MemStore,
+                       kv: &crate::peers::testing::MemVault,
+                       peers: &crate::peers::commands::Peers| {
+            signin_start(&store, &http, "rae@example.com").unwrap();
+            signin_finish(
+                &store,
+                sec,
+                kv,
+                &http,
+                &ev,
+                Some(peers),
+                "rae@example.com",
+                &code(&mail),
+            )
+            .unwrap()
+        };
+        let (sec1, kv1) = (
+            seq_vault::MemStore::default(),
+            crate::peers::testing::MemVault::default(),
+        );
+        let peers1 = peer_machine(&kv1, "Air");
+        assert!(sign_in(&sec1, &kv1, &peers1).bound);
+        let (sec2, kv2) = (
+            seq_vault::MemStore::default(),
+            crate::peers::testing::MemVault::default(),
+        );
+        let peers2 = peer_machine(&kv2, "Mini");
+        let k2 = sign_in(&sec2, &kv2, &peers2).machine.unwrap().key;
+        let (sec3, kv3) = (
+            seq_vault::MemStore::default(),
+            crate::peers::testing::MemVault::default(),
+        );
+        let peers3 = peer_machine(&kv3, "Studio");
+        let k3 = sign_in(&sec3, &kv3, &peers3).machine.unwrap().key;
+
+        // Not linked here: refused, and the registry is never asked.
+        let counted = Counted(TcpId(port), Default::default());
+        let why = allow_linked(
+            &store,
+            &sec1,
+            &kv1,
+            &counted,
+            &ev,
+            Some(&peers1),
+            &k3.to_hex(),
+        )
+        .unwrap_err();
+        assert!(why.contains("code"), "{why}");
+        assert_eq!(counted.1.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // Without peers this computer cannot tell what it links: refused too.
+        assert!(allow_linked(&store, &sec1, &kv1, &counted, &ev, None, &k2.to_hex()).is_err());
+
+        // Linked here first (as the GitHub account links the person's computers), then one Allow admits it.
+        peers1
+            .with(|m| m.account_admit_computer(k2, "Mini", now_ms()).map(|_| ()))
+            .unwrap();
+        let s = allow_linked(&store, &sec1, &kv1, &http, &ev, Some(&peers1), &k2.to_hex()).unwrap();
+        let row = |k: KeyId| s.machines.iter().find(|m| m.key == k).unwrap().state;
+        assert_eq!(row(k2), MachineState::Active);
+        assert_eq!(row(k3), MachineState::Pending, "only the linked one");
+        // The joining computer's own Allow is never one: it is not active in the account.
+        assert!(
+            allow_linked(&store, &sec3, &kv3, &http, &ev, Some(&peers3), &k3.to_hex()).is_err()
+        );
     }
 
     #[test]
