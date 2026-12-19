@@ -932,7 +932,7 @@ fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
     assert!(!thread_files::online(&api, &host));
     set_port(port - 1);
     announce(&b, port);
-    b.peers.connect.legacy_preview.store(true, SeqCst);
+    there.old.store(true, SeqCst);
     assert!(net.mend(a.key, b.key));
     here.call(b.key, "env_describe", json!({}), WAIT).unwrap();
     // The old receiver really does dial this other thread's port despite the supplied uid.

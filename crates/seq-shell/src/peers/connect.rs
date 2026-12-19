@@ -31,8 +31,6 @@ const MAX_PARTS: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct Connect {
-    #[cfg(test)]
-    pub(super) legacy_preview: std::sync::atomic::AtomicBool,
     state: Mutex<State>,
 }
 
@@ -200,21 +198,6 @@ impl Connect {
                 json!({"os":std::env::consts::OS,"providers":providers,"version":env!("CARGO_PKG_VERSION")}),
             );
         }
-        // The legacy receiver reads only the top-level port and ignores any thread.
-        #[cfg(test)]
-        let legacy;
-        #[cfg(test)]
-        let args = if matches!(method, "connect.open" | "connect.preview")
-            && self
-                .legacy_preview
-                .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            let port: u16 = serde_json::from_value(args["port"].clone()).map_err(e)?;
-            legacy = json!({"port":port});
-            &legacy
-        } else {
-            args
-        };
         // Read before taking the Connect state, as `connect.take` writes after leaving it.
         let target = match method {
             "connect.open" | "connect.preview" => {
@@ -638,7 +621,11 @@ impl Preview {
 }
 
 fn preview_host(db: &Store, id: i64) -> R<Host> {
-    confirmed_host(db, id, db.preview_owner(id)?.ok_or(HOST_OFFLINE)?)
+    confirmed_host(
+        db,
+        id,
+        db.preview_owner(id).map_err(e)?.ok_or(HOST_OFFLINE)?,
+    )
 }
 
 pub fn thread_port_forward(api: &Api, expected: &str, port: u16, id: i64) -> R<String> {

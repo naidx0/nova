@@ -188,7 +188,7 @@ pub struct EnvHandle {
     seen: Arc<Mutex<Seen>>,
     #[cfg(test)]
     ledger: Arc<Mutex<Ledger>>,
-    /// Tests: this computer answers no shell watch's probe and pushes no feed an empty item, as one of an earlier version.
+    /// Tests: emulate older shell watches, feeds and machine-only preview requests.
     #[cfg(test)]
     old: Arc<AtomicBool>,
 }
@@ -340,6 +340,20 @@ impl Serve for Answering<'_> {
     fn call_from(&self, from: KeyId, method: &str, args: &Value) -> Result<Value, Refusal> {
         self.served.fetch_add(1, SeqCst);
         if method.starts_with("connect.") {
+            // Legacy Connect parses only the top-level port, ignoring the thread before dialing.
+            #[cfg(test)]
+            let legacy;
+            #[cfg(test)]
+            let args = if matches!(method, "connect.open" | "connect.preview")
+                && self.peers.env().is_some_and(|h| h.old.load(SeqCst))
+            {
+                let port: u16 = serde_json::from_value(args["port"].clone())
+                    .map_err(|e| Refusal::new("connect", e.to_string()))?;
+                legacy = json!({"port":port});
+                &legacy
+            } else {
+                args
+            };
             return self
                 .peers
                 .connect

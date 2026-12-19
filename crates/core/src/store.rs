@@ -3,6 +3,7 @@
 use crate::artifacts::{Artifact, ArtifactMeta};
 use crate::event::AgentEvent;
 use crate::group::{self, AgentOrigin, Attribution, ChatMember, MemberKind};
+use crate::memlayers::ThreadOwner;
 pub use crate::threadstatus::{status_move, ThreadStatus};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -277,6 +278,26 @@ pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::
          SELECT 1 FROM ancestry WHERE id=?1",
     )?
     .exists([child, parent])
+}
+
+// A missing row must never mean local when the sidebar predates an unlink or deletion.
+const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL
+    FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id WHERE o.dropped IS NULL";
+
+fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, Option<ThreadOwner>)> {
+    let id = r.get(0)?;
+    let Some(device) = r.get(1)? else {
+        return Ok((id, None));
+    };
+    Ok((
+        id,
+        Some(ThreadOwner {
+            device,
+            project: r.get(2)?,
+            key: r.get(3)?,
+            confirmed: r.get(4)?,
+        }),
+    ))
 }
 
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
@@ -4137,6 +4158,22 @@ impl Store {
         }
         Ok(out)
     }
+    /// Current mesh routes. Only a present row without an owner can be local.
+    pub fn thread_routes(&self) -> Result<std::collections::HashMap<i64, Option<ThreadOwner>>> {
+        let mut st = self.conn.prepare_cached(THREAD_ROUTES)?;
+        let rows = st.query_map([], thread_route_row)?;
+        rows.collect()
+    }
+
+    /// Recheck a preview against the same live rows as the mesh, including on cached listeners.
+    pub fn preview_owner(&self, id: i64) -> Result<Option<ThreadOwner>> {
+        self.conn
+            .prepare_cached(&format!("{THREAD_ROUTES} AND t.id=?1"))?
+            .query_row([id], thread_route_row)
+            .optional()
+            .map(|route| route.and_then(|(_, owner)| owner))
+    }
+
     pub fn threads(&self) -> Result<Vec<Thread>> {
         let mut s = self.conn.prepare_cached(&format!(
             "SELECT {THREAD_COLS} FROM threads WHERE {} AND {} ORDER BY updated_at DESC, id DESC",

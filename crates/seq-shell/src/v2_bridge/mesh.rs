@@ -130,7 +130,7 @@ impl Api {
         mut machines: Vec<MeshMachine>,
         snap: &crate::sidebar::SidebarSnapshot,
     ) -> R<V2MeshThreads> {
-        let routes = self.reads(|s| s.thread_routes())?;
+        let routes = self.reads(|s| s.thread_routes().map_err(crate::e))?;
         if !machines.iter().any(|m| m.this) {
             machines.insert(
                 0,
