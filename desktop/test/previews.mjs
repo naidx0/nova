@@ -208,7 +208,7 @@ try {
   await btn("Tools");
   await page.locator(".launchRow", { hasText: "Files" }).click();
   const files = page.locator(".benchPane[data-tool=Files]");
-  const pick = (name) => files.locator("button[title='" + name + "']").click();
+  const pick = (name) => files.locator("button[aria-current][title='" + name + "']").click();
   const ready = {
     image: async () => assert.ok(await files.locator(".pictureStage img").evaluate((i) => i.decode().then(() => i.naturalWidth > 0))),
     svg: async () => assert.ok(await files.locator(".pictureStage img").evaluate((i) => i.decode().then(() => i.naturalWidth > 0))),
