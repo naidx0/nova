@@ -1247,6 +1247,15 @@ mod tests {
         }
     }
     #[test]
+    fn an_effort_from_an_old_cache_cannot_turn_on_paid_speed() {
+        let mut p = registry().provider("claude").unwrap().clone();
+        let id = p.models[0].id.clone();
+        p.models[0].efforts = vec!["Deep-v2".into(), "seq-speed=fast".into()];
+        assert_eq!(p.args(&id, Some("seq-speed=fast")), p.args(&id, None));
+        assert!(p.args(&id, Some("Deep-v2")).iter().any(|x| x == "Deep-v2"));
+    }
+
+    #[test]
     fn delegate_accepts_an_advertised_effort_only_for_its_own_model() {
         let mut reg = builtin_registry();
         let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();

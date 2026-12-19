@@ -430,6 +430,32 @@ test(
   },
 );
 
+test("a Pilot can keep an internal provider without adding it to the model picker", async (t) => {
+  const { call } = await session(t);
+  const draft = { name: "Reed", agent: "gemini", model: "gemini-3-pro" };
+  const { id } = await call("pilot", { draft });
+  const saved = await call("pilot", { id, draft: { ...draft, role: "Reviewer" } });
+  assert.equal(saved.model, draft.model);
+  const { providers } = await call("models");
+  assert.ok(providers.some(p => p.id === "claude"));
+  assert.ok(!providers.some(p => p.id === draft.agent));
+});
+
+test("a stale cached effort cannot request paid speed", async (t) => {
+  const { call, env } = await session(t);
+  const claude = async () => (await call("models")).providers.find(p => p.id === "claude");
+  const first = (await claude()).models[0];
+  const effort = "seq-speed=fast";
+  const model = { ...first, efforts: ["Deep-v2", effort], recommended: effort };
+  writeFileSync(join(env.SEQUENCE_DATA, "models-cache.json"), JSON.stringify({
+    providers: { claude: { at_ms: Date.now(), version: null, models: [model] } },
+  }));
+  const [cached] = (await claude()).models;
+  assert.deepEqual(cached.efforts, ["Deep-v2"]);
+  assert.ok(!cached.recommended);
+  await assert.rejects(call("v2_set_model_effort", { provider: "claude", model: first.id, effort }), /has no effort/);
+});
+
 test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
   const { call, project, env } = await session(t);
   const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
