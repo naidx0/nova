@@ -1104,7 +1104,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // A guest of a shared coding thread has no folder here: its workbench reads the host's through the session.
   const guest = shared === "member";
-  const scope = remoteStart ? {} : { thread, project: guest || copied ? undefined : project || home.projects[0]?.path, session: guest || undefined };
+  const activeProject = newThread ? localPath : project || home.projects[0]?.path;
+  const scope = remoteStart ? {} : { thread, project: guest || copied ? undefined : activeProject, session: guest || undefined };
   const head = useQuery<string | null>(
     !guest && (scope.project || thread) ? "branch" : "",
     scope,
@@ -1700,6 +1701,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
     const say = (what: string) => void (!session.aborted && place.current.visit === visit && sayInComposer(what));
+    if (popup === "Project" || popup === "Machine") menu("");
     working(visit);
     try {
       let path = remoteStart ? hostFolder : scope.project;
@@ -1777,7 +1779,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       });
       const tid = await call<string>("send", {
         ...promptLocation(thread, path, machine, worktree),
-        project_remote: remoteStart ? destination?.origin : undefined,
+        project_remote: newThread ? origin || undefined : undefined,
         provider: provider.id,
         model: model.id,
         effort,
@@ -2743,7 +2745,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         <span className="truncate">{hostFolder ? projectName(hostFolder) : "Work folder"}</span>
                       </button>
                     ) : (
-                      <button data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={e => {
+                      <button disabled={submitting} data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={e => {
                         anchorSetup(under(e.currentTarget));
                         linked.refresh();
                         menu("Project");
@@ -2756,7 +2758,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       </button>
                     )}
                     <i aria-hidden />
-                    <button data-trigger aria-expanded={popup === "Machine"} onClick={e => {
+                    <button disabled={submitting} data-trigger aria-expanded={popup === "Machine"} onClick={e => {
                         anchorSetup(under(e.currentTarget));
                         linked.refresh();
                         menu("Machine");
@@ -2768,13 +2770,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <ChevronDown />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={worktree} disabled={machine !== "local"} title="Run in a new git worktree" onClick={() => { editDraft(); branch(!worktree); }}>
+                    <button aria-pressed={worktree} disabled={submitting || machine !== "local"} title="Run in a new git worktree" onClick={() => { editDraft(); branch(!worktree); }}>
                       <Worktree />
                       New worktree
                       <span className="toggle" aria-hidden />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={multi && machine === "local"} disabled={machine !== "local"} onClick={() => { editDraft(); multiplayer(!multi); }}>
+                    <button aria-pressed={multi && machine === "local"} disabled={submitting || machine !== "local"} onClick={() => { editDraft(); multiplayer(!multi); }}>
                       {machine === "local" && multi ? "Multiplayer" : "Private"}<span className="toggle" aria-hidden />
                     </button>
                   </div>
