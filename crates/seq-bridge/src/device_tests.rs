@@ -1465,6 +1465,12 @@ fn room_card_name(b: &crate::boot::Booted, guest: &crate::boot::Booted, thread: 
 
 #[test]
 fn desktop_profile_unreadable_on_upgrade_cannot_publish_a_private_name() {
+    for raw in ["{", r#"{"profile":false}"#, r#"{"profile":{"name":42}}"#] {
+        unreadable_profile(raw);
+    }
+}
+
+fn unreadable_profile(raw: &str) {
     let root = tempfile::tempdir().unwrap();
     let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
     let boot = || start(&root.path().join("a"), &net, vault.clone(), "Aster");
@@ -1479,7 +1485,7 @@ fn desktop_profile_unreadable_on_upgrade_cannot_publish_a_private_name() {
         .store
         .lock()
         .unwrap()
-        .set_kv("desktop.preferences", "{")
+        .set_kv("desktop.preferences", raw)
         .unwrap();
     stop(a);
 
@@ -1497,7 +1503,7 @@ fn desktop_profile_unreadable_on_upgrade_cannot_publish_a_private_name() {
     assert!(!started(&a));
     {
         let db = a.api.store.lock().unwrap();
-        assert_eq!(db.kv("desktop.preferences").unwrap().as_deref(), Some("{"));
+        assert_eq!(db.kv("desktop.preferences").unwrap().as_deref(), Some(raw));
         db.set_kv("desktop.preferences", r#"{"profile":{"name":"A/B"}}"#)
             .unwrap();
     }
