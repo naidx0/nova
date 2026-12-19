@@ -1163,7 +1163,10 @@ impl Api {
                 .collect();
             let elsewhere: HashMap<i64, (String, String)> = pins
                 .keys()
-                .filter_map(|&id| Some((id, crate::peers::devices::run_on_project(s, id)?)))
+                .filter_map(|&id| {
+                    let there = s.run_on_project(id).ok()??;
+                    Some((id, (there.folder, there.project)))
+                })
                 .collect();
             Ok::<_, String>((
                 started,
@@ -1698,19 +1701,15 @@ impl Api {
                 if live_app.is_none() {
                     return Err("The run engine is not ready.".into());
                 }
-                let tid = self.create_thread_on(
+                self.create_thread_placed(
                     title,
                     agent.clone(),
                     Some("chat".to_string()),
                     project.clone(),
                     req.worktree.then_some(true),
                     Some(device_key.to_owned()),
-                )?;
-                if let Some(repo) = &host_repo {
-                    let s = self.store.lock().map_err(crate::e)?;
-                    crate::peers::devices::set_run_on_repo(&s, tid, repo)?;
-                }
-                tid
+                    host_repo.as_deref(),
+                )?
             } else {
                 if let Some(live) = self.live.get() {
                     live.require_provider(&agent)?;

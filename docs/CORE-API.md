@@ -677,10 +677,14 @@ or ambiguous ID cancels the request.
 - `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
   A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
 - `V2PromptRequest.project_remote: string | null` (default `null`): for a new thread on a linked computer, the
-  repository `project` is a checkout of there, `host/owner/repo` as that computer's `projects_list` reported it. It is
-  normalized like a remote URL and kept with the thread (`run_on_repo:<id>`), which is filed under `git:<it>`; text
-  that names no repository refuses the send and makes no thread. Without it the thread is filed under the folder's
-  path hash. This computer never reads another computer's folder. Ignored for this computer.
+  repository `project` is a checkout of there, `host/owner/repo` as that computer's `projects_list` reported it
+  (`memlayers::repo_identity`: lower case, no scheme, user, port or `.git`). `Store::create_thread_on` keeps the
+  thread, its computer (`run_on:<id>`), its folder there (`run_on_folder:<id>`) and this repository
+  (`run_on_repo:<id>`) in one transaction: when any part fails, no thread is made. The thread is filed under
+  `git:<it>` in the workbench, the mesh and its synced `thread` op's project. Text that names no repository refuses
+  the send and makes no thread. Without it the thread is filed under the folder's path hash (`memlayers::path_key`).
+  This computer never reads another computer's folder. Ignored for this computer. `Store::discard_thread` removes the
+  three keys with the thread.
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
   run starts, checked as above. A refused mode makes no thread. Linked computers accept only the provider's default
   permission mode. A non-default pick, including one saved for a pinned thread, refuses the send before dispatch.

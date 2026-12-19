@@ -712,6 +712,56 @@ pub fn placed_run_key(thread: i64) -> String {
     format!("placed_run:{thread}")
 }
 
+/// The linked computer thread `thread` runs on (Run here, New on another computer): its key; empty is this computer.
+pub fn run_on_key(thread: i64) -> String {
+    format!("run_on:{thread}")
+}
+
+/// The folder thread `thread` was started in on a linked computer: that computer's key and the path there,
+/// tab-separated. A path on that computer: this computer never reads it.
+pub fn run_on_folder_key(thread: i64) -> String {
+    format!("run_on_folder:{thread}")
+}
+
+/// The repository that folder is a checkout of, as that computer reported it (`git:host/owner/repo`).
+pub fn run_on_repo_key(thread: i64) -> String {
+    format!("run_on_repo:{thread}")
+}
+
+/// Where a thread started on a linked computer works there ([`run_on_folder_key`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunOnProject {
+    /// That computer's key.
+    pub device: String,
+    /// The folder there.
+    pub folder: String,
+    /// Its project key: the repository that computer reported, else the folder's path hash. Never read from this
+    /// computer's disk.
+    pub project: String,
+}
+
+pub(crate) fn run_on_project_in(c: &Connection, thread: i64) -> Result<Option<RunOnProject>> {
+    let kv = |key: String| -> Result<Option<String>> {
+        c.prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
+            .query_row([key], |r| r.get(0))
+            .optional()
+    };
+    let Some((device, folder)) = kv(run_on_folder_key(thread))?.and_then(|v| {
+        v.split_once('\t')
+            .map(|(k, f)| (k.to_string(), f.to_string()))
+    }) else {
+        return Ok(None);
+    };
+    let project = (kv(run_on_repo_key(thread))?)
+        .filter(|r| r.starts_with("git:"))
+        .unwrap_or_else(|| crate::memlayers::path_key(&folder));
+    Ok(Some(RunOnProject {
+        device,
+        folder,
+        project,
+    }))
+}
+
 /// A project folder as one comparable key: `\\?\` dropped, back slashes as forward slashes, no trailing slash, and on
 /// Windows lower case (ASCII, as SQLite's `lower`). A turn's folder is resolved with `canonicalize` (on Windows
 /// `\\?\C:\...`) while its thread, and the notes written in it, keep the folder as it was picked (`C:\...`): both are one
@@ -3324,6 +3374,37 @@ impl Store {
         Ok(id)
     }
 
+    /// A new thread that runs on the linked computer `device`, in `folder` there when one was picked, a checkout of
+    /// `repo` (`git:host/owner/repo`) as that computer reported it. The thread and where it runs are one transaction:
+    /// nothing is made when any part fails, and its first `thread` op already names that repository.
+    pub fn create_thread_on(
+        &self,
+        title: &str,
+        agent: &str,
+        kind: &str,
+        folder: Option<&str>,
+        device: &str,
+        repo: Option<&str>,
+    ) -> Result<i64> {
+        kind_ok(kind)?;
+        let tx = Savepoint::new(&self.conn, "new_thread_on")?;
+        let id = self.insert_thread(title, agent, None, kind, folder, "idle")?;
+        self.set_kv(&run_on_key(id), device)?;
+        if let Some(folder) = folder {
+            self.set_kv(&run_on_folder_key(id), &format!("{device}\t{folder}"))?;
+            if let Some(repo) = repo {
+                self.set_kv(&run_on_repo_key(id), repo)?;
+            }
+        }
+        tx.release()?;
+        Ok(id)
+    }
+
+    /// Where thread `id` works on the linked computer it was started on, if it was ([`RunOnProject`]).
+    pub fn run_on_project(&self, id: i64) -> Result<Option<RunOnProject>> {
+        run_on_project_in(&self.conn, id)
+    }
+
     /// Inside the caller's transaction, give a new local thread its room's identity before it can sync.
     fn insert_thread(
         &self,
@@ -3710,6 +3791,9 @@ impl Store {
             for key in [
                 format!("thread.app_url.{g}"),
                 placed_run_key(*g),
+                run_on_key(*g),
+                run_on_folder_key(*g),
+                run_on_repo_key(*g),
                 crate::teammates::dm_thread_key(*g),
                 crate::resume::key(*g),
                 context_key(*g),

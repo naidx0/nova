@@ -1499,21 +1499,47 @@ impl Api {
         worktree: Option<bool>,
         device: Option<String>,
     ) -> R<i64> {
-        let device = device.filter(|d| !d.trim().is_empty());
-        if let Some(key) = &device {
-            if device_pilot(&self.store.lock().unwrap(), key).is_none() {
-                self.linked_machine(key)
-                    .ok_or("That computer is unlinked.")?;
-            }
+        self.create_thread_placed(title, agent, kind, project, worktree, device, None)
+    }
+
+    /// [`Api::create_thread_on`], with the repository the linked computer reported for `project` there
+    /// (`git:host/owner/repo`). On a linked computer the thread and where it runs are one transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_thread_placed(
+        &self,
+        title: String,
+        agent: String,
+        kind: Option<String>,
+        project: Option<String>,
+        worktree: Option<bool>,
+        device: Option<String>,
+        repo: Option<&str>,
+    ) -> R<i64> {
+        let Some(key) = device.filter(|d| !d.trim().is_empty()) else {
+            return self.create_thread(title, agent, kind, project, worktree);
+        };
+        if device_pilot(&self.store.lock().unwrap(), &key).is_none() {
+            self.linked_machine(&key)
+                .ok_or("That computer is unlinked.")?;
         }
-        let id = self.create_thread(title, agent, kind, project.clone(), worktree)?;
-        if let Some(key) = device {
-            let s = self.store.lock().unwrap();
-            s.set_kv(&run_on_key(id), &key).map_err(|e| e.to_string())?;
-            if let Some(folder) = project.filter(|p| !p.trim().is_empty()) {
-                (s.set_kv(&run_on_folder_key(id), &format!("{key}\t{folder}")))
-                    .map_err(|e| e.to_string())?;
-            }
+        let project = project.filter(|p| !p.trim().is_empty());
+        let repo_folder = |p: &str| sequence_core::worktree::is_repo(Path::new(p));
+        if worktree == Some(true) && !project.as_deref().is_some_and(repo_folder) {
+            return Err("A new worktree needs a folder that is a git repository. Pick Local, or a repository folder.".into());
+        }
+        let s = self.store.lock().unwrap();
+        let id = s
+            .create_thread_on(
+                &title,
+                &agent,
+                kind.as_deref().unwrap_or("chat"),
+                project.as_deref(),
+                &key,
+                repo,
+            )
+            .map_err(|e| e.to_string())?;
+        if let (Some(true), Some(folder)) = (worktree, project.as_deref()) {
+            let _ = s.set_thread_worktree(id, Some(("", folder)));
         }
         Ok(id)
     }
@@ -1706,53 +1732,11 @@ pub enum RunRoute {
     Elsewhere(String),
 }
 
-pub(crate) fn run_on_key(thread_id: i64) -> String {
-    format!("run_on:{thread_id}")
-}
+pub(crate) use sequence_core::store::{run_on_folder_key, run_on_key};
 
 /// The linked computer thread `thread_id` is pinned to run on (Run here, New on another computer), if any.
 pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
     (s.kv(&run_on_key(thread_id)).ok().flatten()).filter(|k| !k.trim().is_empty())
-}
-
-/// The folder a thread was started in on a linked computer (New on another computer): that computer's key and the
-/// path there, tab-separated. Sent with each of its asks to that computer only.
-fn run_on_folder_key(thread_id: i64) -> String {
-    format!("run_on_folder:{thread_id}")
-}
-
-/// The repository a thread started on a linked computer's folder is a checkout of, as that computer reported it
-/// (`git:host/owner/repo`). This computer cannot read that folder.
-fn run_on_repo_key(thread_id: i64) -> String {
-    format!("run_on_repo:{thread_id}")
-}
-
-/// Keep the repository the linked computer reported for the folder thread `thread_id` was started in there.
-pub(crate) fn set_run_on_repo(
-    s: &sequence_core::store::Store,
-    thread_id: i64,
-    repo: &str,
-) -> Result<(), String> {
-    s.set_kv(&run_on_repo_key(thread_id), repo)
-        .map_err(|e| e.to_string())
-}
-
-/// The folder thread `thread_id` was started in on a linked computer, if it was, and that folder's repository key:
-/// the repository that computer reported, else the folder's path hash. Never read from this computer's disk.
-pub(crate) fn run_on_project(
-    s: &sequence_core::store::Store,
-    thread_id: i64,
-) -> Option<(String, String)> {
-    let (_, folder) = s
-        .kv(&run_on_folder_key(thread_id))
-        .ok()
-        .flatten()?
-        .split_once('\t')
-        .map(|(k, f)| (k.to_string(), f.to_string()))?;
-    let repo = (s.kv(&run_on_repo_key(thread_id)).ok().flatten())
-        .filter(|r| r.starts_with("git:"))
-        .unwrap_or_else(|| sequence_core::memlayers::path_key(&folder));
-    Some((folder, repo))
 }
 
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,

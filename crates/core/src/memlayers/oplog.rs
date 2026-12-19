@@ -644,6 +644,15 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
 
 /// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
 fn thread_project_key(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    // Another computer's folder is that computer's repository, never what the same path holds here.
+    if let Some(there) = crate::store::run_on_project_in(c, id)? {
+        let folder: Option<String> = c
+            .prepare_cached("SELECT project FROM threads WHERE id=?1")?
+            .query_row([id], |r| r.get(0))?;
+        if folder.as_deref() == Some(there.folder.as_str()) {
+            return Ok(Some(there.project));
+        }
+    }
     let cached: Option<String> = c
         .prepare_cached("SELECT project FROM sync_thread_project WHERE id=?1")?
         .query_row([id], |r| r.get(0))
