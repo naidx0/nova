@@ -1334,3 +1334,341 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
     stop(b);
     stop(a);
 }
+
+#[test]
+fn desktop_profile_changes_and_clears_wake_linked_windows() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    link(&a, &b);
+    let photo = "data:image/png;base64,AAAA";
+    choices(&b, json!({"profile":{"photo":photo}}));
+    let mut events = Vec::new();
+    heard(&b, &mut events);
+    events.clear();
+    choices(&a, json!({"profile":{"name":"River","portrait":"black"}}));
+    wait(|| {
+        call(&b, "settings", json!({})).unwrap()["profile"]
+            == json!({"name":"River","portrait":"black","photo":photo})
+    });
+    heard(&b, &mut events);
+    assert!(events
+        .iter()
+        .any(|(t, p)| t == "settings://changed" && p["kind"] == "settings"));
+    choices(&b, json!({"profile":{"photo":photo,"portrait":"purple"}}));
+    wait(|| call(&a, "settings", json!({})).unwrap()["profile"] == json!({"portrait":"purple"}));
+    stop(b);
+    stop(a);
+}
+
+#[test]
+fn desktop_profile_updates_the_live_peer_and_its_room_card() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
+    link(&a, &b);
+    let peers = b.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    let thread = call(&b, "channel", json!({"name":"Planning"})).unwrap();
+    let card = || room_card_name(&b, &guest, &thread);
+    assert_eq!(card(), "Birch");
+    for expected in ["River", "Lake", "Birch"] {
+        if expected == "Birch" {
+            choices(&a, json!({"profile":{}}));
+        } else {
+            save_name(&a, expected);
+        }
+        wait(|| name() == expected);
+        assert_eq!(card(), expected);
+    }
+    let db = b.api.store.lock().unwrap();
+    assert!(!db
+        .mem_ops_since(&db.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .any(|op| op.body.contains("desktop.profile")));
+    drop(db);
+    stop(guest);
+    stop(b);
+    stop(a);
+}
+
+#[test]
+fn desktop_profile_matching_public_name_before_first_link_keeps_the_peer_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    save_name(&a, "Aster");
+    save_name(&a, "River");
+    assert!(!started(&a));
+    call(&a, "devices_pair", json!({})).unwrap();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    assert_eq!(name(), "River");
+    choices(&a, json!({"profile":{}}));
+    assert_eq!(name(), "Aster");
+    stop(a);
+}
+
+#[test]
+fn desktop_profile_local_name_never_becomes_a_peer_name() {
+    let root = tempfile::tempdir().unwrap();
+    let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    save_name(&a, "A/B");
+    call(&a, "devices_pair", json!({})).unwrap();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    assert_eq!(name(), "Aster");
+    save_name(&a, "River");
+    assert_eq!(name(), "River");
+    save_name(&a, "A/B");
+    assert_eq!(name(), "Aster");
+    assert_eq!(
+        call(&a, "settings", json!({})).unwrap()["profile"]["name"],
+        "A/B"
+    );
+    stop(a);
+}
+
+#[test]
+fn desktop_profile_clear_restores_the_local_peer_choice_across_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
+    let boot = || {
+        let app = start(root.path(), &net, vault.clone(), "Aster");
+        call(&app, "devices_pair", json!({})).unwrap();
+        app
+    };
+    let a = boot();
+    a.api
+        .live
+        .get()
+        .unwrap()
+        .peers
+        .get()
+        .unwrap()
+        .with(|m| m.set_name("Willow", 1))
+        .unwrap();
+    save_name(&a, "River");
+    stop(a);
+    let a = boot();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    assert_eq!(name(), "River");
+    choices(&a, json!({"profile":{}}));
+    assert_eq!(name(), "Willow");
+    stop(a);
+}
+
+fn room_card_name(b: &crate::boot::Booted, guest: &crate::boot::Booted, thread: &Value) -> Value {
+    let invite = call(
+        b,
+        "room.invite.create",
+        json!({"thread":thread,"consent":true}),
+    )
+    .unwrap();
+    let offer = call(
+        guest,
+        "room.invite.preview",
+        json!({"code":invite["code"],"consent":true}),
+    )
+    .unwrap();
+    call(b, "room.invite.revoke", json!({"id":invite["id"]})).unwrap();
+    offer["maker"]["name"].clone()
+}
+
+#[test]
+fn desktop_profile_unreadable_on_upgrade_cannot_publish_a_private_name() {
+    for raw in ["{", r#"{"profile":false}"#, r#"{"profile":{"name":42}}"#] {
+        unreadable_profile(raw);
+    }
+}
+
+#[test]
+fn desktop_profile_invalid_strings_are_not_evidence_of_an_independent_peer_name() {
+    for name in ["", " A/B ", "A\nB"] {
+        unreadable_profile(&json!({"profile":{"name":name}}).to_string());
+    }
+}
+
+fn unreadable_profile(raw: &str) {
+    let root = tempfile::tempdir().unwrap();
+    let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
+    let boot = || start(&root.path().join("a"), &net, vault.clone(), "Aster");
+    let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
+    let a = boot();
+    let thread = call(&a, "channel", json!({"name":"Planning"})).unwrap();
+    assert_eq!(room_card_name(&a, &guest, &thread), "Aster");
+    // An older desktop copied a local name before its preferences became unreadable.
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    peers.with(|m| m.set_name("A/B", 1)).unwrap();
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("desktop.preferences", raw)
+        .unwrap();
+    stop(a);
+
+    let a = boot();
+    assert!(!started(&a), "automatic startup exposed the legacy peer");
+    let result = call(
+        &a,
+        "room.invite.create",
+        json!({"thread":thread,"consent":true}),
+    );
+    assert!(
+        result.is_err(),
+        "a new invitation must wait for profile repair"
+    );
+    assert!(!started(&a));
+    {
+        let db = a.api.store.lock().unwrap();
+        assert_eq!(db.kv("desktop.preferences").unwrap().as_deref(), Some(raw));
+        if raw == "{" {
+            db.set_kv("desktop.preferences", r#"{"profile":{"name":"A/B"}}"#)
+                .unwrap();
+        }
+    }
+    let profile = call(&a, "settings", json!({})).unwrap()["profile"].clone();
+    if raw == r#"{"profile":false}"# {
+        choices(&a, json!({"profile":{"portrait":"black"}}));
+    } else if raw != "{" {
+        save_name(&a, "River");
+        assert_eq!(room_card_name(&a, &guest, &thread), "River");
+        choices(&a, json!({"profile":{}}));
+    }
+    assert_eq!(room_card_name(&a, &guest, &thread), "Me");
+    assert!(profile.is_null() || profile.is_object());
+    assert!(profile["name"].is_null() || profile["name"].is_string());
+    stop(a);
+    stop(guest);
+}
+
+#[test]
+fn desktop_profile_upgrade_repairs_room_cards_before_the_first_invitation() {
+    upgrade_peer(None, json!({"name":"A/B","portrait":"black"}), "Me");
+}
+
+#[test]
+fn desktop_profile_clear_before_upgrade_cannot_restore_the_old_private_name() {
+    // A clear used to leave the old name on the peer. Check both the first invite and a later clear.
+    for profile in [json!({}), json!({"portrait":"black"})] {
+        upgrade_peer(None, profile.clone(), "Me");
+        upgrade_peer(Some("River"), profile.clone(), "Me");
+        upgrade_peer(Some("C/D"), profile, "Me");
+    }
+}
+
+#[test]
+fn desktop_profile_upgrade_rename_before_peer_start_cannot_capture_a_private_fallback() {
+    upgrade_peer(
+        Some("River"),
+        json!({"name":"A/B","portrait":"black"}),
+        "Me",
+    );
+}
+
+#[test]
+fn desktop_profile_private_edit_cannot_erase_a_distinct_preexisting_peer_alias() {
+    upgrade_peer(Some("A/B"), json!({"name":"C/D"}), "A/B");
+    upgrade_peer(Some("A/B"), json!({"name":"River"}), "A/B");
+}
+
+fn upgrade_peer(before: Option<&str>, profile: Value, fallback: &str) {
+    let root = tempfile::tempdir().unwrap();
+    let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
+    let dir = root.path().join("a");
+    let boot = || start(&dir, &net, vault.clone(), "Aster");
+    let prefs = json!({"profile":profile,"theme":"dark"});
+    // Main wrote the raw preferences and called set_name without recording a fallback.
+    let old = boot();
+    old.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("desktop.preferences", &prefs.to_string())
+        .unwrap();
+    let path = dir.join("data/peers");
+    let peers = old.peer_start.as_ref().unwrap()(&path);
+    peers.with(|m| m.set_name("A/B", 1)).unwrap();
+    peers.shutdown();
+    drop(old);
+    let persisted = |name: &str| {
+        let db = seq_shell::peers::store::PeerDb::open(&path.join("peers.db")).unwrap();
+        for key in ["me", "profile"] {
+            assert_eq!(db.get::<Value>(key).unwrap().unwrap()["name"], name);
+        }
+        assert_eq!(db.get::<String>("desktop.fallback").unwrap(), None);
+    };
+    persisted("A/B");
+    let a = boot();
+    assert!(!started(&a));
+    let mut expected = prefs["profile"].clone();
+    if let Some(name) = before {
+        save_name(&a, name);
+        expected = json!({"name":name});
+    }
+    call(&a, "devices_pair", json!({})).unwrap();
+    let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
+    let thread = call(&a, "channel", json!({"name":"Planning"})).unwrap();
+    let first = if before == Some("River") {
+        "River"
+    } else {
+        fallback
+    };
+    assert_eq!(room_card_name(&a, &guest, &thread), first);
+    stop(a);
+    let a = boot();
+    call(&a, "devices_pair", json!({})).unwrap();
+    let card = || room_card_name(&a, &guest, &thread);
+    if before != Some("River") {
+        assert_eq!(card(), fallback);
+        persisted(fallback);
+        let settings = call(&a, "settings", json!({})).unwrap();
+        assert_eq!(settings["profile"], expected);
+        assert_eq!(settings["theme"], "dark");
+        save_name(&a, "River");
+    }
+    assert_eq!(card(), "River");
+    save_name(&a, "Lake");
+    assert_eq!(card(), "Lake");
+    choices(&a, json!({"profile":{}}));
+    assert_eq!(card(), fallback);
+    stop(a);
+    persisted(fallback);
+    stop(guest);
+}
+
+#[test]
+fn desktop_profile_private_name_survives_first_link_and_boot() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let vault = Arc::new(MemVault::default());
+    let boot = || start(&root.path().join("a"), &net, vault.clone(), "Aster");
+    let a = boot();
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    let profile =
+        |app: &crate::boot::Booted| call(app, "settings", json!({})).unwrap()["profile"].clone();
+    save_name(&a, "River");
+    save_name(&a, "A/B");
+    assert!(!started(&a));
+    link(&a, &b);
+    wait(|| profile(&b)["name"] == "River");
+    assert_eq!(profile(&a)["name"], "A/B");
+    choices(&b, json!({"profile":{"name":"Lake","portrait":"black"}}));
+    wait(|| profile(&a)["portrait"] == "black");
+    assert_eq!(profile(&a)["name"], "A/B");
+    stop(a);
+    let a = boot();
+    assert!(started(&a));
+    choices(&b, json!({"profile":{"name":"Pond","portrait":"purple"}}));
+    wait(|| profile(&a)["portrait"] == "purple");
+    assert_eq!(profile(&a)["name"], "A/B");
+    save_name(&a, "Brook");
+    wait(|| profile(&b)["name"] == "Brook");
+    stop(b);
+    stop(a);
+}

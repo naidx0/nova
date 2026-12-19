@@ -20,6 +20,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Read the latest committed name under the peer lock so concurrent saves cannot apply in reverse order.
+pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
+    let changed = peers.with_quiet(|m| {
+        let db = store.lock().map_err(crate::e)?;
+        let (name, copied) = db.desktop_peer_name(&m.me().name).map_err(crate::e)?;
+        let changed = m.desktop_name(name.as_deref(), copied, super::commands::now_ms())?;
+        db.finish_desktop_name_upgrade().map_err(crate::e)?;
+        Ok(changed)
+    })?;
+    if changed {
+        peers.wake().notify();
+    }
+    Ok(())
+}
+
 /// While something is in flight, the sync looks again after this long (a sealed handshake's retry), twice as long
 /// each time nothing came, up to [`BUSY_MAX`] (a computer of the circle whose app has no sync yet).
 const BUSY: Duration = Duration::from_millis(500);
@@ -189,6 +204,12 @@ impl Syncer {
             });
             (pumped, old.then(|| s.mem_heads()).transpose()?, host, keyed)
         };
+        if start || pumped.applied > 0 {
+            // A bad local profile must not swallow a confirmed owner key or any other sync notification.
+            if let Err(why) = name_peers(&self.store, &self.peers) {
+                eprintln!("Peer chats kept their name: {why}");
+            }
+        }
         if let Some(host) = host {
             let moved = self.peers.with_quiet(|m| {
                 let moved = m.host != host;

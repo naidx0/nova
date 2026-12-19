@@ -4082,10 +4082,10 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
   const photo = await shrinkPhoto(file);
   live.current.save(savedProfile({ ...live.current.profile, photo }));
 }
-// Settings > General > Profile: the photo and display name the rail and the profile menu show, on this computer only.
+// Settings > General > Profile: the photo and display name the rail and the profile menu show.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
   const usesInitial = profile.name && !isPortrait(profile.portrait);
-  const [name, rename] = useState(profile.name || "");
+  const [draft, rename] = useState<string>();
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
   const live = useRef({ profile, save });
@@ -4093,8 +4093,9 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
     live.current = { profile, save };
   });
   function commit() {
-    const clean = profileName(name);
-    rename(clean);
+    if (draft === undefined) return;
+    const clean = profileName(draft);
+    rename(undefined);
     if (clean !== (profile.name || "")) save(savedProfile({ ...profile, name: clean }));
   }
   return (
@@ -4145,7 +4146,7 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           className="profileName"
           aria-label="Display name"
           placeholder="Your name"
-          value={name}
+          value={draft ?? profile.name ?? ""}
           maxLength={NAME_MAX}
           spellCheck={false}
           onChange={(e) => rename(e.target.value)}

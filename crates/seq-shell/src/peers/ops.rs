@@ -957,6 +957,18 @@ impl Machine {
         picture: Option<(String, Vec<u8>)>,
         now: i64,
     ) -> R<Profile> {
+        self.write_profile(name, status, activity, picture, now, None)
+    }
+
+    fn write_profile(
+        &mut self,
+        name: &str,
+        status: &str,
+        activity: Option<&str>,
+        picture: Option<(String, Vec<u8>)>,
+        now: i64,
+        fallback: Option<&str>,
+    ) -> R<Profile> {
         if !views::plain_line(name, seq_peer::social::MAX_NAME_CHARS) {
             return Err("a name is one line of at most 80 characters".into());
         }
@@ -993,6 +1005,10 @@ impl Machine {
         self.db.write(|t| {
             t.put("me", &me)?;
             t.put("profile", &profile)?;
+            match fallback {
+                Some(local) => t.put("desktop.fallback", &local)?,
+                None => t.delete("desktop.fallback")?,
+            }
             match &pic {
                 Some(p) => t.put("picture", p),
                 None => t.delete("picture"),
@@ -1004,14 +1020,45 @@ impl Machine {
 
     /// The person's name alone (Settings, Profile): status, activity and picture stay as they are.
     pub fn set_name(&mut self, name: &str, now: i64) -> R<()> {
-        if self.me.name == name.trim() {
+        self.rename(name, now, None)
+    }
+
+    // Store the original peer choice with the override, so a clear survives any number of renames and restarts.
+    pub(super) fn desktop_name(
+        &mut self,
+        name: Option<&str>,
+        copied_private: bool,
+        now: i64,
+    ) -> R<bool> {
+        if name == Some(&self.me.name) {
+            return Ok(false);
+        }
+        let local = self.db.get::<String>("desktop.fallback")?;
+        // Older desktops overwrote the peer choice without saving it. Never capture that value on rename.
+        let local = local.or_else(|| copied_private.then(|| "Me".to_owned()));
+        match (name, local) {
+            (Some(name), local) => {
+                let fallback = local.unwrap_or_else(|| self.me.name.clone());
+                self.rename(name, now, Some(&fallback))?;
+            }
+            (None, Some(local)) => self.rename(&local, now, None)?,
+            (None, None) => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn rename(&mut self, name: &str, now: i64, fallback: Option<&str>) -> R<()> {
+        if self.me.name == name.trim()
+            && fallback.is_none()
+            && self.db.get::<String>("desktop.fallback")?.is_none()
+        {
             return Ok(());
         }
         let p = self.social.profile().clone();
         let status = json!(p.status);
         let status = status.as_str().ok_or("not a status")?;
         let picture = self.picture.clone();
-        self.set_profile(name, status, p.activity.as_deref(), picture, now)
+        self.write_profile(name, status, p.activity.as_deref(), picture, now, fallback)
             .map(drop)
     }
 

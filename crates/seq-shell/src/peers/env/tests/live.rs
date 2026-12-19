@@ -1392,6 +1392,15 @@ async fn a_thread_watch_waits_for_the_owner_even_when_the_writer_has_a_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_thread_watch_leaves_the_old_owner_and_waits_for_the_new_key() {
+    watch_handover(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_profile_read_failure_cannot_suppress_the_owner_key_wake() {
+    watch_handover(true).await;
+}
+
+async fn watch_handover(broken_profile: bool) {
     let net = MemNetwork::new();
     let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
     circle(&[&laptop, &studio, &phone]);
@@ -1461,6 +1470,14 @@ async fn a_thread_watch_leaves_the_old_owner_and_waits_for_the_new_key() {
             Ok(())
         })
         .unwrap();
+    if broken_profile {
+        laptop
+            .store
+            .lock()
+            .unwrap()
+            .set_kv("desktop.preferences", "{")
+            .unwrap();
+    }
     let mut pump = crate::peers::sync::Syncer::new(
         laptop.store.clone(),
         Arc::new(crate::NoEvents),

@@ -1375,6 +1375,26 @@ try {
           stored = (await call("settings")).profile;
         }
         assert.deepEqual(stored, { name: "Ada Lovelace", photo: await face.getAttribute("src") });
+        // A second writer goes through the bridge while General stays open.
+        const field = sheet.getByLabel("Display name");
+        const change = async (profile) => {
+          await call("settings.save", { patch: { profile } });
+          await page.waitForFunction((portrait) =>
+            document.querySelector('.sheet [aria-label="Pixel portrait"] [aria-pressed=true]')?.textContent === portrait,
+            profile.portrait === "black" ? "Black" : "Purple");
+        };
+        await change({ ...stored, name: "River", portrait: "black" });
+        assert.equal(await field.inputValue(), "River");
+        await field.fill("Draft");
+        await change({ photo: stored.photo, portrait: "purple" });
+        assert.equal(await field.inputValue(), "Draft");
+        await field.press("Enter");
+        await page.waitForFunction(async () => (await window.nova.call("settings")).profile.name === "Draft");
+        assert.deepEqual((await call("settings")).profile, { ...stored, name: "Draft", portrait: "purple" });
+        await change({ photo: stored.photo, portrait: "black" });
+        assert.equal(await field.inputValue(), "");
+        await call("settings.save", { patch: { profile: stored } });
+        await page.waitForFunction(() => document.querySelector(".profileName").value === "Ada Lovelace");
       }
       if (name === "Providers") {
         const continuity = page.locator(".sheet .continuity");

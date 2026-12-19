@@ -1,26 +1,10 @@
 use crate::files;
-use seq_shell::peers::commands::{now_ms, Peers};
+use seq_shell::peers::sync::name_peers;
 use seq_shell::{accounts::AccountLimits, e, Api, R};
-use sequence_core::{accounts::ProviderAccounts, sync::Mutex, Store};
+use sequence_core::accounts::ProviderAccounts;
 use serde_json::{json, Value};
 
 const KEY: &str = "desktop.preferences";
-
-/// The display name Settings saved (`profile.name`): the person's name to friends, rooms and their other computers.
-fn display_name(db: &Store) -> Option<String> {
-    let prefs: Value = serde_json::from_str(&db.kv(KEY).ok()??).ok()?;
-    prefs["profile"]["name"].as_str().map(str::to_owned)
-}
-
-/// The peer node takes the saved display name: when it starts, and when Settings saves one while it runs. A cleared
-/// name keeps the one the node has.
-pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
-    let name = display_name(&*store.lock().map_err(e)?);
-    match name.filter(|n| !n.trim().is_empty()) {
-        Some(name) => peers.with(|m| m.set_name(&name, now_ms())),
-        None => Ok(()),
-    }
-}
 
 /// Older releases recorded automatic imports by provider, never by account. A second account or an
 /// isolated home is an explicit choice even if that provider was once imported automatically.
@@ -120,7 +104,7 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
                 }
             }
         }
-        db.set_kv(KEY, &serde_json::to_string(&prefs).map_err(e)?)
+        db.save_desktop_preferences(&Value::Object(prefs))
             .map_err(e)?;
         drop(db);
         if patch.contains_key("added") || patch.contains_key("hidden") {
@@ -136,6 +120,18 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         api.events
             .emit("settings://changed", json!({"desktop":true}));
         return settings(api, None);
+    }
+    // Leave malformed data on disk for repair, but never pass it to the profile editor.
+    if let Some(profile) = prefs.get_mut("profile") {
+        if let Some(fields) = profile.as_object_mut() {
+            fields.retain(|field, value| {
+                value
+                    .as_str()
+                    .is_some_and(|s| field != "name" || sequence_core::Store::valid_desktop_name(s))
+            });
+        } else {
+            prefs.remove("profile");
+        }
     }
     // Continuity (Settings > Usage) lives in the engine's own settings, which turns read: never in the desktop's.
     prefs.insert(
@@ -187,12 +183,7 @@ fn valid_setting(key: &str, value: &Value) -> bool {
         "profile" => value.as_object().is_some_and(|map| {
             map.iter()
                 .all(|(field, v)| match (field.as_str(), v.as_str()) {
-                    // Stored as sent, so it must already be one trimmed line: `plain_line` alone trims first.
-                    ("name", Some(name)) => {
-                        name.trim() == name
-                            && !name.contains(['\u{2028}', '\u{2029}'])
-                            && seq_shell::peers::views::plain_line(name, 64)
-                    }
+                    ("name", Some(name)) => sequence_core::Store::valid_desktop_name(name),
                     ("photo", Some(photo)) => valid_photo(photo),
                     ("portrait", Some("purple" | "black")) => true,
                     _ => false,
@@ -520,6 +511,78 @@ mod tests {
         assert!(s.failover_default().unwrap() && !s.auto_resume().unwrap());
         let prefs = s.kv("desktop.preferences").unwrap().unwrap();
         assert!(!prefs.contains("auto_failover"), "{prefs}");
+    }
+
+    #[test]
+    fn linked_desktop_profile_carries_only_name_and_portrait() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = api(left.path());
+        let b = api(right.path());
+        let photo = "data:image/png;base64,AAAA";
+        let private = json!({"added":["local"],"hidden":["removed:local"],"modes":{"local":"ask"},
+            "path":"/local","accounts":true,"devices_enabled":true,"theme":"light","private":true});
+        let mut existing = private.clone();
+        existing["profile"] = json!({"name":"Ada","portrait":"black","photo":photo,"extra":true});
+        let device = {
+            let db = a.store.lock().unwrap();
+            db.set_kv(KEY, &existing.to_string()).unwrap();
+            let id = db.mem_device().unwrap();
+            assert!(
+                db.mem_vector().unwrap().contains_key(&id),
+                "first offer includes old values"
+            );
+            id
+        };
+        let offer = || a.store.lock().unwrap().mem_ops_since(&device, 0).unwrap();
+        let bodies = || {
+            offer()
+                .iter()
+                .map(|op| {
+                    assert_eq!(op.kind, "pref");
+                    serde_json::from_str::<Value>(&op.body).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bodies(),
+            [json!({"key":"desktop.profile","patch":{"name":"Ada","portrait":"black"}})]
+        );
+        let mut local =
+            json!({"hidden":["mine"],"profile":{"photo":"data:image/webp;base64,BBBB"}});
+        let apply = || b.store.lock().unwrap().mem_apply(&offer()).unwrap();
+        settings(&b, Some(&local)).unwrap();
+        assert_eq!(apply(), 1);
+        local["profile"]["name"] = json!("Ada");
+        local["profile"]["portrait"] = json!("black");
+        let read = || {
+            serde_json::from_str::<Value>(&b.store.lock().unwrap().kv(KEY).unwrap().unwrap())
+                .unwrap()
+        };
+        assert_eq!(read(), local);
+        settings(
+            &a,
+            Some(&json!({"profile":{"name":"Ada","portrait":"black"}})),
+        )
+        .unwrap();
+        assert_eq!(bodies().len(), 1, "removing a photo is local");
+        settings(&a, Some(&json!({"profile":{"portrait":"black"}}))).unwrap();
+        assert_eq!(
+            bodies()[1],
+            json!({"key":"desktop.profile","patch":{"name":null}})
+        );
+        assert_eq!(apply(), 1);
+        local["profile"].as_object_mut().unwrap().remove("name");
+        assert_eq!(read(), local);
+        settings(&a, Some(&json!({"profile":{"portrait":"purple"}}))).unwrap();
+        assert_eq!(
+            bodies()[2],
+            json!({"key":"desktop.profile","patch":{"portrait":"purple"}})
+        );
+        assert_eq!(apply(), 1);
+        local["profile"]["portrait"] = json!("purple");
+        assert_eq!(read(), local);
+        assert_eq!(apply(), 0);
     }
 
     #[test]

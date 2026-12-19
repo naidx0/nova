@@ -5051,3 +5051,178 @@ fn an_import_is_one_row_with_its_source_and_its_notes() {
     assert_eq!(notes.len(), REQUEST_NOTES_MAX);
     assert_eq!(notes[0].text, "Imported mail 0");
 }
+
+#[test]
+fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let device = a.mem_device().unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
+    let local = json!({"profile":{"name":"Ada","photo":"local"},"added":["mine"]});
+    b.set_kv("desktop.preferences", &local.to_string()).unwrap();
+    for patch in [
+        json!({"name":"Other","photo":"data:image/png;base64,AAAA"}),
+        json!({"portrait":"black","hidden":[],"added":[],"modes":{},"account":true,"devices_enabled":true}),
+        json!({"name":{"photo":"nested"}}),
+        json!({"name":"River","private":true,"credentials":true,"path":"/local"}),
+        json!({"portrait":"red"}),
+        json!({"name":" Ada"}),
+        json!({"name":"A\u{202e}B"}),
+        json!({"name":"A\nB"}),
+        json!({"name":"a".repeat(65)}),
+        json!({"name":"/local/path"}),
+        json!({"name":"data:image/png;base64,AAAA"}),
+        json!(null),
+    ] {
+        for key in ["desktop.profile", "desktop.preferences"] {
+            op.body = json!({"key":key,"patch":patch}).to_string();
+            op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+            op.hash = super::oplog::op_hash(&op);
+            assert!(
+                b.mem_apply(std::slice::from_ref(&op)).is_err(),
+                "{key} {patch}"
+            );
+            assert_eq!(kv_doc(&b, "desktop.preferences"), local);
+            assert!(b.mem_ops_since(&device, 0).unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
+fn first_desktop_profile_edit_never_offers_the_superseded_name() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    a.set_kv(
+        "desktop.preferences",
+        r#"{"profile":{"name":"Old","portrait":"purple"}}"#,
+    )
+    .unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"portrait":"purple"}}))
+        .unwrap();
+    let ops = a.mem_ops_since(&a.mem_device().unwrap(), 0).unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(
+        crate::json_from_str::<serde_json::Value>(&ops[0].body).unwrap(),
+        json!({"key":"desktop.profile","patch":{"name":null,"portrait":"purple"}})
+    );
+    b.set_kv("desktop.preferences", "{").unwrap();
+    assert!(b.mem_apply(&ops).is_err());
+    assert_eq!(b.kv("desktop.preferences").unwrap().as_deref(), Some("{"));
+}
+
+#[test]
+fn duplicate_desktop_profile_members_cannot_hide_data_in_the_relay() {
+    let a = Store::memory_db().unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let device = a.mem_device().unwrap();
+    let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
+    for body in [
+        r#"{"key":"desktop.profile","patch":{"photo":"local"},"patch":{"name":"River"}}"#,
+        r#"{"key":"desktop.profile","patch":{"name":{"photo":"local"},"name":"River"}}"#,
+        r#"{"key":"desktop.profile","patch":{"portrait":"data:image/png;base64,AAAA","portr\u0061it":"black"}}"#,
+        r#"{"key":"desktop.preferences","key":"desktop.profile","patch":{"name":"River"}}"#,
+        r#"{"key":"desktop.profile","key":"settings.main","patch":{"photo":"local"}}"#,
+    ] {
+        let b = Store::memory_db().unwrap();
+        op.body = body.into();
+        op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+        op.hash = super::oplog::op_hash(&op);
+        assert!(b.mem_apply(std::slice::from_ref(&op)).is_err(), "{body}");
+        assert_eq!(b.kv("desktop.preferences").unwrap(), None);
+        assert!(!b.mem_vector().unwrap().contains_key(&device));
+        assert!(b.mem_ops_since(&device, 0).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn desktop_profile_clear_after_a_local_name_survives_replay() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let device = a.mem_device().unwrap();
+    let ops = || a.mem_ops_since(&device, 0).unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    b.mem_apply(&ops()).unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"A/B"}}))
+        .unwrap();
+    assert_eq!(ops().len(), 1);
+    assert_eq!(
+        kv_doc(&b, "desktop.preferences")["profile"]["name"],
+        "River"
+    );
+    a.save_desktop_preferences(&json!({"profile":{}})).unwrap();
+    let chain = ops();
+    assert!(chain.iter().all(|op| !op.body.contains("A/B")));
+    b.mem_apply(&chain).unwrap();
+    for s in [&a, &b] {
+        assert_eq!(kv_doc(s, "desktop.preferences")["profile"], json!({}));
+        s.mem_rebuild().unwrap();
+        assert_eq!(kv_doc(s, "desktop.preferences")["profile"], json!({}));
+    }
+    assert_eq!(chain.len(), 2);
+    assert_eq!(
+        crate::json_from_str::<serde_json::Value>(&chain[1].body).unwrap(),
+        json!({"key":"desktop.profile","patch":{"name":null}})
+    );
+}
+
+#[test]
+fn desktop_profile_already_held_by_an_older_build_is_checked_before_relay() {
+    let s = Store::memory_db().unwrap();
+    s.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let device = s.mem_device().unwrap();
+    let mut op = s.mem_ops_since(&device, 0).unwrap().remove(0);
+    op.body = r#"{"key":"desktop.profile","patch":{"name":"A/B","name":"River"}}"#.into();
+    op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+    op.hash = super::oplog::op_hash(&op);
+    s.conn
+        .execute(
+            "UPDATE mem_ops SET body=?1,body_hash=?2,hash=?3 WHERE device=?4 AND seq=1",
+            (&op.body, &op.body_hash, &op.hash, &device),
+        )
+        .unwrap();
+    assert!(s.mem_ops_since(&device, 0).is_err());
+}
+
+#[test]
+fn desktop_profile_local_override_survives_rebuild_and_remote_names() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let send = |from: &Store, to: &Store| {
+        let ops = from.mem_ops_since(&from.mem_device().unwrap(), 0).unwrap();
+        assert!(ops.iter().all(|op| !op.body.contains("A/B")));
+        to.mem_apply(&ops).unwrap();
+    };
+    let profile = |s: &Store| kv_doc(s, "desktop.preferences")["profile"].clone();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"A/B"}}))
+        .unwrap();
+    a.mem_rebuild().unwrap();
+    assert_eq!(profile(&a)["name"], "A/B");
+    send(&a, &b);
+    assert_eq!(profile(&b)["name"], "River");
+    for p in [
+        json!({"name":"Lake","portrait":"black"}),
+        json!({"portrait":"purple"}),
+    ] {
+        b.save_desktop_preferences(&json!({"profile":p})).unwrap();
+        send(&b, &a);
+        let expected = json!({"name":"A/B","portrait":p["portrait"]});
+        assert_eq!(profile(&a), expected);
+        a.mem_rebuild().unwrap();
+        assert_eq!(profile(&a), expected);
+    }
+    for p in [json!({}), json!({"name":"Brook"})] {
+        a.save_desktop_preferences(&json!({"profile":p})).unwrap();
+        send(&a, &b);
+        for s in [&a, &b] {
+            s.mem_rebuild().unwrap();
+            assert_eq!(profile(s), p);
+        }
+    }
+}
