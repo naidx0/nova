@@ -1225,6 +1225,71 @@ fn long_claude_turn_counts_each_message_once_in_either_order() {
 }
 
 #[test]
+fn delayed_codex_rollout_matches_only_the_same_cumulative_count() {
+    use seq_usage::sources::{codex_line, CodexOut, CodexState};
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "codex", None)
+        .unwrap();
+    let mut state = CodexState {
+        session: "s".into(),
+        model: "unknown".into(),
+        ..Default::default()
+    };
+    let event = AgentEvent::parse_line(
+        r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"s","tokenUsage":{"last":{"inputTokens":40,"cachedInputTokens":20,"outputTokens":8,"reasoningOutputTokens":2},"total":{"totalTokens":96}}}}"#,
+    );
+    let mut logs = Vec::new();
+    for total in [48, 96] {
+        let line = json!({"timestamp":"2026-10-21T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{
+            "last_token_usage":{"input_tokens":40,"cached_input_tokens":20,"output_tokens":8,"reasoning_output_tokens":2},
+            "total_token_usage":{"total_tokens":total}
+        }}}).to_string();
+        let CodexOut::Usage(log) = codex_line(&line, &mut state, "a").remove(0) else {
+            panic!()
+        };
+        logs.push(log);
+    }
+    for before in 0..=logs.len() {
+        let db = Arc::new(Mutex::new(
+            seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+        ));
+        for log in &logs[..before] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        store_run_usage(
+            &store,
+            &db,
+            None,
+            thread,
+            "codex",
+            "a",
+            "s",
+            "unknown",
+            seq_usage::RunClass::Bot,
+            &event,
+        );
+        for log in &logs[before..] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        let rows = db.lock().unwrap().events(0, None).unwrap();
+        assert_eq!(rows.iter().map(|e| e.tokens()).sum::<u64>(), 96);
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .all(|e| e.cost_usd.is_none() && e.reasoning == 2));
+        assert_eq!(
+            rows.iter()
+                .filter(|e| e.task_class == seq_usage::RunClass::Bot)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn run_usage_times_never_repeat_within_a_millisecond() {
     let got: Vec<i64> = (0..2_000).map(|_| run_usage_ts()).collect();
     assert!(
