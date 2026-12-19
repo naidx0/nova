@@ -177,3 +177,29 @@ test("the rail's badge and the profile menu wear the profile, and Edit profile o
   assert.equal(main.match(/menu\("Settings"\)/g)?.length, 1, "every way into Settings goes through openSettings");
   assert.match(main, /function openSettings\(tab = "Appearance"\) \{\s*settingsTab\(tab\);\s*menu\("Settings"\);/);
 });
+
+test("Profile offers Purple and Black for the pixel portrait and defaults to Purple", () => {
+  for (const portrait of [undefined, "purple", "black"] as const) {
+    const form = renderToStaticMarkup(<pages.ProfileFields profile={{ portrait }} save={() => {}} />);
+    assert.match(form, /role="group" aria-label="Pixel portrait"/);
+    assert.ok(form.includes(`aria-pressed="${portrait !== "black"}">Purple</button>`));
+    assert.ok(form.includes(`aria-pressed="${portrait === "black"}">Black</button>`));
+  }
+});
+
+test("a chosen portrait survives name and photo edits, and the photo takes precedence", () => {
+  for (const portrait of ["purple", "black"] as const) {
+    const chosen = { name: "Ada", portrait };
+    const withPhoto = { ...chosen, photo: PNG };
+    assert.deepEqual(pages.savedProfile(withPhoto), withPhoto);
+    assert.match(renderToStaticMarkup(<Avatar profile={withPhoto} />), /<img[^>]*class="avatar"/);
+    const removed = pages.savedProfile({ ...withPhoto, photo: undefined });
+    assert.deepEqual(removed, chosen);
+    const face = renderToStaticMarkup(<Avatar profile={removed} />);
+    assert.match(face, /<svg class="avatar"/);
+    assert.ok(face.includes(`data-portrait="${portrait}"`));
+  }
+  const invalid = { portrait: "red" } as any;
+  assert.deepEqual(pages.savedProfile(invalid), {});
+  assert.equal(renderToStaticMarkup(<Avatar profile={invalid} />), renderToStaticMarkup(<Avatar />));
+});
