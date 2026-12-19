@@ -937,6 +937,76 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
 }
 
 #[test]
+fn linked_side_thread_never_appears_as_a_lead_between_sync_batches() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let lead = pc.create_thread("Plan", "codex", None).unwrap();
+    pc.add_message(lead, "user", "text", "start").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let child = pc.create_thread("Check", "codex", Some(lead)).unwrap();
+    pc.add_message(child, "user", "text", "verify").unwrap();
+    pc.log_linked_conversations().unwrap();
+    let device = pc.mem_device().unwrap();
+    let after = mac.mem_vector().unwrap()[&device];
+    let ops = pc.mem_ops_since(&device, after).unwrap();
+    for op in ops {
+        mac.mem_apply(&[op]).unwrap();
+        let rows = mac.threads().unwrap();
+        assert_eq!(rows.iter().filter(|t| t.parent_id.is_none()).count(), 1);
+    }
+    assert_eq!(bodies(&mac, titled(&mac, "Check")), ["verify"]);
+    assert_eq!(tree(&mac, &["Check"])[0].1.as_deref(), Some("Plan"));
+}
+
+#[test]
+fn linked_side_threads_repair_a_message_only_upgrade_without_touching_local_leads() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let local = mac.create_thread("Local", "codex", None).unwrap();
+    let lead = pc.create_thread("Plan", "codex", None).unwrap();
+    assert_eq!(local, lead);
+    pc.add_message(lead, "user", "text", "start").unwrap();
+    for n in 0..10 {
+        let child = pc
+            .create_thread(&format!("Side {n}"), "codex", Some(lead))
+            .unwrap();
+        pc.add_message(child, "user", "text", "verify").unwrap();
+    }
+    sync(&pc, &mac);
+    let roots = || {
+        mac.threads()
+            .unwrap()
+            .iter()
+            .filter(|t| t.parent_id.is_none())
+            .count()
+    };
+    assert_eq!(roots(), 12);
+    pc.conn
+        .execute("DELETE FROM sync_threads_dirty", [])
+        .unwrap();
+    mac.log_linked_conversations().unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let check = || {
+        assert_eq!(roots(), 2);
+        let copy = titled(&mac, "Plan");
+        let owner = mac.thread_owner(copy).unwrap().unwrap();
+        assert!(owner.confirmed);
+        assert_eq!(owner.device, pc.mem_device().unwrap());
+        assert_eq!(mac.child_threads(copy).unwrap().len(), 10);
+        assert!(mac.child_threads(local).unwrap().is_empty());
+        for n in 0..10 {
+            assert_eq!(bodies(&mac, titled(&mac, &format!("Side {n}"))), ["verify"]);
+        }
+    };
+    check();
+    mac.mem_rebuild().unwrap();
+    check();
+    assert_eq!(sync(&mac, &pc), 0);
+}
+
+#[test]
 fn linked_side_thread_finds_its_parent_after_a_later_batch() {
     let pc = Store::memory_db().unwrap();
     let mac = Store::memory_db().unwrap();
@@ -949,6 +1019,10 @@ fn linked_side_thread_finds_its_parent_after_a_later_batch() {
     sync(&pc, &mac);
     let copy = titled(&mac, "Check");
     assert_eq!(thread_count(&mac), 1, "neither empty thread travelled");
+    assert!(
+        mac.threads().unwrap().is_empty(),
+        "waiting child listed as a lead"
+    );
     assert_eq!(tree(&mac, &["Check"])[0].1, None);
     let owner = mac.thread_owner(copy).unwrap().unwrap().device;
 
