@@ -1889,7 +1889,9 @@ fn a_pilots_dm_carries_its_memory_when_both_computers_opened_it_offline() {
 fn linked_project_follows_folder_edits_without_rekeying_memory() {
     let dir = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
-        let result = std::process::Command::new("git")
+        let mut cmd = std::process::Command::new("git");
+        crate::process::hide_console(&mut cmd);
+        let result = cmd
             .current_dir(dir.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", dir.path().join("empty"))

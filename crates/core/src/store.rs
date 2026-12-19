@@ -1652,6 +1652,15 @@ fn init(conn: &Connection) -> Result<()> {
     }
     // After the migration: its triggers name thread columns older stores gain there.
     conn.execute_batch(crate::memlayers::oplog::THREADS_SCHEMA)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_thread_project(
+           id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, project TEXT NOT NULL);
+         CREATE TRIGGER IF NOT EXISTS threads_sync_project AFTER UPDATE OF project ON threads
+         BEGIN
+           DELETE FROM sync_thread_project WHERE id=NEW.id;
+           INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id);
+         END;",
+    )?;
     conn.execute_batch(crate::rooms::TRIGGERS_V55)?;
     // Side tables shipped after version 55 was stamped. Read first: an up-to-date store must not take the
     // write lock. A missing table, trigger, or summary is created here.
