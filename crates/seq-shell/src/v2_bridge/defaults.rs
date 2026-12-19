@@ -189,6 +189,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn discovered_efforts_are_scoped_to_the_model_that_advertised_them() {
+        let mut reg = builtin_registry();
+        let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+        let m = &mut p.models[0];
+        m.efforts.push("Deep-v2".into());
+        let id = m.id.clone();
+        let other = p.models[1].id.clone();
+        assert!(check_effort(&reg, "claude", &id, "Deep-v2").is_ok());
+        assert!(check_effort(&reg, "claude", &other, "Deep-v2").is_err());
+        let kept = pick("claude", &id, Some("Deep-v2"));
+        assert_eq!(resolve_default(&reg, &kept), Some(kept));
+        let api = super::super::tests::test_api();
+        let store = api.store.lock().unwrap();
+        remember_effort(&store, "claude", &id, "Deep-v2").unwrap();
+        assert_eq!(
+            prompt_pick(&store, &reg, Some("claude"), Some(&id), None)
+                .1
+                .as_deref(),
+            Some("Deep-v2")
+        );
+        assert_eq!(
+            prompt_pick(&store, &builtin_registry(), Some("claude"), Some(&id), None).1,
+            None
+        );
+    }
+
     /// A default naming a model its provider no longer offers reads as that provider's first model, at that model's
     /// recommended effort when it does not take the kept one; a gone provider falls to the first provider's first.
     #[test]

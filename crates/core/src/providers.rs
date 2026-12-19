@@ -1222,6 +1222,21 @@ mod tests {
         }
     }
     #[test]
+    fn delegate_accepts_an_advertised_effort_only_for_its_own_model() {
+        let mut reg = builtin_registry();
+        let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+        let id = p.models[0].id.clone();
+        let other = p.models[1].id.clone();
+        p.models[0].efforts.push("Deep-v2".into());
+        let ask =
+            |model| delegate_args_in_registry(&reg, "claude", Some(model), Some("Deep-v2"), true);
+        let run = ask(&id).unwrap();
+        assert!(run.args.iter().any(|arg| arg == "Deep-v2"));
+        assert!(ask(&other).is_err());
+        assert!(delegate_args_in_registry(&reg, "claude", None, Some("Deep-v2"), true).is_err());
+    }
+
+    #[test]
     fn unlisted_models_pass_through_when_safe() {
         let c = registry().provider("claude").unwrap();
         assert_eq!(
