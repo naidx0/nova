@@ -160,6 +160,35 @@ pub struct V2UsageSnapshot {
     /// Ninety rolling 24-hour token totals, oldest first.
     pub daily: Vec<u64>,
     pub daily_models: Vec<BTreeMap<String, u64>>,
+    pub accounts: Vec<AccountUsage>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AccountUsage {
+    pub provider: String,
+    pub account_id: String,
+    pub account_label: String,
+    pub d1: AccountPeriod,
+    pub d7: AccountPeriod,
+    pub d30: AccountPeriod,
+    pub d90: AccountPeriod,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AccountPeriod {
+    pub tokens: u64,
+    pub usd: Option<f64>,
+    pub unpriced_tokens: u64,
+}
+
+impl AccountPeriod {
+    fn add(&mut self, tokens: u64, usd: Option<f64>) {
+        self.tokens += tokens;
+        match usd {
+            Some(cost) => *self.usd.get_or_insert(0.0) += cost,
+            None => self.unpriced_tokens += tokens,
+        }
+    }
 }
 
 /// The Memory and Docs station.
@@ -196,15 +225,12 @@ impl Api {
         let now = super::now_ms();
         self.usage_read(|accounts, usage| {
             let mut tally = UsageTally::new(now);
+            for a in accounts {
+                tally.enable(&a.provider, &a.id, &a.label);
+            }
             if let Some(u) = usage {
-                // The usage set's accounts only, so Cost and Tokens show the accounts Limits shows: a row under an id
-                // no enabled account holds (an old `default`, a removed account, a provider turned off) is not counted.
-                u.each_event(now - 90 * DAY_MS, |e| {
-                    if accounts.iter().any(|a| a.id == e.account_id) {
-                        tally.add(e.ts, e.provider, e.model, e.tokens, e.cost_usd);
-                    }
-                })
-                .map_err(crate::e)?;
+                u.each_event(now - 90 * DAY_MS, |e| tally.add(e))
+                    .map_err(crate::e)?;
             }
             Ok(tally.finish())
         })
@@ -470,14 +496,23 @@ impl V2UsageSnapshot {
     pub fn from_events(events: Vec<seq_usage::UsageEvent>, now: i64) -> Self {
         let mut tally = UsageTally::new(now);
         for e in &events {
-            tally.add(e.ts, &e.provider, &e.model, e.tokens(), e.cost_usd);
+            tally.enable(&e.provider, &e.account_id, &e.account_id);
+            tally.add(seq_usage::EventRef {
+                ts: e.ts,
+                provider: &e.provider,
+                account_id: &e.account_id,
+                model: &e.model,
+                tokens: e.tokens(),
+                cost_usd: e.cost_usd,
+            });
         }
         tally.finish()
     }
 }
 
 /// A [`V2UsageSnapshot`] taken a row at a time, in the rows' order: the rows need not be held.
-struct UsageTally {
+struct UsageTally<'a> {
+    accounts: BTreeMap<(&'a str, &'a str), AccountUsage>,
     start: i64,
     now: i64,
     daily: Vec<u64>,
@@ -485,9 +520,10 @@ struct UsageTally {
     periods: [seq_usage::CostTally; 3],
 }
 
-impl UsageTally {
+impl<'a> UsageTally<'a> {
     fn new(now: i64) -> Self {
         UsageTally {
+            accounts: BTreeMap::new(),
             start: now - 90 * DAY_MS,
             now,
             daily: vec![0; 90],
@@ -496,7 +532,30 @@ impl UsageTally {
         }
     }
 
-    fn add(&mut self, ts: i64, provider: &str, model: &str, tokens: u64, cost_usd: Option<f64>) {
+    fn enable(&mut self, provider: &'a str, id: &'a str, label: &str) {
+        self.accounts
+            .entry((provider, id))
+            .or_insert_with(|| AccountUsage {
+                provider: provider.into(),
+                account_id: id.into(),
+                account_label: label.into(),
+                ..Default::default()
+            });
+    }
+
+    fn add(&mut self, e: seq_usage::EventRef<'_>) {
+        let seq_usage::EventRef {
+            ts,
+            provider,
+            account_id,
+            model,
+            tokens,
+            cost_usd,
+        } = e;
+        // Only accounts still enabled on this computer contribute to any total.
+        let Some(account) = self.accounts.get_mut(&(provider, account_id)) else {
+            return;
+        };
         if !(self.start..=self.now).contains(&ts) {
             return;
         }
@@ -512,9 +571,17 @@ impl UsageTally {
                 }
             }
         }
-        for period in &mut self.periods {
+        if ts >= self.now - DAY_MS {
+            account.d1.add(tokens, cost_usd);
+        }
+        for (period, share) in
+            self.periods
+                .iter_mut()
+                .zip([&mut account.d7, &mut account.d30, &mut account.d90])
+        {
             if ts >= period.since() {
                 period.add(provider, model, tokens, cost_usd);
+                share.add(tokens, cost_usd);
             }
         }
     }
@@ -527,6 +594,7 @@ impl UsageTally {
             d90,
             daily: self.daily,
             daily_models: self.daily_models,
+            accounts: self.accounts.into_values().collect(),
         }
     }
 }

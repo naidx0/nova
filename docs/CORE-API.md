@@ -492,11 +492,15 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
   not signed in`, `GitHub is off for <host> ...`); `gh is not installed` ends the pass. `gh` keeps its own sign-in.
   A folder's Git root and a root's passing `gh auth status` are kept for 60 seconds, so a read starts `gh pr list`
   alone. A failed sign-in check is never kept, a failed list forgets its root's, and `v2_github_forget` forgets all.
-- `v2_usage_snapshot` -> `{d7, d30, d90, daily, daily_models}`. The `daily` array holds 90 rolling 24-hour token totals, oldest first. Each matching `daily_models` entry maps model IDs to token counts across accounts, with `Unspecified` for a blank ID and an empty map for idle days.
+- `v2_usage_snapshot` -> `{d7, d30, d90, daily, daily_models, accounts}`. The `daily` array holds 90 rolling 24-hour token totals, oldest first. Each matching `daily_models` entry maps model IDs to token counts across accounts, with `Unspecified` for a blank ID and an empty map for idle days.
   All ranges exclude future events. The three period fields each hold a `seq_usage::cost_rollup` of `usage_events`: `{since, tokens, usd:
   number | null, unpriced_rows, unpriced_tokens, unpriced_models, providers: [{provider, tokens, usd: number | null,
   unpriced_tokens}]}`. `usd` sums priced rows only and is `null` when none is priced: a model with no price is counted
   in `unpriced_*`, never as $0.
+  `accounts` has one `{provider, account_id, account_label, d1, d7, d30, d90}` per enabled account on this computer.
+  Each period is `{tokens, usd: number | null, unpriced_tokens}` from the same local rows and pricing rules.
+  `d1` covers the last 24 hours. The other windows match the top-level rollups. Removed accounts and disabled
+  providers contribute to neither the breakdown nor the totals.
 - `v2_memory_snapshot` -> `{notes: [MemoryItem], by_scope: [[scope, count]], docs: [DocItem]}`: every scope's notes
   newest first (at most 200) and `docs_list("recent", 100)`.
 
