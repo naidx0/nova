@@ -277,6 +277,45 @@ pub(crate) fn linked_conversations(c: &Connection) -> rusqlite::Result<Vec<i64>>
     .collect()
 }
 
+/// Set once this computer's synced chats were marked to be offered again ([`project_keys_on_open`]).
+const PROJECT_KEYS_RESENT: &str = "sync.thread_project_keys";
+
+/// The chats this computer owns that already synced: not imported, no copy of another computer's chat, no Pilot's DM
+/// (every computer's own, and never with a project), and a `thread` op in the log.
+const OWNED_SYNCED: &str = "SELECT t.id FROM threads t
+  JOIN sync_uids u ON u.kind='thread' AND u.local=CAST(t.id AS TEXT)
+  WHERE t.imported IS NULL
+    AND NOT EXISTS(SELECT 1 FROM sync_thread_owner o WHERE o.id=t.id)
+    AND NOT EXISTS(SELECT 1 FROM app_kv k WHERE k.key='dm.thread.'||t.id)
+    AND EXISTS(SELECT 1 FROM mem_ops m WHERE m.uid=u.uid AND m.kind='thread')";
+
+/// Once per computer, as its store opens: an older build sent a chat's project as memory's key for its folder, or none
+/// when the folder came after the chat's first sync, and nothing sent it again until another edit. Each chat this
+/// computer owns that already synced is marked, its project to be worked out afresh; one whose project is unchanged logs
+/// nothing. Read first, so an up-to-date store opens without the write lock. The marks and the flag share one
+/// savepoint: a stop between them leaves neither, and the next open does it all.
+fn project_keys_on_open(c: &Connection) -> Result<()> {
+    if c.prepare("SELECT 1 FROM app_kv WHERE key=?1")?
+        .exists([PROJECT_KEYS_RESENT])?
+    {
+        return Ok(());
+    }
+    let open = Savepoint::new(c, "project_keys_on_open")?;
+    c.execute(
+        &format!("DELETE FROM sync_thread_project WHERE id IN ({OWNED_SYNCED})"),
+        [],
+    )?;
+    c.execute(
+        &format!("INSERT OR IGNORE INTO sync_threads_dirty(id) {OWNED_SYNCED}"),
+        [],
+    )?;
+    c.execute(
+        "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,'1')",
+        [PROJECT_KEYS_RESENT],
+    )?;
+    open.release()
+}
+
 /// Never close a cycle, even when two linked computers sent contradictory parent links.
 pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::Result<bool> {
     c.prepare_cached(
@@ -1671,6 +1710,8 @@ fn init(conn: &Connection) -> Result<()> {
     // A copy's owner keeps its machine key (`ThreadOwner::key`) and whether it is only a guess from a message's writer:
     // columns older stores gain on open, and an older store's owners are read off the log once.
     crate::memlayers::oplog::owners_on_open(conn)?;
+    // Once: a chat an older build synced keeps the project it sent until offered again.
+    project_keys_on_open(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS native_gate_queue(
            sequence INTEGER PRIMARY KEY AUTOINCREMENT,
