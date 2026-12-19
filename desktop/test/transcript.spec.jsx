@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
 import { Host, notice } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
@@ -1378,6 +1378,10 @@ test("a prose delta inside code can be copied in full immediately", async () => 
 
 test.each([true, false])("finished stream flushes a pending paragraph with saved prompt %s", async prompt => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  // jsdom has no Web Animations for the Working indicator.
+  const native = Element.prototype.animate;
+  Element.prototype.animate = () => ({ cancel() {} });
+  onTestFinished(() => { Element.prototype.animate = native; });
   const messages = prompt ? [{ id: 1, role: "user", body: "Go", created_at: 0 }] : [];
   const render = (live, finished) => act(async () => root.render(<Transcript messages={messages}
     working live={live} finished={finished} artifacts={[]} open={vi.fn()} />));
