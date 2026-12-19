@@ -2321,3 +2321,21 @@ fn reconciliation_exact_pair_cannot_absorb_another_delta_or_run() {
         assert_eq!(points.iter().map(|p| p.tokens).sum::<u64>(), 600);
     }
 }
+
+#[test]
+fn reconciliation_claim_keeps_the_original_delta_replay() {
+    let path = tmp("claimed-delta").join("usage.db");
+    let u = Usage::open(&path, UTC()).unwrap();
+    let old = codex_delta(0, "default");
+    assert!(u.insert(&old).unwrap());
+    assert_eq!(u.claim("codex", &["default"], "a").unwrap(), 1);
+    drop(u);
+    let u = Usage::open(&path, UTC()).unwrap();
+    let replay = codex_delta(0, "a");
+    assert_ne!(old.dedupe_key, replay.dedupe_key);
+    assert!(!u.insert(&replay).unwrap());
+    assert!(!u.insert(&codex_run(old.ts, Some("codex:s:150"))).unwrap());
+    assert!(!u.insert(&replay).unwrap());
+    assert!(u.insert(&codex_delta(1, "a")).unwrap());
+    assert_eq!(u.series(1, old.ts, Some("a")).unwrap()[0].tokens, 300);
+}
