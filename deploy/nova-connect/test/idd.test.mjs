@@ -220,6 +220,30 @@ test("session tokens are stored only as their hash and open GET /v1/session", as
   assert.equal((await reg.call("GET", "/v1/session", { token: s.session })).status, 401, "an expired session is none");
 });
 
+for (const [route, path, body, generic] of [
+  ["device", "/login/device/code", {}, "Invalid GitHub device authorization"],
+  ["poll", "/login/oauth/access_token", { device_code: "d" }, "GitHub authorization refused"],
+]) {
+  for (const status of [200, 400]) {
+    test(`GitHub Device Flow disabled at ${route} (HTTP ${status}) gives a safe fix and allows retry`, async () => {
+      const reg = registry();
+      const call = (error) => {
+        reg.net.routes[`https://github.com${path}`] = [status, { error, error_description: "private details" }];
+        return reg.call("POST", `/v1/signin/github/${route}`, { body });
+      };
+      assert.deepEqual(await call("other"), {
+        status: 400,
+        body: { error: status === 200 ? generic : "GitHub sign-in failed" },
+      });
+      assert.deepEqual(await call("device_flow_disabled"), {
+        status: 400,
+        body: { error: "Ask the server owner to enable Device Flow for the GitHub app." },
+      });
+      assert.ok((await githubSignIn(reg)).session);
+    });
+  }
+}
+
 test("GitHub refusals and odd answers become the registry's messages", async () => {
   const cases = [
     [[200, { error: "slow_down", interval: 10 }], 200, { pending: true, interval: 10 }],

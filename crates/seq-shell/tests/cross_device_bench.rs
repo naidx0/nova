@@ -487,6 +487,7 @@ fn make_thread(p: &Pc) -> (i64, String) {
         .create_thread("Cross-device bench", "claude", None)
         .unwrap();
     s.add_message(t, "user", "text", "bench run").unwrap();
+    s.log_linked_conversations().unwrap();
     let uid = s.sync_uid("thread", &t.to_string()).unwrap();
     (t, uid)
 }

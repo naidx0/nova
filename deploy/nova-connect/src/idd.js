@@ -446,20 +446,21 @@ class Registry {
 
 // ---- providers ----
 
-async function providerJson(io, url, init, failed) {
-  let r;
+async function providerJson(io, url, init, failed, deviceFlow = false) {
+  let r, v;
   try {
     r = await io.fetch(url, { ...init, signal: AbortSignal.timeout(6000) });
+    const text = r.ok || deviceFlow ? await r.text() : "";
+    if (text.length > 65536) throw no(failed);
+    v = JSON.parse(text);
   } catch {
     throw no(failed);
   }
-  const text = r.ok ? await r.text() : "";
-  if (!r.ok || text.length > 65536) throw no(failed);
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw no(failed);
+  if (deviceFlow && v?.error === "device_flow_disabled") {
+    throw no("Ask the server owner to enable Device Flow for the GitHub app.");
   }
+  if (!r.ok) throw no(failed);
+  return v;
 }
 
 // One call to GitHub, as crates/seq-idd/src/github.rs makes it.
@@ -476,6 +477,7 @@ function github(io, path, payload, bearer) {
     `https://github.com${path}`,
     { method: "POST", headers, body: JSON.stringify(payload) },
     "GitHub sign-in failed",
+    true,
   );
 }
 

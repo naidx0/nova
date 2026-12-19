@@ -581,6 +581,15 @@ impl Store {
         else {
             return Ok(());
         };
+        self.check_allowed(pilot, &b)
+    }
+
+    /// Auto assigns the Pilot to a virtual row. Check the actual destination as well.
+    pub fn sandbox_allows_at(&self, pilot: &str, id: &str) -> Result<(), ApiError> {
+        self.check_allowed(pilot, &self.sandbox_row(id)?)
+    }
+
+    fn check_allowed(&self, pilot: &str, b: &Sandbox) -> Result<(), ApiError> {
         if b.allowed.is_empty() || b.allowed.iter().any(|a| a.eq_ignore_ascii_case(pilot)) {
             return Ok(());
         }
@@ -647,6 +656,31 @@ mod tests {
         s.sandbox_set(&json!({ "id": "local", "allowed": null }))
             .unwrap();
         assert!(s.sandbox_allows("miso").is_ok(), "cleared, everyone again");
+    }
+
+    #[test]
+    fn auto_checks_the_selected_computers_own_list() {
+        let s = Store::memory_db().unwrap();
+        mate(
+            &s,
+            json!({ "id": "juniper", "name": "Juniper", "agent": "claude", "sandbox": "auto" }),
+        );
+        let key = "ab".repeat(32);
+        let id = format!("device:{key}");
+        assert!(s.sandbox_allows_at("juniper", &id).is_err());
+        s.record_known_device(&key, "Desk").unwrap();
+        assert!(s.sandbox_allows_at("juniper", &id).is_ok());
+        s.sandbox_set(&json!({ "id": id, "allowed": ["other"] }))
+            .unwrap();
+        assert!(s.sandbox_allows("juniper").is_ok());
+        assert!(s.sandbox_allows_at("juniper", LOCAL).is_ok());
+        assert_eq!(
+            s.sandbox_allows_at("juniper", &id).unwrap_err().message,
+            "Juniper is not allowed to run in Desk."
+        );
+        s.sandbox_set(&json!({ "id": id, "allowed": ["Juniper"] }))
+            .unwrap();
+        assert!(s.sandbox_allows_at("juniper", &id).is_ok());
     }
 
     #[test]

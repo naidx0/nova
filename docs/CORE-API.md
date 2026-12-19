@@ -189,7 +189,7 @@ Rules: a thread is pinned to one account at creation. Switching is manual only (
 |---|---|---|
 | `accounts_list` | | `Account[]` |
 | `accounts_add` | `{ provider, label, color?, import_default? }` | `Account` |
-| `accounts_remove` | `{ id }` | v9 `Removed` `{ removed, unpinned }` (was `bool`; deletes our row only; never deletes the config dir) |
+| `accounts_remove` | `{ id }` | v9 `Removed` `{ removed, unpinned }` (was `bool`; retires the ID, removes a private home and leaves an imported home intact) |
 | `accounts_status` | `{ id? }` | `SignInStatus[]` |
 | `accounts_login` | `{ id }` | `LoginFlow` (UI runs it in a PTY pane); v2: marks the account `signing_in`. For an ACP agent (gemini, opencode) the flow is the first `authMethod` the agent advertised at `initialize` (`terminal`: its own argv and env; `agent`: the provider default); the agent is asked first, so a dead one fails the command instead of holding a `signing_in` mark it never used |
 | `accounts_login_cancel` (v2) | `{ id }` | `SignInStatus` (clears `signing_in`, re-checks) |
@@ -492,11 +492,15 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
   not signed in`, `GitHub is off for <host> ...`); `gh is not installed` ends the pass. `gh` keeps its own sign-in.
   A folder's Git root and a root's passing `gh auth status` are kept for 60 seconds, so a read starts `gh pr list`
   alone. A failed sign-in check is never kept, a failed list forgets its root's, and `v2_github_forget` forgets all.
-- `v2_usage_snapshot` -> `{d7, d30, d90, daily, daily_models}`. The `daily` array holds 90 rolling 24-hour token totals, oldest first. Each matching `daily_models` entry maps model IDs to token counts across accounts, with `Unspecified` for a blank ID and an empty map for idle days.
+- `v2_usage_snapshot` -> `{d7, d30, d90, daily, daily_models, accounts}`. The `daily` array holds 90 rolling 24-hour token totals, oldest first. Each matching `daily_models` entry maps model IDs to token counts across accounts, with `Unspecified` for a blank ID and an empty map for idle days.
   All ranges exclude future events. The three period fields each hold a `seq_usage::cost_rollup` of `usage_events`: `{since, tokens, usd:
   number | null, unpriced_rows, unpriced_tokens, unpriced_models, providers: [{provider, tokens, usd: number | null,
   unpriced_tokens}]}`. `usd` sums priced rows only and is `null` when none is priced: a model with no price is counted
   in `unpriced_*`, never as $0.
+  `accounts` has one `{provider, account_id, account_label, d1, d7, d30, d90}` per enabled account on this computer.
+  Each period is `{tokens, usd: number | null, unpriced_tokens}` from the same local rows and pricing rules.
+  `d1` covers the last 24 hours. The other windows match the top-level rollups. Removed accounts and disabled
+  providers contribute to neither the breakdown nor the totals.
 - `v2_memory_snapshot` -> `{notes: [MemoryItem], by_scope: [[scope, count]], docs: [DocItem]}`: every scope's notes
   newest first (at most 200) and `docs_list("recent", 100)`.
 
@@ -5786,9 +5790,11 @@ gets nothing more from the next pass on, and its watches end then, not at its ne
 
 In the app, boot attaches the run engine to the channel (`EnvHandle::attach(Side::of(&live))`): its taps feed the runs
 the person's other computers watch, and the window's events take what this computer watches. Every computer watches
-each other's shell. A window holds `EnvHandle::watch_thread(copy)` (a `ThreadWatch`, dropped to stop) while it shows a
-copy of a thread another computer runs, and lets it go when the route leaves that thread or the window closes
-(`EnvHandle::watching()` counts the holds; the holds on one copy share one watch). The run's events reach the window as
+each other's shell. `EnvHandle::watch_thread(copy)` returns a window's hold on a copy (`ThreadWatch`, dropped to stop).
+`EnvHandle::watching()` counts holds on all copies. Holds on one copy share one watch. The channel sends the thread
+uid and message cursor only once a thread operation confirms the owner and its key is known. A message writer's key
+alone is insufficient. On `EnvHandle::synced`, the channel retries pending holds and stops watching a former owner
+before starting a watch with the new owner. The run's events reach the window as
 `thread://event { thread_id: copy, event }`, as a run here does; the run's end is held until the device sync brings the
 run's messages (at most `HOLD_MS`, 10 s; the channel looks again when the sync brings rows, `EnvHandle::synced`), so the
 thread read again at the end shows them. A thread opened mid-turn, or

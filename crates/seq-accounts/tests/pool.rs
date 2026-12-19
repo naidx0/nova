@@ -160,7 +160,7 @@ fn removing_the_account_a_chat_is_pinned_to_frees_the_chat_and_its_defaults() {
         s.default_for(&["global".to_string()], "claude").unwrap(),
         None
     );
-    // The chat can be pinned again (no stale pin left to refuse it), and the home goes with the account (T66: a later account takes the same id, a left-over login must not come back).
+    // The chat can be pinned again (no stale pin left to refuse it), and the home goes with the account.
     assert_eq!(s.pin_thread(11, &b.id).unwrap().account_id, b.id);
     assert!(!a.home.exists());
     assert!(!s.remove(&a.id).unwrap(), "a second remove finds nothing");

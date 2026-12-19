@@ -72,6 +72,10 @@ fn every_account_lists_under_its_provider_with_how_it_connected_and_one_default(
     let claude = s.by_provider().unwrap().remove(0);
     assert_eq!(claude.accounts.len(), 2);
     assert!(claude.accounts[0].is_default);
+    let replacement = s
+        .add_key("claude", "Team key", String::from("fixture").into())
+        .unwrap();
+    assert_ne!(replacement.id, key.id);
     // A scope that is none of the four is refused.
     assert!(s.set_default("team:x", "claude", &work.id).is_err());
 }
@@ -121,6 +125,14 @@ fn accounts_from_before_created_at_get_their_insertion_order() {
         )
         .unwrap();
     }
+    // Older versions forgot removed ids. Only the usage ledger remembers this one.
+    rusqlite::Connection::open(data.join("usage.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE usage_events(account_id TEXT);
+         INSERT INTO usage_events VALUES('acc_claude_work'),('acc_claude_second');",
+        )
+        .unwrap();
     let s = Accounts::open(&data, root.join("home"))
         .unwrap()
         .with_store(Box::new(seq_vault::MemStore::default()));
@@ -143,6 +155,12 @@ fn accounts_from_before_created_at_get_their_insertion_order() {
         ["codex", "claude"],
         "and the migrated order is stable across opens"
     );
+    assert_eq!(
+        again.get("acc_claude_second").unwrap().label,
+        "Second added"
+    );
+    let new = again.add("claude", "Work", None, false).unwrap();
+    assert_ne!(new.id, "acc_claude_work");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -289,7 +307,9 @@ fn removing_an_account_takes_its_home_so_the_next_one_starts_signed_out() {
     s.remove_with_pins(&a.id).unwrap();
     assert!(!a.home.exists(), "the home of a removed account is gone");
     let again = s.add("claude", "Account 1", None, false).unwrap();
-    assert_eq!(again.home, a.home, "the same id comes back");
+    // The account id also owns usage history, so the replacement needs its own id and home.
+    assert_ne!(again.id, a.id);
+    assert_ne!(again.home, a.home);
     assert!(
         !again.home.join(".signed-in").exists(),
         "and with no login left in it"
@@ -802,4 +822,19 @@ fn a_legacy_and_an_explicit_named_provider_default_resolve_the_same_in_settings_
     assert!(s.clear_default("global", &group).unwrap());
     assert_eq!(s.default_for(&global, &group).unwrap(), None);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn an_unreadable_usage_ledger_does_not_hide_existing_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    rusqlite::Connection::open(data.join("accounts.db")).unwrap().execute_batch(
+        "CREATE TABLE accounts(id TEXT PRIMARY KEY, provider TEXT NOT NULL, label TEXT NOT NULL,
+         color TEXT NOT NULL, home TEXT NOT NULL, imported INTEGER NOT NULL);
+         INSERT INTO accounts VALUES('acc_claude_first','claude','First','#1','/tmp/a',0);"
+    ).unwrap();
+    std::fs::write(data.join("usage.db"), "invalid").unwrap();
+    let accounts = Accounts::open(data, data.join("home")).unwrap();
+    assert_eq!(accounts.get("acc_claude_first").unwrap().label, "First");
+    assert!(accounts.add("claude", "Work", None, false).is_err());
 }

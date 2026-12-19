@@ -2378,7 +2378,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               title={current.settled ? "Unsettle thread" : "Settle thread"}
               onClick={() => act(current, current.settled ? "Unsettle" : "Settle")}
             >
-              <Archive />
+              <Check />
             </button>
           )}
           {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("first")}>

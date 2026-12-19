@@ -44,6 +44,7 @@ import { isPhoto, isPortrait, type Profile } from "./profile";
 import {
   call,
   connect,
+  type AccountUsage,
   type ConnectAuth,
   type ConnectChallenge,
   type ConnectLink,
@@ -498,7 +499,8 @@ export const usageRanges = [
   { days: 7, label: "7d", long: "the past 7 days" },
   { days: 30, label: "30d", long: "the past 30 days" },
   { days: 90, label: "90d", long: "the past 90 days" },
-];
+] as const;
+type UsageDays = (typeof usageRanges)[number]["days"];
 // Tokens, and the plan limits they run against. Cost has no tab of its own: an
 // estimate rides with the tokens wherever a model is priced, and an unpriced
 // one says so, never $0.
@@ -512,9 +514,14 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 // What the Usage page shows for one range, from the engine's 90 rolling days.
 // Only what the engine reports: a figure it does not send stays unknown (the
 // page draws a dash), and an unpriced model is never $0.
-export function usageModel(summary: Data, days: number) {
+export function usageModel(summary: Data, days: UsageDays) {
   const buckets: Record<string, number>[] = (summary.daily_models || []).slice(-days);
   const roll: Data | undefined = days > 1 ? summary["d" + days] : undefined;
+  const period = `d${days}` as const;
+  const accounts = ((summary.accounts ?? []) as AccountUsage[])
+    .map(a => ({ account_id: a.account_id, account_label: a.account_label, provider: a.provider, ...a[period] }))
+    .filter(a => a.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || a.account_label.localeCompare(b.account_label));
   const sums = new Map<string, number>();
   for (const day of buckets)
     for (const [id, n] of Object.entries(day)) sums.set(id, (sums.get(id) || 0) + n);
@@ -559,6 +566,7 @@ export function usageModel(summary: Data, days: number) {
     usd,
     unpricedTokens: num(roll?.unpriced_tokens) || 0,
     providers,
+    accounts,
     models,
     top,
     series,
@@ -695,9 +703,12 @@ function Breakdown({ view }: { view: UsageView }) {
   const days = [...view.series].reverse();
   return (
     <>
-      <div className="line mt-6">
-        <h3 className="m-0!">Breakdown</h3>
-        <Segments name="Breakdown by" options={["Model", "Day"]} value={by} onChange={pick} />
+      <div className="line mt-6 flex-wrap">
+        <div className="flex items-baseline gap-2">
+          <h3 className="m-0!">Breakdown</h3>
+          <span className="muted">This computer</span>
+        </div>
+        <Segments name="Breakdown by" options={["Model", "Account", "Day"]} value={by} onChange={pick} />
       </div>
       <table className="breakdown">
         <thead>
@@ -705,6 +716,7 @@ function Breakdown({ view }: { view: UsageView }) {
             <th className="rank">#</th>
             <th>{by}</th>
             {by === "Day" && <th>Top model</th>}
+            {by === "Account" && <><th>Provider</th><th className="num">API estimate</th></>}
             {cost && by === "Model" && <th className="num">Cost</th>}
             <th className="num">Share</th>
             <th className="num">Tokens</th>
@@ -733,6 +745,26 @@ function Breakdown({ view }: { view: UsageView }) {
                   <td className="num">{shortCount(m.tokens)}</td>
                 </tr>
               ))
+            : by === "Account" ? view.accounts.map((a, i) => (
+                <tr key={a.account_id}>
+                  <td className="rank">{i + 1}</td>
+                  <td>
+                    <span className="modelCell" title={a.account_label}>
+                      <span className="truncate">{a.account_label}</span>
+                      <i className="bg-(--t3)" style={{ width: (100 * a.tokens) / view.accounts[0].tokens + "%" }} />
+                    </span>
+                  </td>
+                  <td className="muted">{label(a.provider)}</td>
+                  <td className={a.usd === null ? "num muted" : "num"}>
+                    {a.usd === null ? "Unpriced" : money(a.usd)}
+                    {a.usd !== null && a.unpriced_tokens > 0 && (
+                      <small className="block muted">{shortCount(a.unpriced_tokens)} tokens unpriced</small>
+                    )}
+                  </td>
+                  <td className="num muted">{percent(a.tokens / Math.max(1, view.tokens))}</td>
+                  <td className="num">{shortCount(a.tokens)}</td>
+                </tr>
+              ))
             : days.map((d, i) => {
                 const top = Object.entries(d.models).sort((a, b) => b[1] - a[1])[0];
                 return (
@@ -751,7 +783,9 @@ function Breakdown({ view }: { view: UsageView }) {
               })}
         </tbody>
       </table>
-      {!view.models.length && <p className="mt-3">No model usage in this range.</p>}
+      {by === "Account"
+        ? !view.accounts.length && <p className="mt-3">No account usage in this range.</p>
+        : !view.models.length && <p className="mt-3">No model usage in this range.</p>}
     </>
   );
 }
@@ -874,7 +908,7 @@ export function ContinuityView({
 }
 
 export function Usage({ usage, refresh, selection }: { usage?: Data; refresh?: () => void; selection?: ProviderSelection }) {
-  const [days, pick] = useState(7);
+  const [days, pick] = useState<UsageDays>(7);
   const [chosen, show] = useState<UsageTab>();
   if (!usage) return null;
   const limits: Data[] = usage.limits || [];
@@ -910,7 +944,7 @@ export function Usage({ usage, refresh, selection }: { usage?: Data; refresh?: (
         <>
           <UsageTop view={view} />
           <UsageTotals view={view} />
-          <Breakdown key={days} view={view} />
+          <Breakdown view={view} />
         </>
       )}
     </div>
