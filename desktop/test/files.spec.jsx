@@ -6,6 +6,16 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest"
 vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: false }); });
 vi.mock("../src/editor", () => ({ default: () => null }));
 vi.mock("../src/file_preview", async (original) => ({ ...(await original()), default: () => null }));
+vi.mock("../src/terminal", () => ({ default: () => <div>Shell</div>, colors: () => ({}), termOptions: () => ({}) }));
+vi.mock("@xterm/xterm", () => ({ Terminal: class {
+  options = {};
+  loadAddon() {}
+  open() {}
+  dispose() {}
+  write() {}
+} }));
+vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
+const { TerminalTool } = await import("../src/action_runs");
 const { ActionsButton, runs } = await import("../src/actions");
 const { Browser, Files } = await import("../src/workbench");
 
@@ -282,4 +292,30 @@ test.each(["approval", "run"])("an old action's late %s cannot open over a diffe
     : { id: 17, folder: "/Test", name: "Test", state: "succeeded" }));
   expect(host.querySelector(".actionApprove")).toBeNull();
   expect(open).not.toHaveBeenCalled();
+});
+
+test("Run again is available only in the folder that owns the selected action", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const next = Promise.withResolvers();
+  const project = folder => ({ ...projectActions("Build"), folder,
+    runs: [{ id: folder === "/a" ? 31 : 32, name: "Build", command: "build " + folder, folder, state: "succeeded" }] });
+  onTestFinished(() => { runs.delete(31); runs.delete(32); });
+  window.nova.call.mockImplementation(async (method, args) => {
+    if (method === "actions.output") return { data: "", end: 0 };
+    if (method === "actions.list") return args.project === "/a" ? project("/a") : next.promise;
+    throw Error(method);
+  });
+  const terminal = project => act(async () => {
+    root.render(<TerminalTool scope={{ project }} run={31} theme="light" open={vi.fn()} />);
+  });
+  await terminal("/a");
+  expect(host.querySelector(".runHead")?.textContent).toContain("build /a");
+  await terminal("/b");
+  expect(host.textContent).not.toContain("Run again");
+  await act(async () => next.resolve(project("/b")));
+  expect(host.textContent).not.toContain("Run again");
+  expect(host.querySelector(".shellPane").hidden).toBe(false);
+  await act(async () => host.querySelector('button[title^="build /b"]').click());
+  expect(host.querySelector(".runHead").textContent).toContain("build /b");
+  expect(host.textContent).toContain("Run again");
 });
