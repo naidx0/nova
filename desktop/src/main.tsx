@@ -814,6 +814,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const [pickAt, point] = useState(0),
     [quiet, hush] = useState("");
+  const [setupAt, anchorSetup] = useState<Point>();
   const [project, repo] = useState<string>(),
     [machine, computer] = useState("local"),
     [worktree, branch] = useState(false);
@@ -1683,6 +1684,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       });
       const tid = await call<string>("send", {
         ...promptLocation(thread, path, machine, worktree),
+        project_remote: remoteStart ? destination?.origin : undefined,
         provider: provider.id,
         model: model.id,
         effort,
@@ -2644,8 +2646,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         <span className="truncate">{hostFolder ? projectName(hostFolder) : "Work folder"}</span>
                       </button>
                     ) : (
-                      <button data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
-                        {localPath ? <ProjectMark {...markOf(localPath).mark} /> : <Repo />}
+                      <button data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={e => {
+                        anchorSetup(under(e.currentTarget));
+                        menu("Project");
+                      }}>
+                        {localPath ? <ProjectMark {...markOf(origin ? { workspace: projectTitle!, repo: "git:" + origin, folder: localPath } : localPath).mark} /> : <Repo />}
                         <span className="truncate">
                           {projectTitle || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
                         </span>
@@ -2653,7 +2658,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       </button>
                     )}
                     <i aria-hidden />
-                    <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
+                    <button data-trigger aria-expanded={popup === "Machine"} onClick={e => {
+                        anchorSetup(under(e.currentTarget));
+                        menu("Machine");
+                      }}>
                       <MachineIcon />
                       <span className="truncate">
                         {machines.find((m) => m.key === machine)?.name || (machine === "local" ? "This computer" : "Another computer")}
@@ -2676,7 +2684,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                 ))}
                 {popup === "Project" && (
-                  <Menu label="Repository" close={() => menu("")}>
+                  <Menu label="Repository" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Repository</div>
                     {home.projects.map((p) => (
                       <Item
@@ -2698,7 +2706,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   </Menu>
                 )}
                 {popup === "Machine" && (
-                  <Menu label="Computer" close={() => menu("")}>
+                  <Menu label="Computer" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Run on</div>
                     <Item
                       icon={machineIcon(localForm || "monitor")}
@@ -2727,7 +2735,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           key={m.key}
                           icon={machineIcon(m.form)}
                           label={m.name}
-                          hint={!m.online ? "Offline" : localPath && !localCheckout ? "Checking project…" : "Work folder"}
+                          hint={!m.online ? "Offline" : checkouts.error ? "Project unavailable" : localPath && !localCheckout ? "Checking project…" : "Work folder"}
                           title={m.online ? workFolder(m.key) : undefined}
                           disabled={!m.online || (!!localPath && (!localCheckout || !!checkouts.error))}
                           current={machine === m.key}

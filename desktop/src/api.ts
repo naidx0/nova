@@ -1060,6 +1060,7 @@ export interface DesktopRpc {
     ModelPick & {
       thread_id?: string;
       project?: string;
+      project_remote?: string;
       machine?: string;
       worktree?: boolean;
       permission_mode?: string;
