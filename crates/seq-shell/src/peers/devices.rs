@@ -13940,6 +13940,112 @@ mod tests {
         );
     }
 
+    /// Every prompt to a linked computer names the repository its folder there was reported as. The linked computer runs
+    /// it only while that folder is still a checkout of it: a fork in its place is refused, nothing runs, and the asker
+    /// hears why.
+    #[test]
+    fn a_linked_computer_refuses_a_folder_that_is_no_longer_the_reported_repository() {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            mut laptop,
+            mut now,
+            dir,
+            eh,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let lk = laptop.key().to_hex();
+        let linked = eh
+            .iter()
+            .rev()
+            .find(|(n, v)| n == "peers://device" && v["linked"] == true)
+            .map(|(_, v)| v.clone())
+            .expect("a linked event");
+        let api = std::sync::Arc::new(api_with_peers(home, &dir));
+        let live = api.live.get().unwrap().clone();
+        live.api.set(std::sync::Arc::downgrade(&api)).ok();
+        let peers = live.peers.get().unwrap().clone();
+        super::super::commands::on_device_event(&live, &peers, "peers://device", &linked);
+        let checkout = |dir: &Path, url: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap();
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {url}\n"),
+            )
+            .unwrap();
+        };
+        let (same, swapped) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        checkout(same.path(), "https://github.com/acme/comet.git");
+        checkout(swapped.path(), "https://github.com/fork/comet.git");
+        laptop.set_runner(true);
+        laptop
+            .choose_device_folder(same.path().to_path_buf(), now)
+            .unwrap();
+        laptop.set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        let k = laptop.key();
+        for _ in 0..500 {
+            now += 20;
+            laptop.pump(now).unwrap();
+            peers.with(|m| m.pump(now)).unwrap();
+            if peers
+                .with(|m| Ok(!m.offered_agents(&k).is_empty()))
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let send = |folder: &Path, text: &str| {
+            api.v2_send_prompt(crate::v2_bridge::V2PromptRequest {
+                mentions: vec![],
+                provider: None,
+                thread_id: None,
+                project: Some(folder.to_string_lossy().into_owned()),
+                project_remote: Some("github.com/acme/comet".into()),
+                machine: Some(lk.clone()),
+                model: "claude-sonnet-4-6[1m]".into(),
+                effort: "high".into(),
+                text: text.into(),
+                worktree: false,
+                permission_mode: None,
+            })
+            .unwrap()
+        };
+        let mut pump = |runs: &mut Vec<RunRequest>, events: &mut Vec<(String, Value)>| {
+            for _ in 0..500 {
+                now += 20;
+                peers.with(|m| m.pump(now)).unwrap();
+                laptop.pump(now).unwrap();
+                runs.extend(laptop.take_runs());
+                events.extend(peers.with(|m| Ok(m.take_events())).unwrap());
+            }
+        };
+        let (mut runs, mut events) = (vec![], vec![]);
+        send(same.path(), "still the repository");
+        pump(&mut runs, &mut events);
+        assert_eq!(runs.len(), 1, "control: the reported repository runs");
+        assert!(runs[0].prompt.text.contains("still the repository"));
+
+        let (mut runs, mut events) = (vec![], vec![]);
+        send(swapped.path(), "a fork took its place");
+        pump(&mut runs, &mut events);
+        assert!(runs.is_empty(), "a fork ran as the reported repository");
+        let done = events
+            .iter()
+            .find(|(n, v)| n == "peers://device_done" && v["ok"] == false)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("the asker heard nothing: {events:?}"));
+        assert!(
+            done["outcome"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("github.com/acme/comet")),
+            "{done}"
+        );
+    }
+
     #[test]
     fn linked_stop_from_the_harness_reaches_just_the_selected_child() {
         stop_linked_branch(true);
