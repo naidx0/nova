@@ -132,7 +132,7 @@ before(async () => {
         await global.detailGate;
         return { detail: { thread_id: "1", seat: {agent:"claude", model:"two"} }, messages: [] };
       }
-      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: [] };
+      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: global.messages || [] };
       if (op === "detail") return new Promise(() => {});
       if (op === "changes") return [];
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
@@ -1193,14 +1193,14 @@ test("an inline comparison follows the width of its frame and keeps the active c
   await app.evaluate(() => {
     const engine = globalThis as any;
     const html = '<section class="grid2"><div><h4>Direct lookup</h4><p class="metric">276/276</p>' +
-      '<label>Examples <input type="range" name="n" min="1" max="10" value="4"/></label></div>' +
+      '<label>Examples <input type="range" name="n" min="1" max="10" step="1" value="4"/></label></div>' +
       '<div><h4>Ranked lookup</h4><p class="metric">272/276</p><p>Four places needed a second choice.</p></div></section>';
-    engine.importedMessages = [
-      { id: 1, role: "user", body: "Compare the two runs" },
+    engine.messages = [
+      { id: 1, role: "user", kind: "text", body: "Compare the two runs" },
       { id: 2, role: "agent", kind: "widget", body: JSON.stringify({ type: "widget", kind: "inline",
         data: { v: 1, title: "First-choice accuracy", html } }) },
     ];
-    engine.startEngine([{ id: "1", title: "Lookup", workspace: "Studio", folder: "/studio", status: "Idle", imported: true }]);
+    engine.startEngine([{ id: "1", title: "Lookup", workspace: "Studio", folder: "/studio", status: "Idle" }]);
   });
   await page.locator(".threadLink").getByText("Lookup", { exact: true }).click();
   const host = page.locator(".genui");
