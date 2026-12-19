@@ -77,7 +77,7 @@ test("waiting shows the link as a QR code on its tile, Copy link, the time left 
   assert.match(copied, />Copied</);
 });
 
-// Nova has no phone client: the new device is another computer, so the link it opens leads, and the same link as a QR
+// The new device is another computer, so the link it opens leads, and the same link as a QR
 // code waits folded under it for a computer with a camera.
 test("waiting leads with opening the link on the new computer, Copy link first, the QR code folded under it", () => {
   const html = renderToStaticMarkup(add.AddDeviceView(view({ step: "waiting", invite })));

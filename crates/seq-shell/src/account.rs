@@ -1202,7 +1202,6 @@ impl Api {
         })
     }
 
-    /// "Admit" beside a pending computer, on one the account already trusts.
     /// Allow a waiting computer this one already links ([`allow_linked`]).
     pub fn account_allow_linked(&self, key: &str) -> R<AccountStatus> {
         self.registry_read(|store| {
@@ -1218,6 +1217,7 @@ impl Api {
         })
     }
 
+    /// "Admit" beside a pending computer, on one the account already trusts.
     pub fn account_admit(&self, key: &str, code: &str) -> R<AccountStatus> {
         self.registry_read(|store| {
             admit(

@@ -97,14 +97,15 @@ test("The new computer shows its code and where to type it; the approver's row s
   assert.match(active, /Fingerprint <code>3f2a 9c01 77de 0b4e 51aa c2f0<\/code>/);
 });
 
+// product-copy: begin
+const account = "Nova Connect";
+// product-copy: end
+
 test("the profile menu names the person's own account, else this computer's local profile, never an agent plan", async () => {
   const status = (signed_in: boolean) => ({
     signed_in, bound: signed_in, person: signed_in ? { id: "p1", email: "ada@example.test", created_at: 1 } : null,
     machine: null, pending: [], online_count: 1,
   });
-  // product-copy: begin
-  const account = "Nova Connect";
-  // product-copy: end
   assert.deepEqual(fleet.profileOf(status(true), "Studio"), { name: "ada@example.test", detail: account, signedIn: true });
   assert.deepEqual(fleet.profileOf(status(false), "Studio"), { name: "Studio", detail: "Local profile", signedIn: false });
   assert.deepEqual(fleet.profileOf(undefined, ""), { name: "This computer", detail: "Local profile", signedIn: false });
@@ -370,6 +371,7 @@ test("signed out with no server, a Connect another computer of the person's uses
 // makes Cloudflare refuse the name, or, renamed, a second Worker the first computer never sees.
 // product-copy: begin
 const WORKER = "nova-connect";
+const wrongService = "is not a " + account;
 // product-copy: end
 const SUB = "rae-lab";
 
@@ -703,7 +705,7 @@ function Panel({ children }: { children: React.ReactNode }) {
   return <fleet.ConnectContext.Provider value={captured}>{children}</fleet.ConnectContext.Provider>;
 }
 
-/** A Nova Connect at HOST that a linked computer of the person's uses, and the calls the panel makes of it in order. */
+/** A Connect server at HOST that a linked computer of the person's uses, and the calls the panel makes of it in order. */
 function registry(over: { check?: (host: string) => Promise<string>; found?: string } = {}) {
   const calls: string[] = [];
   const state = { url: null as string | null, signed: false };
@@ -742,7 +744,7 @@ function registry(over: { check?: (host: string) => Promise<string>; found?: str
   return calls;
 }
 
-test("signed out with a found Nova Connect, one click adopts it, signs in and waits for the other computer's Allow", async (t) => {
+test("signed out with a found Connect server, one click adopts it, signs in and waits for the other computer's Allow", async (t) => {
   const was = bridge;
   t.after(() => { bridge = was; delete g.nova.connectCheck; });
   const calls = registry({ found: HOST });
@@ -774,14 +776,14 @@ test("a pasted Add a device link adopts its server, signs in, then joins with it
   assert.deepEqual(calls, ["check " + HOST, "save https://" + HOST, "sign in", "signed in", `join https://${HOST}/add#${INVITE}`]);
 });
 
-test("a found Nova Connect that fails its health check saves nothing and signs in to nothing", async (t) => {
+test("a found Connect server that fails its health check saves nothing and signs in to nothing", async (t) => {
   const was = bridge;
   t.after(() => { bridge = was; delete g.nova.connectCheck; });
-  const calls = registry({ found: HOST, check: async () => { throw Error(HOST + " is not a Nova Connect"); } });
+  const calls = registry({ found: HOST, check: async () => { throw Error(HOST + " " + wrongService); } });
   const { host, until, button } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
   await until(() => !!button(/Sign in with GitHub/), "the found door");
   await React.act(async () => button(/Sign in with GitHub/)!.click());
-  await until(() => host.textContent!.includes("is not a Nova Connect"), "the refusal said");
+  await until(() => host.textContent!.includes(wrongService), "the refusal said");
   assert.deepEqual(calls, ["check " + HOST], "nothing saved, no sign-in");
 });
 

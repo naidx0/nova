@@ -69,7 +69,7 @@ before(async () => {
           if (r.failed) throw Error("Cannot read account");
           return r.status || { signed_in: false, bound: false, pending: [] };
         }
-        if (op === "connect.machines") return [];
+        if (op === "connect.machines") return r.status?.pending || [];
         if (op === "account_url") return { url: r.url, from: r.url ? "setting" : "none", found: r.url ? undefined : r.found };
         if (op === "account_set_url") {
           r.url = args.url;
@@ -322,7 +322,7 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   assert.deepEqual(await starts(), ["github", "github", "github"]);
 });
 
-// A later computer: another of the person's computers on the same GitHub account uses Nova Connect at HOST. The page
+// A later computer: another of the person's computers on the same GitHub account uses Connect at HOST. The page
 // leads with one door and one primary; one click adopts, signs in and waits for the other's Allow; once let in, the
 // computer says so once. Each state is shot in both themes for the proof.
 for (const theme of ["light", "dark"]) test(`Connect's one door signs a later computer in and says once that it joined (${theme})`, async t => {
@@ -376,6 +376,22 @@ for (const theme of ["light", "dark"]) test(`Connect's one door signs a later co
   await shoot("connect-joined");
   await page.locator(".connectToast").getByRole("button", { name: "OK" }).click();
   await page.locator(".connectToast").waitFor({ state: "detached" });
+
+  // Once active, this computer can allow another one it already links without typing a code.
+  await app.evaluate(({ BrowserWindow }) => {
+    const r = (globalThis as any).registry;
+    r.status.pending = [{ key: "cd".repeat(32), name: "Studio", this: false, state: "Pending", linked: true }];
+    BrowserWindow.getAllWindows()[0].webContents.send("event", { topic: "connect://status", payload: r.status });
+  });
+  await page.getByTitle("Settings", { exact: true }).click();
+  await page.locator(".sheet nav").getByRole("button", { name: "Computers & Mesh", exact: true }).click();
+  const row = page.locator(".connectCard").filter({ hasText: "Studio" });
+  await row.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  await shoot("connect-allow");
+  assert.equal(await page.getByRole("button", { name: "Allow", exact: true }).count(), 1);
+  assert.equal(await row.locator("input").count(), 0);
+  assert.doesNotMatch(await row.innerText(), /type the code/i);
+  assert.match(await row.innerText(), /already linked/i);
 });
 
 test("Connect removes Cancel before committing GitHub enrollment", async t => {

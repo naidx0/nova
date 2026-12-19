@@ -5816,10 +5816,15 @@ export function FindByGitHub({ fail, found }: { fail: (why: string) => void; fou
   }, []);
   useEffect(() => {
     if (!signed.data) return;
-    const timer = setInterval(() => void rpc("account_url").then((s) => {
-      if ((s as ConnectServer).found) found();
-    }, () => {}), FIND_MS);
-    return () => clearInterval(timer);
+    let active = true;
+    async function check() {
+      const server = await rpc("account_url").catch(() => undefined);
+      if (!active) return;
+      if ((server as ConnectServer | undefined)?.found) found();
+      else timer = setTimeout(check, FIND_MS);
+    }
+    let timer = setTimeout(check, FIND_MS);
+    return () => { active = false; clearTimeout(timer); };
   }, [signed.data]);
   async function signIn() {
     wait(true);
@@ -6222,8 +6227,8 @@ export function MachineIdentity({ machine: m }: { machine: ConnectMachine }) {
   return <div className="connectIdentity">
     <span className={"connectState " + m.state}>{m.state}</span>
     {m.fingerprint && <span>{m.this && m.state === "Pending" ? "Verification code" : "Fingerprint"} <code>{m.fingerprint}</code></span>}
-    {m.state === "Pending" && <span>{m.this ? "Type this code on a computer this account already trusts"
-      : "Type the code " + m.name + " shows"}</span>}
+    {m.state === "Pending" && <span>{m.this ? "Type this code on a computer this account already trusts if prompted."
+      : m.linked ? "Already linked to this computer." : "Type the code " + m.name + " shows"}</span>}
   </div>;
 }
 
