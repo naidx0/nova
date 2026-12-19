@@ -767,15 +767,15 @@ fn claim_imports(
     let mut moved = 0;
     let mut complete = true;
     for account in set.iter().filter(|a| a.imported) {
+        let resolved = account.home.canonicalize().ok();
+        let home = resolved.as_ref().unwrap_or(&account.home);
         let mut from: Vec<_> = previous
             .iter()
             .filter(|(_, path)| {
-                path == &account.home
+                path == home
+                    || path == &account.home
                     || (cfg!(windows)
-                        && seq_usage::same_folder(
-                            &path.to_string_lossy(),
-                            &account.home.to_string_lossy(),
-                        ))
+                        && seq_usage::same_folder(&path.to_string_lossy(), &home.to_string_lossy()))
             })
             .map(|(id, _)| id.clone())
             .collect();

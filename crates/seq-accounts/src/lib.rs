@@ -1160,8 +1160,22 @@ impl Accounts {
             .execute("DELETE FROM account_defaults WHERE account_id=?1", [id])?;
         self.db
             .execute("DELETE FROM account_state WHERE account_id=?1", [id])?;
-        let home = self.get(id).ok().filter(|a| !a.imported).map(|a| a.home);
-        let removed = self.db.execute("DELETE FROM accounts WHERE id=?1", [id])? > 0;
+        let account = self.get(id).ok();
+        // Resolve the imported home while it is still known. A link can move before the next import.
+        let imported = account
+            .as_ref()
+            .filter(|a| a.imported)
+            .and_then(|a| a.home.canonicalize().ok());
+        let home = account.filter(|a| !a.imported).map(|a| a.home);
+        let tx = self.db.unchecked_transaction()?;
+        let removed = tx.execute("DELETE FROM accounts WHERE id=?1", [id])? > 0;
+        if let Some(path) = imported.filter(|_| removed) {
+            tx.execute(
+                "UPDATE retired_accounts SET imported_home=?2 WHERE id=?1",
+                params![id, path.to_string_lossy()],
+            )?;
+        }
+        tx.commit()?;
         if let Some(h) = home.filter(|h| h.starts_with(self.data_dir.join("accounts"))) {
             let _ = std::fs::remove_dir_all(h);
         }
