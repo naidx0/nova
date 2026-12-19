@@ -1351,3 +1351,40 @@ test("prose pacing respects motion preferences, replacement text and structured 
   await render("A replacement message is visible immediately.");
   expect(host.textContent).toBe("A replacement message is visible immediately.");
 });
+
+test("advancing a burst leaves selected text in the live paragraph alone", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  let advance;
+  vi.stubGlobal("requestAnimationFrame", fn => { advance = fn; return 1; });
+  const render = text => act(async () => root.render(<Reply text={text} streaming />));
+  await render("Hello");
+  const line = "Hello from the last frame before completion";
+  await render(line);
+  const node = host.querySelector("p").firstChild;
+  window.getSelection().setBaseAndExtent(node, 0, node, 5);
+  await act(async () => advance(performance.now() + 140));
+  expect(host.textContent).toBe(line);
+  expect(window.getSelection().toString()).toBe("Hello");
+});
+
+test("a prose delta inside code can be copied in full immediately", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const render = text => act(async () => root.render(<Reply text={"\x60\x60\x60js\n" + text} streaming inline />));
+  await render('const welcome = "Hello');
+  const code = 'const welcome = "Hello from the last frame before completion';
+  await render(code);
+  expect(host.querySelector("pre code").textContent.trimEnd()).toBe(code);
+});
+
+test.each([true, false])("finished stream flushes a pending paragraph with saved prompt %s", async prompt => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const messages = prompt ? [{ id: 1, role: "user", body: "Go", created_at: 0 }] : [];
+  const render = (live, finished) => act(async () => root.render(<Transcript messages={messages}
+    working live={live} finished={finished} artifacts={[]} open={vi.fn()} />));
+  await render("Hello", false);
+  await act(() => vi.dynamicImportSettled());
+  const line = "Hello from the last frame before completion";
+  await render(line, true);
+  expect(host.querySelector("article").textContent).toBe(line);
+  expect(host.querySelector("article.streaming")).toBeNull();
+});
