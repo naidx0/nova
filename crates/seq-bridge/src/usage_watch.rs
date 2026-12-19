@@ -874,11 +874,19 @@ pub fn supervise<C: Clock>(
 #[cfg(test)]
 #[test]
 fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
+    check_reimport("", "");
+    check_reimport("child/..", "");
+    check_reimport("", "child/..");
+}
+
+#[cfg(test)]
+fn check_reimport(old_path: &str, new_path: &str) {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let home = dir.path().join("home");
+    std::fs::create_dir_all(home.join("child")).unwrap();
     let db = data.join("usage.db");
-    let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+    let accounts = seq_accounts::Accounts::open(&data, home.join(old_path)).unwrap();
     let private = accounts.add("claude", "Work", None, false).unwrap();
     let imported = accounts.add("claude", "Default", None, true).unwrap();
     let usage = seq_usage::Usage::open(&db, jiff::tz::TimeZone::UTC).unwrap();
@@ -893,6 +901,7 @@ fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
         assert_eq!(usage.scan(&root).unwrap(), 1);
         assert!(accounts.remove(&a.id).unwrap());
     }
+    let accounts = seq_accounts::Accounts::open(&data, home.join(new_path)).unwrap();
     let new = accounts.add("claude", "Personal", None, true).unwrap();
     let mut set = usage_set(&data, &home).unwrap();
     set[0].home.push("");
@@ -1033,7 +1042,7 @@ fn reimport_includes_the_retiring_scanners_last_batch() {
     let db = data.join("usage.db");
     let (tx, rx) = mpsc::channel();
     let (release, wait) = mpsc::channel();
-    let wait = std::sync::Mutex::new(wait);
+    let wait = sequence_core::sync::Mutex::new(wait);
     let sent = std::sync::atomic::AtomicBool::new(false);
     let old_db = db.clone();
     let stop = tx.clone();
