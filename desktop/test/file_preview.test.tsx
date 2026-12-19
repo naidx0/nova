@@ -732,6 +732,42 @@ test("the file check is a menu header and loading labels use an ellipsis", () =>
   assert.ok(menu.includes("Loading apps…"));
 });
 
+if (process.platform === "win32") test("failed Windows handler metadata never removes later valid entries", async () => {
+  const { execFileSync } = await import("node:child_process");
+  // Run the real enumeration loop against a denied path, a missing name and a working association.
+  const script = source("output.cjs");
+  const loop = script.slice(script.indexOf("    var apps = new System.Collections"), script.indexOf("    return apps.ToArray();"));
+  assert.ok(loop.includes("items.Next("));
+  const result = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+class Handler {
+  public int index;
+  public int GetName(out string id) { id = "app" + index; return index == 1 ? unchecked((int)0x80070005) : 0; }
+  public int GetUIName(out string name) { name = "Editor"; return index == 2 ? -1 : 0; }
+}
+public class Handlers {
+  int index;
+  int Next(uint n, out Handler item, out uint count) {
+    item = new Handler { index = ++index };
+    count = 1;
+    return index <= 3 ? 0 : 1;
+  }
+  public static object[] Run() {
+    var items = new Handlers();
+${loop}
+    return apps.ToArray();
+  }
+}
+'@
+ConvertTo-Json -Compress -InputObject ([Handlers]::Run())
+`], { encoding: "utf8", windowsHide: true });
+  assert.deepEqual(JSON.parse(result), [{ id: "app3", name: "Editor" }]);
+  for (const method of ["GetName", "GetUIName"]) assert.ok(script.includes("[PreserveSig] int " + method + "("));
+});
+
 if (process.platform === "win32") test("the Windows Shell lists an allowed text handler without invoking it", async (t) => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "win-handlers-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
