@@ -329,7 +329,7 @@ opens **General** at your profile.
 
 | Page | What it holds |
 |---|---|
-| **General** | Your profile (a display name and a photo, shown on this computer only), the workspace and favorite models |
+| **General** | Your display name, local photo and pixel portrait, the workspace and favorite models |
 | **Appearance** | Theme, motion and how diffs read |
 | **Providers** | Accounts, the model menu, CLI updates and failover between providers |
 | **Computers & Mesh** | Your linked computers |
@@ -338,7 +338,9 @@ opens **General** at your profile.
 | **Keybinds** | Keyboard shortcuts |
 
 A photo is a PNG, JPEG or WebP picture under 16 MB. Nova crops it to a square and keeps a small copy, so the file you
-picked is not stored. Without one, your profile shows the first letter of your display name.
+picked is not stored. In **General > Profile**, choose **Purple** or **Black** for your pixel portrait on this computer.
+Your photo takes priority until you remove it. Without a photo or a choice, Nova shows your display name’s first
+letter or, if you have no display name, the purple portrait.
 
 ## Where your data lives
 

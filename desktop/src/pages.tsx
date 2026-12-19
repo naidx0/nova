@@ -40,7 +40,7 @@ import {
   Avatar,
   FolderOpen,
 } from "./icons";
-import { isPhoto, type Profile } from "./profile";
+import { isPhoto, isPortrait, type Profile } from "./profile";
 import {
   call,
   connect,
@@ -4036,9 +4036,10 @@ export async function shrinkPhoto(file: Blob): Promise<string> {
 }
 // A profile as it is saved: a field left empty is left out, so Remove photo and a cleared name both drop their key,
 // and a photo is kept only if it is one.
-export const savedProfile = ({ name, photo }: Profile): Profile => ({
+export const savedProfile = ({ name, photo, portrait }: Profile): Profile => ({
   ...(name && { name }),
   ...(isPhoto(photo) && { photo }),
+  ...(isPortrait(portrait) && { portrait }),
 });
 type LiveProfile = { current: { profile: Profile; save: (profile: Profile) => void } };
 // Shrinking takes a moment: the photo joins the profile as it is once the photo is ready, so a name saved meanwhile
@@ -4049,6 +4050,7 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
 }
 // Settings > General > Profile: the photo and display name the rail and the profile menu show, on this computer only.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
+  const usesInitial = profile.name && !isPortrait(profile.portrait);
   const [name, rename] = useState(profile.name || "");
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
@@ -4092,6 +4094,17 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
             </button>
           )}
         </span>
+      </Row>
+      <Row
+        title="Pixel portrait"
+        note={profile.photo ? "Your photo takes priority" : usesInitial ? "Choose a color to replace your initial" : undefined}
+      >
+        <Segments
+          name="Pixel portrait"
+          options={["Purple", "Black"]}
+          value={usesInitial ? "" : profile.portrait === "black" ? "Black" : "Purple"}
+          onChange={(color) => save(savedProfile({ ...profile, portrait: color === "Black" ? "black" : "purple" }))}
+        />
       </Row>
       <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
         <input

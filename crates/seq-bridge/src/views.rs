@@ -194,6 +194,7 @@ fn valid_setting(key: &str, value: &Value) -> bool {
                             && seq_shell::peers::views::plain_line(name, 64)
                     }
                     ("photo", Some(photo)) => valid_photo(photo),
+                    ("portrait", Some("purple" | "black")) => true,
                     _ => false,
                 })
         }),
@@ -519,6 +520,31 @@ mod tests {
         assert!(s.failover_default().unwrap() && !s.auto_resume().unwrap());
         let prefs = s.kv("desktop.preferences").unwrap().unwrap();
         assert!(!prefs.contains("auto_failover"), "{prefs}");
+    }
+
+    #[test]
+    fn profile_portrait_accepts_only_purple_and_black() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        for color in ["purple", "black"] {
+            let patch = json!({"profile": {"name": "Ada", "portrait": color}});
+            settings(&api, Some(&patch)).unwrap();
+            assert_eq!(settings(&api, None).unwrap()["profile"], patch["profile"]);
+        }
+        for bad in [
+            json!("Black"),
+            json!("red"),
+            json!(""),
+            json!(null),
+            json!(1),
+        ] {
+            let patch = json!({"profile": {"portrait": bad}});
+            assert!(settings(&api, Some(&patch)).is_err());
+            assert_eq!(
+                settings(&api, None).unwrap()["profile"]["portrait"],
+                "black"
+            );
+        }
     }
 
     /// Settings > General > Profile: a display name of one plain line and an inline raster photo under 32 KB. An SVG,
