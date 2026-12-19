@@ -3615,6 +3615,90 @@ mod tests {
         );
     }
 
+    /// A Pilot's post is the answer its run declared: Codex's narration and the answer right after it, with no step
+    /// between, post the answer alone, not the two joined, and two Pilots each post theirs under their own name.
+    /// Control: words that declare nothing post what the run said after its last step, as before.
+    #[tokio::test]
+    async fn a_pilots_post_is_its_declared_answer_not_the_narration_before_it() {
+        use crate::TextPhase;
+        let said = |d: &str, phase: Option<TextPhase>| AgentEvent::Text {
+            delta: d.into(),
+            phase,
+        };
+        let done = || AgentEvent::Done {
+            summary: String::new(),
+        };
+        let pilot = |id: &str, name: &str| -> Teammate {
+            serde_json::from_value(
+                serde_json::json!({ "id": id, "name": name, "agent": "codex", "model": "gpt-6-luna" }),
+            )
+            .unwrap()
+        };
+        let pilots = [pilot("wren", "Wren"), pilot("ivy", "Ivy")];
+        let post = |tag: &str, events: Vec<AgentEvent>| {
+            let pilots = pilots.clone();
+            let tag = tag.to_string();
+            async move {
+                let s = store(&tag);
+                for p in &pilots {
+                    s.put_teammate(p).unwrap();
+                }
+                let t = s
+                    .create_thread_as("Fix login", "codex", None, "chat", Some("/tmp/repo"))
+                    .unwrap();
+                s.add_thread_person(t, "me", "Bank").unwrap();
+                let s = crate::sync::Mutex::new(s);
+                let runner = Keeps {
+                    store: &s,
+                    thread: t,
+                    events,
+                };
+                let r = chat_turn_run(
+                    |f| f(&s.lock().unwrap()),
+                    &chat_id_of(t),
+                    t,
+                    "me",
+                    "@wren @ivy fix the form",
+                    &[],
+                    runner,
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+                let mut posts: Vec<_> =
+                    r.iter().map(|r| (r.name.clone(), r.body.clone())).collect();
+                posts.sort();
+                posts
+            }
+        };
+        let answer = post(
+            "post-declared",
+            vec![
+                said("Looking at the form.", Some(TextPhase::Commentary)),
+                said("\n\nThe form is fixed.", Some(TextPhase::FinalAnswer)),
+                done(),
+            ],
+        )
+        .await;
+        let each = |said: &str| {
+            [
+                ("Ivy".to_string(), said.to_string()),
+                ("Wren".to_string(), said.to_string()),
+            ]
+        };
+        assert_eq!(
+            answer,
+            each("The form is fixed."),
+            "each under its own name"
+        );
+        let plain = post(
+            "post-undeclared",
+            vec![said("The form ", None), said("is fixed.", None), done()],
+        )
+        .await;
+        assert_eq!(plain, each("The form is fixed."));
+    }
+
     /// T59: only an asked plan plans; a plain mention of a coding agent does not.
     /// P1: Ana and Tom each bring a Pilot called Researcher. `@ana:researcher` calls Ana's only; plain
     /// `@researcher` still calls both (control); `@Researcher:` with a space after is punctuation, not an owner.
