@@ -284,9 +284,12 @@ while True:
             # Leaving plan mode asks even on a personal run. Ordinary actions keep the agent's defaults.
             leave_plan = "approve leaving plan mode" in text
             title, kind = ("ExitPlanMode", "other") if leave_plan else ("git fetch", "execute")
+            options = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]
+            if "FAKE_ACP_OPTIONS" in os.environ:
+                options = [{"optionId": oid, "name": "Allow once", "kind": kind} for oid, kind in json.loads(os.environ["FAKE_ACP_OPTIONS"])]
             out({"id": 900, "method": "session/request_permission", "params": {"sessionId": sid,
                  "toolCall": {"toolCallId": "tc1", "title": title, "kind": kind},
-                 "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
+                 "options": options}})
             while True:
                 r = read()
                 if r.get("id") == 900 and "method" not in r: break

@@ -852,6 +852,54 @@ fn with_seq(mut spec: SessionSpec) -> SessionSpec {
 }
 
 #[tokio::test]
+async fn acp_permission_answers_never_expand_the_decision() {
+    use Decision::{Allow, AllowAlways, Deny};
+    let d = tempdir::Dir::new("acp-options");
+    let mixed = [("reject", "allow_always"), ("allow", "reject_once")];
+    let inverse = [("no", "reject_always"), ("yes", "allow_once")];
+    let mut outcomes = Vec::new();
+    for (options, decision) in [
+        (mixed.as_slice(), Deny),
+        (&mixed, AllowAlways),
+        (&inverse, Allow),
+        (&inverse, AllowAlways),
+        (&mixed, Allow),
+        (&inverse, Deny),
+        (&[("same", "allow_always"), ("same", "allow_once")], Allow),
+        (&[("same", "allow_once"), ("same", "reject_once")], Deny),
+        (&[(" ", "allow_once")], Allow),
+        (&[], Deny),
+    ] {
+        let raw = serde_json::to_string(options).unwrap();
+        let account = acp_account(&d, &[("FAKE_ACP_OPTIONS", &raw)]);
+        let mut s = acp::AcpSession::start(SessionSpec::new(bin("fake-acp"), account))
+            .await
+            .unwrap();
+        s.prompt("approve").await.unwrap();
+        let events = until(&mut s, |e| matches!(e, AgentEvent::Approval { .. })).await;
+        s.respond(&approval_id(&events), decision).await.unwrap();
+        let reply = text(&until(&mut s, is_done).await);
+        outcomes.push(reply.split_once(" outcome=").unwrap().1.to_owned());
+        s.close().await;
+    }
+    assert_eq!(
+        outcomes,
+        [
+            "allow",
+            "reject",
+            "yes",
+            "yes",
+            "cancelled",
+            "cancelled",
+            "cancelled",
+            "cancelled",
+            "cancelled",
+            "cancelled"
+        ]
+    );
+}
+
+#[tokio::test]
 async fn acp_prompt_permission_cancel_fork() {
     let d = tempdir::Dir::new("acp");
     let acct = AccountEnv {
