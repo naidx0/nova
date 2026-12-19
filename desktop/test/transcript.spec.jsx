@@ -57,7 +57,15 @@ const request = { item: { id: "ask", thread_id: 7, label: "Choose a project" } }
 const action = text => [...host.querySelectorAll("button")].find(b => b.textContent === text);
 const submit = () => host.querySelector("form").requestSubmit();
 
-test("an incomplete answer keeps every field for correction and only sends from the last step", async () => {
+test("a form submit before the last step cannot send a partial answer", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }, { id: "extras", type: "picks", options: ["Docs"] }] };
+  await act(async () => root.render(<Approval question={question} refresh={vi.fn()} />));
+  host.querySelector("input").value = "Draft";
+  await act(async () => submit());
+  expect(window.nova.call).not.toHaveBeenCalled();
+});
+
+test("an incomplete answer keeps every field for correction", async () => {
   const question = { ...request, vendor: true, fields: [
     { id: "name", label: "Name" }, { id: "extras", label: "Extras", type: "picks", options: ["Tests", "Docs"] },
   ] };
@@ -67,8 +75,6 @@ test("an incomplete answer keeps every field for correction and only sends from 
   await act(async () => root.render(<Approval question={question} refresh={refresh} />));
   const name = host.querySelector("input");
   name.value = "Draft";
-  await act(async () => submit());
-  expect(window.nova.call).not.toHaveBeenCalled();
   await act(async () => action("Next").click());
   const extras = host.querySelectorAll("input[type=checkbox]");
   await act(async () => { extras[0].click(); submit(); });
@@ -103,7 +109,7 @@ test.each(["thread", "Control"])("an open device approval in %s retries only by 
   const refresh = vi.fn(), retry = Promise.withResolvers();
   const home = { pending: [question], workbench: { threads: [] }, channels: [], pilots: [], spaces: [], projects: [] };
   await act(async () => root.render(surface === "thread" ? <Approval question={question} refresh={refresh} />
-    : <Station page="Control" visible home={home} machines={[]} jobs={[]} refresh={refresh} />));
+    : <Station page="Control" visible home={home} machines={[]} jobs={{ jobs: [] }} refresh={refresh} />));
   const bridge = window.nova.call.mockClear();
   bridge.mockRejectedValueOnce(Error("Could not reach that computer. Try again when it is online."))
     .mockResolvedValueOnce(home).mockReturnValueOnce(retry.promise);
