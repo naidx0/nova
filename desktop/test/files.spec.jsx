@@ -297,12 +297,18 @@ test.each(["approval", "run"])("an old action's late %s cannot open over a diffe
 test("Run again is available only in the folder that owns the selected action", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const next = Promise.withResolvers();
+  const back = Promise.withResolvers();
+  let first = true;
   const project = folder => ({ ...projectActions("Build"), folder,
     runs: [{ id: folder === "/a" ? 31 : 32, name: "Build", command: "build " + folder, folder, state: "succeeded" }] });
   onTestFinished(() => { runs.delete(31); runs.delete(32); });
   window.nova.call.mockImplementation(async (method, args) => {
     if (method === "actions.output") return { data: "", end: 0 };
-    if (method === "actions.list") return args.project === "/a" ? project("/a") : next.promise;
+    if (method === "actions.list") {
+      if (args.project === "/b") return next.promise;
+      if (first) return project("/a");
+      return back.promise;
+    }
     throw Error(method);
   });
   const terminal = project => act(async () => {
@@ -312,6 +318,12 @@ test("Run again is available only in the folder that owns the selected action", 
   expect(host.querySelector(".runHead")?.textContent).toContain("build /a");
   await terminal("/b");
   expect(host.textContent).not.toContain("Run again");
+  first = false;
+  await terminal("/a");
+  expect(host.textContent).not.toContain("Run again");
+  await act(async () => back.reject(Error("Project no longer available")));
+  expect(host.textContent).not.toContain("Run again");
+  await terminal("/b");
   await act(async () => next.resolve(project("/b")));
   expect(host.textContent).not.toContain("Run again");
   expect(host.querySelector(".shellPane").hidden).toBe(false);
