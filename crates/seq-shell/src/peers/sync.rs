@@ -167,11 +167,11 @@ impl Syncer {
             self.heads_old = true;
             snapshot_memory(&self.store, id);
         }
-        let (pumped, heads, host) = {
+        let (pumped, heads, host, keyed) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let pumped = eng.pump(&mut **t, &*s, &*members);
             // A copy of another computer's thread keeps that computer's key as the circle names its device.
-            s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
+            let keyed = s.key_thread_owners(|d| members.device_key(d).map(|k| k.to_hex()))?;
             // A computer out of the circle takes its threads off this one's list, and a computer that left it (no
             // circle here) shows none of the others'; linking again brings them back. Looked at when the circle
             // moved or copies came, not on every pass.
@@ -187,7 +187,7 @@ impl Syncer {
             let host = (grew || pumped.applied > 0).then(|| {
                 sequence_core::settings::device_host(&s).and_then(|k| KeyId::from_hex(&k))
             });
-            (pumped, old.then(|| s.mem_heads()).transpose()?, host)
+            (pumped, old.then(|| s.mem_heads()).transpose()?, host, keyed)
         };
         if let Some(host) = host {
             let moved = self.peers.with_quiet(|m| {
@@ -207,8 +207,8 @@ impl Syncer {
                 Ok(())
             })?;
         }
-        // A copy of a thread the channel heard of before the sync brought it reads that computer's status now.
-        if pumped.applied > 0 {
+        // A circle binding can resolve an open copy even when the log has no new rows.
+        if pumped.applied > 0 || keyed > 0 {
             if let Some(env) = self.peers.env() {
                 env.synced();
             }
