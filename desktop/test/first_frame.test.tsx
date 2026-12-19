@@ -719,6 +719,40 @@ async function loadingThread(t: TestContext, steer = false) {
   return { ...pair, release };
 }
 
+test("linked sidebar rows use the owner's reported form by key, even offline", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = { providers: [], configured: [], defaults: {} };
+    engine.hosts = [
+      { key: "oak", name: "Studio", form: "monitor", online: true },
+      { key: "ash", name: "Studio", form: "laptop", online: false },
+      { key: "elm", name: "Studio", form: null, online: true },
+    ];
+    const copy = { workspace: "Studio", copy: true, status: "Idle", machine_name: "Studio", machine_transport: "relay" };
+    engine.startEngine([
+      { ...copy, id: "1", title: "Build", machine_key: "ash" },
+      { ...copy, id: "2", title: "Review", machine_key: "oak" },
+      { ...copy, id: "3", title: "Plan", machine_key: "elm" },
+      { ...copy, id: "4", title: "Unresolved", machine_key: null },
+      { id: "5", title: "Local", workspace: "Studio", status: "Idle" },
+    ]);
+  });
+  await page.getByTitle("Account", { exact: true }).click();
+  await page.getByText("2 of 4 computers online").waitFor();
+  await page.keyboard.press("Escape");
+  const row = (title: string) => page.locator(".threadLink").filter({ has: page.getByText(title, { exact: true }) });
+  const icon = (title: string) => row(title).locator(".rowMeta").last().locator("svg path").first().getAttribute("d");
+  assert.match(await icon("Build") || "", /^M232,168h-8V72/, "laptop");
+  assert.match(await icon("Review") || "", /^M208,40H48A24/, "monitor");
+  assert.match(await icon("Plan") || "", /^M224,72H208V64/, "generic computer");
+  assert.equal(await icon("Unresolved"), await icon("Plan"));
+  assert.equal(await icon("Local"), await icon("Review"));
+  assert.equal(await row("Build").locator(".rowMeta").last().innerText(), "Studio");
+  assert.match(await row("Build").locator(".rowMeta").first().locator("svg path").first().getAttribute("d") || "", /^M216,72H130/, "folder");
+});
+
 async function remoteComposer(t: TestContext) {
   const view = await open(t, "light");
   const { app, page, commit } = view;
