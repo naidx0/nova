@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: false }); });
 vi.mock("../src/editor", () => ({ default: () => null }));
@@ -265,8 +265,8 @@ test.each(["resolve", "reject"])("a late Actions list cannot replace or erase th
   expect(host.querySelector(".actionApprove")).toBeNull();
 });
 
-test.each(["approval", "run"])("an old action's late %s cannot open over a different thread", async (reply, context) => {
-  context.onTestFinished(() => {
+test.each(["approval", "run"])("an old action's late %s cannot open over a different thread", async (reply) => {
+  onTestFinished(() => {
     runs.delete(17);
     localStorage.removeItem("actions.last:/Test");
   });
