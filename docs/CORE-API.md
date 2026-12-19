@@ -571,7 +571,8 @@ asks the network itself. A CLI is named as its provider card is (`cursor`), and 
 
 | Desktop method (`engine.rs`) | params | result |
 |---|---|---|
-| `cli_updates` | `{}` | `{name, version, latest, available, auto, can_update}[]`, one per installed CLI: `version` read with `--version`, `latest` the newest the check found (null before its first look or when it found none), `available` when `latest` is newer, `auto` when its policy is `auto_when_idle`, `can_update` when it has its own update command (`seq_clis::update_hint`, run by `cli_update`) |
+| `cli_updates` | `{}` | `{name, version, latest, available, auto, can_update}[]`, one per installed CLI: `version` read with `--version`, `latest` the newest the check found (null before its first look or when it found none), `available` when `latest` is newer, `auto` when its policy is `auto_when_idle`, `can_update` when the provider supports updates (`seq_clis::update_hint`) |
+| `cli_update` | `{name}` | The verified version string. Checks the selected installation and rejects unsupported installers, pins and active turns. When the current and newer cached versions are known and the installer supports exact versions, a failed verification triggers rollback. `cli://update` emits `started` then `done` or `failed`. Reload `cli_updates` on either outcome to see the installed version. |
 | `cli_auto_update` | `{name, on}` | `null`. On sets the policy to `auto_when_idle` (the check updates it once no turn runs on it); off sets `notify` |
 
 The new-thread computer picker passes a linked device key and the folder on that device. Machine

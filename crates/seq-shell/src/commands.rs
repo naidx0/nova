@@ -604,10 +604,12 @@ pub fn cli_version_rows(
     found: &[DetectedCli],
     timeout: std::time::Duration,
 ) -> Vec<seq_clis::CliVersion> {
+    let path = seq_clis::app_path();
     found
         .iter()
         .map(|d| {
-            let v = seq_clis::read_version_within(&d.path, &[], timeout);
+            let env = [("PATH".into(), crate::agents::update_path(&d.path, &path))];
+            let v = seq_clis::read_version_within(&d.path, &env, timeout);
             seq_clis::version_status(&d.kind, v.as_deref())
         })
         .collect()

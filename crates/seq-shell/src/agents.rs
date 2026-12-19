@@ -172,20 +172,11 @@ pub fn custom_command_on(program: &std::path::Path, command: &str) -> R<CustomRu
     Ok(CustomRun { ok, output })
 }
 
-/// The one line a failed update says: the last non-blank line of what it printed on stderr, else on stdout.
-fn last_line(err: &str, out: &str) -> String {
-    [err, out]
-        .iter()
-        .find_map(|s| s.lines().map(str::trim).rev().find(|l| !l.is_empty()))
-        .unwrap_or("The update did not finish")
-        .to_string()
-}
-
 /// The PATH a CLI's update and its `--version` run on. An app started from Finder or the Dock inherits only
 /// `/usr/bin:/bin:/usr/sbin:/sbin`, where the shell finds no `claude` in `~/.local/bin` and an npm CLI's
 /// `#!/usr/bin/env node` finds no node: the CLI's own folder leads, then `app_path`, the PATH the app found it on. No
 /// folder twice, and no empty entry, which `sh` reads as the current folder.
-fn update_path(program: &std::path::Path, app_path: &str) -> String {
+pub(crate) fn update_path(program: &std::path::Path, app_path: &str) -> String {
     let mut dirs: Vec<PathBuf> = vec![];
     for d in program
         .parent()
@@ -202,67 +193,193 @@ fn update_path(program: &std::path::Path, app_path: &str) -> String {
         .unwrap_or_else(|_| app_path.to_string())
 }
 
-/// Run a CLI's own update `command` in the background (no window), emitting `cli://update` `started`, then `done` with
-/// the version `program --version` reports afterwards (within `version_timeout`) or `failed` with the last line it
-/// printed. Returns the new version.
-pub fn cli_update_run(
+/// Emit the terminal event on failure too: a failed install may have replaced or restored the CLI.
+fn cli_update_run(
     name: &str,
     program: &std::path::Path,
-    command: &str,
+    command: &[String],
+    clis: &seq_clis::Clis,
     version_timeout: std::time::Duration,
     emit: &mut dyn FnMut(serde_json::Value),
 ) -> R<Option<String>> {
     emit(serde_json::json!({ "name": name, "state": "started" }));
-    #[cfg(windows)]
-    let mut c = {
-        use std::os::windows::process::CommandExt;
-        let mut c = std::process::Command::new("cmd");
-        c.arg("/c").raw_arg(command);
-        c
-    };
-    #[cfg(not(windows))]
-    let mut c = {
-        let mut c = std::process::Command::new("sh");
-        c.arg("-c").arg(command);
-        c
-    };
-    let path = update_path(program, &seq_clis::app_path());
-    c.env("PATH", &path);
-    sequence_core::process::hide_console(&mut c);
-    let run = c
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("could not start the update: {e}"));
-    let failed = match run {
-        Ok(o) if o.status.success() => None,
-        Ok(o) => Some(last_line(
-            &String::from_utf8_lossy(&o.stderr),
-            &String::from_utf8_lossy(&o.stdout),
-        )),
-        Err(e) => Some(e),
-    };
-    if let Some(error) = failed {
-        emit(serde_json::json!({ "name": name, "state": "failed", "error": error }));
-        return Err(error);
+    let result = update_selected(name, program, command, clis, version_timeout);
+    match &result {
+        Ok(version) => {
+            emit(serde_json::json!({ "name": name, "state": "done", "version": version }))
+        }
+        Err(error) => emit(serde_json::json!({ "name": name, "state": "failed", "error": error })),
     }
-    let version = seq_clis::read_version_within(program, &[("PATH".into(), path)], version_timeout);
-    emit(serde_json::json!({ "name": name, "state": "done", "version": version }));
+    result.map(Some)
+}
+
+fn update_selected(
+    name: &str,
+    program: &std::path::Path,
+    command: &[String],
+    clis: &seq_clis::Clis,
+    timeout: std::time::Duration,
+) -> R<String> {
+    use seq_clis::{Method, UpdateStatus};
+    let tool = check_tool(name);
+    let title = seq_clis::tool_name(tool);
+    let real = program
+        .canonicalize()
+        .map_err(|e| format!("Cannot find {title}: {e}"))?;
+    let real_path = seq_clis::unwrap_shim(&seq_clis::strip_verbatim(&real), &|p| {
+        std::fs::read_to_string(p).ok()
+    });
+    let method = seq_clis::classify(&real_path);
+    let mut env = vec![("PATH".into(), update_path(program, &seq_clis::app_path()))];
+    let manual = || {
+        format!(
+            "Use the original installer to update {title} at {}.",
+            program.display()
+        )
+    };
+    if matches!(
+        method,
+        Method::Npm | Method::Pnpm | Method::Volta | Method::Bun
+    ) {
+        let package = seq_clis::npm_package(tool).ok_or_else(manual)?;
+        if method == Method::Npm {
+            // A project dependency must never cause a global install. Bind npm to the selected prefix.
+            let suffix = if cfg!(windows) {
+                "node_modules"
+            } else {
+                "lib/node_modules"
+            };
+            let prefix = real_path
+                .ancestors()
+                .find(|dir| real_path.starts_with(dir.join(suffix).join(package)))
+                .ok_or_else(manual)?;
+            if cfg!(windows) && program.parent() != Some(prefix) {
+                return Err(manual());
+            }
+            env.push((
+                "NPM_CONFIG_PREFIX".into(),
+                prefix.to_string_lossy().into_owned(),
+            ));
+        }
+    }
+    let before = seq_clis::read_version_within(program, &env, timeout);
+    let latest = clis.latest_known(tool).map_err(|e| e.to_string())?;
+    let target = before
+        .as_deref()
+        .zip(latest.as_deref())
+        .filter(|(old, new)| seq_clis::cmp_versions(new, old).is_gt());
+    if let Some(pin) = clis.pinned(tool).map_err(|e| e.to_string())? {
+        return Err(format!(
+            "{title} is pinned to {}. Run seqd clis unpin {tool} before updating.",
+            pin.version
+        ));
+    }
+    let install = seq_clis::CliInstall {
+        tool: tool.into(),
+        path: program.into(),
+        real_path,
+        method,
+        version: before.clone(),
+        shadowed_by: None,
+        pinned: None,
+    };
+    let plan = seq_clis::plan(&install, target.map_or("latest", |(_, new)| new), vec![]);
+    if plan.needs_privilege {
+        return Err(format!(
+            "{title} is installed in a read-only folder. Use the original installer to update it."
+        ));
+    }
+    let self_update = matches!(method, Method::Unknown | Method::Native);
+    if method == Method::Winget && target.is_none() {
+        return Err(format!(
+            "Check for a newer {title} version with winget before updating."
+        ));
+    }
+    if plan.argv.is_empty() && (!self_update || matches!(name, "codex" | "gemini")) {
+        return Err(manual());
+    }
+    crate::flows::when_idle(name, &*crate::live::ACTIVE)?;
+    // Only exact-version installers can verify the requested target and reinstall the old version.
+    let exact = plan.pinnable
+        && !plan.argv.is_empty()
+        && (method != Method::Native || matches!(tool, "claude" | "opencode"));
+    if let Some((old, to)) = target.filter(|_| exact) {
+        if seq_clis::parse_version(to).as_deref() != Some(to) {
+            return Err(format!(
+                "Cannot verify the latest {title} version. Try again after the next check."
+            ));
+        }
+        let outcome = clis
+            .update(
+                &install,
+                &plan,
+                &*crate::live::ACTIVE,
+                &env,
+                &seq_clis::UpdateOptions::default(),
+            )
+            .map_err(|e| e.to_string())?;
+        return match outcome.status {
+            UpdateStatus::Updated => Ok(to.into()),
+            UpdateStatus::RolledBack => Err(format!(
+                "{title} {to} failed. Nova restored and pinned {old}. Run seqd clis unpin {tool} before retrying."
+            )),
+            UpdateStatus::Failed if clis.pinned(tool).map_err(|e| e.to_string())?.is_some() =>
+                Err(format!("Nova could not restore {title} {old}. Repair it with the original installer, then run seqd clis unpin {tool}.")),
+            _ => Err(outcome.reason.unwrap_or_else(|| format!(
+                "Could not verify {title} {to}. Check {} --version and retry with the original installer.", program.display()
+            ))),
+        };
+    }
+
+    // Self-updaters and latest-only package managers may install a newer release than the cached one.
+    let argv = if self_update { command } else { &plan.argv };
+    let (ok, output) = seq_clis::run_capture(argv, &env, std::time::Duration::from_secs(600))
+        .map_err(|e| format!("Could not start {}: {e}", argv[0]))?;
+    if !ok {
+        return Err(output
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("Update failed. Retry with the original installer.")
+            .into());
+    }
+    let version = seq_clis::read_version_within(program, &env, timeout).ok_or_else(|| {
+        format!(
+            "Cannot verify {title}. Check {} --version and retry with the original installer.",
+            program.display()
+        )
+    })?;
+    if before
+        .as_deref()
+        .is_some_and(|old| !seq_clis::cmp_versions(&version, old).is_gt())
+        || target.is_some_and(|(_, to)| seq_clis::cmp_versions(&version, to).is_lt())
+    {
+        return Err(format!("{title} reports {version}. No update confirmed. Check the original installer for a newer version."));
+    }
     Ok(version)
 }
 
 impl Api {
-    /// Settings > Agents, "Update to X": the CLI's own update command (`seq_clis::update_hint`) runs in the background;
-    /// progress goes out on `cli://update` (`started`, `done` with the new version, `failed` with the reason).
+    /// Settings > Providers uses the detected installation, including a custom program path.
     pub async fn cli_update(&self, name: String) -> R<Option<String>> {
-        let command =
+        let hint =
             seq_clis::update_hint(&name).ok_or_else(|| format!("{name} has no update command"))?;
         let program = self.program(&name)?;
+        let mut command = seq_clis::agent::split_command(hint);
+        command[0] = program.to_string_lossy().into_owned();
+        crate::flows::when_idle(&name, &*crate::live::ACTIVE)?;
+        if let Some(live) = self.live.get() {
+            live.close_agent_sessions(&name).await;
+        }
+        let clis = self.clis()?;
         let events = self.events.clone();
         crate::rt::spawn_blocking(move || {
             cli_update_run(
                 &name,
                 &program,
-                command,
+                &command,
+                &clis,
                 seq_clis::VERSION_TIMEOUT,
                 &mut |v| events.emit("cli://update", v),
             )
@@ -284,7 +401,7 @@ pub struct V2CliUpdate {
     pub available: bool,
     /// Updates by itself once no turn runs on it (`auto_when_idle`); otherwise the person is told and decides.
     pub auto: bool,
-    /// The CLI has its own update command ([`seq_clis::update_hint`]) for "Update".
+    /// The provider supports updates. The selected installation is checked before starting one.
     pub can_update: bool,
 }
 
@@ -887,6 +1004,183 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    // The fake commands use shell built-ins to change their version marker.
+    fn fake_update(
+        name: &str,
+        program: &std::path::Path,
+        command: &str,
+        timeout: std::time::Duration,
+        emit: &mut dyn FnMut(serde_json::Value),
+    ) -> R<Option<String>> {
+        let (shell, flag) = if cfg!(windows) {
+            ("cmd", "/c")
+        } else {
+            ("sh", "-c")
+        };
+        cli_update_run(
+            name,
+            program,
+            &[shell.into(), flag.into(), command.into()],
+            &seq_clis::Clis::memory().unwrap(),
+            timeout,
+            emit,
+        )
+    }
+
+    #[cfg(unix)]
+    async fn settings_update(mode: &str) -> (R<Option<String>>, V2CliUpdate, String) {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let api = crate::tests::file_api(&root);
+        let bin = root.join("bin");
+        let package = root.join(if mode == "local" {
+            "project/node_modules/@openai/codex"
+        } else {
+            "lib/node_modules/@openai/codex"
+        });
+        fs::create_dir_all(&package).unwrap();
+        fs::create_dir(&bin).unwrap();
+        let script = |path: PathBuf, body: &str| {
+            fs::write(
+                &path,
+                format!("#!/bin/sh\ncd '{}' || exit 1\n{body}\n", root.display()),
+            )
+            .unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fs::write(root.join("version"), "0.190.0").unwrap();
+        script(bin.join("seq-test-runtime"), "cat version");
+        script(
+            package.join("cli"),
+            "if [ \"$(cat version)\" = 0.200.0 ]; then exec seq-test-runtime; fi; cat version",
+        );
+        let program = bin.join("codex");
+        if mode == "standalone" {
+            script(program.clone(), "cat version");
+        } else {
+            std::os::unix::fs::symlink(package.join("cli"), &program).unwrap();
+        }
+        script(
+            bin.join("npm"),
+            &format!(
+                r#"
+echo "$*" >> calls
+[ "$NPM_CONFIG_PREFIX" = "$PWD" ] || exit 2
+case "$*" in
+  *@0.190.0) [ "{mode}" != "unrestorable" ] || exit 1; echo 0.190.0 > version ;;
+  *) echo {mode} > version ;;
+esac"#
+            ),
+        );
+        let live = crate::live::Live::new_in(
+            api.store.clone(),
+            api.hub.clone(),
+            api.runs.clone(),
+            root.join("socket"),
+            root.join("seqd"),
+            api.events.clone(),
+            root.clone(),
+            root.join("home"),
+            Box::new(move || {
+                vec![sequence_core::detect::DetectedCli {
+                    kind: "codex".into(),
+                    name: "Codex".into(),
+                    path: program.clone(),
+                }]
+            }),
+        );
+        assert!(api.live.set(live).is_ok());
+        api.clis()
+            .unwrap()
+            .latest_cached(
+                &seq_clis::Sources {
+                    http: &FoundHttp,
+                    registry: "http://npm",
+                    github: "http://gh",
+                },
+                "codex",
+                1,
+            )
+            .unwrap();
+        assert!(api.cli_updates().await.unwrap()[0].available);
+        let result = api.cli_update("codex".into()).await;
+        let row = api.cli_updates().await.unwrap().remove(0);
+        (
+            result,
+            row,
+            fs::read_to_string(root.join("calls")).unwrap_or_default(),
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_updates_the_selected_package_and_reloads_it() {
+        let (result, row, calls) = settings_update("0.200.0").await;
+        assert_eq!(result.unwrap().as_deref(), Some("0.200.0"));
+        assert_eq!(row.version.as_deref(), Some("0.200.0"));
+        assert!(!row.available);
+        assert_eq!(calls.trim(), "install -g @openai/codex@0.200.0");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_restores_a_broken_package_and_reports_the_result() {
+        let (result, row, calls) = settings_update("broken").await;
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("0.190.0") && error.contains("restored"),
+            "{error}"
+        );
+        assert_eq!(row.version.as_deref(), Some("0.190.0"));
+        assert!(row.available);
+        assert_eq!(calls.lines().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_reports_a_failed_rollback() {
+        let (result, row, calls) = settings_update("unrestorable").await;
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("restore") && error.contains("installer"),
+            "{error}"
+        );
+        assert_eq!(row.version, None);
+        assert_eq!(calls.lines().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_does_not_replace_a_project_dependency_with_a_global_install() {
+        let (result, row, calls) = settings_update("local").await;
+        assert!(calls.is_empty(), "{calls}");
+        assert!(result.unwrap_err().contains("installer"));
+        assert_eq!(row.version.as_deref(), Some("0.190.0"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_never_installs_npm_over_a_standalone_codex() {
+        let (result, row, calls) = settings_update("standalone").await;
+        assert!(calls.is_empty(), "{calls}");
+        assert!(result.unwrap_err().contains("installer"));
+        assert_eq!(row.version.as_deref(), Some("0.190.0"));
+    }
+
+    #[test]
+    fn settings_update_does_not_claim_success_on_an_unchanged_version() {
+        let (program, _) = versioned_cli("noop");
+        let mut seen = vec![];
+        let err = fake_update("claude", &program, "echo ok", PATIENT, &mut |e| {
+            seen.push(e)
+        })
+        .unwrap_err();
+        assert!(err.contains("1.0.0"), "{err}");
+        assert_eq!(seen[1]["state"], "failed");
+    }
+
     /// A fake CLI whose `--version` reports 2.0.0 once its marker file exists (else 1.0.0).
     fn versioned_cli(tag: &str) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("seq-cli-update-{tag}-{}", std::process::id()));
@@ -936,7 +1230,7 @@ mod tests {
             format!("touch '{}'", marker.display())
         };
         let mut seen = vec![];
-        let v = cli_update_run("claude", &program, &cmd, PATIENT, &mut |e| seen.push(e)).unwrap();
+        let v = fake_update("claude", &program, &cmd, PATIENT, &mut |e| seen.push(e)).unwrap();
         assert_eq!(v.as_deref(), Some("2.0.0"));
         assert_eq!(seen.len(), 2, "{seen:?}");
         assert_eq!(
@@ -993,7 +1287,7 @@ mod tests {
             "the fake's folder must not be on this process's PATH"
         );
         let mut seen = vec![];
-        let v = cli_update_run(
+        let v = fake_update(
             "claude",
             &program,
             &format!("{name} update"),
@@ -1029,7 +1323,7 @@ mod tests {
             "echo first >&2; echo network is down >&2; exit 3"
         };
         let mut seen = vec![];
-        let r = cli_update_run("claude", &program, cmd, PATIENT, &mut |e| seen.push(e));
+        let r = fake_update("claude", &program, cmd, PATIENT, &mut |e| seen.push(e));
         assert_eq!(r.unwrap_err(), "network is down");
         assert_eq!(seen[0]["state"], "started");
         assert_eq!(
