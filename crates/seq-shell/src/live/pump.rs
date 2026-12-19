@@ -587,6 +587,7 @@ pub(super) async fn pump_events_hiding_inner(
         taps: taps.as_ref(),
         batch: None,
         shut_until: None,
+        last: None,
     };
     let mut pending = None;
     // Whether the last event was words: a mark of what they were (a text event with a phase and no words) marks
@@ -625,8 +626,12 @@ pub(super) async fn pump_events_hiding_inner(
                 .shut_until
                 .is_none_or(|at| tokio::time::Instant::now() >= at);
             let mut hold = |piece: String, phase: Option<TextPhase>| -> Result<bool, String> {
-                if piece.is_empty() && phase.is_some() && !said {
-                    return Ok(false);
+                if piece.is_empty() && phase.is_some() {
+                    // Another writer's row after the words ended their reply: the mark has nothing to declare.
+                    said = said && held.words_last().map_err(|err| unsaved(&emit, err))?;
+                    if !said {
+                        return Ok(false);
+                    }
                 }
                 said |= !piece.is_empty();
                 let full = held
@@ -727,9 +732,29 @@ struct Held<'a> {
     taps: Option<&'a Arc<Taps>>,
     batch: Option<Arc<TextBatch>>,
     shut_until: Option<tokio::time::Instant>,
+    /// The row the words kept last were written to.
+    last: Option<i64>,
 }
 
 impl Held<'_> {
+    /// Whether this run's words are still the thread's newest row, so a mark now declares them: held and not written
+    /// yet, or written with no other writer's row after them.
+    fn words_last(&self) -> Result<bool, String> {
+        let row = match &self.batch {
+            Some(batch) => match batch.parts.guard().row {
+                None => return Ok(true),
+                row => row,
+            },
+            None => self.last,
+        };
+        let newest = self
+            .store
+            .guard()
+            .newest_message_id(self.thread_id)
+            .map_err(|e| e.to_string())?;
+        Ok(row.is_some() && newest == row)
+    }
+
     fn due(&self) -> Option<tokio::time::Instant> {
         self.shut_until.filter(|_| self.batch.is_some())
     }
@@ -775,6 +800,7 @@ impl Held<'_> {
             }
         }
         let mut parts = std::mem::take(&mut *batch.parts.guard());
+        self.last = parts.row;
         let uid = parts.saved.take().ok_or("missing streamed text write")??;
         self.shut_until = Some(tokio::time::Instant::now() + TEXT_WINDOW);
         for (delta, phase) in parts.pieces {
@@ -807,6 +833,8 @@ struct Parts {
     bytes: usize,
     watchers: Vec<Tap>,
     saved: Option<Result<Option<String>, String>>,
+    /// The row the batch was written to.
+    row: Option<i64>,
 }
 
 impl Parts {
@@ -834,6 +862,7 @@ impl sequence_core::store::PendingText for TextBatch {
             Some(run) => s.record_run_event_id(run, thread_id, &self.agent, &self.day, &joined),
             None => s.record_event_id(thread_id, &self.agent, &self.day, &joined),
         };
+        parts.row = row.as_ref().ok().copied().flatten();
         // Remember failures too, so a write attempted by a child still stops the parent's pump.
         parts.saved = Some(
             row.as_ref()

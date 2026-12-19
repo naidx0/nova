@@ -237,8 +237,8 @@ unknown phase as undeclared (`sequence_core::TextPhase`). Sources:
   `final_answer`, said at the turn's successful `result` and never at an `end_turn` response, which a Stop hook or the
   CLI can still follow with more work. Claude learns this after the words, so it sends a mark: a
   text event with no words, `{"type":"text","delta":"","phase":"commentary"}`, which declares the words right before it.
-  A mark after any other event, or with no words since the turn began, marks nothing and is neither sent, shown nor
-  stored. A stopped or cut turn leaves its last words undeclared.
+  A mark after any other event, after another writer's row in the thread (a reaction, the person's line), or with no
+  words since the turn began, marks nothing and is neither sent, shown nor stored. A stopped or cut turn leaves its last words undeclared.
 - ACP and other agents: undeclared.
 
 One rule says which words are one reply (`TextPhase::continues`): text joins the reply before it unless both declare a
