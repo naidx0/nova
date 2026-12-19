@@ -1,4 +1,15 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webFrame } = require("electron");
+// Cmd (macOS) or Ctrl with =, +, - or 0, keypad included, zooms the window. A terminal or editor that already
+// handled the key keeps it. Handling the key here also keeps macOS's View menu from zooming a second time.
+const zoomStep = { "=": 0.5, "+": 0.5, "-": -0.5, _: -0.5, 0: 0 };
+window.addEventListener("keydown", (event) => {
+  const mod = process.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  const step = zoomStep[event.key];
+  if (!mod || event.altKey || event.isComposing || event.defaultPrevented || step === undefined) return;
+  event.preventDefault();
+  // Chromium's page zoom runs from 25% to 500%.
+  webFrame.setZoomLevel(step ? Math.min(8.5, Math.max(-7.5, webFrame.getZoomLevel() + step)) : 0);
+});
 // Only a real paste in the composer grants a single native image read.
 let paste;
 // A disconnection is terminal. A renderer still starting up must hear it too.
