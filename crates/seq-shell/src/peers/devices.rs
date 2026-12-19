@@ -1499,21 +1499,47 @@ impl Api {
         worktree: Option<bool>,
         device: Option<String>,
     ) -> R<i64> {
-        let device = device.filter(|d| !d.trim().is_empty());
-        if let Some(key) = &device {
-            if device_pilot(&self.store.lock().unwrap(), key).is_none() {
-                self.linked_machine(key)
-                    .ok_or("That computer is unlinked.")?;
-            }
+        self.create_thread_placed(title, agent, kind, project, worktree, device, None)
+    }
+
+    /// [`Api::create_thread_on`], with the repository the linked computer reported for `project` there
+    /// (`git:host/owner/repo`). On a linked computer the thread and where it runs are one transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn create_thread_placed(
+        &self,
+        title: String,
+        agent: String,
+        kind: Option<String>,
+        project: Option<String>,
+        worktree: Option<bool>,
+        device: Option<String>,
+        repo: Option<&str>,
+    ) -> R<i64> {
+        let Some(key) = device.filter(|d| !d.trim().is_empty()) else {
+            return self.create_thread(title, agent, kind, project, worktree);
+        };
+        if device_pilot(&self.store.lock().unwrap(), &key).is_none() {
+            self.linked_machine(&key)
+                .ok_or("That computer is unlinked.")?;
         }
-        let id = self.create_thread(title, agent, kind, project.clone(), worktree)?;
-        if let Some(key) = device {
-            let s = self.store.lock().unwrap();
-            s.set_kv(&run_on_key(id), &key).map_err(|e| e.to_string())?;
-            if let Some(folder) = project.filter(|p| !p.trim().is_empty()) {
-                (s.set_kv(&run_on_folder_key(id), &format!("{key}\t{folder}")))
-                    .map_err(|e| e.to_string())?;
-            }
+        let project = project.filter(|p| !p.trim().is_empty());
+        let repo_folder = |p: &str| sequence_core::worktree::is_repo(Path::new(p));
+        if worktree == Some(true) && !project.as_deref().is_some_and(repo_folder) {
+            return Err("A new worktree needs a folder that is a git repository. Pick Local, or a repository folder.".into());
+        }
+        let s = self.store.lock().unwrap();
+        let id = s
+            .create_thread_on(
+                &title,
+                &agent,
+                kind.as_deref().unwrap_or("chat"),
+                project.as_deref(),
+                &key,
+                repo,
+            )
+            .map_err(|e| e.to_string())?;
+        if let (Some(true), Some(folder)) = (worktree, project.as_deref()) {
+            let _ = s.set_thread_worktree(id, Some(("", folder)));
         }
         Ok(id)
     }
@@ -1706,36 +1732,29 @@ pub enum RunRoute {
     Elsewhere(String),
 }
 
-pub(crate) fn run_on_key(thread_id: i64) -> String {
-    format!("run_on:{thread_id}")
-}
+pub(crate) use sequence_core::store::run_on_key;
 
 /// The linked computer thread `thread_id` is pinned to run on (Run here, New on another computer), if any.
 pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
     (s.kv(&run_on_key(thread_id)).ok().flatten()).filter(|k| !k.trim().is_empty())
 }
 
-/// The folder a thread was started in on a linked computer (New on another computer): that computer's key and the
-/// path there, tab-separated. Sent with each of its asks to that computer only.
-fn run_on_folder_key(thread_id: i64) -> String {
-    format!("run_on_folder:{thread_id}")
-}
-
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
-/// named as it is here, and the folder it was started in there, when it was started there.
-pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
-    let folder = (s.kv(&run_on_folder_key(thread_id)).ok().flatten())
-        .and_then(|v| {
-            v.split_once('\t')
-                .map(|(k, f)| (k.to_string(), f.to_string()))
-        })
-        .filter(|(k, _)| k == key)
-        .map(|(_, f)| f);
-    DevicePlace {
+/// named as it is here, and the folder it was started in there, when it was started there, with the repository that
+/// computer reported for it: every prompt carries it, so that computer refuses a folder that is no longer a checkout of it.
+pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> R<DevicePlace> {
+    let there = s
+        .run_on_project(thread_id)
+        .map_err(crate::e)?
+        .filter(|p| p.device == key);
+    Ok(DevicePlace {
         thread: s.sync_uid("thread", &thread_id.to_string()).ok(),
         title: s.thread(thread_id).ok().flatten().map(|t| t.title),
-        folder,
-    }
+        repo: (there.as_ref())
+            .and_then(|p| p.project.strip_prefix("git:"))
+            .map(str::to_string),
+        folder: there.map(|p| p.folder),
+    })
 }
 
 pub(crate) fn placement(
@@ -3895,6 +3914,9 @@ impl Machine {
     ) -> R<seq_peer::PilotEnvelope> {
         use sequence_core::groupchat::{default_model, ModelAsk, Pinned};
         // What of the place may travel: an id, one plain line, a one-line path (the envelope refuses anything else).
+        if let Some(repo) = &place.repo {
+            DevicePlace::check_checkout(place.folder.as_deref(), repo)?;
+        }
         let place = place.clone().checked();
         let provider = (self.offered_agents(k).into_iter())
             .find(|a| a.id == agent && !a.provider.is_empty())
@@ -3977,6 +3999,7 @@ impl Machine {
             origin_thread_uid: place.thread,
             origin_title: place.title,
             work_folder: place.folder,
+            work_repo: place.repo,
         })
     }
 
@@ -4095,6 +4118,7 @@ impl Machine {
                     thread: e.origin_thread_uid.clone(),
                     title: e.origin_title.clone(),
                     folder: e.work_folder.clone(),
+                    repo: e.work_repo.clone(),
                 };
             }
         }
@@ -6360,6 +6384,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(folder.clone()),
+            project_remote: None,
             machine: Some(key),
             // A model the built-in catalog names: an unknown id falls back to whichever CLI this host has installed.
             model: "claude-sonnet-4-6[1m]".into(),
@@ -13204,6 +13229,7 @@ mod tests {
             provider: None,
             thread_id: Some(copy.to_string()),
             project: None,
+            project_remote: None,
             machine: None,
             model: "claude-sonnet-4-6".into(),
             effort: "high".into(),
@@ -13718,6 +13744,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(dir.path().to_string_lossy().into_owned()),
+            project_remote: None,
             machine: Some(key),
             // V2 resolves the provider from a listed model id.
             model: "gpt-6-sol".into(),
@@ -13778,6 +13805,294 @@ mod tests {
             .unwrap_err()
             .contains("permission mode"));
         assert_eq!(logs.requests("turn/start"), 1);
+    }
+
+    #[test]
+    fn checkout_binding_cannot_be_dropped_from_a_prompt() {
+        let mut pair = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let key = pair.home.key().to_hex();
+        let ask = |pair: &mut Pair, repo: String| {
+            pair.laptop.device_ask_routed(
+                &key,
+                "claude",
+                "go",
+                Mode::Auto,
+                None,
+                None,
+                None,
+                DevicePlace {
+                    folder: Some("/srv/comet".into()),
+                    repo: Some(repo),
+                    ..Default::default()
+                },
+                DeviceTarget::Machine(None),
+                pair.now,
+            )
+        };
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(ask(&mut pair, long).is_err());
+        assert!(ask(&mut pair, "git.example.org/team/comet".into()).is_ok());
+    }
+
+    /// A thread started here on a linked computer's checkout is filed under the repository that computer reported.
+    /// The folder is a path there: this computer never reads it, even when the same path holds another repository here.
+    #[test]
+    fn a_thread_started_on_a_linked_checkout_carries_that_computers_repository() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        for _ in 0..1500 {
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.online && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        // The host's checkout path is, on this computer, a clone of an unrelated repository.
+        let here = tempfile::tempdir().unwrap();
+        let folder = here.path().join("comet");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        std::fs::write(
+            folder.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:else/other.git\n",
+        )
+        .unwrap();
+        let folder = folder.to_string_lossy().into_owned();
+        let req = |text: &str, remote: Option<&str>| crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some(folder.clone()),
+            project_remote: remote.map(str::to_string),
+            machine: Some(key.clone()),
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: text.into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let refused = api.v2_send_prompt(req("not a repository", Some("comet")));
+        assert!(
+            refused.is_err(),
+            "a malformed repository was kept: {refused:?}"
+        );
+        assert!(
+            api.list_threads().unwrap().is_empty(),
+            "a refused send made a thread"
+        );
+
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(api.v2_send_prompt(req("too long", Some(&long))).is_err());
+        assert!(api.list_threads().unwrap().is_empty());
+        let reported = api
+            .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Comet")))
+            .unwrap();
+        let unreported = api
+            .v2_send_prompt(req("no repository reported", None))
+            .unwrap();
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let row = |id: &str| snap.threads.iter().find(|t| t.id == id).unwrap().clone();
+        let (reported, unreported) = (row(&reported), row(&unreported));
+        assert_eq!(
+            (reported.repo.as_str(), reported.workspace.as_str()),
+            ("git:github.com/acme/comet", "comet"),
+            "the host's repository, not this computer's reading of the host's path"
+        );
+        assert_eq!(reported.machine_key.as_deref(), Some(key.as_str()));
+        assert!(
+            unreported.repo.starts_with("path:"),
+            "a host path is never read here: {}",
+            unreported.repo
+        );
+    }
+
+    /// A thread started on a linked computer and the repository it reported are kept together: when the repository
+    /// cannot be written, no thread is left pinned to that computer.
+    #[test]
+    fn a_remote_start_that_cannot_keep_its_repository_makes_no_thread() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        for _ in 0..1500 {
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.online && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        // A store on disk whose repository writes fail, as a full disk or a locked file would.
+        let db = dir.path().join("sequence.db");
+        *api.store.lock().unwrap() = sequence_core::Store::open(&db).unwrap();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_repo BEFORE INSERT ON app_kv WHEN NEW.key LIKE 'run_on_repo:%'
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END;",
+            )
+            .unwrap();
+        let sent = api.v2_send_prompt(crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some("/srv/comet".into()),
+            project_remote: Some("github.com/acme/comet".into()),
+            machine: Some(key),
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: "start there".into(),
+            worktree: false,
+            permission_mode: None,
+        });
+        assert!(sent.is_err(), "the send reported success: {sent:?}");
+        assert!(
+            api.list_threads().unwrap().is_empty(),
+            "a thread was left without its repository"
+        );
+    }
+
+    /// Every prompt to a linked computer names the repository its folder there was reported as. The linked computer runs
+    /// it only while that folder is still a checkout of it: a fork in its place is refused, nothing runs, and the asker
+    /// hears why.
+    #[test]
+    fn a_linked_computer_refuses_a_folder_that_is_no_longer_the_reported_repository() {
+        check_linked_checkout(true);
+    }
+
+    #[test]
+    fn a_joined_computer_runs_selected_checkout_without_a_default_work_folder() {
+        check_linked_checkout(false);
+    }
+
+    fn check_linked_checkout(set_default: bool) {
+        let net = MemNetwork::new();
+        let Pair {
+            home,
+            mut laptop,
+            mut now,
+            dir,
+            eh,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Ask));
+        let lk = laptop.key().to_hex();
+        let linked = eh
+            .iter()
+            .rev()
+            .find(|(n, v)| n == "peers://device" && v["linked"] == true)
+            .map(|(_, v)| v.clone())
+            .expect("a linked event");
+        let api = std::sync::Arc::new(api_with_peers(home, &dir));
+        let live = api.live.get().unwrap().clone();
+        live.api.set(std::sync::Arc::downgrade(&api)).ok();
+        let peers = live.peers.get().unwrap().clone();
+        super::super::commands::on_device_event(&live, &peers, "peers://device", &linked);
+        let checkout = |dir: &Path, url: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap();
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {url}\n"),
+            )
+            .unwrap();
+        };
+        let (same, swapped) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        checkout(same.path(), "https://github.com/acme/comet.git");
+        checkout(swapped.path(), "https://github.com/fork/comet.git");
+        laptop.set_runner(true);
+        if set_default {
+            laptop
+                .choose_device_folder(same.path().to_path_buf(), now)
+                .unwrap();
+        } else {
+            assert!(laptop.dev.folder.is_none());
+        }
+        laptop.set_device_agents(vec![(
+            "claude".into(),
+            "Claude Code".into(),
+            "claude".into(),
+        )]);
+        let k = laptop.key();
+        for _ in 0..500 {
+            now += 20;
+            laptop.pump(now).unwrap();
+            peers.with(|m| m.pump(now)).unwrap();
+            if peers
+                .with(|m| Ok(!m.offered_agents(&k).is_empty()))
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let send = |folder: &Path, text: &str| {
+            api.v2_send_prompt(crate::v2_bridge::V2PromptRequest {
+                mentions: vec![],
+                provider: None,
+                thread_id: None,
+                project: Some(folder.to_string_lossy().into_owned()),
+                project_remote: Some("github.com/acme/comet".into()),
+                machine: Some(lk.clone()),
+                model: "claude-sonnet-4-6[1m]".into(),
+                effort: "high".into(),
+                text: text.into(),
+                worktree: false,
+                permission_mode: None,
+            })
+            .unwrap()
+        };
+        let mut pump = |runs: &mut Vec<RunRequest>, events: &mut Vec<(String, Value)>| {
+            for _ in 0..500 {
+                now += 20;
+                peers.with(|m| m.pump(now)).unwrap();
+                laptop.pump(now).unwrap();
+                runs.extend(laptop.take_runs());
+                events.extend(peers.with(|m| Ok(m.take_events())).unwrap());
+            }
+        };
+        let (mut runs, mut events) = (vec![], vec![]);
+        send(same.path(), "still the repository");
+        pump(&mut runs, &mut events);
+        assert_eq!(runs.len(), 1, "control: the reported repository runs");
+        assert!(runs[0].prompt.text.contains("still the repository"));
+
+        let (mut runs, mut events) = (vec![], vec![]);
+        send(swapped.path(), "a fork took its place");
+        pump(&mut runs, &mut events);
+        assert!(runs.is_empty(), "a fork ran as the reported repository");
+        let done = events
+            .iter()
+            .find(|(n, v)| n == "peers://device_done" && v["ok"] == false)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| panic!("the asker heard nothing: {events:?}"));
+        assert!(
+            done["outcome"]["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("github.com/acme/comet")),
+            "{done}"
+        );
     }
 
     #[test]
@@ -15549,6 +15864,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: None,
+            work_repo: None,
         }
     }
 
@@ -15808,6 +16124,7 @@ mod tests {
                     thread: Some(thread.into()),
                     title: Some(title.into()),
                     folder: None,
+                    repo: None,
                 },
             })
             .unwrap();

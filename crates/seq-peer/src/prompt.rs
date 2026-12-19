@@ -624,6 +624,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: None,
+            work_repo: None,
         };
         let good = SignedPilotEnvelope::seal(&mac_id, &pe).unwrap();
         let mut loops = LoopGuard::default();

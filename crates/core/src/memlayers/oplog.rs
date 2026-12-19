@@ -207,10 +207,17 @@ pub fn project_key(folder: &str) -> String {
             false => format!("git:{remote}#{inner}"),
         };
     }
-    format!(
-        "path:{}",
-        &crate::proof::sha256_hex(norm(folder).as_bytes())[..32]
-    )
+    path_key(folder)
+}
+
+/// A folder's key from its path alone, `path:<hash>`, without looking at the folder: for another computer's folder.
+pub fn path_key(folder: &str) -> String {
+    let norm = folder
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
+    format!("path:{}", &crate::proof::sha256_hex(norm.as_bytes())[..32])
 }
 
 /// A git remote URL as the repository it names, `host/owner/repo` in lower case, the same for its ssh, https,
@@ -218,6 +225,17 @@ pub fn project_key(folder: &str) -> String {
 /// sidebar groups one repository's threads from every computer by it.
 pub fn git_remote_identity(url: &str) -> Option<String> {
     remote(url.trim())
+}
+
+/// A repository as one computer reports it to another (`host/path`, the part of a `git:` [`project_key`] before
+/// `#`), in canonical form; `None` for anything else, a remote URL or a path included.
+pub fn repo_identity(id: &str) -> Option<String> {
+    let id = id.trim();
+    let (host, _) = id.split_once('/')?;
+    if matches!(host, "" | "." | ".." | "~") || id.contains([':', '@', '\\', '?', '#']) {
+        return None;
+    }
+    remote(&format!("https://{id}"))
 }
 
 /// The repository of a [`project_key`]: a `git:` key without the folder inside it (after `#`); a `path:` key as it is.
@@ -626,7 +644,22 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
 }
 
 /// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
-fn thread_project_key(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
+fn thread_project_key(
+    c: &rusqlite::Connection,
+    id: i64,
+    parent: Option<i64>,
+) -> rusqlite::Result<Option<String>> {
+    let folder: Option<String> = c
+        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
+        .query_row([id], |r| r.get(0))?;
+    // A remote task inherits its lead's folder. Neither thread should look it up on this disk.
+    for source in [Some(id), parent].into_iter().flatten() {
+        if let Some(there) = crate::store::run_on_project_in(c, source)? {
+            if folder.as_deref() == Some(there.folder.as_str()) {
+                return Ok(Some(there.project));
+            }
+        }
+    }
     let cached: Option<String> = c
         .prepare_cached("SELECT project FROM sync_thread_project WHERE id=?1")?
         .query_row([id], |r| r.get(0))
@@ -634,9 +667,6 @@ fn thread_project_key(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Opt
     if cached.is_some() {
         return Ok(cached);
     }
-    let folder: Option<String> = c
-        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
-        .query_row([id], |r| r.get(0))?;
     let Some(folder) = folder.filter(|f| !f.trim().is_empty()) else {
         return Ok(None);
     };
@@ -695,7 +725,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         color,
         pinned,
         archived,
-        parent,
+        parent_id,
         None,
     )) = row
     else {
@@ -710,7 +740,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
         .optional()
         .map(|v| v == Some(true))
     };
-    let parent = match parent {
+    let parent = match parent_id {
         Some(p) if synced(p)? => Some(uid_of(c, "thread", &p.to_string())?),
         _ => None,
     };
@@ -733,7 +763,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     let (origin, project) = match (&dm, owner) {
         (Some(_), _) | (None, Some((_, _, true))) => (None, None),
         (None, Some((device, project, false))) => (Some(device), project),
-        (None, None) => (Some(device(c)?), thread_project_key(c, id)?),
+        (None, None) => (Some(device(c)?), thread_project_key(c, id, parent_id)?),
     };
     Ok(Some(ThreadBody {
         title,

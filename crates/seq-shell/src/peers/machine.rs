@@ -1975,9 +1975,9 @@ impl Machine {
             .map(|(c, h)| (c, &h.meta))
             .chain(self.joined.iter().map(|(c, j)| (c, &j.meta)))
             .filter(|(c, m)| {
-                // A link's chat with no work folder is taken too, and fails at once (538); never held.
-                m.project.as_ref().is_some_and(|p| p.is_dir())
-                    || (self.hosted.contains_key(*c) && self.device_of_chat(c).is_some())
+                // Either end of a device link can receive a signed checkout. queue_runs validates
+                // that placement or refuses a missing folder before starting anything.
+                m.project.as_ref().is_some_and(|p| p.is_dir()) || self.device_of_chat(c).is_some()
             })
             .map(|(c, _)| c.clone())
             .collect()
@@ -2049,6 +2049,9 @@ impl Machine {
                 if place.folder.is_none() {
                     place.folder.clone_from(&saved.folder);
                 }
+                if place.repo.is_none() {
+                    place.repo.clone_from(&saved.repo);
+                }
             }
             let asked = place.clone();
             let mut project = self.chat_meta(&p.chat_id).and_then(|m| m.project.clone());
@@ -2113,7 +2116,8 @@ impl Machine {
                 let why = match placed {
                     Some(Err(why)) => Some(why),
                     _ => self.work_folder_refusal(project.as_deref()),
-                };
+                }
+                .or_else(|| not_the_repository(place.repo.as_deref(), project.as_deref()));
                 if let Some(why) = why {
                     self.dev.no_folder.push((p.chat_id.clone(), run, why));
                     continue;
@@ -5132,4 +5136,14 @@ mod pilot_presence_tests {
         assert_eq!(heard[0].status, seq_peer::RunPresenceStatus::Working);
         assert_eq!(heard[0].step.as_deref(), Some("reading the diff"));
     }
+}
+
+/// Why a prompt whose folder was reported as the repository `repo` (`host/owner/repo`) does not run in `folder` here:
+/// the folder is no longer a checkout of it (a fork or another clone took its place). Read from this computer's own folder.
+fn not_the_repository(repo: Option<&str>, folder: Option<&Path>) -> Option<String> {
+    let (repo, folder) = (repo?, folder?);
+    let here = sequence_core::memlayers::project_key(&folder.to_string_lossy());
+    (sequence_core::memlayers::project_repo(&here) != format!("git:{repo}")).then(|| {
+        format!("The folder on that computer is no longer a checkout of {repo}. Open the repository there again, then start a new thread.")
+    })
 }

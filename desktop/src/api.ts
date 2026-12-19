@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { areaOf, QueryStore, type EventArea, type Identity, type Stream } from "./queries";
 export type { EventArea } from "./queries";
 import type { Profile } from "./profile";
@@ -315,6 +315,22 @@ export function useQuery<T = Data>(
   }, [query, revision]);
   return { key: query.key, revision: snapshot ? revision : -1, data: snapshot?.data as T | undefined,
     error: snapshot?.error, position: snapshot?.position };
+}
+// One query per target, each its own subscription, so a slow target holds up none of the others.
+export function useEach<T = Data>(method: string, targets: Data[]) {
+  const handles = useMemo(() => targets.map(p => queries.query(method, p)), [method, JSON.stringify(targets)]);
+  const last = useRef<({ data?: T; error?: string } | undefined)[]>([]);
+  const subscribe = useCallback((fn: () => void) => {
+    const offs = handles.map(h => h.subscribe(fn));
+    return () => offs.forEach(off => off());
+  }, [handles]);
+  const read = useCallback(() => {
+    const now = handles.map(h => h.getSnapshot());
+    if (now.length !== last.current.length || now.some((s, i) => s !== last.current[i])) last.current = now;
+    return last.current;
+  }, [handles]);
+  const answers = useSyncExternalStore(subscribe, read, read);
+  return { answers, refresh: () => handles.forEach(h => h.refresh()) };
 }
 export const reason = (err: unknown) => String(err).split("Error: ").at(-1)!;
 const names: Record<string, string> = {
@@ -1066,6 +1082,7 @@ export interface DesktopRpc {
     ModelPick & {
       thread_id?: string;
       project?: string;
+      project_remote?: string;
       machine?: string;
       worktree?: boolean;
       permission_mode?: string;

@@ -1940,7 +1940,7 @@ test("sidebar threads keep their agent's mark and the composer model button show
   // computer alone. It never shrinks while a long computer name truncates beside it.
   const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
   assert.ok(bottom, "the row's bottom line");
-  // Linked rows lead with the owner's reported form. Only local rows always use Monitor.
+  // Linked rows lead with the owner's reported form. Local rows use this computer's form when available.
   // The computer's name is drawn by OwnerName, which adds "offline" while that computer is not online.
   assert.match(bottom, /^\s*<OwnerIcon \/>\s*<OwnerName name=\{t\.machine_name \|\| "This computer"\}/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
@@ -2093,6 +2093,66 @@ test("project marks follow the origin and its copy, with an independent fork and
   assert.equal(app.projectMarks([local], [], {})(local.folder).key, local.repo);
   const copyOnly = app.projectMarks([{ ...synced, folder: atlas.folder }], [], {});
   assert.equal(copyOnly(atlas.folder).key, "folder:/a/atlas");
+});
+
+test("a folder hash only identifies a project on its own computer", () => {
+  const here = { ...atlas, repo: "path:abc" };
+  const there = { ...synced, repo: here.repo, machine_key: "desk" };
+  const third = { ...there, machine_key: "laptop" };
+  const mark = app.projectMarks([here, there, third], [], { [here.repo]: cube });
+  assert.notEqual(mark(here).key, mark(there).key);
+  assert.notEqual(mark(there).key, mark(third).key);
+  assert.equal(mark(there).key, mark({ ...there }).key);
+  assert.deepEqual(mark(here).mark, cube);
+});
+
+test("a repository only on linked computers is one choice that starts on the first computer with it", () => {
+  const comet = (path: string) => ({ name: "comet", path, remote: "github.com/team/comet" });
+  const choices = app.projectChoices([{ name: "Studio", path: "/studio", remote: null }], [
+    { key: "birch", name: "Birch", projects: [comet("D:/Work/comet"), comet("D:/Work/comet-2"), { name: "loose", path: "D:/loose", remote: null }] },
+    { key: "pine", name: "Pine", projects: [comet("/home/pine/comet")] },
+    { key: "slow", name: "Slow" },
+  ]);
+  assert.deepEqual(choices.map(c => [c.label, c.hint]), [["Studio", undefined], ["comet", "Birch, Pine"]]);
+  assert.deepEqual(choices[1].hosts, [{ key: "birch", path: "D:/Work/comet" }, { key: "pine", path: "/home/pine/comet" }]);
+  assert.equal(choices[1].origin, "github.com/team/comet");
+  assert.equal(choices[1].path, undefined, "no checkout here");
+});
+
+test("a repository on this computer and two linked ones is one choice, this computer's", () => {
+  const atlas = { name: "atlas", path: "/a/atlas", remote: "github.com/team/atlas" };
+  const choices = app.projectChoices([atlas], [
+    { key: "birch", name: "Birch", projects: [{ ...atlas, path: "D:/atlas" }] },
+    { key: "pine", name: "Pine", projects: [{ ...atlas, path: "/pine/atlas" }] },
+  ]);
+  assert.deepEqual(choices.map(c => [c.label, c.path, c.hosts.length]), [["atlas", "/a/atlas", 0]]);
+});
+
+test("a repository is labelled by its name, with its owner only beside another repository of that name", () => {
+  const sub = "gitlab.com/group/sub/atlas";
+  const alone = app.projectChoices([], [{ key: "birch", name: "Birch", projects: [{ name: "x", path: "/x", remote: sub }] }]);
+  assert.equal(alone[0].label, "atlas");
+  const both = app.projectChoices([{ name: "x", path: "/x", remote: sub }],
+    [{ key: "birch", name: "Birch", projects: [{ name: "y", path: "/y", remote: "github.com/team/atlas" }] }]);
+  assert.deepEqual(both.map(c => c.label), ["group/sub/atlas", "team/atlas"]);
+  // Contract change: one row per repository. Two checkouts of it here are one choice that starts in the one used most
+  // recently (earlier this expected a row per checkout); the computer step offers the other.
+  const two = app.projectChoices([{ name: "a", path: "/a", remote: sub, used: 1 }, { name: "b", path: "/b", remote: sub, used: 2 }], []);
+  assert.deepEqual(two.map(c => [c.label, c.hint, c.path, c.paths]), [["atlas", undefined, "/b", ["/b", "/a"]]], "two checkouts of one repository");
+
+  const row = (repo: string, extra = {}) => ({ workspace: "atlas", folder: "/w", repo, ...extra });
+  assert.equal(app.groupLabels([row("git:" + sub)])(row("git:" + sub)), "atlas");
+  const label = app.groupLabels([row("git:" + sub), row("git:github.com/team/atlas")]);
+  assert.equal(label(row("git:" + sub)), "group/sub/atlas");
+  assert.equal(label(row("git:github.com/team/atlas")), "team/atlas");
+});
+
+test("a thread started on a linked computer's checkout groups with the repository here", () => {
+  const here = { workspace: "atlas", folder: "/a/atlas", repo: "git:github.com/team/atlas" };
+  const there = { ...here, folder: "D:/Work/atlas", machine_key: "birch", thread_uid: "u1" };
+  const marks = app.projectMarks([here, there], [], {});
+  assert.equal(marks(there).key, marks(here).key);
+  assert.equal(app.groupLabels([here, there])(there), "atlas");
 });
 
 test("project marks read legacy names only for a single identity, including unthreaded projects", () => {

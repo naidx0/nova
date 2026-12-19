@@ -1162,7 +1162,7 @@ fn ask_target(
         }
         (
             thread.project,
-            super::devices::device_place_of(&s, parent, &d.key),
+            super::devices::device_place_of(&s, parent, &d.key)?,
         )
     };
     let portable = if let Some(t) = mate.filter(|t| t.device.is_none()) {
@@ -3086,6 +3086,7 @@ mod tests {
             || sequence_core::envapi::Roots::new(Some(&home), std::slice::from_ref(&work), &[]);
         let placed = DevicePlace {
             folder: Some("picked there".into()),
+            repo: None,
             ..Default::default()
         };
         assert_eq!(placed_refusal(roots, &placed, &work), None, "a project");
@@ -3415,6 +3416,7 @@ mod tests {
                 thread: Some(uid.into()),
                 title: Some(uid.into()),
                 folder: None,
+                repo: None,
             },
             fetch: FetchConfig::default(),
             hosted: true,

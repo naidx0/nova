@@ -1061,6 +1061,9 @@ main,
   background: var(--s1);
   box-shadow: inset 0 0 0 1.5px var(--t1);
 }
+details:not([open]) > .projectGroup svg:last-child {
+  transform: rotate(-90deg);
+}
 .projectGroup {
   display: flex;
   align-items: center;

@@ -41,6 +41,8 @@ before(async () => {
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
       global.setupCalls?.push(op);
+      if (op === "settings" && global.waitSettings)
+        return new Promise(resolve => global.releaseSettings = () => resolve({}));
       if (op === "first_run") return { done: !!global.skipped };
       if (op === "first_run_set_done") { global.skipped = args.done; return null; }
       if (op === "history.batches") return global.batches || [];
@@ -111,7 +113,7 @@ before(async () => {
       if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
         ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
-      if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
+      if (op === "home") return { projects: global.fresh ? [] : global.localProjects || [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
@@ -147,8 +149,17 @@ before(async () => {
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
+      if (op === "project_checkouts") {
+        if (global.holdCheckouts) await new Promise(resolve => global.finishCheckouts = resolve);
+        return { projects: global.localProjects || [{path: "/studio", name: "Studio", remote: global.origin || null}] };
+      }
+      if (op === "env_call" && args.command === "projects_list") {
+        if (args.key !== "birch") return new Promise(() => {});
+        return { projects: global.clones || [] };
+      }
       if (op === "devices_list") return { devices: [
-        { this: false, key: "birch", folder: "/other-project" }, { this: true, key: "local", folder: global.folder },
+        { this: false, key: "elsewhere", online: true, folder: "/wrong/studio" },
+        { this: false, key: "birch", online: true, folder: global.remoteFolder ?? "/other-project" }, { this: true, key: "local", folder: global.folder },
       ] };
       if (op === "devices_set_folder") {
         global.folders.push(args);
@@ -160,7 +171,7 @@ before(async () => {
         { this: true, key: "local", name: "Desk", online: true, running: [], queued: 0 },
         { this: false, key: "birch", name: "Birch", online: true, running: [], queued: 0 },
       ] };
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", form: global.localForm, providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
@@ -925,6 +936,52 @@ async function loadingThread(t: TestContext, steer = false) {
   return { ...pair, release };
 }
 
+test("one Git project spans computers in a flat list while each thread keeps its own computer", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.catalog = { providers: [], configured: [], defaults: {} };
+    engine.localForm = "laptop";
+    engine.hosts = [{ key: "pc", name: "Desk", form: "desktop", online: true }];
+    const mac = { workspace: "atlas", repo: "git:github.com/team/atlas", status: "Idle",
+      machine_name: "Studio Mac", machine_transport: "local", folder: "/Users/test/code/checkout" };
+    const pc = { ...mac, folder: "", copy: true, machine_key: "pc", machine_name: "Desk", machine_transport: "direct" };
+    engine.startEngine([
+      { ...pc, id: "1", title: "Windows build" },
+      { ...mac, id: "2", title: "Mac review" },
+      { ...mac, id: "3", title: "Fork work", folder: "/work/fork", repo: "git:github.com/other/atlas" },
+    ]);
+  });
+  const titles = page.locator(".threadLink .rowTitle");
+  await titles.last().waitFor();
+  const headers = page.locator(".projectGroup");
+  // Sharing a repository does not opt the person into visual grouping.
+  assert.equal(await headers.count(), 0);
+  assert.deepEqual(await page.locator(".threadLink .rowMeta:first-child .grow").allTextContents(), ["atlas", "atlas", "atlas"]);
+  await titles.first().click();
+  await page.locator("header").getByText("Windows build", { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await page.locator(".threadLink .rowMeta:first-child .grow").first().innerText(), "atlas");
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  assert.deepEqual(await headers.allTextContents(), ["team/atlas", "other/atlas"]);
+  const group = page.locator("details").filter({ has: page.getByText("team/atlas", { exact: true }) });
+  assert.deepEqual(await group.locator(".rowTitle").allTextContents(), ["Windows build", "Mac review"]);
+  const hosts = group.locator(".threadLink .rowMeta:last-child");
+  assert.deepEqual(await hosts.allTextContents(), ["Desk", "Studio Mac"]);
+  await hosts.last().locator('svg path[d^="M232,168h-8V72"]').waitFor();
+  assert.match(await hosts.first().locator("svg path").first().getAttribute("d") || "", /^M208,40H48A24/);
+  await headers.first().click();
+  assert.deepEqual(await page.locator(".threadLink:visible .rowTitle").allTextContents(), ["Fork work"]);
+  await headers.first().click();
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  assert.equal(await headers.count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem("groupByProject")), "off");
+  assert.deepEqual(await titles.allTextContents(), ["Windows build", "Mac review", "Fork work"]);
+});
+
 test("linked sidebar rows use the owner's reported form by key, even offline", async t => {
   const { app, page, commit } = await open(t, "light");
   await commit();
@@ -961,13 +1018,21 @@ test("linked sidebar rows use the owner's reported form by key, even offline", a
   assert.match(await row("Build").locator(".rowMeta").first().locator("svg path").first().getAttribute("d") || "", /^M216,72H130/, "folder");
 });
 
-async function remoteComposer(t: TestContext) {
+async function remoteComposer(t: TestContext, fresh = false, git = false) {
   const view = await open(t, "light");
   const { app, page, commit } = view;
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
-  await app.evaluate(() => {
+  await app.evaluate((_, { fresh, git }) => {
     const engine = globalThis as any;
+    engine.fresh = fresh;
+    if (git) {
+      engine.origin = "github.com/team/atlas";
+      engine.clones = [
+        { name: "atlas", remote: "github.com/fork/atlas", path: "/wrong/atlas" },
+        { name: "checkout", remote: engine.origin, path: "D:/Work/checkout" },
+      ];
+    }
     engine.hosts = [
       { key: "pine", name: "Pine", online: false, providers: [{ id: "claude" }] },
       { key: "unreported", name: "Studio", online: true },
@@ -984,7 +1049,7 @@ async function remoteComposer(t: TestContext) {
       { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
       { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
     ]);
-  });
+  }, { fresh, git });
   const model = page.locator(".composeBar .model");
   await model.filter({ hasText: "Other" }).waitFor();
   const target = async (name: string) => {
@@ -993,6 +1058,253 @@ async function remoteComposer(t: TestContext) {
   };
   return { ...view, model, target };
 }
+
+test("one project uses the selected computer's matching checkout even with a slow peer and a fork", async t => {
+  const { app, page, box, target } = await remoteComposer(t, false, true);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await page.getByText("What should we build in atlas?", { exact: true }).waitFor({ timeout: 3000 });
+  await target("Birch");
+  await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
+  assert.doesNotMatch(await setup.innerText(), /studio|checkout|other-project/i);
+  // The fixture holds the first send so the in-flight state can be observed.
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).nextSend);
+  const sent = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(sent.machine, "birch");
+  assert.equal(sent.project, "D:/Work/checkout");
+  assert.equal(sent.project_remote, "github.com/team/atlas");
+});
+
+test("a repository only on a linked computer is offered once and starts in that computer's checkout", async t => {
+  const { app, page, box } = await remoteComposer(t);
+  await app.evaluate(() => {
+    const comet = { name: "comet", remote: "github.com/team/comet" };
+    (globalThis as any).clones = [{ ...comet, path: "D:/Work/comet" }, { ...comet, path: "D:/Work/comet-2" },
+      { name: "loose", remote: null, path: "D:/loose" }];
+  });
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.locator("button").first().click();
+  const choices = page.locator('.menu[aria-label="Repository"] .item');
+  await choices.filter({ hasText: "comet" }).waitFor({ timeout: 3000 });
+  assert.deepEqual(await choices.filter({ hasText: /comet|loose|Studio/ }).allTextContents(), ["Studio", "cometBirch"]);
+  await choices.filter({ hasText: "comet" }).click();
+  await page.getByText("What should we build in comet?", { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await setup.locator("button").nth(1).innerText(), "Birch");
+  await setup.locator("button").nth(1).click();
+  const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
+  // textContent, as the other menu rows here: innerText puts the hint on its own line.
+  assert.equal(await here.textContent(), "This computerOpen this repo there first");
+  assert.equal(await here.isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).nextSend);
+  const sent = await app.evaluate(() => (globalThis as any).payload);
+  assert.deepEqual([sent.machine, sent.project, sent.project_remote], ["birch", "D:/Work/comet", "github.com/team/comet"]);
+});
+
+test("a repository on both computers is one choice, and a fork elsewhere is named by its owner", async t => {
+  const { page } = await remoteComposer(t, false, true);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByText("atlas", { exact: true }).click({ timeout: 3000 });
+  const choices = page.locator('.menu[aria-label="Repository"] .item').filter({ hasText: "atlas" });
+  await choices.nth(1).waitFor({ timeout: 3000 });
+  assert.deepEqual(await choices.allTextContents(), ["team/atlas", "fork/atlasBirch"]);
+});
+
+test("one project refuses a stale checkout when only a fork remains and keeps the draft", async t => {
+  const { app, page, box, target } = await remoteComposer(t, false, true);
+  await page.getByText("What should we build in atlas?", { exact: true }).waitFor({ timeout: 3000 });
+  await target("Birch");
+  await box.fill("keep this draft");
+  await page.locator(".composer .send:enabled").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).clones.pop());
+  await box.press("Enter");
+  await page.getByText(/choose.*computer again/i).waitFor({ timeout: 3000 });
+  assert.equal(await app.evaluate(() => (globalThis as any).payload), undefined);
+  assert.equal(await box.inputValue(), "keep this draft");
+});
+
+test("one project offers each matching checkout and never offers an unrelated work folder", async t => {
+  const { app, page, box } = await remoteComposer(t, false, true);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.clones.push({ name: "second", path: "/work/second", remote: engine.origin });
+  });
+  await setup.locator("button").nth(1).click();
+  const row = page.getByRole("button", { name: "Birch", exact: true });
+  await row.nth(1).waitFor({ timeout: 3000 });
+  assert.deepEqual(await row.allTextContents(), ["BirchD:/Work/checkout", "Birch/work/second"]);
+  const menu = page.locator('.menu[aria-label="Computer"]');
+  await page.waitForFunction(() => document.querySelector('.menu[aria-label="Computer"]')?.getAnimations().length === 0);
+  const bottom = await setup.evaluate(el => el.getBoundingClientRect().bottom);
+  assert.ok(await menu.evaluate(el => el.getBoundingClientRect().top) >= bottom, "the menu leaves the heading and setup visible");
+  await row.nth(1).click();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).nextSend);
+  assert.equal(await app.evaluate(() => (globalThis as any).payload.project), "/work/second");
+});
+
+for (const change of ["computer", "project"]) {
+  test("a queued local draft requires a fresh Enter after changing " + change, async t => {
+    const { app, page, box, commit } = await open(t, "light");
+    await commit();
+    await app.evaluate(() => {
+      const engine = globalThis as any;
+      engine.waitSettings = true;
+      engine.skipped = true;
+      engine.localProjects = [
+        { name: "Studio", path: "/studio", remote: "github.com/team/atlas" },
+        { name: "Fork", path: "/fork", remote: "github.com/fork/atlas" },
+        { name: "Other", path: "/other", remote: "github.com/team/other" },
+      ];
+      engine.hosts = [{ key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] }];
+      engine.clones = [{ name: "work", remote: "github.com/team/atlas", path: "/work" }];
+      engine.catalog = { configured: ["claude"], providers: [
+        { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
+      ], defaults: {} };
+      engine.startEngine([]);
+    });
+    const setup = page.getByRole("group", { name: "Where it runs" });
+    await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
+    await app.evaluate(() => {
+      const engine = globalThis as any;
+      engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+    });
+    await box.fill("first");
+    await box.press("Enter");
+    await setup.locator("button").nth(change === "computer" ? 1 : 0).click();
+    const target = change === "computer" ? "Birch" : "other";
+    await page.getByRole("button", { name: target, exact: true }).click({timeout: 3000});
+    await setup.getByText(target, { exact: true }).waitFor({ timeout: 3000 });
+    await app.evaluate(() => (globalThis as any).releaseSettings());
+    await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+    assert.equal(await box.inputValue(), "first");
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+    await app.evaluate(() => (globalThis as any).nextSend);
+    const payload = await app.evaluate(() => (globalThis as any).payload);
+    assert.equal(payload.project, change === "computer" ? "/work" : "/other");
+  });
+}
+
+async function localClones(t: TestContext, hold = false) {
+  const view = await open(t, "light");
+  const { app, commit } = view;
+  await commit();
+  await app.evaluate((_, hold) => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.holdCheckouts = hold;
+    engine.localProjects = [
+      { name: "Studio", path: "/studio", remote: "github.com/team/atlas" },
+      { name: "Fork", path: "/fork", remote: "github.com/fork/atlas" },
+      { name: "Work", path: "/work", remote: "github.com/team/atlas" },
+    ];
+    engine.startEngine([{ id: "1", title: "Recent", workspace: "atlas", repo: "git:github.com/team/atlas", folder: "/work",
+      status: "Idle", machine_name: "Desk", machine_transport: "local", last_at_ms: Date.now() }]);
+  }, hold);
+  return view;
+}
+
+test("Enter during checkout lookup waits for the most recent local clone", async t => {
+  const { app, page, box } = await localClones(t, true);
+  await page.getByTitle("/studio", { exact: true }).waitFor();
+  await box.fill("first");
+  await box.press("Enter");
+  await app.evaluate(() => (globalThis as any).finishCheckouts());
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.project, "/work");
+  assert.equal(payload.project_remote, "github.com/team/atlas");
+});
+
+test("Refresh cannot retarget a picked repository to a same-name fork", async t => {
+  const { app, page, box } = await localClones(t);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByTitle("/work", { exact: true }).click();
+  await page.locator('.menu[aria-label="Repository"] .item').first().click();
+  await box.fill("keep this draft");
+  await app.evaluate(() => {
+    (globalThis as any).localProjects[2].remote = "github.com/fork/atlas";
+  });
+  await page.getByTitle("Refresh", { exact: true }).click();
+  await page.getByText("The checkout changed. Choose the project again.", { exact: true }).waitFor({ timeout: 3000 });
+  await box.press("Enter");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+  assert.equal(await box.inputValue(), "keep this draft");
+  await setup.locator("button").first().click();
+  await page.locator('.menu[aria-label="Repository"] .item').first().click();
+  await setup.getByTitle("/studio", { exact: true }).waitFor();
+  await page.locator(".composer .send:enabled").waitFor();
+});
+
+test("the local checkout displayed before any pick is the one sent with its repository", async t => {
+  const { app, page, box } = await localClones(t);
+  await page.getByRole("group", { name: "Where it runs" }).getByTitle("/work", { exact: true }).waitFor();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await box.fill("first");
+  await box.press("Enter");
+  await app.evaluate(() => (globalThis as any).nextSend);
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.project, "/work");
+  assert.equal(payload.project_remote, "github.com/team/atlas");
+});
+
+test("placement controls cannot lose the draft when a pending send fails", async t => {
+  const { page, box, finish } = await pendingSend(t, "new");
+  const worktree = page.getByTitle("Run in a new git worktree");
+  if (await worktree.isEnabled()) await worktree.click();
+  await finish(false);
+  assert.equal(await box.inputValue(), "first");
+  assert.ok(await worktree.isEnabled());
+});
+
+// Contract change: the picker lists one row per repository, so two local checkouts of team/atlas are one choice
+// (earlier this test expected a row per checkout). The checkout is picked in the computer step, most recent first.
+test("the project picker shows one row per repository and the computer step picks this computer's checkout", async t => {
+  const { page } = await localClones(t);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  // Before any pick, the first repository starts in its most recent checkout too.
+  await setup.getByTitle("/work", { exact: true }).waitFor({ timeout: 3000 });
+  await setup.getByText("atlas", { exact: true }).click({ timeout: 3000 });
+  const choices = page.locator('.menu[aria-label="Repository"] .item');
+  assert.deepEqual((await choices.allTextContents()).slice(0, 2), ["team/atlas", "fork/atlas"]);
+  await choices.nth(1).click();
+  await setup.getByTitle("/fork", { exact: true }).waitFor({ timeout: 3000 });
+  await setup.locator("button").first().click();
+  await choices.first().click();
+  await setup.getByTitle("/work", { exact: true }).waitFor({ timeout: 3000 });
+  await setup.locator("button").nth(1).click();
+  const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
+  // Most recent first, as the choice itself starts there.
+  assert.deepEqual(await here.allTextContents(), ["This computer/work", "This computer/studio"]);
+  await here.last().click();
+  await setup.getByTitle("/studio", { exact: true }).waitFor({ timeout: 3000 });
+});
 
 test("only a local picker can write a speed, including when a remote thread is offline", async t => {
   const { app, page, model, target } = await remoteComposer(t);
@@ -1041,8 +1353,39 @@ test("new remote sends use only the host offers and leave local choices alone", 
   await page.locator(".composer .send[aria-busy=true]").waitFor();
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.machine, "birch");
+  assert.equal(payload.project, "/other-project");
+  assert.equal(payload.worktree, false);
   assert.equal(payload.model, "three");
   assert.equal(payload.provider, "claude");
+});
+
+test("a new remote thread waits for the selected host's work folder without a local checkout", async t => {
+  const view = await remoteComposer(t, true);
+  const { app, page, box, target } = view;
+  await app.evaluate(({ ipcMain }) => {
+    const engine = globalThis as any;
+    engine.remoteFolder = " ";
+    ipcMain.handle("folder", () => { engine.picked = true; return "/local"; });
+  });
+  await target("Birch");
+  await box.fill("first");
+  await page.getByText(/choose a work folder.*Birch/i).waitFor({ timeout: 3000 });
+  await box.press("Enter");
+  assert.equal(await page.locator(".composer .send").isDisabled(), true);
+  assert.equal(await box.inputValue(), "first");
+  const folder = "D:\\Work Files\\studio";
+  await app.evaluate((_, path) => { (globalThis as any).remoteFolder = path; }, folder);
+  await deliver(view, [{ topic: "devices://changed", payload: {} }]);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  // Keep the exact destination inspectable without putting a full path on the button.
+  await setup.getByTitle(folder, { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await setup.locator("button").first().innerText(), "studio");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  assert.deepEqual(await app.evaluate(() => {
+    const engine = globalThis as any;
+    return [!!engine.picked, engine.sends, engine.payload.project, engine.payload.machine];
+  }), [false, ["first"], folder, "birch"]);
 });
 
 test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {
