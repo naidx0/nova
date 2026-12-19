@@ -295,7 +295,13 @@ test("a selection in cell two survives partial rows, then a table too long to gr
   await render("", true);
   const cell = host.querySelectorAll("td")[2].firstChild;
   const selection = window.getSelection();
-  selection.selectAllChildren(cell);
+  // A text node has no child nodes to select. Check a real nonempty range before streaming.
+  const range = document.createRange();
+  range.setStart(cell, 0);
+  range.setEnd(cell, 3);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(selection.toString()).toBe("Ink");
   for (const suffix of ["\nPaper", "\nPaper | 4", "\nPaper | 4".repeat(12)]) {
     await render(suffix, true);
     expect(selection.toString()).toBe("Ink");
