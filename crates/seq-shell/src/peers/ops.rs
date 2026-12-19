@@ -1024,11 +1024,18 @@ impl Machine {
     }
 
     // Store the original peer choice with the override, so a clear survives any number of renames and restarts.
-    pub(super) fn desktop_name(&mut self, name: Option<&str>, now: i64) -> R<bool> {
+    pub(super) fn desktop_name(
+        &mut self,
+        name: Option<&str>,
+        copied_private: bool,
+        now: i64,
+    ) -> R<bool> {
         if name == Some(&self.me.name) {
             return Ok(false);
         }
         let local = self.db.get::<String>("desktop.fallback")?;
+        // Older desktops overwrote the peer choice without saving it. Never capture that value on rename.
+        let local = local.or_else(|| copied_private.then(|| "Me".to_owned()));
         match (name, local) {
             (Some(name), local) => {
                 let fallback = local.unwrap_or_else(|| self.me.name.clone());

@@ -354,7 +354,9 @@ A photo is a PNG, JPEG or WebP picture under 16 MB. Nova crops it to a square an
 picked is not stored. In **General > Profile**, choose **Purple** or **Black** for your pixel portrait.
 Linked computers share your display name and portrait choice. Clearing your display name clears it on the other
 computers too. Peer chats use the shared name until you clear it, then return to each computer’s own peer name.
-Names with a slash or backslash or starting with `data:` stay on this desktop. Your photo stays on the computer where you chose it.
+Names with a slash or backslash or starting with `data:` stay on this desktop. Other computers can still change
+your portrait, but your local name stays until you change or clear it here. If an older version used that name
+in peer chats and no previous peer name is saved, Nova uses **Me**. Your photo stays on the computer where you chose it.
 Your photo takes priority until you remove it. Without a photo or a choice, Nova shows your display name’s first
 letter or, if you have no display name, the purple portrait.
 

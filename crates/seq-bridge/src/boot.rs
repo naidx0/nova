@@ -376,6 +376,10 @@ pub fn start_peers(
     let _one = START.lock().map_err(seq_shell::e)?;
     if live.peers.get().is_none() {
         let p: Peers = Arc::new(peer_start(&live.data.join("peers")));
+        // Repair a legacy private name before the first card can be made or the peer becomes visible.
+        if let Err(why) = seq_shell::peers::sync::name_peers(&live.store, &p) {
+            eprintln!("Peer chats kept their name: {why}");
+        }
         if connect {
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
         }
@@ -383,10 +387,6 @@ pub fn start_peers(
             match mode {
                 PeerMode::Headless => seq_shell::peers::commands::offer_detected_agents(live, &p),
                 PeerMode::Account | PeerMode::Pairing => crate::views::refresh_offers(live),
-            }
-            // A name peer chats refuse keeps the one they have; peer chats still start.
-            if let Err(why) = seq_shell::peers::sync::name_peers(&live.store, &p) {
-                eprintln!("Peer chats kept their name: {why}");
             }
             // A seq-relay WebSocket the person set for their computers; the account's comes with its status.
             seq_shell::teamrelay::apply_ws_relay(&live.store, &p);

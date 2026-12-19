@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior};
 use serde::{de::IgnoredAny, Deserialize};
 use serde_json::{Map, Value};
 
+const LEGACY_NAME: &str = "desktop.legacy_peer_digest";
 const LOCAL: &str = "desktop.preferences";
 pub(super) const KEY: &str = "desktop.profile";
 const FIELDS: [&str; 2] = ["name", "portrait"];
@@ -122,21 +123,45 @@ fn log(c: &Connection, old: &Value, new: &Value) -> Result<()> {
     pref_logged(c, KEY, &Value::Object(patch))
 }
 
+fn private_name(profile: &Value) -> Option<&str> {
+    let name = &profile["name"];
+    name.as_str().filter(|_| !eligible("name", name))
+}
+
 impl Store {
-    /// Only a name eligible to travel between computers may appear on a peer card.
-    pub fn desktop_peer_name(&self) -> Result<Option<String>> {
+    /// Return the portable name and whether an older desktop copied a private name into this peer.
+    pub fn desktop_peer_name(&self, peer: &str) -> Result<(Option<String>, bool)> {
         let doc = read(&self.conn)?.ok_or(rusqlite::Error::InvalidQuery)?;
-        let name = &doc["profile"]["name"];
-        Ok(name
-            .as_str()
-            .filter(|_| eligible("name", name))
-            .map(str::to_owned))
+        let profile = &doc["profile"];
+        let private = private_name(profile);
+        let legacy = self.kv(LEGACY_NAME)?;
+        let copied = private == Some(peer)
+            || legacy.is_some_and(|old| old == crate::proof::sha256_hex(peer.as_bytes()));
+        let shared = profile["name"].as_str().filter(|_| private.is_none());
+        Ok((shared.map(str::to_owned), copied))
+    }
+
+    /// Forget the comparison only after the peer store has committed its new name.
+    pub fn finish_desktop_name_upgrade(&self) -> Result<()> {
+        if self.kv(LEGACY_NAME)?.is_some() {
+            self.delete_kv(LEGACY_NAME)?;
+        }
+        Ok(())
     }
 
     /// Commit the local settings and just the profile fields changed here together.
     pub fn save_desktop_preferences(&self, prefs: &Value) -> Result<()> {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let old = read(&tx)?.ok_or(rusqlite::Error::InvalidQuery)?;
+        // Peers may start long after the first edit. Keep only a local comparison for the old peer record.
+        if old["profile"]["name"] != prefs["profile"]["name"] {
+            if let Some(name) = private_name(&old["profile"]) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
+                    (LEGACY_NAME, crate::proof::sha256_hex(name.as_bytes())),
+                )?;
+            }
+        }
         log(&tx, &old["profile"], &prefs["profile"])?;
         self.set_kv(LOCAL, &prefs.to_string())?;
         tx.commit()
@@ -152,10 +177,15 @@ pub(super) fn fold(c: &Connection, patch: &Value) -> Result<()> {
     if doc["profile"].is_null() {
         doc["profile"] = Value::Object(Map::new());
     }
+    let keep_name = private_name(&doc["profile"]).is_some();
     let profile = doc["profile"]
         .as_object_mut()
         .ok_or(rusqlite::Error::InvalidQuery)?;
     for (key, value) in patch.as_object().unwrap() {
+        // The log has no operation for a private name. Only an explicit local edit releases it.
+        if key == "name" && keep_name {
+            continue;
+        }
         if value.is_null() {
             profile.remove(key);
         } else {

@@ -23,12 +23,11 @@ use std::time::Duration;
 /// Read the latest committed name under the peer lock so concurrent saves cannot apply in reverse order.
 pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
     let changed = peers.with_quiet(|m| {
-        let name = store
-            .lock()
-            .map_err(crate::e)?
-            .desktop_peer_name()
-            .map_err(crate::e)?;
-        m.desktop_name(name.as_deref(), super::commands::now_ms())
+        let db = store.lock().map_err(crate::e)?;
+        let (name, copied) = db.desktop_peer_name(&m.me().name).map_err(crate::e)?;
+        let changed = m.desktop_name(name.as_deref(), copied, super::commands::now_ms())?;
+        db.finish_desktop_name_upgrade().map_err(crate::e)?;
+        Ok(changed)
     })?;
     if changed {
         peers.wake().notify();
@@ -206,7 +205,10 @@ impl Syncer {
             (pumped, old.then(|| s.mem_heads()).transpose()?, host, keyed)
         };
         if start || pumped.applied > 0 {
-            name_peers(&self.store, &self.peers)?;
+            // A bad local profile must not swallow a confirmed owner key or any other sync notification.
+            if let Err(why) = name_peers(&self.store, &self.peers) {
+                eprintln!("Peer chats kept their name: {why}");
+            }
         }
         if let Some(host) = host {
             let moved = self.peers.with_quiet(|m| {

@@ -6375,7 +6375,10 @@ use a string `thread` while shell operations take numeric `thread_id`.
   A field left out is unset: the app sends the whole object, so Remove photo drops `photo`.
   Linked computers share the desktop name and portrait through `desktop.profile` preference operations, including
   existing choices and clears. A photo stays local. On `settings://changed`, the window rereads the profile and
-  keeps an unfinished name edit. A clear also travels after a local-only name.
+  keeps an unfinished name edit. A local-only name survives replay and incoming names and clears. Portraits
+  still sync. Clearing or replacing the name locally resumes name sync and sends that edit.
+  If an older version copied that private name to the peer profile without keeping a previous peer name,
+  Nova uses `Me` for the peer. A different peer name is preserved.
   Continuity rides the same calls but is kept by the engine, never in `desktop.preferences`: `auto_resume_on_reset`
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,
