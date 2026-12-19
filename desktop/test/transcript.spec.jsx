@@ -700,10 +700,41 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
   }
 });
 
+const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+
+test.each([false, true])("a table selection survives the transcript folding commentary (file preview: %s)", async (preview) => {
+  const row = (id, event) => ({ id, role: "assistant", kind: event.type, body: JSON.stringify(event), created_at: id * 1000 });
+  const commentary = "Checking prices.";
+  const messages = [
+    { id: 1, role: "user", kind: "text", body: "Compare costs", created_at: 0 },
+    ...(preview ? [row(2, { type: "widget", kind: "file", data: { path: "prices.json" } })] : []),
+    row(3, { type: "text", delta: commentary }),
+    row(4, { type: "step", label: "Ran", target: "cat prices.json" }),
+  ];
+  window.nova.call.mockResolvedValue({ path: "prices.json", size: 10_000_000, opens: true });
+  const props = { thread: "7", changes: [], artifacts: [], open: vi.fn() };
+  await act(async () => root.render(<Transcript {...props} messages={messages} working live={commentary + tables} />));
+  await act(() => vi.dynamicImportSettled());
+  if (preview) expect(host.querySelector(".inlineFile + article").textContent).toBe(commentary);
+  const answer = host.querySelector("article.streaming");
+  const cell = answer.querySelectorAll("table")[1].querySelector("td").firstChild;
+  const selection = window.getSelection();
+  selection.setBaseAndExtent(cell, 0, cell, 3);
+  expect(selection.toString()).toBe("Ink");
+
+  const done = [...messages, row(5, { type: "text", delta: tables })];
+  await act(async () => root.render(<Transcript {...props} messages={done} working={false} live="" />));
+  expect(host.querySelector(".steps .head").getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent).not.toContain(commentary);
+  expect.soft(host.querySelector(".mdTables").closest("article") === answer).toBe(true);
+  expect.soft(selection.toString()).toBe("Ink");
+  expect(selection.anchorNode).toBe(cell);
+  selection.removeAllRanges();
+});
+
 test.each([
   [0, "enci", ""], [0, "enci", "\n\nSummary"], [2, "Ink", ""], [2, "Ink", "\n\nSummary"],
 ])("a selection in cell %i survives the second table settling (%s before %j)", async (index, selected, suffix) => {
-  const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
   const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
   await render(tables, true);
   expect(host.querySelector(".mdTables")).toBeNull();

@@ -206,7 +206,7 @@ const TurnSection = memo(function TurnSection({
   agents = [], stopAgents, stopAgent, stopTurn,
 }: TurnProps) {
   const channel = !!conversation;
-  const { rows, log, reply, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const { rows, log, reply, replyKeys, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
   const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
     ? <Visual key={key} data={data} />
@@ -265,7 +265,7 @@ const TurnSection = memo(function TurnSection({
       {reply.flatMap((text, i) => [
         ...visuals.filter((v) => v.at === i).map(visual),
         <Message
-          key={i}
+          key={replyKeys[i]}
           {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
           user={false}
           inline={!conversation}
