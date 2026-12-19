@@ -671,6 +671,22 @@ async fn codex_app_server_turns_steer_interrupt_fork() {
     s.close().await;
 }
 
+/// "hold" keeps a chat's own turn open in fake-codex, and the prompt that names the chat quotes that request. The naming
+/// turn must still answer: held, it kept its agent slot for the whole naming wait, and two such chats on a 4-slot
+/// machine (the macOS runner) left neither chat's own turn a slot.
+#[tokio::test]
+async fn a_codex_naming_turn_answers_though_the_chat_it_names_holds() {
+    let (acct, _d) = account("codex", "CODEX_HOME");
+    let mut s = codex::CodexSession::start(SessionSpec::new(bin("fake-codex"), acct))
+        .await
+        .unwrap();
+    let naming = sequence_core::naming::title_prompt("first thread hold", "");
+    s.prompt(&naming).await.unwrap();
+    let evs = until(&mut s, is_done).await;
+    assert_eq!(text(&evs), "First Thread Hold", "{evs:?}");
+    s.close().await;
+}
+
 /// Codex asks to run a tool of the `seq` server with an MCP elicitation. It reaches the host as the approval of
 /// `mcp__seq__<tool>`, as Claude names it, and the host's answer goes back as an elicitation result: before, every such
 /// request was declined at once as a failed step, so a Codex agent could not read the workspace or take a screenshot.
