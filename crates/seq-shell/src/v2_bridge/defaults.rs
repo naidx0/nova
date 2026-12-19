@@ -32,15 +32,18 @@ fn effort_key(provider: &str, model: &str) -> String {
     format!("{provider}/{model}")
 }
 
-/// `effort` is a level `model` takes: one the registry names, and one of the model's own when it lists any.
+/// Prefer the model's advertised IDs. Older entries without a list use the registry's levels.
 fn check_effort(reg: &Registry, provider: &str, model: &str, effort: &str) -> R<()> {
     let m = reg
         .provider(provider)
         .and_then(|p| p.model(model))
         .ok_or_else(|| format!("{provider} offers no model called {model}."))?;
-    if !reg.effort_labels.contains_key(effort)
-        || !(m.efforts.is_empty() || m.efforts.iter().any(|e| e == effort))
-    {
+    let offered = if m.efforts.is_empty() {
+        reg.effort_labels.contains_key(effort)
+    } else {
+        m.efforts.iter().any(|e| e == effort)
+    };
+    if !offered || !sequence_core::providers::safe_model_id(effort) {
         return Err(format!("{model} has no effort called {effort}."));
     }
     Ok(())
@@ -87,9 +90,14 @@ fn remember_effort(s: &Store, provider: &str, model: &str, effort: &str) -> R<()
 
 /// Read what `s` keeps against `reg`.
 pub fn read_defaults(s: &Store, reg: &Registry) -> V2ModelDefaults {
+    let mut efforts = kept_efforts(s);
+    efforts.retain(|key, effort| {
+        key.split_once('/')
+            .is_some_and(|(provider, model)| check_effort(reg, provider, model, effort).is_ok())
+    });
     V2ModelDefaults {
         default: kept_default(s).and_then(|k| resolve_default(reg, &k)),
-        efforts: kept_efforts(s),
+        efforts,
     }
 }
 

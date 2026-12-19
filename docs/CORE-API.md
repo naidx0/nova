@@ -668,9 +668,10 @@ Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`)
   (the first provider's first model when the provider is gone too), at the kept effort when that model takes it, else its
   `recommended`. Never `null` once a default was made and any provider lists a model.
 - `v2_set_default_model(provider, model, effort) -> V2ModelDefaults`: makes it the default and remembers `effort` for that
-  model. A model the provider does not offer is `<provider> offers no model called <model>.`; an effort the registry does
-  not name, or one the model does not list when it lists any, is `<model> has no effort called <effort>.`; nothing is
-  written.
+  model. A model the provider does not offer is `<provider> offers no model called <model>.`. Use a safe effort ID from the
+  model's own list, preserving its case. A model without a list accepts the registry's known levels. An invalid
+  effort returns `<model> has no effort called <effort>.` and writes nothing. A saved level the model no longer
+  advertises is omitted when reading defaults and starting new prompts.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at

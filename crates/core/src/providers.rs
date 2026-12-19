@@ -764,9 +764,7 @@ fn delegate_args_in(
     known_only: bool,
 ) -> Result<DelegateRun, String> {
     let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let effort = effort
-        .map(|e| e.trim().to_lowercase())
-        .filter(|e| !e.is_empty());
+    let effort = effort.map(str::trim).filter(|e| !e.is_empty());
     let Some(p) = reg.provider(agent) else {
         return if model.is_some() || effort.is_some() {
             Err(format!("{agent} takes no model or effort from Sequence"))
@@ -791,19 +789,31 @@ fn delegate_args_in(
         ),
         None => None,
     };
+    let listed = id.as_deref().and_then(|i| p.model(i));
+    // Preserve exact provider IDs. Human-written levels like " High " still work.
+    let effort = effort.map(|e| {
+        if listed.is_some_and(|m| m.efforts.iter().any(|level| level == e)) {
+            e.to_string()
+        } else {
+            e.to_lowercase()
+        }
+    });
     if let Some(e) = &effort {
         if p.effort_args.is_empty() {
             return Err(format!("{} takes no effort level", p.name));
         }
-        if !reg.effort_labels.contains_key(e) {
+        if !safe_model_id(e)
+            || (!reg.effort_labels.contains_key(e)
+                && !listed.is_some_and(|m| m.efforts.contains(e)))
+        {
             let known: Vec<&str> = reg.effort_labels.keys().map(|k| k.as_str()).collect();
             return Err(format!(
                 "{e:?} is not an effort level. Use one of: {}",
                 known.join(", ")
             ));
         }
-        if let Some(m) = id.as_deref().and_then(|i| p.model(i)) {
-            if !m.efforts.iter().any(|x| x == e) {
+        if let Some(m) = listed {
+            if !m.efforts.contains(e) {
                 return Err(if m.efforts.is_empty() {
                     format!("{} takes no effort level", m.name)
                 } else {
