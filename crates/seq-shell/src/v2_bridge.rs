@@ -1497,10 +1497,7 @@ impl Api {
                     return Err("This thread belongs to another computer.".into());
                 }
                 use crate::peers::devices::{DevicePick, DeviceTarget};
-                let computer = self
-                    .owner_computer(&owner.device, &self.devices_list()?.devices)
-                    .filter(|c| c.online && c.linked)
-                    .ok_or("This thread's computer is offline.")?;
+                let computer = self.online_thread_owner(&owner.device)?;
                 if req.worktree || project.is_some() || agent != thread.agent {
                     return Err(
                         "Continue with the original agent and folder on that computer.".into(),

@@ -1634,6 +1634,12 @@ impl Api {
 }
 
 impl Api {
+    pub(crate) fn online_thread_owner(&self, device: &str) -> R<ThreadComputer> {
+        self.owner_computer(device, &self.devices_list()?.devices)
+            .filter(|c| c.online && c.linked)
+            .ok_or_else(|| "This thread's computer is offline.".into())
+    }
+
     /// The linked computer whose memory log names itself `device` (the device circle maps it to its key), as `rows`
     /// list it; `None` while the circle does not know it.
     pub(crate) fn owner_computer(
