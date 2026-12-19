@@ -85,7 +85,7 @@ export function TerminalTool({ scope, theme, run, open }: {
   run?: number;
   open: (p: Panel) => void;
 }) {
-  const [folder, setFolder] = useState<string>();
+  const [resolved, resolve] = useState<{ key: string; folder: string }>();
   const [pick, choose] = useState<number | "shell">(run ?? "shell");
   const key = JSON.stringify(scope);
   useEffect(() => {
@@ -95,9 +95,9 @@ export function TerminalTool({ scope, theme, run, open }: {
       (l) => {
         if (!live) return;
         seen(l.runs);
-        setFolder(l.folder);
+        resolve({ key, folder: l.folder });
       },
-      () => live && setFolder(undefined),
+      () => live && resolve(undefined),
     );
     return () => {
       live = false;
@@ -106,8 +106,11 @@ export function TerminalTool({ scope, theme, run, open }: {
   useEffect(() => {
     if (run !== undefined) choose(run);
   }, [run]);
-  const all = useRuns(folder ?? runs.get(run ?? -1)?.folder);
-  const shown = pick === "shell" ? undefined : runs.get(pick);
+  // The project picker can change while Terminal stays open. Never rerun a name in another folder.
+  const folder = resolved?.key === key ? resolved.folder : undefined;
+  const all = useRuns(folder);
+  const selected = pick === "shell" ? undefined : runs.get(pick);
+  const shown = selected?.folder === folder ? selected : undefined;
   // A run started again takes its action's tab.
   const tabs = shown && !all.some((r) => r.id === shown.id) ? [shown, ...all.filter((r) => r.name !== shown.name)] : all;
   if (scope.session) return <Console scope={scope} theme={theme} />;
@@ -115,7 +118,7 @@ export function TerminalTool({ scope, theme, run, open }: {
     <>
       {tabs.length > 0 && (
         <div className="runTabs" role="tablist" aria-label="Terminal and actions">
-          <button type="button" role="tab" aria-selected={pick === "shell"} onClick={() => choose("shell")}>
+          <button type="button" role="tab" aria-selected={!shown} onClick={() => choose("shell")}>
             <Terminal />
             <span>Shell</span>
           </button>
@@ -128,7 +131,7 @@ export function TerminalTool({ scope, theme, run, open }: {
           ))}
         </div>
       )}
-      <div className="shellPane" hidden={pick !== "shell"}>
+      <div className="shellPane" hidden={!!shown}>
         <Console scope={scope} theme={theme} />
       </div>
       {shown && <RunPane key={shown.id} run={shown} theme={theme} again={() => void start(scope, shown.name, open, shown.folder)} />}
