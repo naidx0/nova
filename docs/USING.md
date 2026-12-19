@@ -263,6 +263,10 @@ minutes.
 
 Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online
 computer. The original stays here. Files, git changes and provider sessions stay on the source computer.
+In a linked copy, **Files** shows how many dev actions Nova is running in the folder on the other computer.
+Use **Refresh** to check again. This count excludes processes started separately in a terminal or with Run preview.
+An unavailable reading means Nova could not check the owner.
+
 In a remote thread, open an HTTP localhost link with a port from 1024 to 65535 to preview it beside the chat.
 
 **Device pairing and hosting in the native app**

@@ -915,6 +915,12 @@ pub fn dispatch(
             id()?,
             &s("machine_key")?
         )),
+        "owner_dev_actions" => json!(seq_shell::peers::thread_files::owner_dev_actions(
+            api,
+            id()?,
+            &s("machine_key")?,
+            &s("folder")?
+        )),
         "thread_file" => files::thread_file(api, &p)?,
         "file_locate" => files::locate(api, &p)?,
         "output_file" => files::output(api, &p)?,

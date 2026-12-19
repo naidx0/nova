@@ -58,6 +58,7 @@ import {
   said,
 } from "./api";
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
+import { FileRefresh } from "./message_base";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
 import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
@@ -635,6 +636,25 @@ function fileTree(paths: string[]) {
   }
   return root;
 }
+function OwnerDevActions({ thread, owner, folder }: { thread: string; owner: string; folder: string }) {
+  const [running, set] = useState<number | null>();
+  useEffect(() => {
+    let live = true;
+    void rpc("owner_dev_actions", { thread, machine_key: owner, folder }).then(
+      count => { if (live) set(count); },
+      () => { if (live) set(null); },
+    );
+    return () => { live = false; };
+  }, [thread, owner, folder]);
+  return (
+    <div className="flex items-center gap-2 text-xs text-(--t2)" role="status">
+      <Activity className="shrink-0" />
+      {running === undefined ? "Checking dev actions..." : running === null ? "Dev actions unavailable"
+        : running === 0 ? "No dev actions running" : running === 1 ? "1 dev action running" : running + " dev actions running"}
+    </div>
+  );
+}
+
 export function Files({ scope, prefs, rev, name, line, request, changes, select, hidden }: {
   scope: Data; prefs: Prefs; rev: number; name?: string; line?: number;
   // The panel that named `name`: each click opens a new one, so the same file named again is shown again.
@@ -645,6 +665,7 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
 }) {
   const host = useContext(Host);
   const copy = host && host.thread === scope.thread && !scope.session;
+  const fileRefresh = useContext(FileRefresh);
   const { data, error } = useQuery<string[]>(copy ? "" : via("files", scope), scope, rev);
   const [filter, search] = useState("");
   const [limit, show] = useState(300);
@@ -719,14 +740,18 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
       <div className="flex h-full">
         <div className={"min-w-0 flex-col gap-2 @lg:flex @lg:w-58 @lg:border-r @lg:border-(--line) @lg:pr-2 " +
           (name ? "hidden" : "flex w-full")}>
-          {copy ? (
+          {copy ? <>
             <div className="flex items-start gap-2 text-xs text-(--t2)">
               <FolderOpen className="shrink-0" />
               {host.online && host.folder
                 ? <bdi className="font-(family-name:--mono) whitespace-pre-wrap wrap-anywhere">{host.folder}</bdi>
                 : "Folder unavailable"}
             </div>
-          ) : <>
+            {!hidden && host.online && host.folder && host.owner && (
+              <OwnerDevActions key={JSON.stringify([host.thread, host.owner, host.folder, fileRefresh])}
+                thread={host.thread} owner={host.owner} folder={host.folder} />
+            )}
+          </> : <>
             <label className="flex items-center gap-2 rounded-lg bg-(--s1) px-2.5 text-(--t3) focus-within:ring-1 ring-(--line2)">
               <Search />
               <input className="w-full min-w-0 bg-transparent! border-0! py-1.5! px-0! text-xs outline-none!"

@@ -1724,6 +1724,23 @@ fn linked_dev_actions_require_admission_and_a_reporting_host() {
     studio.peers.connect.update(&[laptop.key]);
     // A headless owner has no desktop action registry. Unknown must not look idle.
     assert_eq!(read().unwrap(), Value::Null);
+    crate::peers::connect::report_dev_actions(&studio.peers, |_| Some(2));
+    let count = |key: &str, path: &str| {
+        crate::peers::thread_files::owner_dev_actions(&api, copy, key, path)
+    };
+    let key = studio.key.to_hex();
+    assert_eq!(
+        read().unwrap(),
+        json!({"folder":s(&studio.app),"running":2})
+    );
+    assert_eq!(count(&key, &s(&studio.app)), Some(2));
+    assert_eq!(count(&key, &s(&laptop.app)), None);
+    assert_eq!(count(&laptop.key.to_hex(), &s(&studio.app)), None);
+    studio.peers.connect.update(&[]);
+    assert_eq!(count(&key, &s(&studio.app)), None);
+    studio.peers.connect.update(&[laptop.key]);
+    laptop.peers.connect.update(&[]);
+    assert_eq!(count(&key, &s(&studio.app)), None);
 }
 
 #[test]
@@ -1788,6 +1805,10 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     assert!(preview(copy, writer.key).is_err());
     assert!(preview(copy, studio.key).is_err());
     assert_eq!(files::owner_folder(&api, copy, &writer.key.to_hex()), None);
+    assert_eq!(
+        files::owner_dev_actions(&api, copy, &writer.key.to_hex(), &s(&studio.app)),
+        None
+    );
     assert_eq!(other.served.load(SeqCst), before);
     assert_eq!(files::host_of(&api, copy).unwrap_err(), HOST_OFFLINE);
 

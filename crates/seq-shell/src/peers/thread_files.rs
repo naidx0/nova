@@ -149,6 +149,26 @@ pub fn owner_folder(api: &Api, id: i64, expected_key: &str) -> Option<String> {
     (!path.is_empty() && host_of(api, id).ok()?? == h && online(api, &h)).then_some(path)
 }
 
+/// Only return a reading for the owner and folder still on screen. Never resolve that path here.
+pub fn owner_dev_actions(api: &Api, id: i64, expected_key: &str, folder: &str) -> Option<u64> {
+    let h = host_of(api, id).ok()??;
+    if h.key.to_hex() != expected_key || folder.is_empty() {
+        return None;
+    }
+    let value = ask_within(
+        &peers_of(api).ok()?,
+        h.key,
+        "connect.thread_dev_actions",
+        json!({"thread": h.uid}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    if value["folder"] != folder || host_of(api, id).ok()?? != h || !online(api, &h) {
+        return None;
+    }
+    value["running"].as_u64()
+}
+
 /// One page as the host sends it ([`page`]).
 #[derive(Deserialize)]
 pub(super) struct Wire {
