@@ -5861,19 +5861,28 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   const [checkError, failCheck] = useState("");
   const unavailable = checkError || readError;
   const [challenge, set] = useState<ConnectChallenge>();
+  const [finishing, finish] = useState(false);
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
   // A Nova Connect another of the person's computers uses (account_url's found), until the person says Not now.
   const [passed, pass] = useState<string>();
   const generation = useRef(0);
-  useEffect(() => () => { generation.current++; }, []);
+  const github = useRef<string | undefined>(undefined);
+  function abandon() {
+    generation.current++;
+    const attempt = github.current;
+    github.current = undefined;
+    if (attempt) void connect.signin_cancel(attempt).catch(() => {});
+  }
+  useEffect(() => abandon, []);
   function chooseServer() {
     const id = ++generation.current;
     return () => id === generation.current;
   }
   function cancel() {
-    generation.current++;
+    abandon();
+    finish(false);
     set(undefined);
     wait(false);
     enter(false);
@@ -5883,10 +5892,11 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   }
   useEffect(() => {
     if (!challenge) return;
+    const id = generation.current;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     function stop(e: unknown) {
-      if (!active) return;
+      if (!active || id !== generation.current) return;
       cancel();
       fail(reason(e));
     }
@@ -5897,21 +5907,28 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       return () => { active = false; void window.nova.cancelGoogle(); };
     }
     if (challenge.provider !== "github") return;
+    const { attempt } = challenge;
     const expires = Date.now() + challenge.expires_in * 1000;
     function schedule(seconds: number) {
       timer = setTimeout(async () => {
         if (Date.now() >= expires) return stop("Code expired. Sign in again.");
         try {
-          const result = await connect.signin_poll();
-          if (!active) return;
-          if (result.pending) schedule(result.interval);
-          else link?.changed(result.status);
+          const result = await connect.signin_poll({ attempt, phase: finishing ? "commit" : "prepare" });
+          if (!active || id !== generation.current) return;
+          if (result.pending && result.ready) finish(true);
+          else if (result.pending) schedule(result.interval);
+          else {
+            github.current = undefined;
+            link?.changed(result.status);
+            if (!result.status.signed_in) stop("GitHub sign-in didn’t finish. Try again.");
+          }
         } catch (e) { stop(e); }
       }, Math.min(seconds * 1000, expires - Date.now()));
     }
-    schedule(challenge.interval);
+    // Commit only from the effect after Cancel has left the screen.
+    schedule(finishing ? 0 : challenge.interval);
     return () => { active = false; clearTimeout(timer); };
-  }, [challenge, link?.changed]);
+  }, [challenge, finishing, link?.changed]);
 
   // Keep one profile request through a save, setup or a failed status read. A second click during
   // the same sign-in belongs to that attempt, never to the next one.
@@ -5947,8 +5964,13 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
           return reload();
         }
         const next = await connect.signin_start(start);
-        if (id === generation.current) set(next);
-      } else {
+        if (id !== generation.current) {
+          if (next.provider === "github") void connect.signin_cancel(next.attempt).catch(() => {});
+          return;
+        }
+        if (next.provider === "github") github.current = next.attempt;
+        set(next);
+      } else if (code !== undefined) {
         const result = await connect.signin_poll({ code });
         if (id === generation.current && !result.pending) link?.changed(result.status);
       }
@@ -6010,7 +6032,8 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   return <section className="connectSign">
     <b>Nova Connect</b>
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
-    {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+    {failed ? null : finishing ? <p role="status">Finishing sign-in…</p>
+      : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
       : unavailable ? <div className="connectActions">
         <span role="alert">{unavailable}</span>
@@ -6045,7 +6068,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
           </button>)}
         </div>
       </>}
-    {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
+    {!finishing && (email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup} busy={busy}
       toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {

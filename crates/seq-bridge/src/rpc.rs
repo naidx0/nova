@@ -180,7 +180,7 @@ pub fn dispatch(
         "connect.auth" | "connect.status" | "connect.machines" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
-        "connect.signin_start" | "connect.signin_poll" => {
+        "connect.signin_start" | "connect.signin_poll" | "connect.signin_cancel" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
         "connect.admit" | "connect.revoke" => crate::connect::dispatch(api, &connect, method, &p)?,
@@ -920,6 +920,9 @@ pub fn dispatch(
             seq_shell::peers::thread_files::attachments_dir().as_deref(),
         )?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
+        "account_signout" | "account_set_url" => {
+            connect.registry_change(|| crate::engine::dispatch(api, method, &p))?
+        }
         _ => {
             let result = crate::engine::dispatch(api, method, &p)?;
             if matches!(

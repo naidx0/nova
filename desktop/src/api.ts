@@ -892,15 +892,15 @@ export type ConnectStart =
   | { provider: "github" | "google" }
   | { provider: "email"; email: string };
 export type ConnectChallenge =
-  | { provider: "github"; verification_uri: string; user_code: string; interval: number; expires_in: number }
+  | { provider: "github"; attempt: string; verification_uri: string; user_code: string; interval: number; expires_in: number }
   | { provider: "email" }
   | { provider: "google"; client_id: string };
-export type ConnectPoll = { code?: string; credential?: string };
+export type ConnectPoll = { attempt: string; phase: "prepare" | "commit" } | { code: string } | { credential: string };
 /** Only a successful legacy health check returns null. A failed check rejects. */
 export type SignInMethod = ConnectStart["provider"];
 export type ConnectAuth = { auth: SignInMethod[] | "unset" | null };
 export type ConnectResult =
-  | { pending: true; interval: number }
+  | { pending: true; interval: number; ready?: true }
   | { pending: false; status: ConnectStatus };
 
 type Fields = Record<string, string>;
@@ -969,6 +969,7 @@ export interface DesktopRpc {
   "connect.status": [NoArgs, ConnectStatus];
   "connect.auth": [NoArgs, ConnectAuth];
   "connect.signin_start": [ConnectStart, ConnectChallenge];
+  "connect.signin_cancel": [{ attempt: string }, null];
   "connect.signin_poll": [ConnectPoll, ConnectResult];
   "connect.machines": [NoArgs, ConnectMachine[]];
   "connect.admit": [{ key: string; code: string }, ConnectStatus];
@@ -1778,7 +1779,8 @@ export const connect = {
   status: () => rpc("connect.status"),
   auth: () => rpc("connect.auth"),
   signin_start: (params: ConnectStart) => rpc("connect.signin_start", params),
-  signin_poll: (params: ConnectPoll = {}) => rpc("connect.signin_poll", params),
+  signin_cancel: (attempt: string) => rpc("connect.signin_cancel", { attempt }),
+  signin_poll: (params: ConnectPoll) => rpc("connect.signin_poll", params),
   machines: () => rpc("connect.machines"),
   admit: (key: string, code: string) => rpc("connect.admit", { key, code }),
   revoke: (key: string) => rpc("connect.revoke", { key }),

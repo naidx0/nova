@@ -7,7 +7,6 @@ use seq_shell::{
     peers::{connect, KeyId},
     Api, R,
 };
-use sequence_core::sync::Mutex;
 use serde_json::{json, Value};
 use std::{
     io::Write,
@@ -18,12 +17,16 @@ use std::{
 /// The sign-in in progress and the open invite. Both live in memory only and end with the connection.
 #[derive(Clone, Default)]
 pub struct Client {
-    login: Arc<Mutex<Login>>,
+    login: Arc<Login>,
     invites: Arc<Invites>,
     pub(crate) mode: boot::PeerMode,
 }
 
 impl Client {
+    pub(crate) fn registry_change<T>(&self, change: impl FnOnce() -> R<T>) -> R<T> {
+        self.login.registry_change(change)
+    }
+
     pub(crate) fn headless() -> Self {
         Self {
             mode: boot::PeerMode::Headless,
@@ -152,16 +155,20 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
         "connect.signin_start" => {
             client
                 .login
-                .lock()
-                .map_err(e)?
                 .signin_start(api, arg("provider")?, p["email"].as_str())
         }
-        "connect.signin_poll" => match client
-            .login
-            .lock()
-            .map_err(e)?
-            .signin_poll(api, p["code"].as_str().or_else(|| p["credential"].as_str()))?
-        {
+        "connect.signin_cancel" => {
+            client.login.cancel_github(arg("attempt")?)?;
+            Ok(Value::Null)
+        }
+        "connect.signin_poll" => match client.login.signin_poll(
+            api,
+            p["code"].as_str().or_else(|| p["credential"].as_str()),
+            p["attempt"].as_str(),
+            p.get("phase")
+                .map(|v| v.as_str().ok_or("Invalid sign-in phase"))
+                .transpose()?,
+        )? {
             Signin::Pending(v) => Ok(v),
             Signin::Complete(s) => {
                 Ok(json!({"pending":false,"status":status(&ready(api,*s,client.mode)?)}))
@@ -245,7 +252,7 @@ pub fn enroll(
         let mut interval = v["interval"].as_u64().ok_or("Missing poll interval")?;
         loop {
             sleep(interval);
-            let reply = call("connect.signin_poll", json!({}))?;
+            let reply = call("connect.signin_poll", json!({"attempt":v["attempt"]}))?;
             if reply["pending"] != true {
                 s = reply["status"].clone();
                 break;
@@ -306,6 +313,7 @@ pub fn headless() -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sequence_core::sync::Mutex;
 
     /// RFC 8032's first three test public keys: real points, none weak.
     const KEYS: [&str; 3] = [
