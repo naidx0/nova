@@ -1,10 +1,12 @@
-import { createContext, memo, useContext, useMemo, useRef, useState } from "react";
+import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
 import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
 import { linkedFile, resolveFileRef } from "./file_ref";
+import { formatOf, linkFace } from "./link_face";
+import { marks } from "./file_marks";
 // Loaded with the renderer after the first paint, so a remote thread's pictures and artifact opener need no chunk of
 // their own in the launch chunk's list.
 export { default as HostPicture, openArtifact, PastedPicture } from "./turn_files";
@@ -39,29 +41,148 @@ export function openLink(href: string, follow: (url: string) => void, files: Pro
   const hit = files && linkedFile(href, files.list, files.root);
   if (hit) files.open(hit.path, hit.line);
 }
+// A destination warning must survive emphasis and code spans without flattening their display.
+function textOf(children: React.ReactNode): string {
+  if (typeof children === "string") return children;
+  if (Array.isArray(children)) return children.map(textOf).join("");
+  return isValidElement<React.PropsWithChildren>(children) ? textOf(children.props.children) : "";
+}
+
+// Keep the hint outside the transcript's clipped scroller. Only the active target needs layout.
+let dismissDestination: (() => void) | undefined;
+function destination(anchor: HTMLElement | null) {
+  if (!anchor) return;
+  const target = anchor;
+  let close: (() => void) | undefined;
+  function open() {
+    const label = target.title;
+    if (!label || close) return;
+    const doc = target.ownerDocument;
+    const view = doc.defaultView;
+    if (!view) return;
+    dismissDestination?.();
+    const tip = doc.createElement("div");
+    tip.id = "reply-destination";
+    tip.className = "linkDestination";
+    tip.setAttribute("role", "tooltip");
+    tip.textContent = label;
+    target.removeAttribute("title");
+    target.setAttribute("aria-describedby", tip.id);
+    doc.body.append(tip);
+    const box = target.getBoundingClientRect();
+    const inset = Number.parseFloat(view.getComputedStyle(tip).paddingInlineStart) || 0;
+    const x = (box.left + box.right - tip.offsetWidth) / 2;
+    tip.style.left = Math.max(inset, Math.min(x, view.innerWidth - tip.offsetWidth - inset)) + "px";
+    const below = box.bottom + inset;
+    const top = below + tip.offsetHeight + inset > view.innerHeight ? box.top - tip.offsetHeight - inset : below;
+    tip.style.top = Math.max(inset, top) + "px";
+    const events = new view.AbortController();
+    const { signal } = events;
+    close = () => {
+      events.abort();
+      tip.remove();
+      target.removeAttribute("aria-describedby");
+      if (!target.hasAttribute("title")) target.title = label;
+      dismissDestination = undefined;
+      close = undefined;
+    };
+    dismissDestination = close;
+    for (const name of ["mouseleave", "blur", "click"]) target.addEventListener(name, close, { signal });
+    view.addEventListener("scroll", close, { signal, capture: true });
+    view.addEventListener("resize", close, { signal });
+    view.addEventListener("keydown", e => { if (e.key === "Escape") close?.(); }, { signal });
+  }
+  target.addEventListener("mouseenter", open);
+  target.addEventListener("focus", open);
+  return () => {
+    close?.();
+    target.removeEventListener("mouseenter", open);
+    target.removeEventListener("focus", open);
+  };
+}
+// A link that names something wears its mark before its words: a GitHub page, a file by its format, a folder. Written
+// as its own address it reads as the short name (a pull request's number, `notes.md:12`) and copies as the address
+// (copyWritten). Words that hide the host it opens get that host beside them; a file the project cannot open is marked
+// unavailable.
 function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }>) {
   const follow = useContext(Follow),
     files = useContext(ProjectFiles);
+  const text = textOf(children);
+  const face = linkFace(href, text, files);
+  const plain = typeof children === "string" || (Array.isArray(children) && children.every(c => typeof c === "string"));
+  const words = plain ? face?.label ?? text : undefined;
+  const folder = face?.mark === "folder";
+  const disabled = face?.missing || folder;
+  const Mark = face?.mark && marks[face.mark];
+  const mark = Mark && <Mark className="linkMark" />;
+  // The mark keeps the first letter on its line, so it never ends one alone.
+  const first = words && Array.from(words)[0];
   return (
     <a
       href={href}
-      title={href}
+      ref={destination}
+      title={face?.title ?? href}
+      className={face ? "mdLink" : undefined}
+      data-mark={face?.mark}
+      aria-disabled={disabled || undefined}
+      data-copy={!plain || face?.label === undefined ? undefined : text}
+      tabIndex={disabled ? -1 : undefined}
       onClick={(e) => {
         e.preventDefault();
-        openLink(href, follow, files);
+        if (!disabled) openLink(href, follow, files);
       }}
     >
-      <PlainCode.Provider value>{children}</PlainCode.Provider>
+      {mark && first ? (
+        <>
+          <span className="mdHead">{mark}{first}</span>
+          {words!.slice(first.length)}
+        </>
+      ) : (
+        <>
+          {mark}
+          <PlainCode.Provider value>{children}</PlainCode.Provider>
+        </>
+      )}
+      {face?.host && <span className="linkHost">{face.host}</span>}
     </a>
   );
 }
-// Inline code that names one of the project's files opens it in Files; anything else stays plain code.
+// A link drawn by a short label copies as the reply wrote it: plain text gets the address back, and rich text keeps
+// the label on its link. Any other selection copies as the browser would.
+export function copyWritten(e: Pick<React.ClipboardEvent<HTMLElement>, "currentTarget" | "clipboardData" | "preventDefault">) {
+  const doc = e.currentTarget.ownerDocument,
+    picked = doc.getSelection();
+  if (!picked || picked.isCollapsed || !picked.rangeCount) return;
+  const part = picked.getRangeAt(0).cloneContents();
+  for (const hint of part.querySelectorAll(".linkHost")) hint.remove();
+  const short = part.querySelectorAll<HTMLElement>("[data-copy]");
+  if (!short.length) return;
+  const rich = doc.createElement("div");
+  rich.append(part.cloneNode(true));
+  for (const svg of rich.querySelectorAll("svg")) svg.remove();
+  for (const link of short) link.replaceWith(link.dataset.copy!);
+  // Laid out off screen, so its text keeps the line breaks between paragraphs.
+  const plain = doc.createElement("div");
+  plain.className = "copyText";
+  plain.append(part);
+  doc.body.append(plain);
+  const said = plain.innerText ?? plain.textContent;
+  plain.remove();
+  e.clipboardData.setData("text/plain", said);
+  e.clipboardData.setData("text/html", rich.innerHTML);
+  e.preventDefault();
+}
+// Inline code that names one of the project's files opens it in Files, with its format's mark inside the chip; anything
+// else stays plain code.
 export function FileCode({ text, files }: { text: string; files: ProjectFileList }) {
   const hit = resolveFileRef(text, files.list);
   if (!hit) return <code>{text}</code>;
+  const format = formatOf(hit.path);
+  const Mark = marks[format];
+  const path = hit.path + (hit.line ? ":" + hit.line : "");
   return (
-    <button type="button" className="fileRef" title={"Open " + hit.path} onClick={() => files.open(hit.path, hit.line)}>
-      <code>{text}</code>
+    <button type="button" className="fileRef" ref={destination} title={path} data-mark={format} onClick={() => files.open(hit.path, hit.line)}>
+      <code><Mark className="chipMark" />{text}</code>
     </button>
   );
 }

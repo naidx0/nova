@@ -301,7 +301,8 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+article a:focus-visible {
   outline: 1.5px solid var(--plan);
   outline-offset: 2px;
 }
@@ -1942,6 +1943,66 @@ article .fileRef:not(:disabled):hover {
 article .fileRef:hover > code {
   background: var(--s2);
   box-shadow: inset 0 0 0 1px var(--plan);
+}
+/* Only the mark identifies the format. Link and chip text keep their usual ink. */
+article [data-mark="github"] { --format-ink: var(--mark-azure); }
+article [data-mark="markdown"] { --format-ink: var(--mark-jade); }
+article [data-mark="code"] { --format-ink: var(--mark-cyan); }
+article [data-mark="table"] { --format-ink: var(--mark-moss); }
+article [data-mark="pdf"] { --format-ink: var(--mark-rose); }
+article [data-mark="image"] { --format-ink: var(--mark-violet); }
+article [data-mark="json"] { --format-ink: var(--mark-amber); }
+article [data-mark="notebook"] { --format-ink: var(--mark-ember); }
+article [data-mark="video"] { --format-ink: var(--mark-indigo); }
+article [data-mark="audio"] { --format-ink: var(--mark-rose); }
+article [data-mark="folder"] { --format-ink: var(--mark-amber); }
+article .mdHead {
+  white-space: nowrap;
+}
+article .linkMark,
+article .chipMark {
+  color: var(--format-ink, var(--mark-slate));
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.25em;
+  vertical-align: -0.125em;
+}
+/* The host a link really opens, beside words that name another: it reads as the warning it is. */
+article .linkHost {
+  user-select: none;
+  margin-left: var(--space-6);
+  font: var(--f12) var(--mono);
+  color: var(--warn);
+}
+/* A file the project cannot open: quiet, and nothing to press. */
+article .mdLink[aria-disabled="true"] {
+  color: var(--t3);
+  text-decoration-style: dotted;
+  cursor: default;
+}
+.linkDestination {
+  position: fixed;
+  z-index: 80;
+  width: max-content;
+  max-width: min(60ch, calc(100vw - var(--space-16)));
+  max-height: calc(100vh - var(--space-16));
+  overflow: hidden;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--t1);
+  font: var(--f12) / 1.4 var(--mono);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+/* What copyWritten lays out off screen to read a selection's text with its line breaks. */
+.copyText {
+  position: fixed;
+  top: 0;
+  left: -10000px;
 }
 .code {
   margin: 14px 0;
