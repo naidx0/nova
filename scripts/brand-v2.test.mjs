@@ -195,3 +195,18 @@ test("every colour token has a dark value, save the avatar tile's fixed ground",
   const { "--plan": _, ...dark } = TOKENS.dark;
   assert.deepEqual(unpaired(TOKENS.light, dark), ["--plan"]);
 });
+
+test("one name per colour: no Good Company leftovers, and done and failed have one value each", () => {
+  const light = themeTokens(CSS, ":root");
+  const dark = themeTokens(CSS, ':root[data-theme="dark"]');
+  // --sky was Good Company's accent; in v2 the accent is --plan, so a second name for it invites drift.
+  for (const t of ["--sky", "--skyw", "--onsky", "--ok18", "--bad18"]) {
+    assert.ok(!(t in light) && !(t in dark), `theme.css still declares ${t}`);
+    assert.ok(!new RegExp(`var\\(${t}\\)`).test(CSS), `theme.css still reads ${t}`);
+  }
+  // Generated pages (genui.tsx) read --ok and --bad, so they stay, as the status tokens themselves.
+  for (const set of [light, dark]) {
+    assert.equal(set["--ok"], "var(--add-text)");
+    assert.equal(set["--bad"], "var(--del-text)");
+  }
+});

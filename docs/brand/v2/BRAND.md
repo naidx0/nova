@@ -248,7 +248,8 @@ window: menus, popovers, sheets.
 `--plan` is `#6e56cf` in light and `#a594ff` in dark, with its wash `--planw` (`rgba(110, 86, 207, 0.1)` light,
 `rgba(165, 148, 255, 0.15)` dark). Violet means **a person is needed**: a question waiting (`.NeedsYou`), an approval
 (`.approval`), a plan ready for a go-ahead, the count of what waits. It also marks where you are and what you can
-press: keyboard focus rings, the chosen option in a picker, a file chip's edge on hover. It is never decoration, never
+press: keyboard focus rings, the chosen option in a picker, a file chip's edge on hover, a link in a reply. Text on a
+violet fill is `--onplan`. It is never decoration, never
 a running state, and no second colour ever competes with it for "needs you".
 
 ### Status
@@ -361,6 +362,47 @@ Never recolour it with an accent, stretch it or add effects.
 | A split's snap | `.split[data-snapping]:not([data-resizing]) > [data-panel]` | `transition: flex-grow var(--t-snap) var(--soft)` |
 | The Overview drawer | `.overview[data-drawer]` | `transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer), box-shadow var(--t-drawer) var(--drawer)` |
 
+## Where things live
+
+The window is a set of regions, each with one job. A screen may move a region, fold it or swap what fills it, but an
+element only ever appears in the regions its row allows. Place by role, not by pixel: a redesign that keeps these rows
+keeps the brand.
+
+| Region | Its job | Holds | Never holds |
+|---|---|---|---|
+| Rail | where you are | section glyphs, the workspace tile, update, plan left, search, Settings, account | text labels, counts other than plan left, a second accent |
+| Sidebar | what exists | shelves of rows (Pinned, Active, Settled), its title and four glyph actions | cards, banners, forms, a composer |
+| Header | what this is | the title (and a notice in its place), history arrows, the view's actions as plain buttons | a washed action, a pill, a second title, anything under the window controls |
+| Canvas | what happened | turns, bubbles, flat cards, launchers, the waiting line, a question floating over the composer | list groups, glass, a floating panel that stays |
+| Composer zone | what to do next | one composer, its context chips above (a new chat), its foot below: branch, plan left, context | a permission pill, provider logos, a second send |
+| Side panel | the work itself | tool tabs (Files, Changes, Review, Terminal, Browser), or the Overview | chat, a composer other than a side thread's |
+| Overview | the state of the run | translucent flat cards: Environment, Changed, Agents, Context, Plan usage | dividers, cards in cards, colour pills around icons |
+| Floating layer | one choice now | menus, the model picker, dialogs, the Settings sheet, glass sheets, notices | pages of content, nested floating panels |
+
+### Where each element may appear
+
+| Element | Shape | Lives in | Never in |
+|---|---|---|---|
+| Composer | a pill at one line in a thread (22 px), a 16 px box in a new chat | composer zone, a side thread | the header, a floating panel, the sidebar |
+| Model and effort trigger | one pill: model in `--t1`, effort in `--t3` | the composer's right end | the header, Settings, a second copy anywhere |
+| Context chip | plain glyph and word, a caret if it opens a menu, a switch if it toggles | above a new chat's composer | inside the composer, in a thread once it started |
+| Washed action | `button.sq`, 2 px | glass, the canvas, Settings, empty states | the header, a sidebar row, a menu |
+| Row action | `button.sq.row`, 32 px | list group rows, notices | the canvas's flow |
+| Plain button | 8 px, no fill at rest | the header, toolbars, the composer's foot, rows | as the one primary of a surface |
+| Pill | half its height | the composer, the effort track, switches, the round send, artifact launchers | standalone actions, headers, labels around icons |
+| Status glyph | Ring, Wave, Dots, Ping, 14 px | a row's meta, the waiting line, Agents, the live line | buttons, titles, decoration; more than three in view |
+| Violet | `--plan` | Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply | running, success, decoration, an icon that only labels |
+| Usage bar | 8 px, 2 px corners, one colour per provider | the rail, the composer's foot, popovers, Limits | a grid of squares, a ring, a second colour per provider |
+| Notice | a 28 px glass line | in place of the thread title | floating over the page, stacked |
+| Menu | a 12 px floating panel | anchored to the control that opened it | holding a form, a second menu inside it |
+
+- A new element picks its region first, then its surface (the six above), then its tokens. If no region's job fits,
+  the element is probably a Settings row or nothing at all.
+- An element keeps its shape in every region it may appear in: the composer is the same pill in a thread and a side
+  thread, a usage bar is 8 px in the rail and in Limits.
+- Motion follows the element, not the region: a Ring means working wherever it sits, and nothing that waits on a
+  person moves.
+
 ## Component blueprints
 
 ### Control Plane
@@ -392,7 +434,7 @@ Never recolour it with an accent, stretch it or add effects.
 ### Usage
 
 - Each plan window is one line: its name, a solid bar of what is left, the percent left (`32% left`) and when it
-  resets. The bar is 6 px tall with 2 px corners: an `--s3` track, filled from the left in the provider's colour on the
+  resets. The bar is 8 px tall with 2 px corners: an `--s3` track, filled from the left in the provider's colour on the
   compositor. A 2 px `--t1` tick marks what even pace would leave; ahead of pace the figure turns `--warn`, and the
   verdict rides in the row's title. Nothing wraps: the name and the reset shorten first.
 - What is left is the number everywhere a plan limit shows: the Limits page, the usage popovers, the composer's footer
@@ -440,7 +482,7 @@ Never recolour it with an accent, stretch it or add effects.
 | An Overview row | `.overview .ovRow` | `min-height: 28px`, `height: 28px`, `border-radius: var(--r-sm)` |
 | The reply above launchers | `article:has(+ .artifactChipRow)` | `padding-bottom: var(--space-12)` |
 | An artifact preview card | `.artifactCard` | `border-radius: var(--r-card)`, `max-width: 420px`, `box-shadow: inset 0 0 0 1px var(--line2)` |
-| A plan window's bar | `.quotaBar` | `height: 6px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
+| A plan window's bar | `.quotaBar` | `height: 8px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
 | The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
 | Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
