@@ -2284,15 +2284,11 @@ article .mdLink[aria-disabled="true"] {
   color: var(--t2);
   white-space: pre-wrap;
 }
-/* Words said between steps read in the log as quiet prose, a step under the reply. */
+/* Narration uses the reply’s type and contrast inside the tighter step rhythm. */
 .steps .said {
-  color: var(--t2);
   padding: 4px 8px 4px 23px;
 }
 .steps .said article {
-  font-size: var(--f13);
-  line-height: 1.6;
-  color: inherit;
   padding-bottom: 0;
 }
 .steps .said article > * {
