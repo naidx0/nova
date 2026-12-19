@@ -5741,6 +5741,8 @@ The signed `continue` route requires the original thread UID and carries no fold
 resolves its own top-level coding thread and uses its original provider and local project folder, independently
 of the link's default work folder. The stored folder must pass the work folder checks, resolve to itself and
 match the project key the owner synced. A remote pin, another host or a worktree prevents continuation.
+The owner keeps the thread UID and host identity with the placement until the next local turn, so a warm or
+new agent rechecks the thread’s route and project after waiting for a slot or a usage limit.
 A missing, archived, imported, delegated or differently owned thread cannot create a replacement. The requester
 uses Ask and the default provider permission mode. A verified continuation records the person's original words
 without the group-chat instructions. The owner's synced messages supply the history once. A continuation binds

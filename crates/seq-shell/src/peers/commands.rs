@@ -1636,14 +1636,18 @@ pub(crate) fn vet_placed_open(
         Ok(false) => Ok(()),
         Ok(true) => {
             // A slot or a usage limit may have kept this reply waiting while the checkout changed.
-            if let Some(uid) = s
+            if let Some(mark) = s
                 .kv(&sequence_core::store::placed_run_key(thread))
                 .map_err(crate::e)?
                 .as_deref()
                 .and_then(|v| v.strip_prefix(REPLY_MARK))
             {
+                let (local, uid) = mark
+                    .split_once('/')
+                    .ok_or("The original thread is unavailable.")?;
                 if s.thread_uid(thread)?.as_deref() != Some(uid)
-                    || s.thread_owner(thread)?.is_some()
+                    || !crate::v2_bridge::defaults::local_coding_thread(&s, thread, Some(local))?
+                    || s.imported_key(thread).map_err(crate::e)?.is_some()
                     || reply_project(&s, thread, None)? != seq_clis::strip_verbatim(cwd)
                 {
                     return Err("The original project folder is unavailable.".into());
@@ -1672,14 +1676,16 @@ const REPLY_MARK: &str = "reply:";
 /// ([`vet_placed_open`]).
 fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, req: &RunRequest) -> R<()> {
     let s = store.lock().map_err(crate::e)?;
-    if let Some(uid) = req
-        .continuation()
-        .and_then(|e| e.origin_thread_uid.as_deref())
-    {
+    if let Some(env) = req.continuation() {
+        let uid = env
+            .origin_thread_uid
+            .as_deref()
+            .ok_or("The original thread is unavailable.")?;
+        let local = env.target_key.to_hex();
         return s
             .set_kv(
                 &sequence_core::store::placed_run_key(thread),
-                &format!("{REPLY_MARK}{uid}"),
+                &format!("{REPLY_MARK}{local}/{uid}"),
             )
             .map_err(crate::e);
     }
