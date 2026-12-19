@@ -154,7 +154,7 @@ export function ModelPicker({
         ) : (
           <>
             <PickHead
-              level={effort ? effortLabel(effort, model.efforts) : "Model"}
+              level={effort ? effortLabel(effort) : "Model"}
               model={(model.label || model.name || model.id).replace(/ \(default\)$/i, "")}
               mode={mode}
               modes={moding}
@@ -307,7 +307,7 @@ export function Effort({ levels, value, pick }: { levels: string[]; value: strin
           type="button"
           role="radio"
           aria-checked={l === value}
-          aria-label={effortLabel(l, levels)}
+          aria-label={effortLabel(l)}
           tabIndex={l === value ? 0 : -1}
           data-on={i <= near || undefined}
         />
