@@ -2123,3 +2123,72 @@ fn an_upgrade_offers_each_synced_chat_this_computer_owns_again_with_its_current_
     assert_eq!(dirty(&pc), [stale, missing, current]);
     assert_eq!(send(&pc), 0);
 }
+
+/// A git checkout at `dir` whose origin is `url`.
+fn checkout(dir: &std::path::Path, url: &str) {
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(
+        dir.join(".git").join("config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+}
+
+/// A thread started here on another computer's checkout travels as the repository that computer reported. Its folder
+/// is a path there: here the same path is a clone of another repository, and with no report it is the path's hash.
+#[test]
+fn a_thread_started_on_another_computer_travels_as_the_repository_that_computer_reported() {
+    let here = tempfile::tempdir().unwrap();
+    checkout(here.path(), "https://github.com/else/other.git");
+    let folder = here.path().to_string_lossy().into_owned();
+    let pc = thread_store();
+    let mac = thread_store();
+    let place = |title: &str, repo: Option<&str>| {
+        let t = pc
+            .create_thread_as(title, "claude", None, "chat", Some(&folder))
+            .unwrap();
+        pc.set_kv(&format!("run_on:{t}"), "host-key").unwrap();
+        pc.set_kv(
+            &format!("run_on_folder:{t}"),
+            &format!("host-key\t{folder}"),
+        )
+        .unwrap();
+        if let Some(repo) = repo {
+            pc.set_kv(&format!("run_on_repo:{t}"), repo).unwrap();
+        }
+        pc.add_message(t, "user", "text", "go").unwrap();
+    };
+    place("Reported", Some("git:github.com/acme/comet"));
+    place("Unreported", None);
+    sync(&pc, &mac);
+    let project = |title: &str| {
+        mac.thread_owner(titled(&mac, title))
+            .unwrap()
+            .expect("a copy names its owner")
+            .project
+    };
+    assert_eq!(
+        project("Reported").as_deref(),
+        Some("git:github.com/acme/comet")
+    );
+    assert_eq!(project("Unreported"), Some(super::path_key(&folder)));
+}
+
+/// Deleting a thread takes its linked computer, folder and repository with it: SQLite can give the next thread its id.
+#[test]
+fn deleting_a_thread_forgets_where_it_ran() {
+    let s = thread_store();
+    let t = s.create_thread("Gone", "claude", None).unwrap();
+    let keys = [
+        format!("run_on:{t}"),
+        format!("run_on_folder:{t}"),
+        format!("run_on_repo:{t}"),
+    ];
+    for k in &keys {
+        s.set_kv(k, "x").unwrap();
+    }
+    assert!(s.discard_thread(t).unwrap());
+    for k in &keys {
+        assert_eq!(s.kv(k).unwrap(), None, "{k} outlived its thread");
+    }
+}
