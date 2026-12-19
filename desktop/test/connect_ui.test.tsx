@@ -759,6 +759,49 @@ test("signed out with a found Connect server, one click adopts it, signs in and 
   assert.deepEqual(calls, ["check " + HOST, "save https://" + HOST, "sign in", "signed in"]);
 });
 
+test("first computer keeps browser failures under setup and discards stale attempts", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; delete g.nova.connectCheck; delete g.nova.openExternal; });
+  const calls = registry();
+  const attempts: { resolve: () => void; reject: (err: Error) => void }[] = [];
+  g.nova.openExternal = (url: string) => {
+    assert.equal(url, pages.DEPLOY_CONNECT);
+    return new Promise<void>((resolve, reject) => attempts.push({ resolve, reject }));
+  };
+  const { host, until, button } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
+  const click = async (name: RegExp) => React.act(async () => button(name)!.click());
+  const first = /This is my first computer/;
+  const other = /I already use/;
+  const setup = /^Set up \w+ Connect$/;
+  const errors = () => [...host.querySelectorAll(".connectSign .red")].map(el => el.textContent);
+  await until(() => !!button(first), "the two choices");
+  await click(first);
+  await click(setup);
+  await React.act(async () => attempts[0].reject(Error("Browser unavailable")));
+  assert.equal(button(setup)!.closest(".connectActions")!.nextElementSibling?.getAttribute("role"), "status");
+  assert.deepEqual(errors(), ["Browser unavailable"]);
+  await click(other);
+  assert.deepEqual(errors(), []);
+  await click(first);
+  assert.deepEqual(errors(), []);
+  await click(setup);
+  await React.act(async () => attempts[1].reject(Error("Try again")));
+  assert.deepEqual(errors(), ["Try again"]);
+  await click(setup);
+  assert.deepEqual(errors(), []);
+  await click(setup);
+  await React.act(async () => attempts[3].resolve());
+  await React.act(async () => attempts[2].reject(Error("Late failure")));
+  assert.deepEqual(errors(), []);
+  await click(setup);
+  await click(other);
+  await React.act(async () => attempts[4].reject(Error("Left setup")));
+  assert.deepEqual(errors(), []);
+  await click(first);
+  assert.deepEqual(errors(), []);
+  assert.deepEqual(calls, []);
+});
+
 test("a pasted Add a device link adopts its server, signs in, then joins with its invite, in that order", async (t) => {
   const was = bridge;
   t.after(() => { bridge = was; delete g.nova.connectCheck; });
