@@ -21,6 +21,7 @@ type Entry = {
 };
 type Stream = { text: string; after?: number; finished?: boolean; author?: string };
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
+const answerKey = (thread: string, id: string) => JSON.stringify([thread, id]);
 const threadState = ["home", "detail", "activity"];
 
 // Status and messages are read separately. An idle thread can still have the preceding reply,
@@ -74,6 +75,37 @@ export class QueryStore {
   private offline = false;
   private account?: string | false;
   private session = Symbol();
+
+  private answers = new Map<string, { busy: boolean; error: string }>();
+  private answerListeners = new Set<Listener>();
+
+  // Control and Review can mount independently while the same question is still on Home.
+  answer(thread: string, id: string) {
+    const key = answerKey(thread, id), session = this.answers;
+    const publish = () => this.answerListeners.forEach((fn) => fn());
+    return {
+      getSnapshot: () => this.answers.get(key),
+      subscribe: (fn: Listener) => {
+        this.answerListeners.add(fn);
+        return () => { this.answerListeners.delete(fn); };
+      },
+      begin: () => {
+        if (session !== this.answers || session.get(key)?.busy) return;
+        const attempt = { busy: true, error: "" };
+        session.set(key, attempt);
+        publish();
+        const current = () => session === this.answers && session.get(key) === attempt;
+        return {
+          current,
+          reject: (error: string) => {
+            if (!current()) return;
+            session.set(key, { busy: false, error });
+            publish();
+          },
+        };
+      },
+    };
+  }
 
   get submissionSession() {
     return this.session;
@@ -180,7 +212,15 @@ export class QueryStore {
       return;
     }
     const previous = entry.snapshot;
+    // A failed Home read says nothing about whether a question is still open.
+    // Keep the mounted form and its inputs until a fresh list replaces it.
+    if (method === "home" && result.error && previous?.data?.pending?.length) result.data = previous.data;
     entry.snapshot = result;
+    if (method === "home" && !result.error && this.answers.size && Array.isArray(result.data?.pending)) {
+      const open = new Set(result.data.pending.map(({ item }: Data) => answerKey(String(item.thread_id), item.id)));
+      for (const key of this.answers.keys()) if (!open.has(key)) this.answers.delete(key);
+      this.answerListeners.forEach((fn) => fn());
+    }
     if (method === "detail") {
       result.position = previous?.position ?? {};
       const id = params.thread, detail = result.data?.detail;
@@ -203,7 +243,7 @@ export class QueryStore {
   }
 
   private invalidate(entry: Entry, delay = 0) {
-    if (entry.archived || (entry.method === "detail" && this.paused)) return;
+    if (entry.archived || (this.paused && entry.method === "detail") || (this.offline && entry.method === "home")) return;
     if (!entry.listeners.size) {
       if (entry.reading) ++entry.generation;
       return;
@@ -338,6 +378,19 @@ export class QueryStore {
         this.finish(id);
         return id;
       }
+      // A resolution is authoritative even if the next Home read fails. Leave other forms mounted.
+      if (event?.type === "approval_resolved" && typeof event.id === "string") {
+        for (const entry of this.entries.values()) {
+          if (entry.method !== "home") continue;
+          const data = entry.snapshot?.data;
+          if (!data?.pending?.length) continue;
+          const pending = data.pending.filter(({ item }: Data) =>
+            String(item.thread_id) !== id || item.id !== event.id);
+          if (pending.length === data.pending.length) continue;
+          entry.snapshot = { ...entry.snapshot, data: { ...data, pending } };
+          entry.listeners.forEach((fn) => fn());
+        }
+      }
       if (event?.type === "approval" || event?.type === "approval_resolved") return this.refresh(threadState, id);
       if (event?.type === "step" || event?.type === "artifact" || event?.type === "widget")
         return this.refresh(["detail", "artifacts", ...metadata], id, 100);
@@ -356,10 +409,21 @@ export class QueryStore {
     const changed = person !== this.account;
     if (topic === "offline" || changed) {
       // The first status describes the current session. A later switch can reuse its thread ids.
-      if (topic !== "connect://status" || this.account !== undefined || !payload.signed_in)
-        this.cancelSubmissions();
+      const reset = topic !== "connect://status" || this.account !== undefined || !payload.signed_in;
       if (topic === "offline") this.offline = true;
       this.account = person;
+      // A late read must not restore permissions from a previous session.
+      if (reset) {
+        this.cancelSubmissions();
+        this.answers = new Map();
+        this.answerListeners.forEach((fn) => fn());
+        for (const entry of this.entries.values()) {
+          if (entry.method !== "home") continue;
+          this.drop(entry);
+          entry.listeners.forEach((fn) => fn());
+          this.invalidate(entry);
+        }
+      }
       // Advance every detail generation, including detached reads, on either side of sign-in.
       this.forget(undefined, true);
       if (topic === "offline") return;
