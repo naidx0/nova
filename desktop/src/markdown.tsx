@@ -447,10 +447,14 @@ function useLiveProse(text: string, streaming: boolean) {
 }
 
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
+  const shown = useLiveProse(text, streaming);
+  return <ReplyBlocks text={shown} inline={inline} streaming={streaming} />;
+});
+
+function ReplyBlocks({ text, inline, streaming }: { text: string; inline: boolean; streaming: boolean }) {
   const parse = useMemo(createBlockParser, []);
   const [startedLive] = useState(streaming);
-  const shown = useLiveProse(text, streaming);
-  const list = streaming ? parse(shown) : blocks(shown);
+  const list = streaming ? parse(text) : blocks(text);
   const draw = (b: string, key: number, live: boolean) => inline
     ? <InlineBlock key={key} text={b} streaming={live} />
     : <Block key={key} text={b} />;
@@ -467,4 +471,4 @@ export default memo(function Reply({ text, inline = false, streaming = false }: 
         })}
       </div>
     ));
-});
+}

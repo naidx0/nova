@@ -1297,7 +1297,8 @@ test("a live prose burst advances between deliveries without replaying history o
   await render(start + " Now");
   expect(host.textContent).toBe(start + " Now");
   const line = start + " Now we can read the next few words as they arrive.";
-  const before = performance.now();
+  const before = 1000;
+  vi.spyOn(performance, "now").mockReturnValue(before);
   await render(line);
   const first = host.textContent;
   expect(first.length).toBeGreaterThan(start.length + 4);
@@ -1343,4 +1344,3 @@ test("prose pacing respects motion preferences, replacement text and structured 
   await render("A replacement message is visible immediately.");
   expect(host.textContent).toBe("A replacement message is visible immediately.");
 });
-
