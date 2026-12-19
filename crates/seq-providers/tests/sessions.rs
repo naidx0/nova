@@ -150,6 +150,26 @@ async fn selected_model_and_effort_reach_claude_and_codex_process_args() {
     }
 }
 
+#[tokio::test]
+async fn a_model_named_like_a_speed_is_passed_intact_without_enabling_fast_mode() {
+    let model = "seq-speed:fast";
+    assert!(sequence_core::providers::safe_model_id(model));
+    let (mut acct, d) = account("claude", "CLAUDE_CONFIG_DIR");
+    let capture = d.0.join("model-args.txt");
+    acct.env
+        .push(("FAKE_ARG_CAPTURE".into(), capture.to_string_lossy().into()));
+    let mut spec = SessionSpec::new(bin("fake-claude"), acct);
+    spec.args = vec!["--model".into(), model.into()];
+    let mut session = claude::ClaudeSession::start(spec).await.unwrap();
+    let args = captured_args(capture);
+    session.close().await;
+    assert!(args.windows(2).any(|pair| pair == ["--model", model]));
+    assert!(!args.iter().any(|arg| arg == "--settings"));
+    assert!(!sequence_core::providers::safe_model_id(
+        &seq_providers::speed_arg("fast")
+    ));
+}
+
 /// A picked speed reaches each CLI the way it takes one: Claude Code as `fastMode` in its one `--settings`, Codex as
 /// `serviceTier` on `thread/start`. The `seq-speed:` ask is never an argument either CLI sees. Control: with no ask,
 /// neither carries a speed, so the CLI keeps its own default and nothing costs more.
