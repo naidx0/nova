@@ -1335,6 +1335,18 @@ test("a provider's CLI shows its version, an update when one is found, and wheth
   assert.match(running, /disabled=""[^>]*>Updating…</);
 });
 
+test("an unavailable update explains what to do without offering a dead button", () => {
+  const note = "Use the original installer to update this copy.";
+  const html = renderToStaticMarkup(
+    <pages.CliUpdateRows
+      cli={{ name: "codex", available: true, version: "0.1.0", latest: "0.2.0", auto: false, can_update: false, update_note: note }}
+      name="Codex" busy="" update={() => {}} />,
+  );
+  assert.match(html, /Version 0\.2\.0 is available\./);
+  assert.ok(html.includes(note));
+  assert.doesNotMatch(html, /Update now|Update to/);
+});
+
 test("a CLI whose version could not be read is never called up to date", () => {
   const render = (cli: Record<string, unknown>) => renderToStaticMarkup(
     <pages.CliUpdateRows
