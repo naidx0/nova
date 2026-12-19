@@ -11,6 +11,7 @@ The authenticated desktop bridge and foreground headless listener use the
 | `login.cancel_github(attempt)` | Retire the matching GitHub attempt through preparation |
 | `login.registry_change(change)` | Retire any GitHub attempt and serialize sign-out or registry changes with enrollment |
 | `account::refresh(api)` | Refresh the account, bind a newly active machine and refresh admitted keys and relay hints |
+| `account_allow_linked(key)` | Check that this computer already links the pending key before signing its admission without a typed code |
 | `account_admit(key, code)` | Refuse unless `code` is the key's 96-bit fingerprint as typed from the new computer (`account::check_code`), then sign an admission challenge |
 | `account_revoke(key)` | Sign a removal challenge, end registry sessions for that key, unlink it and replace the local sealed device channels |
 | `peers::connect::info(api, key)` | Measure a sealed round trip and read OS and provider names from the peer |

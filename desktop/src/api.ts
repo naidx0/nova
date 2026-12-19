@@ -850,6 +850,9 @@ export type ConnectMachine = {
   this: boolean;
   /** 96-bit code, six groups of four. Absent on another computer's pending row: it is read off that computer. */
   fingerprint?: string;
+  /** Another computer's pending row: true when this computer already links it (by GitHub account or pairing code),
+   *  so one Allow admits it (`connect.allow`). */
+  linked?: boolean;
   state: "Active" | "Pending" | "Revoked";
   online: boolean;
   transport: "Direct P2P" | "Relay" | null;
@@ -990,6 +993,7 @@ export interface DesktopRpc {
   "connect.signin_poll": [ConnectPoll, ConnectResult];
   "connect.machines": [NoArgs, ConnectMachine[]];
   "connect.admit": [{ key: string; code: string }, ConnectStatus];
+  "connect.allow": [{ key: string }, ConnectStatus];
   "connect.revoke": [{ key: string }, ConnectStatus];
   "connect.port_forward": [{ key: string; port: number; thread?: string; preview_uid?: string }, { url: string }];
   "connect.handoff": [{ key: string; thread: string }, { thread: string }];
@@ -1804,6 +1808,7 @@ export const connect = {
   signin_poll: (params: ConnectPoll) => rpc("connect.signin_poll", params),
   machines: () => rpc("connect.machines"),
   admit: (key: string, code: string) => rpc("connect.admit", { key, code }),
+  allow: (key: string) => rpc("connect.allow", { key }),
   revoke: (key: string) => rpc("connect.revoke", { key }),
   port_forward: (key: string, port: number, thread?: string, preview_uid?: string) => rpc("connect.port_forward", { key, port, thread, preview_uid }),
   handoff: (key: string, thread: string) => rpc("connect.handoff", { key, thread }),

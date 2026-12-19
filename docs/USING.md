@@ -232,39 +232,58 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 
 ## Your computers and your friends
 
-Open **Settings > Computers & Mesh** or **Command Center > Machines**. With no account server yet, Nova first asks
-whether Nova Connect is **Already set up on another computer**. If it is, select **Add a device** on that computer, then
-**Copy link**, paste the link into the field here and select **Connect**. The address works too, or only its workers.dev
-subdomain: it looks like `https://nova-connect.<your-subdomain>.workers.dev`, and Cloudflare shows it under
-**Workers & Pages**, then **nova-connect**, then **Visit**. Nova checks that it answers as Nova Connect before it saves it,
-and says why when it does not. Only on your **First computer**, select **Set up Nova Connect**: Cloudflare deploys it to
-your own free account. When it finishes, click **Visit** (top right), then click **Open in Nova**. If Cloudflare says the
-name already exists, it is already set up: connect to it instead of renaming it, which would make a second, separate one.
-Nova asks before it uses it, checks it, and starts GitHub sign-in. Nova does not use it while this computer is signed
-in, while Nova cannot check whether it is, or while `SEQUENCE_ID_URL` is set. To type the address of an account server
-of your own without that check, open **Another account server**; `SEQUENCE_ID_URL` overrides it. A different address
-signs this computer out of the old one. The first person to sign in owns that Nova Connect. Use the same one and account on each computer.
-Once one of your computers uses a Nova Connect, another one signed in to the same GitHub account with none set asks
-**Use Nova Connect at** that address, and checks it the same way before it uses it.
-For GitHub, select **Copy code and open GitHub** and paste the code there. Nova checks for approval automatically. Email uses
-a code from your inbox. Google opens in your browser and requires the registry's Google web client to list
-`http://127.0.0.1:47831` as an authorized JavaScript origin.
+<!-- computers: begin (every bold name here is a control in desktop/src: scripts/using-controls.test.mjs) -->
+Open **Settings > Computers & Mesh** or **Command Center > Machines**. Nova Connect is one account for all your
+computers: sign in once on each, and each sees the others' threads and can run new threads on them. The panel leads
+with that one sign-in and one button. Everything else waits, closed, under **Other ways to connect**.
 
-The first computer becomes active. To add another, select **Add a device** on an active computer. It shows a link and
-the same link as a QR code, for ten minutes and one use. Open the link on the new computer and click **Open in Nova**:
-Nova asks to use that Nova Connect, signs in, and sends the link for you, so your other computer asks you to allow the
-new one. A new computer already signed in and waiting asks **Join** that address **with this invite?** instead. If the
-link does not open Nova, **Copy link** and paste it into **Join** on the new computer. You can also compare the new
-computer's fingerprint with the one on an active computer before choosing **Admit**. **Dismiss** leaves the request in
-Machines. For a headless server, open **Headless server**, set `SEQUENCE_ID_URL` and run `seq-bridge connect`. Keep it
-running while you use the server. **Remote jobs** appear under Machines once one runs on another computer.
-**Revoke** ends an active computer's access after confirmation.
+### A later computer
 
-To link two of your computers directly, with no account, open **Settings > Computers & Mesh** on both. On one, select
-**Link computer** and copy the pairing code. On the other, paste it into **Code from your other computer**, select
-**Check**, then **Link**. The first computer then lists the second with a pairing number: select **Allow** only if the
-second computer shows the same number. Then select **Confirm** on the second computer. A code works once, for 10
-minutes.
+If Nova has learned an address from a linked computer, the panel asks **Use Nova Connect at** that address.
+Check the address, then select **Sign in with GitHub** on that panel. Nova checks the server, saves the address
+and starts sign-in. Opening the panel from your profile leaves the choice to you. **Not now** keeps the address
+unused. Once signed in, this computer waits for **Allow** on your other computer.
+
+### No address found
+
+The panel asks which computer this is.
+
+- **I already use Nova on another computer** opens a field for a link or an address. On your other computer,
+  open **Settings > Computers & Mesh**, select **Add a device**, then **Copy link**. Paste the link here and
+  select **Connect**. You can also enter your Nova Connect address or just its workers.dev subdomain.
+  The address looks like `https://nova-connect.<your-subdomain>.workers.dev`.
+- **This is my first computer**: select **Set up Nova Connect**. Cloudflare deploys it to your own free account. When
+  it finishes, click Visit (top right) in Cloudflare, then Open in Nova. If Cloudflare says the name already exists, it
+  is already set up: connect to it as above instead of renaming it, which would make a second, separate one.
+
+Nova checks every address before it saves it and says why when it refuses one. It never changes the address while this
+computer is signed in, while it cannot check whether it is, or while `SEQUENCE_ID_URL` is set. For GitHub sign-in,
+select **Copy code and open GitHub** and paste the code there; Nova checks for approval by itself. The first person to
+sign in owns that Nova Connect. Use the same one and the same account on each computer.
+
+### Allow, and what it unlocks
+
+On a computer already in your account, **Add a device** shows a link for ten minutes
+and one use. Open it on the new computer: Nova asks to use that Nova Connect, signs in, sends the link, and your other
+computer asks **Allow**. **Show as QR code** shows the same link for a computer with a camera. A new computer already
+signed in and waiting asks **Join** that address with this invite instead; if the link does not open Nova, paste it
+into **Join** there. A computer already linked through pairing or GitHub also needs just **Allow**.
+Temporary SSH access does not count. For any other waiting computer, use the code it shows,
+type it and select **Admit**. After **Allow**, the computer that allowed says the new one is in your account and that
+its threads appear in the sidebar. The new computer says once that it joined, with how many threads arrived.
+**Dismiss** leaves a request in Machines. **Revoke** ends an active computer's access after confirmation.
+**Remote jobs** appear under Machines once one runs on another computer.
+
+### Other ways to connect
+
+- **Link computer**: link two of your computers directly, with no account. Copy the pairing code on one and paste it
+  into **Code from your other computer** on the other, then **Check** and **Link**. The first computer then asks
+  **Allow** with a pairing number: allow only if the second computer shows the same number, then select **Confirm**
+  there. A code works once, for 10 minutes. A computer that typed your code opens this fold by itself.
+- **Another account server**: type the address of an account server of your own, without the check above;
+  `SEQUENCE_ID_URL` overrides it. A different address signs this computer out of the old one. **Clear** removes it.
+- **Headless server**: set `SEQUENCE_ID_URL` and run `seq-bridge connect` on the server. Keep it running while you
+  use it.
 
 For a new thread, choose the project, then select the computer that should run it. The project list shows each
 Git repository open in Nova on this computer or on a linked computer once. A repository open only on another
@@ -288,24 +307,7 @@ Use **Refresh** to check again. This count excludes processes started separately
 An unavailable reading means Nova could not check the owner.
 
 In a remote thread, open an HTTP localhost link with a port from 1024 to 65535 to preview it beside the chat.
-
-**Device pairing and hosting in the native app**
-
-**Host for new links and shares**, in a computer's detail, makes it your host: new links and friend codes are made
-there. You can still add a device, link a server or show a friend code from any of your computers: it asks the host
-for the code, and the computer or friend that uses it waits for your yes on the computer you are at, with the six
-groups the host shows. If the host is off or out of reach, your other computers say to make new links on it. A new
-workspace share is made on the host only, since a workspace stays on the computer it is on. Pick a host that stays on:
-it keeps itself awake while it is needed and turns on **Start at login**, which goes off again when it stops being the
-host unless you set it yourself. Turn the switch on for another computer to move the host. Group chats with friends
-that another of your computers hosts move to the new host too, and the friends in them follow on their own, even to a
-computer of yours they never met (one on an older version is asked to reopen the chat). The new host asks for no
-second yes to the shared chats notice: the one you gave on the computer the chats come from counts there too. Each
-friend's chat says once that you moved it and stays on your row in their People, and the chat on the computer it left
-(and its row under **Shared chats**) says which of your computers it runs on now. Chats between your own computers stay where they are, and so do chats in a team someone else runs.
-
-![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices.png#gh-light-mode-only)
-![The Add a computer sheet: Link a computer or Link a server, a field for the code, Connect and Cancel](images/devices-dark.png#gh-dark-mode-only)
+<!-- computers: end -->
 
 **Team** holds a workspace's people, their roles and its invites. Open the workspace switcher at the top of the
 sidebar and choose the workspace's name, or **Invite people** to open Team with your friends to pick from.
@@ -321,12 +323,10 @@ included, and a yes covers that one call. There is no mode to pick for them. Nov
 
 ## GitHub sign-in
 
-**Settings > Profile > GitHub > Sign in** signs you in with GitHub's device flow. Choose **Copy code and open GitHub**
-and enter the code on GitHub. The token is kept only in your OS credential store. With it, your computers signed in to
-the same account link to each other, friends can find you by your GitHub name, and you can use your GitHub name and
-picture.
+Signing in to the GitHub connector uses GitHub's device flow. Nova keeps the token in your OS credential store.
+This sign-in is separate from signing in to your Nova Connect server.
 
-**Customize > Connectors > GitHub** connects with that same sign-in. Choose **Sign in with GitHub**, then
+Under **Customize > Connectors > GitHub**, choose **Sign in with GitHub**, then
 **Copy code and open GitHub**, and approve it there; Nova connects as soon as you do. Already signed in, the
 button reads **Connect with GitHub** and connects in one click. There is no token to create or paste. If you would rather
 use a token of your own, open **Use an access token instead**.

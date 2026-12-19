@@ -1263,6 +1263,7 @@ test("the Connect contract is typed and dispatched", async (t) => {
   await assert.rejects(call("connect.port_forward", {key:"invalid", port:80}), /port|machine|sign in/i);
   await assert.rejects(call("connect.admit", {key:"invalid", code:"0000 0000 0000 0000 0000 0000"}), /key|code|sign in/i);
   await assert.rejects(call("connect.revoke", { key: "invalid" }), /key/i);
+  await assert.rejects(call("connect.allow", { key: "invalid" }), /key/i);
   await assert.rejects(call("connect.handoff", {key:"invalid", thread:"1"}), /key|computer|sign in/i);
   await assert.rejects(call("connect.update", {key:"invalid", version:"0.3.3"}), /key|computer|sign in/i);
   await assert.rejects(call("connect.ping", { key: "invalid" }), /key|computer|sign in/i);
@@ -1272,7 +1273,7 @@ test("the Connect contract is typed and dispatched", async (t) => {
   await assert.rejects(call("connect.invite_allow", { key: "ab".repeat(32) }), /Start Add a device/);
   await assert.rejects(call("connect.invite_join", { link: "https://connect.example/join" }), /not an Add a device link/);
   assert.equal(await call("connect.invite_cancel"), null);
-  for (const name of ["status", "signin_start", "signin_poll", "signin_cancel", "machines", "admit", "revoke", "port_forward", "handoff", "update", "ping",
+  for (const name of ["status", "signin_start", "signin_poll", "signin_cancel", "machines", "admit", "allow", "revoke", "port_forward", "handoff", "update", "ping",
     "invite_start", "invite_cancel", "invite_allow", "invite_join"]) {
     assert.ok(api.includes('"connect.' + name + '"'), name);
   }
