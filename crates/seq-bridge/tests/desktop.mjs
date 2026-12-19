@@ -707,6 +707,67 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
   assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
 });
 
+test("rapid steers survive a long first follow-up in submission order", { timeout: 60000 }, async (t) => {
+  const { call, project, env } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const received = () => existsSync(env.FAKE_PROMPT_LOG)
+    ? readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line).text)
+    : [];
+  const waitFor = async (count) => {
+    for (let i = 0; i < 150 && received().length < count; i++) await delay(50);
+    assert.equal(received().length, count);
+  };
+  const thread = await send("STREAM 50 40");
+  await waitFor(1);
+  const release = join(project, "release");
+  const start = Date.now();
+  for (const label of ["first steer", "second steer"]) {
+    await send(`${label}\nSTREAM 500 100 UNTIL ${release}`, thread);
+  }
+  await waitFor(2);
+  t.diagnostic(`first follow-up reached stdin after ${Date.now() - start} ms`);
+  // Hold whichever steer won past the former 600 retries at 50 ms each.
+  await delay(35000);
+  writeFileSync(release, "");
+  await waitFor(3);
+  t.diagnostic(`second follow-up reached stdin after ${Date.now() - start} ms`);
+  assert.match(received()[1], /first steer/);
+  assert.match(received()[2], /second steer/);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), []);
+});
+
+test("a steer during the version probe stops only the starting turn", { timeout: 20000, skip: process.platform === "win32" }, async (t) => {
+  const { call, project, env } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const cli = join(env.SEQUENCE_DEBUG_PROFILE, "bin", "claude");
+  const probe = join(project, "probing");
+  const release = join(project, "release");
+  renameSync(cli, cli + "-fake");
+  writeFileSync(cli, `#!/bin/sh
+if [ "$1" = --version ]; then
+  touch "${probe}"
+  while [ ! -f "${release}" ]; do sleep 0.02; done
+fi
+exec "${cli}-fake" "$@"
+`, { mode: 0o755 });
+  const thread = await send("STREAM 60 50");
+  for (let i = 0; i < 100 && !existsSync(probe); i++) await delay(20);
+  assert.ok(existsSync(probe));
+  assert.equal((await call("thread", { thread })).row.status, "running");
+  const start = Date.now();
+  await send("use the blue button", thread);
+  writeFileSync(release, "");
+  for (let i = 0; i < 150 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(50);
+  t.diagnostic(`first stdin after steer in ${Date.now() - start} ms`);
+  assert.match(JSON.parse(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")[0]).text, /use the blue button/);
+});
+
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
   const { call, project, env } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
