@@ -505,7 +505,7 @@ function ProjectComputer({ host, origin, selected, choose }: {
   const icon = machineIcon(host.form);
   if (error || !host.online || !matches?.length) return (
     <Item icon={icon} label={host.name} disabled hint={!host.online ? "Offline" : error ? "Unavailable"
-      : !data ? "Checkingâ€¦" : "Open this repo there first"} />
+      : !data ? "Checking…" : "Open this repo there first"} />
   );
   return matches.map(p => <Item key={p.path} icon={icon} label={host.name}
     hint={matches.length > 1 ? p.path : undefined} title={p.path}
@@ -1674,7 +1674,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
     : remoteStart && (origin || destination) && !hostFolder ? "Choose the computer again for this project."
     : remoteStart && !origin && devices.error ? "Could not read the work folder on " + hostName + "."
-    : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "â€¦"
+    : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
     : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
   const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
@@ -1949,7 +1949,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               {!!(diff[0] || diff[1]) && (
                 <>
                   <span className="green">+{diff[0]}</span>
-                  <span className="red">âˆ’{diff[1]}</span>
+                  <span className="red">−{diff[1]}</span>
                 </>
               )}
               {t.pr_number && (
@@ -2165,12 +2165,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </Suspense>
   );
   const placeholder = newThread
-    ? "Describe a task or ask a questionâ€¦"
+    ? "Describe a task or ask a question…"
     : pilot
       ? pilotPlaceholder(pilot.name, pilotFolder)
       : channel
         ? "Message #" + channel.title
-        : "Send a follow-upâ€¦";
+        : "Send a follow-up…";
   // Keep the browser's live editing session (including composition and undo) as the panes take over.
   useLayoutEffect(() => {
     if (!launch || !slot.current) {
@@ -2610,9 +2610,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <button className="tb" onClick={() => form(channel ? "Share room" : "Share")}>{channel ? "Share room" : "Share"}</button>
           )}
           {coding && current && !current.imported && !detail.data?.imported && targets.length > 0 && (
-            <button className="tb" title="Continue onâ€¦" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
+            <button className="tb" title="Continue on…" disabled={sending} data-trigger aria-expanded={popup === "Continue on"}
               onClick={(e) => popup === "Continue on" ? menu("") : continueOn(current.id, under(e.currentTarget))}>
-              <Monitor />Continue onâ€¦
+              <Monitor />Continue on…
             </button>
           )}
           <button
@@ -2862,7 +2862,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           key={m.key}
                           icon={machineIcon(m.form)}
                           label={m.name}
-                          hint={!m.online ? "Offline" : checkouts.error ? "Project unavailable" : localPath && !localCheckout ? "Checking projectâ€¦" : "Work folder"}
+                          hint={!m.online ? "Offline" : checkouts.error ? "Project unavailable" : localPath && !localCheckout ? "Checking project…" : "Work folder"}
                           title={m.online ? workFolder(m.key) : undefined}
                           disabled={!m.online || (!!localPath && (!localCheckout || !!checkouts.error))}
                           current={machine === m.key}
@@ -3224,7 +3224,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       )}
       {popup === "Continue on" && handoff && targets.length > 0 && (
         <Menu label="Continue on" at={handoff.at} close={() => menu("")}>
-          <div className="menu-h">Continue onâ€¦</div>
+          <div className="menu-h">Continue on…</div>
           {targets.map((m) => <HandoffItem key={m.key} machine={m} thread={handoff.thread}
             begin={() => {
               menu("");
