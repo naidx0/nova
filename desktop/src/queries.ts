@@ -248,6 +248,10 @@ export class QueryStore {
     }
     entry.listeners.forEach((fn) => fn());
     if (entry.trailing) this.invalidate(entry);
+    // A new link can appear online just before it can answer. Retry only the initial
+    // project listing, once. Unsubscribing or an explicit refresh cancels the timer.
+    else if (!previous && result.error && method === "env_call" && params.command === "projects_list")
+      this.invalidate(entry, 800);
   }
 
   private invalidate(entry: Entry, delay = 0) {
