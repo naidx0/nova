@@ -1741,7 +1741,8 @@ test("Run setup again preserves existing work and opens provider and permission 
   await general();
   await rerun.click();
   await dialog.getByText("Review permissions").click();
-  await page.getByText("Thread access", { exact: true }).waitFor();
+  // The row also contains its note. Match the permission control itself.
+  await page.getByLabel("Thread access", { exact: true }).waitFor();
   await page.getByTitle("Close settings").click();
   assert.equal(await box.inputValue(), "keep this draft");
   const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
