@@ -1803,6 +1803,11 @@ async fn first_sync_while_waiting_for_a_slot_restores_the_local_status() {
         .guard()
         .create_thread("Local", "claude", None)
         .unwrap();
+    // The turn receipt marks it running before a slot wait. Queued -> idle is an illegal status move.
+    let status = || live.store.guard().thread(id).unwrap().unwrap().status;
+    assert_eq!(status(), "idle");
+    live.store.guard().set_status(id, "running").unwrap();
+    assert_eq!(status(), "running");
     assert_eq!(live.store.guard().thread_uid(id).unwrap(), None);
     let waiting = live.agent_slot(id, 0, None, None);
     tokio::pin!(waiting);
@@ -1811,15 +1816,15 @@ async fn first_sync_while_waiting_for_a_slot_restores_the_local_status() {
         _ = &mut waiting => panic!("no slot is free"),
         _ = tokio::task::yield_now() => {}
     }
-    let status = || live.store.guard().thread(id).unwrap().unwrap().status;
     assert_eq!(status(), "queued");
     live.store
         .guard()
         .sync_uid("thread", &id.to_string())
         .unwrap();
+    assert!(live.store.guard().thread_uid(id).unwrap().is_some());
     drop(held);
     drop(waiting.await.unwrap());
-    assert_eq!(status(), "idle");
+    assert_eq!(status(), "running");
     let _ = std::fs::remove_dir_all(dir);
 }
 
