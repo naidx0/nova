@@ -51,6 +51,10 @@ pub fn host_of(api: &Api, id: i64) -> R<Option<Host>> {
     let Some(owner) = s.thread_owner(id)? else {
         return Ok(None);
     };
+    // A reply can identify its writer before the thread's owner arrives.
+    if !owner.confirmed {
+        return Err(HOST_OFFLINE.into());
+    }
     let key = (owner.key.as_deref())
         .and_then(KeyId::from_hex)
         .ok_or(HOST_OFFLINE)?;

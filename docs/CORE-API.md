@@ -6059,9 +6059,10 @@ compatible brand and no AVIF brand. A MOV can also begin with a QuickTime atom. 
 are limited to 8 MiB (`FILE_MAX`, `TOO_LARGE`). A guest of a shared coding thread
 (`session.files.read`) is shown only text and the PNG, JPEG, GIF and WebP pictures it always was. Each
 answer carries at most 256 KiB (`PAGE`); this computer asks page by page and refuses pages that do not follow on, change
-type or length, carry less than 64 KiB before the last (so a whole file takes at most 128 asks), or pass the cap, then checks the whole file's type against its bytes again. A copy whose computer has no
-link now, does not answer, or is not yet named reads `thread_files::HOST_OFFLINE` ("Host computer offline"); nothing is
-read here in its place.
+type or length, carry less than 64 KiB before the last (so a whole file takes at most 128 asks), or pass the cap, then checks the whole file's type against its bytes again.
+Folder, file and artifact requests wait for the synced thread record to confirm the owner. A reply alone
+never routes a request to its writer. An unconfirmed, disconnected or unresponsive host gives
+`thread_files::HOST_OFFLINE` ("Host computer offline"). Nothing is read from local disk in its place.
 
 A pasted picture (`pasted_picture`, `connect.pasted`, `envapi::thread::pasted`) is read only from the attachments
 folder the desktop host saves pasted pictures in (`SEQUENCE_ATTACHMENTS`, `<userData>/attachments`; unset, none is
