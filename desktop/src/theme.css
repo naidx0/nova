@@ -2274,13 +2274,13 @@ article .mdLink[aria-disabled="true"] {
 .steps .now > .spin:first-child {
   color: var(--t1);
 }
-/* A live thought streams under its line into a window up to 256px tall: its newest lines in full ink, older ones
-   decaying as they rise, the oldest gone at the top. */
+/* Anchor the fade to the full window so short thoughts keep their ink. Even at the top, keep AA contrast. */
 .steps .liveThought {
+  --thought-height: 12lh;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  max-height: 256px;
+  max-height: var(--thought-height);
   margin: 2px 0 6px 6px;
   padding-left: 14px;
   border-left: 1px solid var(--line);
@@ -2291,7 +2291,9 @@ article .mdLink[aria-disabled="true"] {
   color: var(--t2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  mask-image: linear-gradient(transparent, color-mix(in srgb, currentColor 30%, transparent) 35%, currentColor 80%);
+  mask-image: linear-gradient(color-mix(in srgb, currentColor 85%, transparent), currentColor 2lh);
+  mask-size: 100% var(--thought-height);
+  mask-position: bottom;
 }
 /* A picture a step read, under its line. */
 .steps .stepPicture {
