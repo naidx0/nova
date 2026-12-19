@@ -1379,7 +1379,16 @@ esac"#
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let api = crate::tests::file_api(&root);
-        let (fake, _) = versioned_cli("settings-actions");
+        // A quoted marker path in a .cmd looks like a shim pointing outside this install.
+        let fake = root.join(if cfg!(windows) { "fake.cmd" } else { "fake" });
+        #[cfg(windows)]
+        std::fs::write(&fake, "@echo off\r\necho 1.0.0\r\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&fake, "#!/bin/sh\necho 1.0.0\n").unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let install = |kind: &str, folder: &str| {
             let path = root.join(folder).join(fake.file_name().unwrap());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1412,6 +1421,11 @@ esac"#
         assert!(rows[2].can_update, "a self-updater can check for itself");
         assert!(!rows[0].can_update, "native install needs a target");
         assert!(!rows[1].can_update, "pnpm must be updated manually");
+        assert!(rows[1]
+            .update_note
+            .as_deref()
+            .unwrap()
+            .contains("original installer"));
 
         let clis = api.clis().unwrap();
         clis.latest_cached(
@@ -1429,6 +1443,7 @@ esac"#
         clis.pin("claude", "1.0.0", "rollback").unwrap();
         let row = api.cli_updates().await.unwrap().remove(0);
         assert!(row.available && !row.can_update, "a pin blocks the action");
+        assert!(row.update_note.unwrap().contains("unpin claude"));
     }
 
     /// A fake CLI whose `--version` reports 2.0.0 once its marker file exists (else 1.0.0).
@@ -1475,7 +1490,14 @@ esac"#
             Some("1.0.0")
         );
         let cmd = if cfg!(windows) {
-            format!("echo x> \"{}\"", marker.display())
+            // cmd /c receives escaped quotes literally when the redirection is in a single argument.
+            let script = "seq-test-mark-updated.cmd";
+            std::fs::write(
+                program.with_file_name(script),
+                "@echo off\r\necho x> \"%~dp0updated\"\r\n",
+            )
+            .unwrap();
+            script.to_string()
         } else {
             format!("touch '{}'", marker.display())
         };
