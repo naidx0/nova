@@ -5892,7 +5892,10 @@ not parse (or is over 256 bytes) is refused "Check the invitation link or code."
 `devices_link_over_ssh` host as that row says, before anything starts or is recorded. `devices_answer`, `devices_confirm` and `devices_link_again` start them without
 it. None of them answers "not connected yet: peer chats are not started". `devices_pair` and `devices_link_over_ssh`
 made while this computer is still reaching its relay try again for up to 8 seconds, as `room.invite.create` does,
-before answering "Still reaching the relay. Try again in a moment."
+before answering "Still reaching the relay. Try again in a moment." With relays on, `devices_link` on submit waits
+up to 8 seconds for the joining computer's relay address so the first computer can send its answer back. If the
+relay remains unavailable, the request goes ahead with the available direct addresses. Checking a code never waits
+for the joining computer's relay.
 
 **On the computer the person is at.** `devices_pair`, `devices_link_over_ssh`, `peer_device_code` and `create_invite`
 (a friend code, or an invitation into `device`) make the code on the host while this computer is not the host, and show
@@ -6008,6 +6011,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.signin_cancel` | `{attempt}` from GitHub start (opaque string) | `null`. Cancel and leaving the panel retire that attempt only. A new start or sign-out also invalidates an outstanding GitHub poll. The attempt stays cancellable through machine lookup and the registration nonce. Commit rechecks the attempt, machine key, registry and expiry. Registration (or session save for an active machine) starts the irreversible step. Sign-out waits for it. Cancellation never signs out an enrolled account. |
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
+| `connect.allow` | `{key}` of another computer's pending row with `linked:true` | `ConnectStatus`; admits it as `connect.admit` does with its own fingerprint, since this computer's link to it (the person's GitHub account, or a pairing code) already proved the key. The bridge refreshes account status first. Temporary SSH remotes have `linked:false`. `account::allow_linked` refuses remote and unlinked keys before requesting admission |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
 | `connect.port_forward` | `{key,port,thread?,preview_uid?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<room_uid>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
@@ -6058,6 +6062,8 @@ seconds. Signing in and becoming active are separate steps. The desktop sends `c
 refreshes. Each `ConnectMachine` carries
 `key,name,this,fingerprint,online,state,status,reason,seen_at,transport,os,providers,rtt_ms,version`, except that
 another computer's pending row has no `fingerprint`: its code is read off that computer.
+That row carries `linked` instead. When true, the computers are already linked and the approver can choose Allow
+(`connect.allow`) in place of typing the code.
 State is Active, Pending or Revoked: the account's word. `status` is the one state the row shows, derived in the bridge
 from the account state, whether a device link to it exists, whether that link is live and the release it answered with:
 `this`, `online`, `connecting` (admitted, the link is not up yet), `allow` (it waits for this computer's allow),

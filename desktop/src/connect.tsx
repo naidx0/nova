@@ -73,17 +73,22 @@ export function useConnect() {
   const [rows, setRows] = useState<ConnectMachine[]>([]);
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
-  // A sign-in asked for from elsewhere (the profile menu), which Nova Connect's sign-in starts when it shows.
-  const [asked, ask] = useState<"github">();
+  // "open" waits for the configured server to name its sign-ins after an unread profile menu.
+  const [asked, ask] = useState<"github" | "open">();
   // A Nova Connect offered by sequence://connect/<host>, waiting for the person to say yes or no.
   const [offered, offer] = useState<ConnectLink>();
   // The Add a device invite a connect link carried, after the person's yes: held in memory only (never saved, logged
   // or shown) for the sign-in it waits on, sent once this computer waits on that server (JoinDevice), else let go.
   const [invite, hold] = useState<ConnectLink>();
+  // This computer was let into the account while the app watched (its row went from Pending to Active): said once.
+  const [joined, join] = useState(false);
+  const mine = useRef<string>(undefined);
   const version = useRef(0);
   const changed = useCallback((next: ConnectStatus) => {
     const id = ++version.current;
     queries.observeConnectStatus(next);
+    if (joinedEdge(mine.current, next)) join(true);
+    mine.current = next.signed_in ? next.machine?.state : undefined;
     setStatus(next);
     if (next.signed_in) ask(undefined);
     fail("");
@@ -148,8 +153,18 @@ export function useConnect() {
       setBusy(false);
     }
   }
-  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask, offered, offer, invite, hold };
+  return { status, rows, error, busy, changed, refreshStatus, update, asked, ask, offered, offer, invite, hold,
+    joined, seenJoined: () => join(false) };
 }
+
+/** Whether `next` is the moment this computer joined: signed in, its row Active, where the last status read said
+ *  Pending. A first read that finds it Active already (a relaunch) is no join. */
+export const joinedEdge = (before: string | undefined, next: ConnectStatus) =>
+  before === "Pending" && next.signed_in && next.machine?.state === "Active";
+
+/** The threads of the person's other computers this one now shows. */
+export const arrived = (threads: { copy?: boolean; machine_key?: string | null; machine_transport?: string }[]) =>
+  threads.filter((t) => t.copy || (!!t.machine_key && !!t.machine_transport && t.machine_transport !== "local")).length;
 
 // An Add a device invite lives ten minutes (TTL_MS in crates/seq-shell/src/connect_invite.rs): one held goes with it.
 const INVITE_MS = 10 * 60 * 1000;
@@ -232,11 +247,15 @@ export function profileOf(status: ConnectStatus | undefined, machine: string) {
 }
 
 // The person types the code the new computer shows. The row never carries it, so a look-alike row a phished
-// session registered cannot be admitted by a click; the bridge checks the code before it asks the registry.
+// session registered cannot be admitted by a click; the bridge checks the code before it asks the registry. A computer
+// this one already links (the person's GitHub account, or a pairing code, proved its key) takes one Allow instead.
 export function Admit({ machine, busy, update }: {
   machine: ConnectMachine;
 } & Pick<ReturnType<typeof useConnect>, "busy" | "update">) {
   if (machine.this || machine.state !== "Pending") return null;
+  // A refusal is already shown by update().
+  if (machine.linked) return <button className="sq solid" disabled={busy}
+    onClick={() => update(connect.allow(machine.key)).catch(() => undefined)}>Allow</button>;
   return <form className="connectAdmit" onSubmit={(e) => {
     e.preventDefault();
     const code = (e.currentTarget.elements.namedItem("code") as HTMLInputElement | null)?.value ?? "";
@@ -247,6 +266,19 @@ export function Admit({ machine, busy, update }: {
       placeholder="Verification code" aria-label={"Code shown on " + machine.name} />
     <button className="primary" disabled={busy}>Admit</button>
   </form>;
+}
+
+// Once, on the computer that just joined: what Allow on the other one unlocked here.
+export function JoinedNotice({ threads, close }: { threads: number; close: () => void }) {
+  return <section className="connectToast" role="status">
+    <div className="flex items-center gap-2"><Monitor /><b>This computer is in your account now</b></div>
+    <p>{threads === 1 ? "1 thread from your other computers is in your sidebar."
+      : threads ? threads + " threads from your other computers are in your sidebar."
+      : "Threads from your other computers appear in your sidebar as they arrive."}</p>
+    <div className="flex items-center gap-2">
+      <button className="sq solid" autoFocus onClick={close}>OK</button>
+    </div>
+  </section>;
 }
 
 export function destinations(rows: ConnectMachine[]) {

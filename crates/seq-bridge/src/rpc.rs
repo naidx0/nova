@@ -153,7 +153,9 @@ pub fn dispatch(
         "connect.signin_start" | "connect.signin_poll" | "connect.signin_cancel" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
-        "connect.admit" | "connect.revoke" => crate::connect::dispatch(api, &connect, method, &p)?,
+        "connect.admit" | "connect.allow" | "connect.revoke" => {
+            crate::connect::dispatch(api, &connect, method, &p)?
+        }
         "connect.port_forward" | "connect.handoff" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }

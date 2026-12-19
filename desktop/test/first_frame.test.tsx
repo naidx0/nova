@@ -69,9 +69,10 @@ before(async () => {
         const r = global.registry;
         if (op === "connect.status") {
           if (r.failed) throw Error("Cannot read account");
-          return { signed_in: false, bound: false, pending: [] };
+          return r.status || { signed_in: false, bound: false, pending: [] };
         }
-        if (op === "account_url") return { url: r.url, from: r.url ? "setting" : "none" };
+        if (op === "connect.machines") return r.status?.pending || [];
+        if (op === "account_url") return { url: r.url, from: r.url ? "setting" : "none", found: r.url ? undefined : r.found };
         if (op === "account_set_url") {
           r.url = args.url;
           if (r.slow) await new Promise(resolve => r.save = resolve);
@@ -90,7 +91,8 @@ before(async () => {
           r.poll = args.attempt;
           if (r.ready && args.phase === "prepare") return { pending: true, ready: true, interval: 0 };
           r.phase = args.phase;
-          return new Promise(resolve => r.finish = (signed_in = true) => resolve({ pending: false, status: { signed_in, pending: [] } }));
+          return new Promise(resolve => r.finish = (signed_in = true) =>
+            resolve({ pending: false, status: r.status || { signed_in, pending: [] } }));
         }
         if (op === "connect.signin_cancel") {
           r.cancel = args.attempt;
@@ -217,6 +219,7 @@ before(async () => {
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
     ipcMain.handle("roomLink", () => theme === "dark" ? "sequence://join/abcd-efgh-ijkl-mnop" : undefined);
     ipcMain.handle("connectLink", () => {});
+    ipcMain.handle("connectCheck", (_, host) => "https://" + host);
     ipcMain.handle("saveImage", async () => {
       global.savingImage = true;
       global.imageStarted?.();
@@ -278,19 +281,26 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   assert.equal(await sign.getByText(/Sign in with/).count(), 0);
   await app.evaluate(() => { (globalThis as any).registry.offline = false; });
   await sign.getByText("Retry").click();
+  // The menu's Sign in starts what the panel's own button starts: held through the failed read, it signs in once the
+  // server answers, never before.
+  await sign.getByText("ABCD-1234").waitFor();
+  assert.deepEqual(await starts(), ["github"]);
+  await sign.getByText("Cancel").click();
   const github = sign.getByText("Sign in with GitHub");
   await github.waitFor();
   await app.evaluate(() => { (globalThis as any).registry.offline = true; });
   await github.click();
   await sign.getByText(/Cannot reach the account server/).waitFor();
   assert.equal(await github.count(), 0);
-  assert.deepEqual(await starts(), []);
+  assert.deepEqual(await starts(), ["github"]);
   await app.evaluate(() => { (globalThis as any).registry.offline = false; });
   await sign.getByText("Retry").click();
   await github.waitFor();
-  await sign.locator("summary").click();
+  // The address field sits under Other ways to connect now, and with none set the door asks which computer this is.
+  await sign.getByText("Other ways to connect").click();
+  await sign.locator(".connectServer summary").click();
   await sign.getByText("Clear", { exact: true }).click();
-  await sign.getByText("First computer?").waitFor();
+  await sign.getByText("This is my first computer").waitFor();
   await app.evaluate(() => { (globalThis as any).registry.slow = true; });
   await sign.locator('[name="server"]').fill("https://new.example.test");
   await sign.getByText("Save", { exact: true }).click();
@@ -300,7 +310,7 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   await account.click();
   await menu.getByText("Sign in with GitHub").click();
   assert.equal(await app.evaluate(() => (globalThis as any).registry.url), "https://new.example.test");
-  assert.deepEqual(await starts(), []);
+  assert.deepEqual(await starts(), ["github"]);
   await app.evaluate(() => {
     const registry = (globalThis as any).registry;
     registry.failed = true;
@@ -308,11 +318,11 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   });
   const retry = page.locator(".connectPanel").getByText("Retry");
   await retry.waitFor();
-  assert.deepEqual(await starts(), []);
+  assert.deepEqual(await starts(), ["github"]);
   await app.evaluate(() => { (globalThis as any).registry.failed = false; });
   await retry.click();
   await sign.getByText("ABCD-1234").waitFor();
-  assert.deepEqual(await starts(), ["github"]);
+  assert.deepEqual(await starts(), ["github", "github"]);
   await account.click();
   await menu.getByText("Sign in with GitHub").click();
   await sign.getByText("Cancel").click();
@@ -320,7 +330,128 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   await app.evaluate(() => { (globalThis as any).registry.refuse = true; });
   await github.click();
   await sign.getByText("Sign-in refused").waitFor();
-  assert.deepEqual(await starts(), ["github", "github"]);
+  assert.deepEqual(await starts(), ["github", "github", "github"]);
+});
+
+for (const provider of ["email", "google"]) test(`Connect profile opens ${provider} without requesting GitHub`, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate((_, method) => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: "https://id.example.test", auth: [method], starts: [] };
+    engine.startEngine();
+  }, provider);
+  await commit();
+  await page.getByTitle("Account", { exact: true }).click();
+  await page.locator(".profileMenu").getByText("Sign in", { exact: true }).click();
+  const sign = page.locator(".connectSign");
+  await sign.getByText(new RegExp("Sign in with " + provider, "i")).waitFor();
+  assert.doesNotMatch(await sign.innerText(), /GitHub/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).registry.starts), []);
+});
+
+for (const theme of ["light", "dark"]) test(`Connect profile setup leaves the named server for confirmation (${theme})`, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: null, found: "home-connect.example.workers.dev", auth: ["github"], starts: [] };
+    engine.startEngine();
+  });
+  await commit();
+  const account = page.getByTitle("Account", { exact: true });
+  const menu = page.locator(".profileMenu");
+  if (theme === "dark") {
+    await account.click();
+    await menu.getByRole("button", { name: "Dark", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  }
+  await account.click();
+  await menu.getByText(/Finish \w+ Connect setup/).click();
+  const sign = page.locator(".connectSign");
+  await sign.getByText("home-connect.example.workers.dev").waitFor();
+  await sign.getByText("Not now").click();
+  await sign.getByText(/I already use/).click();
+  await sign.locator("input[name=connect]").waitFor();
+  assert.equal(await sign.getByText("Sign in with GitHub").count(), 0);
+  assert.equal(await app.evaluate(() => (globalThis as any).registry.url), null);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).registry.starts), []);
+  const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(shots, "connect-manual-" + theme + ".png") });
+});
+
+// A later computer: another of the person's computers on the same GitHub account uses Connect at HOST. The page
+// leads with one door and one primary; one click adopts, signs in and waits for the other's Allow; once let in, the
+// computer says so once. Each state is shot in both themes for the proof.
+for (const theme of ["light", "dark"]) test(`Connect's one door signs a later computer in and says once that it joined (${theme})`, async t => {
+  // A dark launch here resumes to Usage, which this engine does not serve: launch light, then pick Dark as a person does.
+  const { app, page, commit } = await open(t, "light");
+  const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
+  const shoot = async (scene: string) => {
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(shots, scene + "-" + theme + ".png") });
+  };
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: null, found: "home-connect.example.workers.dev", auth: ["github"], ready: true, interval: 1, starts: [] };
+    engine.startEngine();
+  });
+  await commit();
+  if (theme === "dark") {
+    await page.getByTitle("Account", { exact: true }).click();
+    await page.locator(".profileMenu").getByRole("button", { name: "Dark", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  }
+  await page.getByTitle("Settings", { exact: true }).click();
+  await page.locator(".sheet nav").getByRole("button", { name: "Computers & Mesh", exact: true }).click();
+  const sign = page.locator(".connectSign");
+  await sign.getByText(/Use \w+ Connect at/).waitFor();
+  assert.equal(await sign.locator("button.primary:visible, button.sq.solid:visible").count(), 1, "one primary");
+  assert.equal(await page.locator("input[name=code]:visible").count(), 0, "no pairing code until asked for");
+  await shoot("connect-found");
+  const mine = { key: "ab".repeat(32), name: "This computer", this: true, online: true, transport: null, rtt_ms: null,
+    os: null, providers: [], fingerprint: "3f2a 9c01 77de 0b4e 51aa c2f0" };
+  await sign.getByRole("button", { name: /Sign in with GitHub/ }).click();
+  for (let i = 0; i < 100 && !await app.evaluate(() => !!(globalThis as any).registry.finish); i++)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  await app.evaluate((_, machine) => {
+    const r = (globalThis as any).registry;
+    r.status = { signed_in: true, bound: false, person: { id: "p1", email: "you@example.test", created_at: 1 },
+      machine: { ...machine, state: "Pending" }, pending: [], online_count: 1 };
+    r.finish();
+  }, mine);
+  assert.equal(await app.evaluate(() => (globalThis as any).registry.url), "https://home-connect.example.workers.dev");
+  await page.getByText("Waiting for Allow on your other computer").waitFor();
+  await shoot("connect-waiting");
+  await app.evaluate((_, machine) => {
+    const r = (globalThis as any).registry;
+    r.status = { ...r.status, bound: true, machine: { ...machine, state: "Active" } };
+  }, mine);
+  await page.getByTitle("Close settings").click();
+  await page.getByText("This computer is in your account now").waitFor();
+  await shoot("connect-joined");
+  await page.locator(".connectToast").getByRole("button", { name: "OK" }).click();
+  await page.locator(".connectToast").waitFor({ state: "detached" });
+
+  // Once active, this computer can allow another one it already links without typing a code.
+  await app.evaluate(({ BrowserWindow }) => {
+    const r = (globalThis as any).registry;
+    r.status.pending = [{ key: "cd".repeat(32), name: "Studio", this: false, state: "Pending", linked: true }];
+    BrowserWindow.getAllWindows()[0].webContents.send("event", { topic: "connect://status", payload: r.status });
+  });
+  await page.getByTitle("Settings", { exact: true }).click();
+  await page.locator(".sheet nav").getByRole("button", { name: "Computers & Mesh", exact: true }).click();
+  const row = page.locator(".connectCard").filter({ hasText: "Studio" });
+  await row.getByRole("button", { name: "Allow", exact: true }).waitFor();
+  await shoot("connect-allow");
+  assert.equal(await page.getByRole("button", { name: "Allow", exact: true }).count(), 1);
+  assert.equal(await row.locator("input").count(), 0);
+  assert.doesNotMatch(await row.innerText(), /type the code/i);
+  assert.match(await row.innerText(), /already linked/i);
 });
 
 test("Connect removes Cancel before committing GitHub enrollment", async t => {

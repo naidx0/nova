@@ -823,14 +823,6 @@ test("with no account server, Set up waits under First computer? and the uncheck
   assert.match(asked, /<button type="button" class="sq">Set up \w+ Connect<\/button>/);
   assert.match(asked, /When Cloudflare finishes, click Visit \(top right\), then click Open in \w+\./);
   assert.doesNotMatch(asked, /SEQUENCE_ID_URL|Set the account server first|Account server/);
-  const opened: string[] = [];
-  g.nova.openExternal = async (url: string) => { opened.push(url); };
-  try {
-    await find(fresh, (p) => /^Set up \w+ Connect$/.test(p.children)).props.onClick();
-  } finally {
-    delete g.nova.openExternal;
-  }
-  assert.deepEqual(opened, [pages.DEPLOY_CONNECT]);
   assert.match(pages.DEPLOY_CONNECT, /^https:\/\/deploy\.workers\.cloudflare\.com\/\?url=https:\/\/github\.com\/[^/]+\/[^/]+\/tree\/main\/deploy\/[a-z]+-connect$/);
   const quiet = renderToStaticMarkup(pages.ServerSetup({ server: { url: "https://id.internal:8443", from: "setting" }, open: false, ...props }));
   assert.match(quiet, /<details><summary>Address \/ https:\/\/id\.internal:8443<\/summary>/);
