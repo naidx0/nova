@@ -9,6 +9,7 @@ FAKE_CODEX_START names a file that gets the thread/start params. FAKE_CODEX_POLI
 only under a writable sandbox (workspace-write, danger-full-access), as Codex does; without one it answers that the
 workspace is read-only (Codex's default for a folder it does not trust). "publish" calls the harness artifact and
 show tools on the MCP server thread/start configured (config "mcp_servers.seq"), with mcpToolCall items.
+FAKE_CODEX_PLAIN: every app-server turn is the echo and completes (after FAKE_EXEC_HOLD seconds), whatever its words say.
 `codex exec --json [prompt]` (prompt from stdin when absent): one turn as JSONL events, then exit, as the real CLI does.
 Rollouts: like the real CLI, every turn is logged under CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta with
 the thread's cwd, turn_context with the model from `-m`/`--model`/`-c model=`, a token_count of input 40 (20 cached),
@@ -300,6 +301,10 @@ for line in sys.stdin:
             else:
                 note("item/agentMessage/delta", {"delta": reply_to(text)})
         log_turn(f"{p.get('threadId', 'thr')}-{os.getpid()}", start.get("cwd") or os.getcwd())
+        if os.environ.get("FAKE_CODEX_PLAIN"):  # the echo, then done after FAKE_EXEC_HOLD seconds: no word of the prompt sets off a hook below
+            import time; time.sleep(float(os.environ.get("FAKE_EXEC_HOLD", "0")))
+            note("turn/completed", {"turn": {"id": turn, "status": "completed"}})
+            continue
         if "limits" in text:
             note("account/rateLimits/updated", {"rateLimits": rate_limits(62)})
         if "save notes" in text:

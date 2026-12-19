@@ -307,3 +307,339 @@ fn a_room_or_friend_code_under_computers_is_refused_and_never_joins() {
     stop(b);
     stop(a);
 }
+
+/// The fake codex that engine `dir` runs, through a wrapper of its own: plain (`FAKE_CODEX_PLAIN`: every turn answers and
+/// completes, so no word of a prompt the app built sets off a fixture hook), logging each turn it is given to
+/// `dir/turns.jsonl` (two engines in one test process tell apart which of them ran a turn), and holding each turn for
+/// the seconds in `dir/hold` while that file exists.
+fn logged_codex(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/fake-bins/fake-codex")
+        .canonicalize()
+        .unwrap();
+    let fake = seq_clis::strip_verbatim(&fake);
+    std::fs::create_dir_all(dir).unwrap();
+    let (log, hold) = (dir.join("turns.jsonl"), dir.join("hold"));
+    let (cli, body) = if cfg!(windows) {
+        (
+            dir.join("codex.cmd"),
+            format!(
+                "@echo off\r\nset \"FAKE_CODEX_PLAIN=1\"\r\nset \"FAKE_PROMPT_LOG={}\"\r\nif exist \"{}\" set /p FAKE_EXEC_HOLD=<\"{}\"\r\npython \"{}\" %*\r\n",
+                log.display(),
+                hold.display(),
+                hold.display(),
+                fake.display()
+            ),
+        )
+    } else {
+        (
+            dir.join("codex"),
+            format!(
+                "#!/bin/sh\nexport FAKE_CODEX_PLAIN=1 FAKE_PROMPT_LOG='{}'\n[ -f '{}' ] && export FAKE_EXEC_HOLD=\"$(cat '{}')\"\nexec '{}' \"$@\"\n",
+                log.display(),
+                hold.display(),
+                hold.display(),
+                fake.display()
+            ),
+        )
+    };
+    std::fs::write(&cli, body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (cli, log)
+}
+
+/// What an engine's codex was given about one prompt, from its turn log.
+#[derive(Debug, Default, PartialEq)]
+struct Turns {
+    /// Turns that run the prompt: the person's own text on this computer, or a linked computer's peer message of it.
+    runs: usize,
+    /// The chat-naming asks that quote it: never a run of the work.
+    naming: usize,
+}
+
+fn turns_with(log: &std::path::Path, text: &str) -> Turns {
+    let mut seen = Turns::default();
+    let peer = format!(">\n{text}\n</peer-message>");
+    for line in std::fs::read_to_string(log).unwrap_or_default().lines() {
+        let Some(t) = serde_json::from_str::<Value>(line)
+            .ok()
+            .and_then(|v| v["text"].as_str().map(str::to_owned))
+        else {
+            continue;
+        };
+        if t.starts_with("Name this chat") {
+            seen.naming += usize::from(t.contains(&format!("<request>{text}</request>")));
+        } else if t == text || t.contains(&peer) {
+            seen.runs += 1;
+        }
+    }
+    seen
+}
+
+/// The composer's `send` with `machine` set (`v2_send_prompt` under it) starts a new thread's turn on that linked
+/// computer and nowhere else. An unknown key, a computer that does not offer the agent and an offline computer are
+/// refused with no thread made on either side and no turn run; a linked, online computer that offers it runs the turn
+/// once with its own codex, in a member run of its own that ends done, and its terminal receipt settles this computer's
+/// task and its thread as completed. A receipt the link drops on the way arrives once the link is back.
+#[test]
+fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
+    let root = tempfile::tempdir().unwrap();
+    // Canonical, so the folder Birch picks and the one Aster names are one spelling (macOS `/var` is `/private/var`).
+    let root = seq_clis::strip_verbatim(&root.path().canonicalize().unwrap());
+    let net = MemNetwork::new();
+    let (codex_a, turns_a) = logged_codex(&root.join("a-bin"));
+    let (codex_b, turns_b) = logged_codex(&root.join("b-bin"));
+    let a = crate::room_tests::start_with_codex(
+        &root.join("a"),
+        &net,
+        Arc::default(),
+        "Aster",
+        codex_a,
+    );
+    let b = crate::room_tests::start_with_codex(
+        &root.join("b"),
+        &net,
+        Arc::default(),
+        "Birch",
+        codex_b,
+    );
+    // What a computer offers its links comes from the CLIs on PATH: pin it to codex, never this machine's own.
+    for app in [&a, &b] {
+        call(app, "devices_pair", json!({})).unwrap();
+        let peers = app.api.live.get().unwrap().peers.get().unwrap();
+        peers
+            .with(|m| {
+                m.set_device_agents(vec![("codex".into(), "codex".into(), "codex".into())]);
+                Ok(())
+            })
+            .unwrap();
+    }
+    link(&a, &b);
+    // Birch runs what its links send in a folder it picked: without one it holds the prompt.
+    let work = root.join("b").join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    call(
+        &b,
+        "devices_set_folder",
+        json!({ "folder": work.to_string_lossy() }),
+    )
+    .unwrap();
+    let birch = || {
+        devices(&a)["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["this"] == false)
+            .cloned()
+            .unwrap()
+    };
+    wait(|| {
+        let row = birch();
+        row["online"] == true
+            && row["pair_number"].is_null()
+            && row["agents"].as_array().is_some_and(|a| !a.is_empty())
+    });
+    let key = birch()["key"].as_str().unwrap().to_owned();
+    let send = |machine: &str, model: &str, text: &str| {
+        call(
+            &a,
+            "send",
+            json!({
+                "project": work.to_string_lossy(),
+                "machine": machine,
+                "model": model,
+                "effort": "high",
+                "text": text,
+                "worktree": false,
+            }),
+        )
+    };
+    let threads = |app: &crate::boot::Booted| app.api.store.lock().unwrap().threads().unwrap();
+    // Each count is taken before the send it guards, so a refusal that made something fails here.
+    let refused = |why: &str, text: &str, go: &dyn Fn() -> Result<Value, String>| {
+        let before = (threads(&a).len(), threads(&b).len());
+        let r = go();
+        assert!(r.as_ref().is_err_and(|e| e.contains(why)), "{why}: {r:?}");
+        // Room for anything the refused send would have started on its own.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(threads(&a).len(), before.0, "{why}: a thread was made here");
+        assert_eq!(
+            threads(&b).len(),
+            before.1,
+            "{why}: a thread was made there"
+        );
+        assert_eq!(
+            turns_with(&turns_a, text),
+            Turns::default(),
+            "{why}: a turn ran here"
+        );
+        assert_eq!(
+            turns_with(&turns_b, text),
+            Turns::default(),
+            "{why}: a turn ran there"
+        );
+    };
+    refused("unlinked", "to nobody", &|| {
+        send(&"ab".repeat(32), "gpt-6-sol", "to nobody")
+    });
+    refused("does not offer claude", "to claude", &|| {
+        send(&key, "claude-sonnet-4-6[1m]", "to claude")
+    });
+
+    // This computer's record of a task it sent: the new thread's one child, and the task that child carries.
+    let task_of = |tid: i64| {
+        let kids: Vec<_> = threads(&a)
+            .into_iter()
+            .filter(|t| t.parent_id == Some(tid))
+            .collect();
+        assert!(kids.len() <= 1, "one task thread under {tid}: {kids:?}");
+        let kid = kids.into_iter().next()?;
+        let task = a
+            .api
+            .store
+            .lock()
+            .unwrap()
+            .remote_task(&format!("remote-{}", kid.id))
+            .unwrap()
+            .expect("the task thread carries its task");
+        Some((kid, task))
+    };
+    let state = |tid: i64| task_of(tid).map(|(_, t)| t.state);
+    let settled = |tid: i64, said: &str| {
+        let (mirror, task) = task_of(tid).expect("a task thread");
+        assert_eq!(
+            (task.state.as_str(), task.terminal_outcome.as_deref()),
+            ("completed", Some("completed")),
+            "the receipt settles the task as completed"
+        );
+        assert_eq!(task.peer_key.as_deref(), Some(key.as_str()));
+        assert_eq!(mirror.status, "done");
+        let rows = a
+            .api
+            .store
+            .lock()
+            .unwrap()
+            .messages(mirror.id, 0, 200)
+            .unwrap();
+        assert!(
+            rows.iter().all(|m| m.kind != "error"),
+            "the task thread holds an error: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|m| m.role == "agent"
+                && m.kind == "text"
+                && m.body.contains("got: ")
+                && m.body.contains(said)),
+            "the task thread holds Birch's answer: {rows:?}"
+        );
+    };
+    // Birch's member runs: one per prompt its links send, in the folder it picked.
+    let members = || -> Vec<sequence_core::store::Thread> {
+        threads(&b)
+            .into_iter()
+            .filter(|t| t.kind == "member")
+            .collect()
+    };
+    let new_member = |before: &[i64]| {
+        let fresh: Vec<_> = members()
+            .into_iter()
+            .filter(|t| !before.contains(&t.id))
+            .collect();
+        assert_eq!(fresh.len(), 1, "one member run on Birch: {fresh:?}");
+        assert_eq!(fresh[0].project.as_deref(), Some(&*work.to_string_lossy()));
+        fresh[0].clone()
+    };
+
+    // Positive control: the same send to a computer that is linked, online and offers codex runs there, to the end.
+    let said = "Your task: say hi from Birch";
+    let before: Vec<i64> = members().iter().map(|t| t.id).collect();
+    let tid: i64 = send(&key, "gpt-6-sol", said)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        matches!(
+            a.api.run_route(tid),
+            seq_shell::peers::devices::RunRoute::Machine(d) if d.key == key
+        ),
+        "the new thread is not pinned to Birch"
+    );
+    wait(|| state(tid).is_some_and(|s| s != "pending"));
+    settled(tid, said);
+    let run = new_member(&before);
+    assert_eq!(
+        run.status, "done",
+        "Birch's member run ended {}",
+        run.status
+    );
+    assert_eq!(
+        turns_with(&turns_b, said).runs,
+        1,
+        "Birch's codex ran the turn once"
+    );
+    assert_eq!(
+        turns_with(&turns_a, said).runs,
+        0,
+        "this computer ran the turn"
+    );
+    // Naming is the sender's own chat, never work Birch runs.
+    assert_eq!(turns_with(&turns_b, said).naming, 0);
+
+    // Offline: the link drops, as a network fault would, and Birch keeps running.
+    let id = |app: &crate::boot::Booted| {
+        let peers = app.api.live.get().unwrap().peers.get().unwrap();
+        peers.with(|m| Ok(m.key())).unwrap()
+    };
+    net.cut(id(&a), id(&b));
+    wait(|| birch()["online"] == false);
+    refused("offline", "while it sleeps", &|| {
+        send(&key, "gpt-6-sol", "while it sleeps")
+    });
+
+    // Recovery: the link drops while Birch runs a turn, so its receipt cannot cross; it settles once the link is back.
+    assert!(net.mend(id(&a), id(&b)));
+    wait(|| birch()["online"] == true);
+    std::fs::write(root.join("b-bin").join("hold"), "1.5").unwrap();
+    let again = "Your task: say bye from Birch";
+    let before: Vec<i64> = members().iter().map(|t| t.id).collect();
+    let tid = send(&key, "gpt-6-sol", again)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    wait(|| turns_with(&turns_b, again).runs == 1);
+    net.cut(id(&a), id(&b));
+    wait(|| {
+        members()
+            .iter()
+            .any(|t| !before.contains(&t.id) && t.status == "done")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let (mirror, task) = task_of(tid).expect("a task thread");
+    assert_eq!(task.state, "pending", "a receipt crossed a cut link");
+    assert_eq!(mirror.status, "running");
+    assert!(net.mend(id(&a), id(&b)));
+    wait(|| state(tid).is_some_and(|s| s != "pending"));
+    settled(tid, again);
+    assert_eq!(new_member(&before).status, "done");
+    assert_eq!(
+        turns_with(&turns_b, again).runs,
+        1,
+        "the receipt reran the turn"
+    );
+    assert_eq!(
+        turns_with(&turns_a, again).runs,
+        0,
+        "this computer ran the turn"
+    );
+    assert_eq!(turns_with(&turns_a, said).runs, 0);
+    stop(b);
+    stop(a);
+}
