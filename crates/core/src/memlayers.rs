@@ -2019,8 +2019,8 @@ pub(crate) use dream::{migrate as dream_migrate, SCHEMA as DREAM_SCHEMA};
 pub use dream::{Dream, DreamAsk, DreamItem, DreamSettings, ASK_LEAD, ASK_NOTES, UNUSED_DAYS};
 pub(crate) mod oplog;
 pub use oplog::{
-    git_remote_identity, project_key, project_repo, Head, Logged, MemOp, Provenance, SignedHead,
-    ThreadOwner,
+    git_remote_identity, path_key, project_key, project_repo, repo_identity, Head, Logged, MemOp,
+    Provenance, SignedHead, ThreadOwner,
 };
 mod snapshot;
 pub use snapshot::{SigCheck, SignedSnapshot, Snapshot, Trust, SNAPSHOT_EVERY};

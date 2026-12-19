@@ -420,6 +420,7 @@ mod tests {
             origin_thread_uid: None,
             origin_title: None,
             work_folder: Some(dir.to_string_lossy().into_owned()),
+            work_repo: None,
         });
 
         // Guest run (req.prompt.own == false): memory_slice is NOT pre-injected, guest rules present,

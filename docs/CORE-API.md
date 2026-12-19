@@ -609,7 +609,8 @@ blocking pool).
   `room_summary.host_device_id` or this computer if none is named. A computer missing from Devices appears as
   `Another computer`, offline.
 - A thread's project is its repository: `project_repo` of its folder's `project_key` here, or of the copy's synced
-  `project`. One git repository is one project on every computer, whatever its remote's spelling or the folder's
+  `project`. A thread started here on a linked computer's folder takes the repository that computer reported
+  (`project_remote`), else the folder's path hash. One git repository is one project on every computer, whatever its remote's spelling or the folder's
   path, so `projects` holds one `nova` with this computer's and the linked computers' threads, each naming its
   computer. `id` is `git:host/owner/repo`, `path:<hash>` (a folder with no remote: one per folder) or empty (no
   folder). `name` is the repository's last path part, a folder's name here, `Folder on <computer>` for another
@@ -675,6 +676,18 @@ or ambiguous ID cancels the request.
   @ picker supplies an entry. Removing a chip drops its entry. Missing mentions mean an empty list.
 - `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
   A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
+- `V2PromptRequest.project_remote: string | null` (default `null`) names the expected repository of a new thread's
+  folder, as its computer's `projects_list` reported it. The identity is `host/path`, including `host/repo` and
+  `host/owner/repo` (`memlayers::repo_identity`, lower case, no scheme, user, port or `.git`). A local start checks
+  the folder against this identity before creating the thread. A mismatch refuses the send and keeps the draft.
+  For a linked computer, `Store::create_thread_on` keeps the
+  thread, its computer (`run_on:<id>`), its folder there (`run_on_folder:<id>`) and this repository
+  (`run_on_repo:<id>`) in one transaction: when any part fails, no thread is made. The thread is filed under
+  `git:<it>` in the workbench, the mesh and its synced `thread` op's project. A remote task inheriting its lead's
+  folder syncs under the same identity. Text that names no repository refuses the send and makes no thread. A linked
+  checkout must fit the prompt's limits of 200 bytes for the repository and 1024 characters for the folder, each on
+  one plain line. Without a reported repository the linked thread uses the folder's path hash (`memlayers::path_key`).
+  This computer never reads another computer's folder. `Store::discard_thread` removes the three keys with the thread.
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
   run starts, checked as above. A refused mode makes no thread. Linked computers accept only the provider's default
   permission mode. A non-default pick, including one saved for a pinned thread, refuses the send before dispatch.
@@ -5755,7 +5768,12 @@ prompt's signed `PilotEnvelope`, never on a frame of its own: `origin_thread_uid
 (`Store::sync_uid("thread", id)`); `origin_title`, its title; `work_folder`, a path on the computer that runs it, sent
 only for a thread started there (New on a computer: `create_thread_on` with a `device` keeps the folder picked there
 under `run_on_folder:<thread id>` as that computer's key and the path, tab-separated, and sends it to that computer
-only). The sender keeps only the parts that pass (an id; one plain line of at most 200 characters; a one-line path), and
+only). `work_repo` is the repository that computer reported for that folder (`host/owner/repo`, kept under
+`run_on_repo:<thread id>`), sent with every prompt of that thread and only with a `work_folder`. If the checkout
+cannot be represented in full, the sender refuses the prompt. Before each run the
+computer that runs it reads its own folder's repository (`memlayers::project_key`) and refuses a folder that is no
+longer a checkout of it: nothing runs, and the asker's run fails with `The folder on that computer is no longer a
+checkout of <repo>. Open the repository there again, then start a new thread.` The sender keeps only the parts that pass (an id; one plain line of at most 200 characters; a one-line path), and
 the envelope refuses any other. A place is taken only from a member of the person's device circle, the computers the env
 channel answers: a remote link's ask runs as one with none. `SocialFrame::DeviceAsk` is an older computer's side frame:
 it is still checked and parsed, but the app sends none and reads nothing from it (it could arrive before or after its
@@ -6329,8 +6347,9 @@ A Pilot's finished reply writes that log too. `Store::log_pilot_reply(thread_id)
 
 **`SignedPilotEnvelope`, `PilotEnvelope` and presence** (`seq_peer::pilot`, re-exported from `seq_peer`). A remote Pilot or Machine run rides as an optional typed `pilot_envelope` field on `Frame::Chat` (device-circle `MessageKind::Prompt` frames only; refused with `Refusal::BadPilotEnvelope` on the host and dropped with `MemberEvent::Dropped` on members for any other kind or failed check) and is propagated onto `PeerPrompt.pilot_envelope` by `prompt::route_mentions` only after `verify_for` succeeds for the local machine's key. `Frame::Chat::run` (`Option<RunSettings>`) remains unconditionally refused (`Refusal::HostSettings`).
 
-`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`v == 1`, `body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
+`SignedPilotEnvelope` signs `b"seq-peer/v1/pilot-envelope\n" || body.as_bytes()` with strict ed25519 (`ed25519_dalek::VerifyingKey::verify_strict` via `seq_peer::id::verify`) before JSON deserialization (`body.len() <= 65536`, `sig` 128 lowercase hex chars, duplicate JSON object keys rejected). `signer` must equal the outer `SignedEnvelope.key`. Inside `body`, `chat_id` must match `env.chat_id`, `message_id` must match `env.id`, and `target_key` must match the executing machine's `KeyId` (and every mentioned chat agent must run on `target_key`). `name` is 1..=80 chars with no control or Unicode tag chars (`U+E0000..=U+E007F`); `provider` and `model` are non-empty; `instructions <= 32768` bytes; `memory_slice <= 64` entries with non-empty bodies `<= 4096` bytes; `skills <= 32`; `allowed_tools <= 64`; `origin_thread_uid` is a frame id (`device_id_ok`); `origin_title` is one plain line of at most 200 chars; no text field may contain Unicode tag chars. `mode` is `sequence_core::approval::Mode` (`ask`, `edits`, `auto`, `skip`). Optional fields and empty `skills` / `memory_slice` / `capabilities` / `active_runs` are omitted. `RunPresenceStatus` is `snake_case`: `working`, `needs_you`, `failed`, `idle`.
 
+An envelope with `work_repo` requires `v == 2` so older runners refuse it. All other envelopes use `v == 1`.
 The signed `route` for an ordinary request is `"pilot"`, `"machine"` or `"continue"`. For delegated work it is
 `{"delegate_pilot":{"depth":1}}` or `{"delegate_machine":{"depth":1}}`. Both ends require child depth 1 or 2.
 Older receivers reject these routes. A Pilot route requires a lowercase RFC 9562 UUIDv7 `pilot_id`. Other routes
@@ -6338,7 +6357,7 @@ omit it. A continuation requires `origin_thread_uid` and omits `work_folder`.
 
 ```jsonc
 // SignedPilotEnvelope on Frame::Chat::pilot_envelope and PeerPrompt::pilot_envelope (omitted when None).
-{ "v": 1,
+{ "v": 2,
   "signer": "<64 lowercase hex ed25519 KeyId>",
   "sig": "<128 lowercase hex strict ed25519 sig over \"seq-peer/v1/pilot-envelope\\n\" || body>",
   "body": "<exact UTF-8 JSON string of PilotEnvelope>" }
@@ -6350,7 +6369,7 @@ omit it. A continuation requires `origin_thread_uid` and omits `work_folder`.
   "allowed_tools": ["Read", "Bash"], "skills": ["review"],
   "memory_slice": [{ "scope": "project", "key": "tone", "body": "direct" }],
   "origin_thread": 42, "origin_thread_uid": "ab12-t1", "origin_title": "Fix the site",
-  "work_folder": "/tmp/nova" }
+  "work_folder": "/tmp/nova", "work_repo": "github.com/acme/widget" }
 // MemorySliceEntry is scope, key, body only (all non-empty; no secrets).
 // PresenceEvent. capabilities is Vec<String> (opaque tokens). It is not MachineCapabilities.
 { "device_id": "01234567-89ab-7cde-8f01-23456789abce",

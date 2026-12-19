@@ -139,7 +139,7 @@ impl Api {
         preview: Option<i64>,
     ) -> R<V2MeshThreads> {
         // A thread number can be reused. Never join old titles or folders to a new routing table.
-        let (updated, routes) = self.reads(|s| -> R<_> {
+        let (updated, routes, elsewhere) = self.reads(|s| -> R<_> {
             let before = s.change_mark().map_err(crate::e)?;
             let updated = (snap.change_mark != Some(before))
                 .then(|| crate::sidebar::build_sidebar_snapshot(s));
@@ -171,10 +171,17 @@ impl Api {
             } else {
                 s.thread_routes().map_err(crate::e)?
             };
+            // Threads started on another computer's folder: that computer's repository, never this disk's.
+            let elsewhere: HashMap<i64, (String, String)> = (routes.keys())
+                .filter_map(|&id| {
+                    let there = s.run_on_project(id).ok()??;
+                    Some((id, (there.folder, there.project)))
+                })
+                .collect();
             if before != s.change_mark().map_err(crate::e)? {
                 return Err("Threads changed while checking their computers. Try again.".into());
             }
-            Ok((updated, routes))
+            Ok((updated, routes, elsewhere))
         })?;
         let snap = updated.as_ref().unwrap_or(snap);
         if !machines.iter().any(|m| m.this) {
@@ -206,10 +213,14 @@ impl Api {
                 eligible && routes.contains_key(&t.id)
             })
             .collect();
+        let started_elsewhere = |t: &sequence_core::store::Thread| {
+            (elsewhere.get(&t.id))
+                .filter(|(folder, _)| t.project.as_deref() == Some(folder.as_str()))
+        };
         // This computer's folders by their repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = rows
             .iter()
-            .filter(|t| routes[&t.id].owner.is_none())
+            .filter(|t| routes[&t.id].owner.is_none() && started_elsewhere(t).is_none())
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -257,8 +268,8 @@ impl Api {
                 },
             };
             let machine = &machines[at];
-            let (id, folder) = match owner {
-                Some(o) => (
+            let (id, folder) = match (owner, started_elsewhere(t)) {
+                (Some(o), _) => (
                     o.project
                         .as_deref()
                         .map(project_repo)
@@ -266,7 +277,10 @@ impl Api {
                         .to_string(),
                     None,
                 ),
-                None => match t
+                (None, Some((folder, key))) => {
+                    (project_repo(key).to_string(), Some(folder.as_str()))
+                }
+                (None, None) => match t
                     .project
                     .as_deref()
                     .and_then(|f| repos.get(f).map(|r| (r, f)))
@@ -632,6 +646,53 @@ mod tests {
         assert_eq!(
             (loose.workspace.as_str(), loose.folder.as_str()),
             ("notes", notes.as_str())
+        );
+    }
+
+    /// A thread started here on another computer's checkout is filed under the repository that computer reported, never
+    /// by what the same path holds here; with none reported, by the path's hash.
+    #[test]
+    fn a_thread_started_on_another_computers_checkout_is_filed_by_its_reported_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = repo(dir.path(), "comet", "git@github.com:else/other.git");
+        let store = Store::memory_db().unwrap();
+        let reported = store
+            .create_thread_on(
+                "Reported",
+                "claude",
+                "chat",
+                Some(&other),
+                "pc-key",
+                Some("git:github.com/acme/comet"),
+            )
+            .unwrap();
+        let unreported = store
+            .create_thread_on("Unreported", "claude", "chat", Some(&other), "pc-key", None)
+            .unwrap();
+        let api = api(store);
+        let got = api
+            .mesh_threads_with(vec![
+                machine("mac-key", "Mac", true, true, 0),
+                machine("pc-key", "PC", false, true, 0),
+            ])
+            .unwrap();
+        let project_of = |id: i64| {
+            got.projects
+                .iter()
+                .find(|p| p.threads.iter().any(|t| t.thread_id == id.to_string()))
+                .map(|p| p.id.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(project_of(reported), "git:github.com/acme/comet");
+        assert_eq!(
+            project_of(unreported),
+            sequence_core::memlayers::path_key(&other)
+        );
+        assert!(
+            got.projects
+                .iter()
+                .all(|p| p.id != "git:github.com/else/other"),
+            "this computer's reading of the path"
         );
     }
 

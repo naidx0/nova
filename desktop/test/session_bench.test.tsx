@@ -48,7 +48,9 @@ test("a guest's workbench reads Files, Changes and a file through the session, a
   // The guest's scope carries no folder of this computer, and the lists the window keeps go the same way.
   // Copies have no local project either. Guests still list files through their session.
   const app = source("src/main.tsx");
-  assert.ok(app.includes('project: guest || copied ? undefined : project || home.projects[0]?.path, session: guest || undefined'));
+  // New chats use the displayed checkout. Existing hosts keep their project and guests still have none.
+  assert.ok(app.includes('const activeProject = newThread ? localPath : project || home.projects[0]?.path;'));
+  assert.ok(app.includes('project: guest || copied ? undefined : activeProject, session: guest || undefined'));
   assert.ok(app.includes('via("changes", scope)') && app.includes('via("files", scope)'));
   const bench = source("src/workbench.tsx");
   assert.ok(bench.includes('host.thread === scope.thread && !scope.session'));
