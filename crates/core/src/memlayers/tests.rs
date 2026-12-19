@@ -2651,6 +2651,83 @@ mod oplog {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn git_identity_rejects_local_paths_even_with_a_colon_or_host() {
+        let identities: Vec<_> = [
+            "C:/qa/folders/demo.git",
+            r"C:\qa\folders\demo.git",
+            "d:folders/demo.git",
+            "../folders/demo.git",
+            "./folders/demo.git",
+            "folders/demo.git",
+            "folders/qa:demo.git",
+            "/Users/qa/demo.git",
+            "~/folders/demo.git",
+            "//server/share/demo.git",
+            "file:///Users/qa/demo.git",
+            "file://localhost/Users/qa/demo.git",
+            "FILE:/Users/qa/demo.git",
+            "file:../folders/demo.git",
+        ]
+        .into_iter()
+        .filter_map(crate::memlayers::git_remote_identity)
+        .collect();
+        assert!(identities.is_empty(), "{identities:?}");
+    }
+
+    #[test]
+    fn git_identity_discards_query_and_fragment_before_normalizing() {
+        for url in [
+            "https://example.org/qa/demo.git?view=short#top",
+            "https://example.org/qa/demo.git/#top",
+            "git://example.org:9418/qa/demo.git",
+            "ssh://git@example.org:22/qa/demo.git",
+            "example.org:qa/demo.git",
+        ] {
+            assert_eq!(
+                crate::memlayers::git_remote_identity(url).as_deref(),
+                Some("example.org/qa/demo"),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn git_identity_uses_only_urls_in_named_remote_sections() {
+        let dir = tmp_dir("remoteconfig");
+        let git = dir.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        let key = |config: &str| {
+            std::fs::write(git.join("config"), config).unwrap();
+            project_key(&dir.to_string_lossy())
+        };
+        let local = key("");
+        assert!(local.starts_with("path:"));
+        let unrelated = "[submodule \"lib\"]\nurl = https://example.org/qa/lib.git\n";
+        assert_eq!(key(unrelated), local);
+        assert_eq!(
+            key(&format!("{unrelated}[remote \"upstream\"]\nurl = https://example.org/qa/demo.git?view=short#top\n")),
+            "git:example.org/qa/demo"
+        );
+        assert_eq!(
+            key("[remote \"origin\"]\nfetch = refs/heads/*\n[remotehelper \"demo\"]\nurl = git@example.org:qa/lib.git\n"),
+            local
+        );
+        assert_eq!(
+            key("[remote \"origin\"]\nurl = C:/qa/folders/demo.git\n"),
+            local
+        );
+        assert_eq!(
+            key("[remote \"origin\"]\nurl = \"C:/qa/folders/demo.git\"\n"),
+            local
+        );
+        assert_eq!(
+            key("[Remote \"origin\"]\nURL = \"https://example.org/qa/demo.git\" ; mirror\n"),
+            "git:example.org/qa/demo"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// One repository however its remote is spelled (ssh, https with a user, port or `.git`, scp-like), and the
     /// repository of a project key whatever folder inside it. Another repository, or no URL, is not it.
     #[test]

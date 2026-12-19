@@ -198,19 +198,7 @@ pub fn project_key(folder: &str) -> String {
             Err(_) => continue,
         };
         let text = std::fs::read_to_string(config).unwrap_or_default();
-        let mut origin = false;
-        let mut urls = vec![];
-        for line in text.lines().map(str::trim) {
-            if line.starts_with('[') {
-                origin = line == "[remote \"origin\"]";
-            } else if let Some(u) = line.strip_prefix("url").map(str::trim_start) {
-                if let Some(u) = u.strip_prefix('=') {
-                    urls.push((!origin, u.trim().to_string()));
-                }
-            }
-        }
-        crate::sort::by_key(&mut urls, |u| u.0);
-        let Some(remote) = urls.first().and_then(|(_, u)| remote(u)) else {
+        let Some(remote) = config_remote(&text).and_then(remote) else {
             break;
         };
         let inner = norm(&path.strip_prefix(dir).unwrap_or(path).to_string_lossy());
@@ -240,14 +228,60 @@ pub fn project_repo(key: &str) -> &str {
     }
 }
 
-/// `https://user@Host:443/Owner/Repo.git` and `git@host:owner/repo` alike as `host/owner/repo`.
+fn config_remote(text: &str) -> Option<&str> {
+    let mut section = None;
+    let mut first = None;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = remote_section(line);
+            continue;
+        }
+        let (Some(name), Some((key, value))) = (section, line.split_once('=')) else {
+            continue;
+        };
+        if !key.trim_end().eq_ignore_ascii_case("url") {
+            continue;
+        }
+        let value = value.trim();
+        let url = match value.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"')?.0,
+            None => value.split([';', '#']).next()?.trim_end(),
+        };
+        if name == "origin" {
+            return Some(url);
+        }
+        first.get_or_insert(url);
+    }
+    first
+}
+
+fn remote_section(line: &str) -> Option<&str> {
+    let section = line.strip_prefix('[')?.strip_suffix(']')?.trim();
+    let (kind, name) = section.split_once(char::is_whitespace)?;
+    let name = name.trim_start().strip_prefix('"')?.strip_suffix('"')?;
+    (kind.eq_ignore_ascii_case("remote") && !name.is_empty()).then_some(name)
+}
+
+/// Only network URLs and scp-like remotes can supply a portable identity.
 fn remote(url: &str) -> Option<String> {
-    let rest = match url.split_once("://") {
-        Some((_, r)) => r.to_string(),
-        None => url.replacen(':', "/", 1),
+    let url = url.split(['?', '#']).next()?;
+    let (prefix, rest) = url.split_once(':')?;
+    let (authority, path) = if let Some(rest) = rest.strip_prefix("//") {
+        match prefix.to_ascii_lowercase().as_str() {
+            "https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git" => rest.split_once('/')?,
+            _ => return None,
+        }
+    } else {
+        // A drive letter is ambiguous even for drive-relative paths like C:repo.
+        if prefix.len() <= 1 || prefix.eq_ignore_ascii_case("file") || rest.starts_with(':') {
+            return None;
+        }
+        (prefix, rest)
     };
-    let (host, path) = rest.split_once('/')?;
-    let host = host.rsplit('@').next()?.split(':').next()?;
+    if authority.contains(['/', '\\', '"']) || authority.contains(char::is_whitespace) {
+        return None;
+    }
+    let host = authority.rsplit('@').next()?.split(':').next()?;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}").to_lowercase())
