@@ -10,7 +10,7 @@ export function preventRepeat(e: React.KeyboardEvent) {
 
 export function useAnswer(thread: string, id: string, refresh: () => void) {
   const question = queries.answer(thread, id);
-  const state = useSyncExternalStore(question.subscribe, question.getSnapshot);
+  const state = useSyncExternalStore(question.subscribe, question.getSnapshot, question.getSnapshot);
   const answer = async (response: Response) => {
     const attempt = question.begin();
     if (!attempt) return;
