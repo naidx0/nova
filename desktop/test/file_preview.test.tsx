@@ -738,7 +738,8 @@ if (process.platform === "win32") test("failed Windows handler metadata never re
   const script = source("output.cjs");
   const loop = script.slice(script.indexOf("    var apps = new System.Collections"), script.indexOf("    return apps.ToArray();"));
   assert.ok(loop.includes("items.Next("));
-  const result = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+  const exe = join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const result = execFileSync(exe, ["-NoProfile", "-NonInteractive", "-Command", `
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
