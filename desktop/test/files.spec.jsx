@@ -16,7 +16,8 @@ vi.mock("@xterm/xterm", () => ({ Terminal: class {
 } }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
 const { TerminalTool } = await import("../src/action_runs");
-const { ActionsButton, runs } = await import("../src/actions");
+const { notice } = await import("../src/message_base");
+const { ActionsButton, askSetup, runs } = await import("../src/actions");
 const { Browser, Files } = await import("../src/workbench");
 
 let files, host, root, scrolled;
@@ -273,6 +274,28 @@ test.each(["resolve", "reject"])("a late Actions list cannot replace or erase th
   expect(host.querySelector(".actionApprove")).toBeTruthy();
   await showActions("3");
   expect(host.querySelector(".actionApprove")).toBeNull();
+});
+
+test.each(["stay", "switch"])("worktree setup asks only in the chat where Open was clicked (%s)", async (visit) => {
+  const pending = Promise.withResolvers();
+  const raised = vi.spyOn(notice, "needsYou").mockImplementation(() => {});
+  onTestFinished(() => raised.mockRestore());
+  window.nova.call.mockImplementation(async (method, args) =>
+    args.thread === "1" ? pending.promise : projectActions("Build"));
+  await showActions("4");
+  askSetup({ thread: "1", folder: "/worktree", name: "Prepare", command: "npm install" });
+  await showActions("2");
+  const open = raised.mock.calls[0][2];
+  open();
+  expect(window.nova.call).toHaveBeenLastCalledWith("actions.list", { thread: "1" });
+  if (visit === "switch") await showActions("3");
+  await act(async () => pending.resolve({
+    folder: "/worktree", runs: [],
+    actions: [{ name: "Prepare", command: "npm ci", kind: "setup", trusted: true }],
+  }));
+  expect(window.nova.call.mock.calls.every(([method]) => method === "actions.list")).toBe(true);
+  if (visit === "switch") expect(host.querySelector(".actionApprove")).toBeNull();
+  else expect(host.querySelector(".actionCommand")?.textContent).toBe("npm ci");
 });
 
 test.each(["approval", "run"])("an old action's late %s cannot open over a different thread", async (reply) => {

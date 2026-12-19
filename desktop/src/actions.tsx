@@ -312,13 +312,17 @@ export function Approve({ action, run, close }: { action: ProjectAction; run: ()
 export function askSetup(p: { thread?: string; folder?: string; name?: string; command?: string }) {
   if (!p.thread || !p.folder || !p.name || !p.command) return;
   const { thread, folder, name } = p;
-  notice.needsYou("needs-you", "Set up the new worktree?", () =>
+  notice.needsYou("needs-you", "Set up the new worktree?", () => {
+    // Open can come from another project. Only that visit may show the reply.
+    const owner = asker;
     void rpc("actions.list", { thread }).then(
       (list) => {
+        if (owner !== asker) return;
         const action = list.actions.find((a) => a.name === name);
         if (action) asked({ scope: { thread }, folder, action });
         else failed("Could not find " + name, "The project no longer offers it.");
       },
       (err) => failed("Could not read " + name, err),
-    ));
+    );
+  });
 }
