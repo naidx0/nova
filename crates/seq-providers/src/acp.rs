@@ -1184,6 +1184,7 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
             reasoning_tokens: 0,
             context_tokens: u.used,
             context_window: u.size,
+            calls: Default::default(),
             cost_micro_usd: None,
         }),
         _ => None,

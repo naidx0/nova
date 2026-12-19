@@ -225,6 +225,7 @@ async fn the_pump_stamps_every_usage_row_with_the_runs_class() {
                     reasoning_tokens: 0,
                     context_tokens: 0,
                     context_window: 0,
+                    calls: Default::default(),
                     cost_micro_usd: None,
                 })
                 .unwrap();
@@ -1804,6 +1805,7 @@ async fn a_warm_session_whose_process_ended_is_closed_not_reused() {
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     };
     tx.send(usage).await.unwrap();

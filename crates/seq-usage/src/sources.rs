@@ -188,7 +188,11 @@ pub fn codex_line(line: &str, st: &mut CodexState, account_id: &str) -> Vec<Code
                     sidechain: false,
                     agent_id: String::new(),
                     source: Source::Log,
-                    request_id: String::new(),
+                    request_id: if total > 0 && !st.session.is_empty() {
+                        format!("codex:{}:{total}", st.session)
+                    } else {
+                        String::new()
+                    },
                     task_class: crate::RunClass::Unknown,
                 }));
             }

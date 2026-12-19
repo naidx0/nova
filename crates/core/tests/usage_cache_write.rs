@@ -11,6 +11,7 @@ fn usage(read: u64, write: u64) -> AgentEvent {
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     }
 }

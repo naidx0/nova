@@ -1393,6 +1393,7 @@ async fn a_runs_cache_writes_are_stored_and_priced() {
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     })
     .await

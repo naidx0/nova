@@ -639,7 +639,7 @@ async fn codex_token_usage_is_one_usage_event_per_model_call() {
         .iter()
         .filter(|e| matches!(e, AgentEvent::Usage { .. }))
         .collect();
-    let call = |input, output, cached, reasoning, context| AgentEvent::Usage {
+    let call = |input, output, cached, reasoning, context, total| AgentEvent::Usage {
         input_tokens: input,
         output_tokens: output,
         cache_read_tokens: cached,
@@ -647,13 +647,18 @@ async fn codex_token_usage_is_one_usage_event_per_model_call() {
         reasoning_tokens: reasoning,
         context_tokens: context,
         context_window: 272_000,
+        calls: [(
+            format!("codex:{}:{total}", s.id().unwrap()),
+            [input, output, 0, cached, reasoning],
+        )]
+        .into(),
         cost_micro_usd: None,
     };
     assert_eq!(
         usage,
         [
-            &call(400, 450, 800, 300, 1200),
-            &call(100, 100, 1900, 0, 2000)
+            &call(400, 450, 800, 300, 1200, 1650),
+            &call(100, 100, 1900, 0, 2000, 3750)
         ]
     );
     assert_eq!(

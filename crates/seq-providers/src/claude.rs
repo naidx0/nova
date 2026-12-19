@@ -842,6 +842,7 @@ fn place_of(
 const SIGNED_OUT: &str = "auth:signed_out";
 /// Where [`map_assistant`] keeps the id of the assistant message whose text was shown last in this turn.
 const SAID: &str = "text:said";
+const USAGE_CALLS: &str = "usage:calls";
 /// Where [`map_partial`] keeps the message whose text streams as partial messages: its `id`, and its text `blocks` in
 /// the order they started, each with its `index`, the `text` its deltas carried, and whether its whole line has come
 /// (`whole`).
@@ -939,9 +940,18 @@ fn map_event(
         Some("result") => {
             pending.lock().unwrap().remove(SAID);
             pending.lock().unwrap().remove(STREAMED);
+            let mut reported = pending.lock().unwrap().remove(USAGE_CALLS);
             let mut out = AgentEvent::parse_lines(line);
             for e in &mut out {
-                if let AgentEvent::Usage { context_window, .. } = e {
+                if let AgentEvent::Usage {
+                    context_window,
+                    calls,
+                    ..
+                } = e
+                {
+                    if let Some(value) = reported.take() {
+                        *calls = serde_json::from_value(value).unwrap_or_default();
+                    }
                     *context_window = v["modelUsage"]
                         .as_object()
                         .and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())
@@ -985,6 +995,32 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
         return vec![];
     }
     let sub_agent = !v["parent_tool_use_id"].is_null();
+    // Claude emits one assistant line per block. The last usage of each message replaces its earlier counts.
+    if let (false, Some(id), Some(usage)) = (
+        sub_agent,
+        v.pointer("/message/id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty()),
+        v.pointer("/message/usage").filter(|u| u.is_object()),
+    ) {
+        let n = |k: &str| usage[k].as_u64().unwrap_or(0);
+        let reasoning = usage
+            .pointer("/output_tokens_details/thinking_tokens")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| n("thinking_tokens"));
+        let counts = json!([
+            n("input_tokens"),
+            n("output_tokens"),
+            n("cache_creation_input_tokens"),
+            n("cache_read_input_tokens"),
+            reasoning
+        ]);
+        pending
+            .lock()
+            .unwrap()
+            .entry(USAGE_CALLS.into())
+            .or_insert_with(|| json!({}))[id] = counts;
+    }
     let mut out = vec![];
     for c in v
         .pointer("/message/content")

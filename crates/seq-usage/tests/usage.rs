@@ -1083,6 +1083,17 @@ fn log_row_first_then_run_row_counts_the_request_once() {
 }
 
 #[test]
+fn partial_call_evidence_keeps_the_whole_turn() {
+    let run = run_usage("s", ms("2026-10-21T12:00:00Z"), None);
+    for counts in [[100, 49, 0, 0, 0], [100, 50, 0, 0, 1], [99, 51, 0, 0, 0]] {
+        let u = Usage::memory(UTC()).unwrap();
+        u.insert_turn(run.clone(), &[("one".into(), counts)].into())
+            .unwrap();
+        assert_eq!(u.events(0, None).unwrap(), [run.clone().into_event()]);
+    }
+}
+
+#[test]
 fn nearby_distinct_messages_keep_their_usage_and_class() {
     let ts = ms("2026-10-21T12:00:00Z");
     for log_first in [false, true] {

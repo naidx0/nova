@@ -343,7 +343,7 @@ impl EvFields for AggEv {
     }
 }
 
-/// Two rows for the same session within this many ms are one request when neither has a request id.
+/// Maximum gap for matching identical call counters when a feed lacks a request id.
 pub const RUN_LOG_WINDOW_MS: i64 = 10_000;
 
 /// One person's usage on one account ([`Usage::by_speaker`]): `speaker` is who asked (`None`: the device's owner), the
@@ -1465,12 +1465,13 @@ pub fn by_class(evs: &[UsageEvent]) -> Vec<ClassRow> {
 
 /// `ts BETWEEN` (not `ABS(ts-?6)<=?7`, which no index can seek) lets the `(session_id, ts)` index answer the session
 /// branch with a range seek, so an insert does not walk every earlier row of its session.
-const OTHER_FEED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM usage_events WHERE provider=?1 AND account_id=?2 AND source<>?3 AND (
-               (?4<>'' AND request_id=?4) OR (?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7)))";
-
-/// Gives the run's class to the rows of the other feed that count the same request (same match as [`OTHER_FEED_SQL`]).
-const ADOPT_CLASS_SQL: &str = "UPDATE usage_events SET task_class=?8 WHERE provider=?1 AND account_id=?2 AND source<>?3 AND task_class='unknown' AND (
-               (?4<>'' AND request_id=?4) OR (?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7))";
+const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2 AND source<>?3 AND (
+    (?4<>'' AND request_id=?4) OR
+    (?1='codex' AND ?4<>'' AND dedupe_key=?4) OR
+    ((?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log'))) AND ?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
+        AND model=?8 AND input=?9 AND output=?10 AND cache_write=?11 AND cache_read=?12 AND reasoning=?13
+        AND sidechain=?14 AND agent_id=?15))
+    ORDER BY (request_id=?4 AND ?4<>'') DESC, id LIMIT 1";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -2024,30 +2025,72 @@ impl Usage {
         self.insert(&r.into_event())
     }
 
-    /// Does a row from the *other* feed (run vs log) already count this request?
-    ///
-    /// Dedupe rule between a run row and a log row (either arrival order, first one wins):
-    /// same provider and account, different `source`, and either
-    ///  1. both carry a non-empty `request_id` and the ids are equal (Claude `message.id`), or
-    ///  2. the session ids are equal and non-empty and the timestamps are within
-    ///     [`RUN_LOG_WINDOW_MS`] (used when a side has no request id, e.g. Codex rollouts).
-    ///
-    /// Known limit: a run's `result.usage` is a turn total, so with rule 2 only the log rows inside
-    /// the window are matched; earlier per-message log rows of a long turn still count on their own.
-    fn counted_by_other_feed(&self, e: &UsageEvent) -> Result<bool> {
-        Ok(self.db.query_row(
-            OTHER_FEED_SQL,
-            params![
-                e.provider,
-                e.account_id,
-                enum_str(&e.source),
-                e.request_id,
-                e.session_id,
-                e.ts,
-                RUN_LOG_WINDOW_MS
-            ],
-            |r| r.get::<_, bool>(0),
-        )?)
+    /// Keep the turn total unless the identified calls account for every counter, including reasoning.
+    /// Each call can then meet its own log row, even when only part of the transcript arrived first.
+    pub fn insert_turn(
+        &self,
+        run: RunUsage,
+        calls: &std::collections::BTreeMap<String, [u64; 5]>,
+    ) -> Result<()> {
+        let expected = [
+            run.input,
+            run.output,
+            run.cache_write,
+            run.cache_read,
+            run.reasoning,
+        ];
+        let mut totals = [0u128; 5];
+        for counts in calls.values() {
+            for (sum, count) in totals.iter_mut().zip(counts) {
+                *sum += u128::from(*count);
+            }
+        }
+        if calls.is_empty() || calls.contains_key("") || totals != expected.map(u128::from) {
+            return self.insert_run(run).map(|_| ());
+        }
+        let tx = self.db.unchecked_transaction()?;
+        for (id, &[input, output, cache_write, cache_read, reasoning]) in calls {
+            self.insert_run(RunUsage {
+                request_id: Some(id.clone()),
+                input,
+                output,
+                cache_write,
+                cache_read,
+                reasoning,
+                ..run.clone()
+            })?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A shared id wins at any distance. Without one, require matching counters and model in the
+    /// same session and window. Conflicting ids always mean different calls.
+    fn counted_by_other_feed(&self, e: &UsageEvent) -> Result<Option<i64>> {
+        Ok(self
+            .db
+            .prepare_cached(OTHER_FEED_SQL)?
+            .query_row(
+                params![
+                    e.provider,
+                    e.account_id,
+                    enum_str(&e.source),
+                    e.request_id,
+                    e.session_id,
+                    e.ts,
+                    RUN_LOG_WINDOW_MS,
+                    e.model,
+                    e.input,
+                    e.output,
+                    e.cache_write,
+                    e.cache_read,
+                    e.reasoning,
+                    e.sidechain,
+                    e.agent_id
+                ],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     /// The query plan of the cross-feed duplicate check (a test asserts it never scans the table: on the
@@ -2059,7 +2102,23 @@ impl Usage {
             .prepare(&format!("EXPLAIN QUERY PLAN {OTHER_FEED_SQL}"))?;
         let rows = st
             .query_map(
-                params!["claude", "a", "log", "r", "s", 0i64, RUN_LOG_WINDOW_MS],
+                params![
+                    "claude",
+                    "a",
+                    "log",
+                    "r",
+                    "s",
+                    0i64,
+                    RUN_LOG_WINDOW_MS,
+                    "m",
+                    1,
+                    2,
+                    3,
+                    4,
+                    5,
+                    false,
+                    ""
+                ],
                 |r| r.get::<_, String>(3),
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2121,24 +2180,14 @@ impl Usage {
 
     /// Insert one event (live runs use this too). Returns false when it was a duplicate.
     pub fn insert(&self, e: &UsageEvent) -> Result<bool> {
-        if self.counted_by_other_feed(e)? {
-            // The request is already one row, from the other feed. A log row knows no class, so the run that made the
-            // request gives its class to that row instead of leaving it unknown (never a second row).
-            if e.task_class != RunClass::Unknown {
-                self.db.execute(
-                    ADOPT_CLASS_SQL,
-                    params![
-                        e.provider,
-                        e.account_id,
-                        enum_str(&e.source),
-                        e.request_id,
-                        e.session_id,
-                        e.ts,
-                        RUN_LOG_WINDOW_MS,
-                        e.task_class.as_str()
-                    ],
-                )?;
-            }
+        if let Some(id) = self.counted_by_other_feed(e)? {
+            // Keep the first row's price and give only that row the run's class and any missing identity.
+            self.db.execute(
+                "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
+                 request_id=CASE WHEN request_id='' THEN ?3 ELSE request_id END
+                 WHERE id=?1 AND ((task_class='unknown' AND ?2<>'unknown') OR (request_id='' AND ?3<>''))",
+                params![id, e.task_class.as_str(), e.request_id],
+            )?;
             return Ok(false);
         }
         let day = self.day(e.ts);

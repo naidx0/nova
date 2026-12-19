@@ -344,6 +344,9 @@ pub enum AgentEvent {
         context_tokens: u64,
         #[serde(default)]
         context_window: u64,
+        /// Local reconciliation only. Each call id maps to input, output, cache writes, cache reads and reasoning.
+        #[serde(skip)]
+        calls: std::collections::BTreeMap<String, [u64; 5]>,
         /// What the provider says the turn cost, in millionths of a US dollar (Claude `result.total_cost_usd`); `None` when it
         /// does not say, never a guess.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -479,7 +482,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
             "turn/plan/updated" => Some(AgentEvent::Plan {
                 items: codex_plan_items(params),
             }),
-            "thread/tokenUsage/updated" => codex_usage(params.get("tokenUsage")?),
+            "thread/tokenUsage/updated" => codex_usage(params),
             "thread/started" => Some(AgentEvent::Session {
                 session_id: params
                     .pointer("/thread/id")
@@ -625,6 +628,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                         + lg("cache_read_input_tokens")
                         + lg("cache_creation_input_tokens"),
                     context_window: 0,
+                    calls: Default::default(),
                     cost_micro_usd: v
                         .get("total_cost_usd")
                         .and_then(Value::as_f64)
@@ -653,6 +657,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                 reasoning_tokens: g("reasoning_output_tokens"),
                 context_tokens: 0,
                 context_window: 0,
+                calls: Default::default(),
                 cost_micro_usd: None,
             })
         }
@@ -751,16 +756,35 @@ pub fn edit_patch(tool: &str, input: &Value) -> Option<(String, u32, u32)> {
 /// The usage of Codex's last model call (app-server `thread/tokenUsage/updated`: `last` is that call, `total` the thread's
 /// sum so far). Codex counts cached input inside `inputTokens`; here it is the cache reads and the input is the rest, as
 /// for Claude and for Codex's own logs (seq-usage `codex_line`). The context is the call's whole prompt.
-fn codex_usage(usage: &Value) -> Option<AgentEvent> {
+fn codex_usage(params: &Value) -> Option<AgentEvent> {
+    let usage = params.get("tokenUsage")?;
     let last = usage.get("last")?;
     let g = |k: &str| last.get(k).and_then(Value::as_u64).unwrap_or(0);
     let (input, cached) = (g("inputTokens"), g("cachedInputTokens"));
+    let input_tokens = input.saturating_sub(cached);
+    let output = g("outputTokens");
+    let reasoning = g("reasoningOutputTokens");
+    let mut calls = std::collections::BTreeMap::new();
+    // The rollout uses the same thread and cumulative count for this call, even on a limits-only repeat.
+    if let (Some(thread), Some(total)) = (
+        params["threadId"].as_str().filter(|s| !s.is_empty()),
+        usage
+            .pointer("/total/totalTokens")
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0),
+    ) {
+        calls.insert(
+            format!("codex:{thread}:{total}"),
+            [input_tokens, output, 0, cached, reasoning],
+        );
+    }
     Some(AgentEvent::Usage {
-        input_tokens: input.saturating_sub(cached),
-        output_tokens: g("outputTokens"),
+        calls,
+        input_tokens,
+        output_tokens: output,
         cache_read_tokens: cached,
         cache_creation_tokens: 0,
-        reasoning_tokens: g("reasoningOutputTokens"),
+        reasoning_tokens: reasoning,
         context_tokens: input,
         context_window: usage
             .get("modelContextWindow")
@@ -2437,6 +2461,7 @@ mod tests {
                 reasoning_tokens: 300,
                 context_tokens: 1200,
                 context_window: 272_000,
+                calls: [("codex:t:9000".into(), [400, 450, 0, 800, 300])].into(),
                 cost_micro_usd: None,
             }
         );
