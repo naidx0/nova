@@ -2131,6 +2131,7 @@ pub(crate) mod tests {
     /// Computer 2 as computer 1 admitted it: bound, with the circle taken, so computer 1 may use Connect on it. Its
     /// store is a file, so a second thread reads it through a connection of its own, as the app's registry reads do.
     struct Pair {
+        mail: SentMail,
         _dir: tempfile::TempDir,
         db: std::path::PathBuf,
         port: u16,
@@ -2201,6 +2202,7 @@ pub(crate) mod tests {
                 .bound
         );
         Pair {
+            mail,
             _dir: dir,
             db,
             port,
@@ -2220,8 +2222,10 @@ pub(crate) mod tests {
             .is_ok()
     }
 
-    /// The registry's answer to `/v1/machines` arrives late: the call is made, then held until released.
+    /// The registry's answer arrives late: the call is made, then held until released.
     struct Late {
+        path: &'static str,
+        refuse: bool,
         inner: TcpId,
         reached: std::sync::mpsc::Sender<()>,
         release: Mutex<std::sync::mpsc::Receiver<()>>,
@@ -2235,11 +2239,106 @@ pub(crate) mod tests {
             body: Option<&serde_json::Value>,
         ) -> Result<(u16, String), String> {
             let answer = self.inner.call(method, url, token, body);
-            if url.ends_with("/v1/machines") {
+            if self.path == "/v1/session/bind" && url.ends_with("/v1/session") {
+                // Make the old status take the bind path even though the fixture is already active.
+                let (code, body) = answer?;
+                let mut v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                v["machine"] = serde_json::Value::Null;
+                return Ok((code, v.to_string()));
+            }
+            if url.ends_with(self.path) {
                 self.reached.send(()).unwrap();
                 self.release.lock().unwrap().recv().unwrap();
+                if self.refuse {
+                    return Ok((401, String::new()));
+                }
             }
             answer
+        }
+    }
+
+    fn refused_status(path: &'static str, replace: bool) {
+        let x = admitted_pair();
+        let store = Store::open(&x.db).unwrap();
+        let http = TcpId(x.port);
+        let peers = Some(&x.peers2);
+        let (tx, reached) = std::sync::mpsc::channel();
+        let (release, rx) = std::sync::mpsc::channel();
+        let late = Late {
+            path,
+            refuse: true,
+            inner: TcpId(x.port),
+            reached: tx,
+            release: Mutex::new(rx),
+        };
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                let db = Store::open_read_only(&x.db).unwrap();
+                status(&db, &x.sec2, &x.kv2, &late, peers)
+            });
+            reached
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            let old = token(&x.sec2).unwrap();
+            if replace {
+                signin_start(&store, &http, "rae@example.com").unwrap();
+                let fresh = signin_finish(
+                    &store,
+                    &x.sec2,
+                    &x.kv2,
+                    &http,
+                    &NoEvents,
+                    peers,
+                    "rae@example.com",
+                    &code(&x.mail),
+                )
+                .unwrap();
+                assert!(fresh.signed_in && fresh.bound);
+            }
+            let current = token(&x.sec2).unwrap();
+            release.send(()).unwrap();
+            let result = read.join().unwrap();
+            if replace {
+                assert!(current != old);
+                assert!(
+                    token(&x.sec2).unwrap() == current,
+                    "{path} deleted the replacement"
+                );
+                assert!(watching(&x.peers2) && connects(&x.peers2, x.k1));
+                assert!(
+                    result.is_err(),
+                    "the monitor must not publish a stale status"
+                );
+                let next = status(&store, &x.sec2, &x.kv2, &http, peers).unwrap();
+                assert!(next.signed_in && next.bound);
+            } else {
+                let s = result.unwrap();
+                assert!(!s.signed_in && !s.bound);
+                assert!(!has_session(&x.sec2));
+                assert!(!watching(&x.peers2) && !connects(&x.peers2, x.k1));
+            }
+        });
+    }
+
+    #[test]
+    fn stale_session_401_preserves_the_new_login() {
+        refused_status("/v1/session", true);
+    }
+
+    #[test]
+    fn stale_machines_401_preserves_the_new_login() {
+        refused_status("/v1/machines", true);
+    }
+
+    #[test]
+    fn stale_bind_401_preserves_the_new_login() {
+        refused_status("/v1/session/bind", true);
+    }
+
+    #[test]
+    fn current_401_ends_the_session_and_admission() {
+        for path in ["/v1/session", "/v1/machines", "/v1/session/bind"] {
+            refused_status(path, false);
         }
     }
 
@@ -2254,6 +2353,8 @@ pub(crate) mod tests {
             let (reached_tx, reached) = std::sync::mpsc::channel();
             let (release, release_rx) = std::sync::mpsc::channel();
             let late = Late {
+                path: "/v1/machines",
+                refuse: false,
                 inner: TcpId(x.port),
                 reached: reached_tx,
                 release: Mutex::new(release_rx),
