@@ -59,8 +59,9 @@ test("a file chip opens its file in Files, and code with no project files stays 
   const text = "Open `drone-rl-3d/environment.html`, see `src/app.ts:42`, with no `package.json`.\n\n```\nsrc/app.ts\n```";
   const html = renderToStaticMarkup(<ProjectFiles.Provider value={project}><Reply text={text} /></ProjectFiles.Provider>);
   // The chip carries its file's format mark before the code's text (links.test.tsx has each format).
-  assert.match(html, /<button type="button" class="fileRef" title="Open drone-rl-3d\/environment.html"><code><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor" class="chipMark"><path d="[^"]+"><\/path><\/svg>drone-rl-3d\/environment.html<\/code><\/button>/);
-  assert.match(html, /<button type="button" class="fileRef" title="Open src\/app.ts"><code><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor" class="chipMark"><path d="[^"]+"><\/path><\/svg>src\/app.ts:42<\/code><\/button>/);
+  // Tooltips show the destination including its line. Disabled paths stay out of keyboard navigation.
+  assert.match(html, /<button type="button" class="fileRef" title="drone-rl-3d\/environment.html" data-mark="code"><code><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor" class="chipMark"><path d="[^"]+"><\/path><\/svg>drone-rl-3d\/environment.html<\/code><\/button>/);
+  assert.match(html, /<button type="button" class="fileRef" title="src\/app.ts:42" data-mark="code"><code><svg aria-hidden="true" viewBox="0 0 256 256" fill="currentColor" class="chipMark"><path d="[^"]+"><\/path><\/svg>src\/app.ts:42<\/code><\/button>/);
   assert.match(html, /no <code>package.json<\/code>/);
   // A fenced block is code to read, never a chip.
   assert.match(html, /<pre><code>src\/app.ts\n<\/code><\/pre>/);

@@ -145,7 +145,8 @@ test("a disguised link shows its real host inside the link, and a link out of th
   assert.match(html("Sign in at [https://github.com/acme](https://evil.example/login)."),
     /<a href="https:\/\/evil.example\/login" title="https:\/\/evil.example\/login" class="mdLink">https:\/\/github.com\/acme<span class="linkHost">evil.example<\/span><\/a>/);
   assert.match(html("Read [../secret.env](../secret.env)."),
-    /<a href="..\/secret.env" title="Not in this project: ..\/secret.env" class="mdLink" data-mark="file" aria-disabled="true" data-copy="..\/secret.env">/);
+  // Tooltips show the destination including its line. Disabled paths stay out of keyboard navigation.
+    /<a href="..\/secret.env" title="..\/secret.env" class="mdLink" data-mark="file" aria-disabled="true" data-copy="..\/secret.env" tabindex="-1">/);
 });
 
 test("formatting cannot hide the actual destination or turn folders into file actions", () => {
@@ -173,8 +174,8 @@ test("a plain web link is drawn as before", () => {
 
 test("an inline file chip wears its file's mark inside the chip", () => {
   const out = html("Edit `src/app.ts:42` and `README.md`, not `npm test`.");
-  assert.match(out, /<button type="button" class="fileRef" title="Open src\/app.ts"><code><svg[^>]*class="chipMark"[^>]*>.*?<\/svg>src\/app.ts:42<\/code><\/button>/);
-  assert.match(out, /<button type="button" class="fileRef" title="Open README.md"><code><svg[^>]*class="chipMark"[^>]*>.*?<\/svg>README.md<\/code><\/button>/);
+  assert.match(out, /<button type="button" class="fileRef" title="src\/app.ts:42" data-mark="code"><code><svg[^>]*class="chipMark"[^>]*>.*?<\/svg>src\/app.ts:42<\/code><\/button>/);
+  assert.match(out, /<button type="button" class="fileRef" title="README.md" data-mark="markdown"><code><svg[^>]*class="chipMark"[^>]*>.*?<\/svg>README.md<\/code><\/button>/);
   assert.match(out, /not <code>npm test<\/code>/);
 });
 
