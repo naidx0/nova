@@ -4,8 +4,8 @@
 use crate::{
     ArtifactArgs, ArtifactRef, BotCreateArgs, BrainArgs, BrowserArgs, BrowserOut, Caller, Caps,
     ChatsArgs, ComputerOut, ConnectorGrant, CorpusArgs, Decision, DelegateArgs, EditedThread,
-    Harness, HarnessError, InboxView, MemoryEntry, TaskResult, TeamThread, TeamTranscript,
-    TeammateMemoryArgs, ThreadEdit, TokenScope, WorkspaceArgs, WorktreeArgs,
+    Harness, HarnessError, InboxView, MemoryEntry, RoutineSetArgs, TaskResult, TeamThread,
+    TeamTranscript, TeammateMemoryArgs, ThreadEdit, TokenScope, WorkspaceArgs, WorktreeArgs,
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -174,6 +174,14 @@ impl Harness for SocketHarness {
     }
     async fn bot_create(&self, caller: &Caller, a: &BotCreateArgs) -> Result<Value, HarnessError> {
         self.call(json!({"op":"bot_create","caller":caller,"args":a}))
+            .await
+    }
+    async fn routine_set(
+        &self,
+        caller: &Caller,
+        a: &RoutineSetArgs,
+    ) -> Result<Value, HarnessError> {
+        self.call(json!({"op":"routine_set","caller":caller,"args":a}))
             .await
     }
     async fn thread_edit(
@@ -664,6 +672,12 @@ async fn dispatch_into(
                     Err(e) => Err(HarnessError::Failed(e.to_string())),
                 },
             ),
+            "routine_set" => wrap(
+                match serde_json::from_value::<crate::RoutineSetArgs>(v["args"].clone()) {
+                    Ok(a) => h.routine_set(&caller, &a).await,
+                    Err(e) => Err(HarnessError::Failed(e.to_string())),
+                },
+            ),
             "thread_edit" => wrap(
                 match serde_json::from_value::<ThreadEdit>(v["edit"].clone()) {
                     Ok(edit) => h
@@ -1105,6 +1119,7 @@ mod lifecycle_tests {
                 "machines",
                 "memory_read",
                 "query_user_brain",
+                "routine_set",
                 "run_read",
                 "run_search",
                 "show",
@@ -1151,6 +1166,8 @@ mod lifecycle_tests {
             ("teammate_memory", "list"),
             ("project_actions", "list"),
             ("project_actions", "status"),
+            // Its routine only looks and the person approves a card in every mode, so a read only run may ask.
+            ("routine_set", ""),
         ] {
             assert!(
                 !refused(true, op, json!({"action": action})).await,

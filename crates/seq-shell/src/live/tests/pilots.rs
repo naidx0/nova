@@ -424,3 +424,134 @@ async fn thread_message_to_a_pilots_side_thread_is_noted_in_the_lead() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The approval card a run has put up, if one has: its id and what it shows.
+fn take_card(cards: &mut mpsc::Receiver<AgentEvent>) -> Option<(String, Value)> {
+    std::iter::from_fn(|| cards.try_recv().ok()).find_map(|e| match e {
+        AgentEvent::Approval { id, input, .. } => Some((id, input)),
+        _ => None,
+    })
+}
+
+/// [`take_card`], waited for: bounded, so a tool that never asks fails in seconds rather than hanging.
+async fn next_card(cards: &mut mpsc::Receiver<AgentEvent>) -> (String, Value) {
+    for _ in 0..150 {
+        if let Some(c) = take_card(cards) {
+            return c;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("no approval card came up for the routine");
+}
+
+/// A Pilot sets its own routine from its chat (`routine_set`): it is saved on that Pilot, on an interval and only
+/// looking, and only after the person says yes, in Skip too. Nothing is saved, and nobody is asked, for an interval
+/// under the floor, for a Pilot that already has a routine, or for a chat that is no Pilot's.
+#[tokio::test]
+async fn routine_set_saves_the_calling_pilots_own_routine_after_a_yes() {
+    use seq_mcp::RoutineSetArgs;
+    use sequence_core::approval::Decision;
+    let dir = scratch("routine-set");
+    let app = live_app(&dir, vec![("claude", dir.join("no-such-claude"))]);
+    let live = &app.live;
+    let (dm, plain) = {
+        let s = live.store.lock().unwrap();
+        let mate: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+            "id": "atlas", "name": "Atlas", "agent": "claude"
+        }))
+        .unwrap();
+        s.put_teammate(&mate).unwrap();
+        let dm = crate::dm::open(&s, &mate, None).unwrap();
+        (dm, s.create_thread("plain chat", "claude", None).unwrap())
+    };
+    for (run, thread) in [("dm-run", dm), ("plain-run", plain)] {
+        live.runs.lock().unwrap().insert(run.into(), thread);
+        live.hub.set_run_mode(run, Mode::Skip);
+    }
+    let (tx, mut cards) = mpsc::channel(16);
+    live.hub.attach("dm-run", tx);
+    let (tx, mut plain_cards) = mpsc::channel(16);
+    live.hub.attach("plain-run", tx);
+    let ask = |run: &str, every_minutes: u32| {
+        let h = AppHarness(live.clone());
+        let caller = Caller {
+            run_id: run.into(),
+            depth: 0,
+        };
+        let args = RoutineSetArgs {
+            prompt: "sweep the GenUI notes".into(),
+            every_minutes,
+            name: None,
+        };
+        tokio::spawn(async move { h.routine_set(&caller, &args).await })
+    };
+    let routine = || {
+        live.store
+            .lock()
+            .unwrap()
+            .teammate("atlas")
+            .unwrap()
+            .unwrap()
+            .routine
+    };
+    let answered = |call: tokio::task::JoinHandle<Result<Value, HarnessError>>| async move {
+        tokio::time::timeout(std::time::Duration::from_secs(5), call)
+            .await
+            .expect("the call ended")
+            .unwrap()
+    };
+    // A no: Skip still asks, and a refused routine is not saved.
+    let call = ask("dm-run", 7);
+    let (id, input) = next_card(&mut cards).await;
+    assert_eq!(
+        input["every_minutes"], 7,
+        "the card says how often: {input}"
+    );
+    assert_eq!(
+        input["prompt"], "sweep the GenUI notes",
+        "and what it does: {input}"
+    );
+    assert!(live.hub.respond(&id, Decision::Deny));
+    assert!(answered(call).await.is_err(), "a no saves nothing");
+    assert!(routine().is_none());
+    // A yes: saved on this Pilot, an interval, on, and it only looks.
+    let call = ask("dm-run", 7);
+    let (id, _) = next_card(&mut cards).await;
+    assert!(live.hub.respond(&id, Decision::Allow));
+    answered(call).await.expect("a yes saves it");
+    let saved = routine().expect("the Pilot has a routine");
+    assert_eq!(saved.every_minutes, Some(7));
+    assert!(saved.enabled);
+    assert_eq!(saved.prompt, "sweep the GenUI notes");
+    assert_ne!(
+        saved.access,
+        Some(sequence_core::teammates::Access::Work),
+        "a routine a Pilot makes only looks"
+    );
+    // Controls: an existing routine is never replaced; under the floor; and a chat that is no Pilot's. None asks.
+    assert!(
+        answered(ask("dm-run", 7)).await.is_err(),
+        "one routine per Pilot"
+    );
+    let mut cleared = live
+        .store
+        .lock()
+        .unwrap()
+        .teammate("atlas")
+        .unwrap()
+        .unwrap();
+    cleared.routine = None;
+    live.store.lock().unwrap().put_teammate(&cleared).unwrap();
+    assert!(answered(ask("dm-run", 4)).await.is_err(), "under 5 minutes");
+    assert!(
+        answered(ask("plain-run", 7)).await.is_err(),
+        "no Pilot's chat"
+    );
+    assert!(routine().is_none(), "none of the refused calls saved");
+    assert!(
+        take_card(&mut cards).is_none(),
+        "nobody was asked about a routine that could not be saved"
+    );
+    assert!(take_card(&mut plain_cards).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

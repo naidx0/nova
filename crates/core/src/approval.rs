@@ -331,6 +331,9 @@ pub fn seq_call_read(tool: &str, input: &Value) -> bool {
             "memory_query",
             "memory_read",
             "query_user_brain",
+            // A Pilot's own routine: the person approves a card in every mode, it only looks, and it is the Pilot's
+            // own (the harness refuses any other chat), so a read only Pilot may ask for one.
+            "routine_set",
             "run_read",
             "run_search",
             "settings_read",
