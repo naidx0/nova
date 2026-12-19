@@ -2945,6 +2945,7 @@ mod tests {
             ("local", "juniper", None),
             ("Workshop", "juniper", None),
             ("auto", "juniper", None),
+            ("auto", "other", Some("is not allowed")),
             ("Cloud", "juniper", Some("another computer")),
             (&device, "juniper", Some("another computer")),
             ("gone", "juniper", Some("gone, which is not connected")),
