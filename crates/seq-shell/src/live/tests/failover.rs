@@ -420,6 +420,7 @@ async fn after_a_failover_the_pump_records_events_and_usage_for_the_new_agent() 
         reasoning_tokens: 0,
         context_tokens: 0,
         context_window: 0,
+        calls: Default::default(),
         cost_micro_usd: None,
     };
     let session = |id: &str| AgentEvent::Session {

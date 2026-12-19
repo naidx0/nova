@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,6 +41,34 @@ function run(fake, args, { shot, lines = [], stdin, done = () => false, env = {}
     for (const l of lines) p.stdin.write(JSON.stringify(l) + "\n");
   });
 }
+
+test("fake-claude: launches have distinct message IDs and each stream matches its transcript", async (t) => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fake-claude-")));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const ids = [];
+  for (const partial of [true, true, false]) {
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json"];
+    if (partial) args.push("--include-partial-messages");
+    const { got } = await run("fake-claude", args, {
+      env: { CLAUDE_CONFIG_DIR: home, FAKE_PARTIAL_THINK: "1" },
+      lines: [{ type: "user", message: { content: [{ type: "text", text: "a plain ask" }] } }],
+      done: (m) => m.type === "result", timeout: 10000,
+    });
+    assert.equal(got.at(-1)?.type, "result");
+    const blocks = got.filter((m) => m.type === "assistant").map((m) => m.message.id);
+    assert.ok(blocks[0]);
+    if (partial) {
+      const start = got.find((m) => m.event?.type === "message_start").event.message.id;
+      assert.deepEqual(blocks, [start, start]);
+    }
+    ids.push(blocks[0]);
+  }
+  assert.equal(new Set(ids).size, ids.length);
+  const projects = path.join(home, "projects");
+  const [slug] = fs.readdirSync(projects);
+  const log = fs.readFileSync(path.join(projects, slug, "claude-s1.jsonl"), "utf8");
+  assert.deepEqual(log.trim().split(/\r?\n/).map((line) => JSON.parse(line).message.id), ids);
+});
 
 for (const hook of ["USAGE LIMIT", "STUCK"]) {
   test(`fake-claude: a review quoting ${hook} still answers with findings`, async () => {

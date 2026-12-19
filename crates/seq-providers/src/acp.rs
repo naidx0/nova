@@ -1184,6 +1184,7 @@ pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
             reasoning_tokens: 0,
             context_tokens: u.used,
             context_window: u.size,
+            calls: Default::default(),
             cost_micro_usd: None,
         }),
         _ => None,
@@ -2819,7 +2820,12 @@ mod tests {
                 context_tokens,
                 context_window,
                 cost_micro_usd,
+                calls,
             }) => {
+                assert!(
+                    calls.is_empty(),
+                    "a context update identifies no model calls"
+                );
                 let totals = [
                     input_tokens,
                     output_tokens,

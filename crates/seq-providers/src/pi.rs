@@ -62,6 +62,7 @@ fn usage(v: &Value) -> Option<AgentEvent> {
         reasoning_tokens: n("reasoning"),
         context_tokens: n("totalTokens"),
         context_window: n("contextWindow"),
+        calls: Default::default(),
         cost_micro_usd: u
             .get("cost")
             .and_then(Value::as_f64)

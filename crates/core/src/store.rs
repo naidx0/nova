@@ -11186,6 +11186,7 @@ mod tests {
             reasoning_tokens: 0,
             context_tokens: used,
             context_window: window,
+            calls: Default::default(),
             cost_micro_usd: None,
         };
         assert_eq!(s.thread_context(t), None, "control: no usage yet");
