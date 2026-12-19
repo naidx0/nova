@@ -21,6 +21,54 @@ function fixture() {
   return { store, reads, watch, event, frames };
 }
 
+test("a tool finishing after text does not start a new paragraph, but another call does", () => {
+  const { store, event } = fixture();
+  const step = (id: string) => store.dispatch("thread://event", { thread_id: 1, event: { type: "step", id } });
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  step("c1");
+  event(1, "text", "First ");
+  store.flush();
+  step("c1");
+  event(1, "text", "second");
+  step("c2");
+  event(1, "text", "Next");
+  store.flush();
+  assert.deepEqual(live.getSnapshot()?.breaks, [12]);
+  event(1, "done");
+  event(1, "text", "New");
+  step("c1");
+  event(1, "text", "turn");
+  store.flush();
+  assert.deepEqual(live.getSnapshot()?.breaks, [3]);
+  stop();
+});
+
+test("live boundaries survive frame batching and clear on a new turn", () => {
+  const { store, event, frames } = fixture();
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  event(1, "text", "one");
+  event(1, "step");
+  event(1, "step");
+  event(1, "text", "two");
+  event(2, "text", "elsewhere");
+  frames.shift()!();
+  assert.deepEqual(live.getSnapshot()?.breaks, [3]);
+  assert.equal(store.live("2").getSnapshot()?.breaks, undefined);
+  event(1, "widget");
+  event(1, "text", "three");
+  event(1, "thinking");
+  event(1, "text", "four");
+  event(1, "done");
+  assert.equal(live.getSnapshot()?.text, "onetwothreefour");
+  assert.deepEqual(live.getSnapshot()?.breaks, [3, 6, 11]);
+  event(1, "text", "new answer");
+  frames.shift()!();
+  assert.equal(live.getSnapshot()?.breaks, undefined);
+  stop();
+});
+
 test("1,000 deltas are local, a background message burst only reconciles its own thread and sidebar", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { store, reads, watch, event, frames } = fixture();

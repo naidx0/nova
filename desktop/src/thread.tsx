@@ -25,6 +25,7 @@ import {
   VisualBoundary,
   WaitingOn,
   waitingOn,
+  turnReply,
   workLog,
   Working,
 } from "./message";
@@ -169,6 +170,7 @@ type TranscriptProps = {
   messages: Data[];
   position?: Position;
   live: string;
+  breaks?: number[];
   working: boolean;
   // When a message to this DM or channel was sent, while its run is still in flight.
   sent?: number;
@@ -316,6 +318,7 @@ export const Transcript = memo(function Transcript({
   messages,
   position,
   live,
+  breaks,
   working,
   sent,
   turns,
@@ -460,7 +463,7 @@ export const Transcript = memo(function Transcript({
   }, [groups, shared, windowed, visible, rows]);
   const last = groups.at(-1);
   const channel = !!conversation;
-  const parts = useMemo(() => last && workLog(last, live, { active: working, channel }), [last, live, working, channel]);
+  const parts = useMemo(() => last && workLog(last, live, { active: working, channel, breaks }), [last, live, working, channel, breaks]);
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
   const writing = !!parts?.reply.length;
   // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
@@ -493,10 +496,10 @@ export const Transcript = memo(function Transcript({
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
         )}
-        {!groups.length && live && (
-          <Message {...byline(conversation, conversation?.speaker)} text={live} user={false} inline={!conversation} streaming={working}
-            rise={!!conversation} />
-        )}
+        {!groups.length && live && turnReply([], live, breaks).map((text, i, runs) => (
+          <Message key={i} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text} user={false}
+            inline={!conversation} streaming={working && i === runs.length - 1} rise={!!conversation} />
+        ))}
         {(working || leaving) && conversation?.pilot ? (
           <PilotLive
             turn={now}

@@ -874,6 +874,36 @@ async function threadPair(t: TestContext, delayDetail = false, working = false) 
   return { app, page, box, visit };
 }
 
+test("words after a live step stay in their own paragraph while the store catches up", async t => {
+  const { app, page, visit } = await threadPair(t, false, true);
+  await app.evaluate(() => {
+    (globalThis as any).messages = [{ id: 1, role: "user", kind: "text", body: "Check the result" }];
+  });
+  await visit("1");
+  await page.locator(".transcript .prompt").waitFor();
+  const answer = page.locator(".transcript article.streaming");
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    for (const event of [
+      { type: "text", delta: "Checking now." },
+      { type: "step", label: "Read", target: "result.txt" },
+      { type: "text", delta: "The result is ready." },
+    ]) win.webContents.send("event", { topic: "thread://event", payload: { thread_id: "1", event } });
+  });
+  await answer.filter({ hasText: "The result is ready." }).waitFor();
+  assert.equal(await answer.textContent(), "The result is ready.");
+  const live = await answer.elementHandle();
+  await app.evaluate(({ BrowserWindow }) => {
+    const { messages } = globalThis as any;
+    messages.push({ id: 2, role: "agent", kind: "text", body: "Checking now." },
+      { id: 3, role: "agent", kind: "step", body: JSON.stringify({ type: "step", label: "Read", target: "result.txt" }) });
+    BrowserWindow.getAllWindows()[0].webContents.send("event", { topic: "thread://messages", payload: { thread_id: "1" } });
+  });
+  await page.locator(".steps.live").getByText("Checking now.").waitFor();
+  assert.ok(await answer.evaluate((el, before) => el === before, live));
+  assert.equal(await answer.textContent(), "The result is ready.");
+});
+
 async function loadingThread(t: TestContext, steer = false) {
   const pair = await threadPair(t, true, steer);
   const { app, page, box, visit } = pair;

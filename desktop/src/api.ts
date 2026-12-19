@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { areaOf, QueryStore, type EventArea, type Identity } from "./queries";
+import { areaOf, QueryStore, type EventArea, type Identity, type Stream } from "./queries";
 export type { EventArea } from "./queries";
 import type { Profile } from "./profile";
 export type Data = Record<string, any>;
@@ -293,9 +293,9 @@ declare global {
 }
 export const { call } = window.nova;
 export const queries = new QueryStore(call);
-export function useLive<T>(thread: string | undefined, select: (text?: string) => T) {
+export function useLive<T>(thread: string | undefined, select: (stream?: Stream) => T) {
   const live = useMemo(() => queries.live(thread || ""), [thread]);
-  const read = () => select(live.getSnapshot()?.text);
+  const read = () => select(live.getSnapshot());
   return useSyncExternalStore(live.subscribe, read, read);
 }
 

@@ -999,7 +999,7 @@ export const Working = memo(function Working({ since, verb, face }: { since?: nu
 
 // Partial events have already been written when a refresh overlaps a live stream.
 // Keep one React text tree per reply, including while the final snapshot catches up.
-export function turnReply(rows: Record<string, any>[], live: string): string[] {
+export function turnReply(rows: Record<string, any>[], live: string, breaks: number[] = []): string[] {
   const items: string[] = [];
   let lastAuthor: string | undefined;
   for (const row of rows) {
@@ -1015,12 +1015,19 @@ export function turnReply(rows: Record<string, any>[], live: string): string[] {
   }
   if (live) {
     const snapshot = items.join("");
-    if (!snapshot) return [live];
     if (live.startsWith(snapshot)) {
-      const rest = live.slice(snapshot.length);
-      // Words after a step start a new reply; they never join the words said before the step.
-      if (lastAuthor !== undefined) items[items.length - 1] += rest;
-      else if (rest) items.push(rest);
+      // Stored rows already account for earlier boundaries. Split only the live suffix.
+      let start = snapshot.length;
+      for (const at of [...breaks, live.length]) {
+        if (at < start) continue;
+        if (at > start) {
+          const chunk = live.slice(start, at);
+          if (lastAuthor !== undefined) items[items.length - 1] += chunk;
+          else items.push(chunk);
+        }
+        lastAuthor = undefined;
+        start = at;
+      }
       return items;
     }
     if (!snapshot.startsWith(live) && !snapshot.endsWith(live)) {
@@ -1052,9 +1059,9 @@ function previewRef(message_id: number, kind: string, data?: Data): PreviewRef |
   if (kind === "artifact" && Number.isSafeInteger(artifact_id) && artifact_id > 0 &&
       typeof title === "string" && typeof language === "string") return { artifact_id, title, language };
 }
-export function workLog(turn: Data[], live: string, { active = false, channel = false } = {}) {
+export function workLog(turn: Data[], live: string, { active = false, channel = false, breaks = [] }: { active?: boolean; channel?: boolean; breaks?: number[] } = {}) {
   const rows = mergeSteps(turn);
-  const runs = turnReply(rows, live);
+  const runs = turnReply(rows, live, breaks);
   // Each visual keeps its place among the runs. The call that drew one is how the reply shows it, not later work, so
   // the words around it stay in the open.
   const visuals: TurnVisual[] = [];

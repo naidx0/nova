@@ -137,8 +137,8 @@ import {
 let view: typeof import("./thread") | undefined;
 const loadThread = () => import("./thread").then((m) => (view = m));
 function Transcript({ liveId, ...props }: Omit<React.ComponentProps<typeof import("./thread").Transcript>, "live"> & { liveId: string }) {
-  const live = useLive(liveId, (text) => text || "");
-  return view ? <view.Transcript {...props} live={live} /> : <div className="scroll transcript"><div className="measure" /></div>;
+  const stream = useLive(liveId, value => value);
+  return view ? <view.Transcript {...props} live={stream?.text || ""} breaks={stream?.breaks} /> : <div className="scroll transcript"><div className="measure" /></div>;
 }
 const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
   view ? <view.Approval {...props} /> : null;
@@ -875,7 +875,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   useEffect(() => queries.forget(), [workspace]);
   const identity = { workspace, session: shared || undefined };
   const detail = useQuery(thread ? "detail" : "", { thread }, 0, identity);
-  const streaming = useLive(thread, Boolean);
+  const streaming = useLive(thread, stream => !!stream?.text);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, page === "New thread");
