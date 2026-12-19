@@ -83,6 +83,7 @@ import {
   tools,
   olderModels,
   effortLabel,
+  localProviders,
   removedProvider,
   visibleProviders,
   said,
@@ -347,7 +348,7 @@ export const sideFiles = (child: Pick<Subagent, "parent_folder">, files: Project
   child.parent_folder ? files : null;
 // What an open thread's composer shows: the person's pick there, else the seat the thread runs on (`detail.seat`), on
 // the app's default model for that agent when the seat names none. Never the app's pick for New thread.
-export const threadPick = (seat?: Data, kept?: Data, fallback?: Data) =>
+export const threadPick = (seat?: Data, kept?: Data, fallback?: Data | null) =>
   kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
     ? fallback
     : { provider: seat.agent, model: seat.model, effort: seat.effort });
@@ -712,6 +713,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [prefs, setPrefs] = useState<Prefs>(() => ({
     ...initial,
     ...stored(localStorage.getItem("appearance")),
+    // Only this machine's settings can enable a provider.
+    added: undefined,
   }));
   function save(patch: Partial<Prefs>) {
     const next = { ...prefs, ...patch };
@@ -752,7 +755,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [project, repo] = useState<string>(),
     [machine, computer] = useState("local"),
     [worktree, branch] = useState(false);
-  const [pick, choose] = useState<Data>(),
+  const [localPick, choose] = useState<Data>(),
+    [remotePick, chooseRemote] = useState<{ machine: string; pick: Data }>(),
     [rev, bump] = useState(0),
     [error, report] = useState("");
   // What the composer could not do with the draft: a line under it, in place, until the next edit.
@@ -826,8 +830,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
-  const models = useQuery("models");
-  const providers: Provider[] = models.data?.providers || [];
+  const models = useQuery<DesktopRpc["models"][1]>("models");
+  const catalog = models.data?.providers || [];
+  const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
   const accounts: Data[] = models.data?.accounts || [];
   const workspace = JSON.stringify([space?.id, project || home.projects[0]?.path]);
   useEffect(() => queries.forget(), [workspace]);
@@ -837,33 +842,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, page === "New thread");
-  const defaults =
-    (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
-    models.data?.defaults.default;
-  // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
-  const place = useRef({ key: "", visit: 0 });
-  const here = page + "/" + thread;
-  if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  // An existing thread keeps its assignment. New chats can only start on a model the picker offers.
-  const choices = useMemo(
-    () => lands === "thread" ? providers : visibleProviders(providers, prefs.hidden).filter((p) => p.models.length),
-    [lands, providers, prefs.hidden],
-  );
-  const preferred = choices.find((p) => p.id === defaults?.provider);
-  const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
-  const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
-  const model = preferredModel || provider?.models[0];
-  const allHidden = !provider && providers.some((p) => p.models.length);
-  const modelName = allHidden ? "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
-  const effort = preferredModel?.efforts.includes(defaults?.effort)
-    ? defaults.effort
-    : model?.recommended || model?.efforts[0] || "";
-  const sub = (id?: string) =>
-    accounts
-      .find((a) => a.provider === id)
-      ?.accounts.find((a: Data) => a.is_default);
-  const active = sub(provider?.id);
-  const usage = useQuery("usage");
   const fleet = useQuery("machines");
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs");
   const link = useConnect();
@@ -882,6 +860,42 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : stats?.providers,
     };
   }) : legacy;
+  const current = home.workbench.threads.find((t) => t.id === thread);
+  const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
+  const remote = !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
+  const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
+  const pick = remote ? remotePick?.machine === machine ? remotePick.pick : undefined : localPick;
+  const defaults =
+    (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
+    models.data?.defaults.default;
+  // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
+  const place = useRef({ key: "", visit: 0 });
+  const here = page + "/" + thread;
+  if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
+  // A controller can use a host's advertised providers without adding them here. A host that
+  // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
+  const choices = useMemo(() => {
+    const list = remote
+      ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
+      : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
+    return list.filter(p => p.models.length);
+  }, [remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
+  const preferred = choices.find((p) => p.id === defaults?.provider);
+  // A follow-up may not silently send an existing conversation to a different provider.
+  const needsPick = !!seat?.agent && !preferred && choices.length > 0;
+  const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
+  const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
+  const model = needsPick ? undefined : preferredModel || provider?.models[0];
+  const allHidden = configured && !!models.data && !choices.length;
+  const modelName = needsPick ? "Select model" : allHidden ? remote ? "No models" : "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
+  const effort = preferredModel?.efforts.includes(defaults?.effort)
+    ? defaults?.effort
+    : model?.recommended || model?.efforts[0] || "";
+  const sub = (id?: string) => remote ? undefined : accounts
+      .find((a) => a.provider === id)
+      ?.accounts.find((a: Data) => a.is_default);
+  const active = sub(provider?.id);
+  const usage = useQuery("usage");
   const targets = link.status?.bound ? destinations(link.rows) : [];
   const [handoff, offer] = useState<{ thread: string; at: Point }>();
   const [sending, transfer] = useState(false);
@@ -909,7 +923,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const sideQuestions = home.pending.filter(
     (q) => child && String(q.item.thread_id) === child.id,
   );
-  const current = home.workbench.threads.find((t) => t.id === thread);
   const branchName = current?.branch || head.data || "Working tree";
   // The channel or Pilot in front of the person is read too: on each newer row of it (a reply streams in as several),
   // it is marked seen up to the row this read of home showed, never past it.
@@ -1033,7 +1046,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // thread's mode from its next run.
   async function setMode(id: string) {
     if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
-    if (thread) {
+    if (thread && model) {
       await call("mode", { thread, model: model.id, provider: provider.id, mode: id });
       queries.refresh(["access"], thread);
     }
@@ -1082,7 +1095,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     await messagePilot(id);
     if (action !== "Message") form(action);
   }
+  const selection = {
+    added: [...(models.data?.configured || []), ...(prefs.added || [])],
+    hidden: prefs.hidden,
+    include: (id: string) => save({
+      added: [...new Set([...(prefs.added || []), id])],
+      hidden: prefs.hidden.filter(key => key !== removedProvider(id)),
+    }),
+  };
   const station = {
+    selection,
     page,
     go,
     rev,
@@ -1097,7 +1119,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     machines,
     jobs: jobs.data,
     provider: provider?.id,
-    model: model?.id,
+    model: model?.id || "",
     pilot,
     channel,
     // The Pilot in front is in a turn: its details say so before the activity read catches up.
@@ -1396,15 +1418,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     input.current?.focus();
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
-  const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
-  const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
-  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
-  const failed = snapshots.error || models.error || detail.error;
+  const hostName = chosen?.name || (current as Data)?.machine_name || "The other computer";
+  const unoffered = !remote ? undefined : !chosen ? hostName + " is unavailable."
+    : !chosen.online ? hostName + " is offline."
+    : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
+    : offerNote(choices, provider?.id, chosen.providers, hostName);
+  const ready = !!snapshots.data && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
-  const writable = starter && !guest && !detail.data?.imported && !busy && !(thread && queries.paused);
+  const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
   const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
-  const canSend = writable && ready && hasDraft && model && !unoffered &&
+  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
     if (failed || !writable) queued.current = undefined;
@@ -1418,7 +1443,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       queued.current = queries.submissionSession;
       return;
     }
-    if (!canSend || !model) return;
+    if (!canSend) return;
     queued.current = undefined;
     sayInComposer("");
     if (!selected.length && !pictures.length && localSlash(text.trim())) {
@@ -1479,6 +1504,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
+      if (!model) return;
       // Clear at dispatch. Navigation can save a replacement under this key before the reply.
       if (draftVersion.current === version) {
         drafts.delete(draftKey);
@@ -1702,6 +1728,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       "";
     const next = { provider: p.id, model: m.id, effort };
     if (lands === "thread") return pin({ thread, pick: next });
+    if (remote) return chooseRemote({ machine, pick: next });
     choose(next);
     if (effort && lands === "default")
       call("default", { provider: p.id, model: m.id, effort }).then(() =>
@@ -2382,11 +2409,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     className="mark"
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
-                  <h1>{allHidden ? "All models are hidden" : "What should we build?"}</h1>
-                  {allHidden ? (
-                    <p>{providers.some((p) => prefs.hidden.includes(removedProvider(p.id)))
+                  <h1>{allHidden && remote ? "No models available" : allHidden ? providers.length ? "All models are hidden" : "Add a provider to start" : "What should we build?"}</h1>
+                  {allHidden && remote ? <p>{unoffered}</p> : allHidden ? (
+                    <p>{catalog.some((p) => prefs.hidden.includes(removedProvider(p.id)))
                       ? "Go to Settings > Providers > Add provider and choose Restore."
-                      : "Turn on a provider or model in Settings > Providers."}</p>
+                      : providers.length ? "Turn on a provider or model in Settings > Providers."
+                      : "Go to Settings > Providers > Add provider."}</p>
                   ) : (
                     <p>Pick a repo and computer, or just describe the change.</p>
                   )}
@@ -2433,7 +2461,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
                       <Monitor />
                       <span className="truncate">
-                        {machines.find((m) => m.key === machine)?.name || "This computer"}
+                        {machines.find((m) => m.key === machine)?.name || (machine === "local" ? "This computer" : "Another computer")}
                       </span>
                       <ChevronDown />
                     </button>
@@ -2496,19 +2524,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           onClick={() => {
                             branch(false);
                             computer(m.key);
-                            // A model that computer does not offer moves to one it does, before the send can fail.
-                            const there = offered(providers, m.providers);
-                            const next = choices.find((p) => there.some((other) => other.id === p.id));
-                            if (next && !there.some((p) => p.id === provider?.id)) choose({ provider: next.id });
                             menu("");
                           }}
                         />
                       ))}
                   </Menu>
                 )}
-                {popup === "Models" && provider && model && (
+                {popup === "Models" && provider && (model || needsPick) && (
                   <ModelPicker
-                    provider={provider} providers={offered(visibleProviders(providers, prefs.hidden, provider.id, model?.id), chosen?.providers)} model={model} effort={effort}
+                    provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     speed={keptSpeed(models.data?.defaults, provider, model)}
@@ -2605,7 +2629,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     ))}
                   </div>
                 )}
-                {(unoffered || detail.data?.checkpoint || detail.data?.detail.limit) && (
+                {((unoffered && !(newThread && allHidden)) || detail.data?.checkpoint || detail.data?.detail.limit) && (
                   <Suspense fallback={null}>
                     <ThreadActions thread={thread || ""} hold={detail.data?.detail.limit} refresh={() => refreshThread(thread)} report={report}
                       unavailable={unoffered}
@@ -2744,7 +2768,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {coding && (
                       <button
                         className="model"
-                        disabled={!allHidden && !model}
+                        disabled={(!allHidden || remote) && !model && !needsPick}
                         data-trigger
                         aria-expanded={allHidden ? undefined : popup === "Models"}
                         onClick={() => {
@@ -2754,7 +2778,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         }}
                       >
                         {modelName}{" "}
-                        {effort && <span>{effortLabel(effort, model.efforts)}</span>}
+                        {effort && model && <span>{effortLabel(effort, model.efforts)}</span>}
                       </button>
                     )}
                     {running && !text && !selected.length ? (
@@ -2928,7 +2952,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               thread,
               model: model?.id || "",
               provider: provider?.id,
-              providers,
+              providers: catalog,
+              selection,
               accounts,
               defaults: models.data?.defaults,
               home,

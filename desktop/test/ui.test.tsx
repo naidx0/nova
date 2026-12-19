@@ -1641,6 +1641,24 @@ test("a form a server or agent asks for says who asks and what, above its fields
   assert.match(renderToStaticMarkup(<thread.Approval question={other} refresh={none} />), /<b>Question<\/b>/);
 });
 
+test("a linked computer's question offers only Decline and a one-time Approve, with no raw input", () => {
+  const local = { item: { id: "q1", thread_id: 7, label: "Run git fetch", tool: "Bash", input: { command: "git fetch" } }, vendor: false, once: null };
+  const control = renderToStaticMarkup(<thread.Approval question={local} refresh={none} />);
+  assert.match(control, />Always allow</, "control: a local question may be allowed always");
+  assert.match(control, /<pre>/);
+  const device = {
+    item: { id: "device:dev-1:r1:ap1", thread_id: 7, label: "Delete stale.txt?", tool: "device", input: null },
+    vendor: false, fields: null, once: "Asked on Home PC. Your answer covers this request only.",
+    device: { key: "ab", name: "Home PC" },
+  };
+  const html = renderToStaticMarkup(<thread.Approval question={device} refresh={none} />);
+  assert.match(html, /<b>Delete stale\.txt\?<\/b>/);
+  assert.match(html, /<p>Asked on Home PC\. Your answer covers this request only\.<\/p>/);
+  assert.doesNotMatch(html, /Always allow|<pre>/);
+  assert.match(html, />Decline</);
+  assert.match(html, />Approve</);
+});
+
 test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
   const one = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7", title: "Fix the tests", model: "opus", running: true }]}
     pending={[]} open={none} />);
@@ -1870,8 +1888,9 @@ test("a chosen computer offers only its own providers in the model picker", () =
   // An explicitly advertised empty list offers none; undefined (this computer or unknown) offers all.
   assert.deepEqual(app.offered(list, []), []);
   assert.equal(app.offered(list, undefined), list);
-  assert.match(source, /providers=\{offered\(visibleProviders\(/);
-  assert.match(source, /const there = offered\(providers, m\.providers\);/);
+  // Hosts use their own offers against the catalog. Send and the model picker share this same list.
+  assert.match(source, /providers=\{choices\} model=\{model\}/);
+  assert.match(source, /offered\(catalog, chosen\?\.providers \|\| \[\]\)\.filter\(p => !seat\?\.agent \|\| p\.id === seat\.agent\)/);
 });
 
 test("the plan gauges under an open thread follow that thread's own agent", () => {
@@ -1970,11 +1989,14 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   assert.equal(app.offerNote(here, "claude", [], "Studio"),
     "Studio runs none of the agents set up here. Choose another computer.");
-  assert.match(source, /const chosen = lands === "default" \? machines\.find\(\(m\) => !m\.this && m\.key === machine\) : undefined;/);
+  // A remote follow-up needs the saved key even after a different new-thread destination was picked.
+  assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
+  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
-  assert.match(source, /const canSend = writable && ready && hasDraft && model && !unoffered &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
-  assert.match(source, /if \(!canSend \|\| !model\) return;/);
+  // Human posts use a separate RPC with no model. Coding prompts still need an available model.
+  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(!!model && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
+  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!model\) return;[\s\S]+?call<string>\("send"/);
 });
 
 test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {

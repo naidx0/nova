@@ -57,7 +57,7 @@ test("the review picker offers only visible agents the engine can hold to reads"
     id, name: id, models: [{ id: "default", name: id + " model", efforts: ["low", "high"] }],
   }));
   const review = { state: "idle", findings: [], reviewers: ["claude", "codex"], suggested: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{ hidden: ["codex"] }} />));
   await act(async () => host.querySelector(".reviewBar .model").click());
   await act(async () => document.querySelector(".picker .pickModel").click());
@@ -482,7 +482,7 @@ test("a review falls back to a visible reviewer and never sends a hidden suggest
     id, name: id, models: [{ id: "default", name: id + " model", efforts: [] }],
   }));
   const review = { state: "idle", findings: [], reviewers: ["claude", "codex"], suggested: { provider: "claude", model: "hidden" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   const render = hidden => act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{ hidden }} />));
   await render(["claude"]);
   expect(host.querySelector(".reviewBar .model").textContent).toContain("codex");
@@ -496,7 +496,7 @@ test("a review falls back to a visible reviewer and never sends a hidden suggest
 test("Review again waits for the thread's turn", async () => {
   const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
   const review = { state: "done", findings: [], reviewers: ["claude"], suggested: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   for (const working of [true, false]) {
     await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} working={working} />));
     expect(host.querySelector(".reviewBar .sq").disabled).toBe(working);
@@ -508,7 +508,7 @@ test("an offline review keeps the findings visible and stops offering actions", 
   const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
   const finding = { id: "f1", severity: "P1", status: "open", title: "Wrong total", why: "Double discount", file: "src/cart.rs", start: 1, end: 1 };
   const review = { state: "done", findings: [finding], reviewers: ["claude"], suggested: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: providers.map(p => p.id) } : review);
   await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
   await act(async () => host.querySelector(".finding input").click());
   expect(host.querySelectorAll(".review button:enabled").length).toBeGreaterThan(3);
@@ -664,7 +664,7 @@ test.each([
 
 test("Cancel stops a queued review without opening a side thread", async () => {
   const review = { state: "running", findings: [], reviewers: ["claude"], reviewer: { provider: "claude" } };
-  window.nova.call.mockImplementation(async method => method === "models" ? { providers: [] } : review);
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers: [], configured: [] } : review);
   const open = vi.fn();
   await act(async () => root.render(<ReviewPanel thread="17" open={open} prefs={{}} />));
   const cancel = host.querySelector(".reviewState button");
@@ -680,7 +680,7 @@ test("Cancel is available while the review snapshot is still being read", async 
   let finish;
   const snapshot = new Promise(resolve => { finish = resolve; });
   window.nova.call.mockImplementation(async method =>
-    method === "models" ? { providers } : method === "code_review.start" ? snapshot : review);
+    method === "models" ? { providers, configured: providers.map(p => p.id) } : method === "code_review.start" ? snapshot : review);
   await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
   await act(async () => host.querySelector(".reviewBar .sq").click());
   const cancel = host.querySelector(".reviewState button");

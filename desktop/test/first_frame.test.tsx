@@ -99,16 +99,27 @@ before(async () => {
         ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
       if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
-        pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: [], pending: [] };
+        pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
+      if (op === "models_refresh") { global.refreshed = args.providers; return global.catalog; }
+      if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
+      if (op === "accounts_unfinished") return global.unfinished || [];
+      if (op === "accounts_recover") { global.recovered = args.account_id; return null; }
+      if (op === "accounts_connect") { global.loginRequest = args; return null; }
+      if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
+      if (op === "account") return "work";
       if (op === "cli_updates") return [];
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }] };
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
+      if (op === "default") global.savedDefault = args;
       if (op === "models" && global.catalog) return global.catalog;
-      if (op === "models") return { providers: [{ id: "claude", name: "Test", models: [
+      // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
+      if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
+      if (op === "chat_members" || op === "chat_invites") return [];
+      if (op === "post") { global.post = args; return null; }
       if (op === "send") {
         global.payload = args;
         sends.push(args.text);
@@ -329,6 +340,113 @@ test("an early Model click cannot open the picker until models arrive", async t 
   await page.locator(".picker").waitFor();
 });
 
+test("a discovered default cannot start a chat until Add succeeds on this computer", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = {
+      providers: [
+        { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
+        { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: [] }] },
+      ],
+      configured: [], accounts: [],
+      defaults: { default: { provider: "codex", model: "two" }, efforts: {} },
+    };
+    engine.startEngine();
+  });
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("Keep this draft");
+  const send = page.getByTitle("Send", { exact: true });
+  assert.ok(await send.isDisabled());
+  await box.press("Enter");
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  const button = (name: string) => sheet.getByRole("button", { name, exact: true });
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  assert.ok(await button("Refresh models").isDisabled());
+  await button("Add provider").click();
+  const choices = sheet.locator("section").filter({ hasText: "Choose a provider" });
+  assert.equal(await choices.locator(".wide").count(), 2);
+  assert.equal(await choices.locator(":checked, [aria-checked=true], [aria-selected=true]").count(), 0);
+  await button("Claude").click();
+  await button("Cancel").click();
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  await button("Add provider").click();
+  await button("Claude").click();
+  await button("Use CLI account").click();
+  await sheet.locator('.providerCard[data-provider="claude"]').waitFor();
+  assert.equal(await sheet.locator(".providerCard").count(), 1);
+  await button("Refresh models").click();
+  await button("Refresh models").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).refreshed), ["claude"]);
+  assert.equal(await sheet.locator(".providerCard").count(), 1);
+  await page.getByTitle("Close settings").click();
+  assert.equal(await page.locator(".composeBar .model").innerText(), "One");
+  assert.ok(await send.isEnabled());
+  assert.equal(await box.inputValue(), "Keep this draft");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("an unfinished sign-in stays outside the provider list until explicit recovery", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = { configured: [], accounts: [], defaults: {}, providers: [
+      { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: [] }] },
+    ] };
+    engine.unfinished = [{ id: "old", provider: "codex", name: "Studio" }];
+    engine.startEngine();
+  });
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  await sheet.getByRole("button", { name: "Add provider" }).click();
+  await sheet.getByRole("button", { name: "Recover Codex Studio" }).click({ timeout: 3000 });
+  await sheet.locator('.providerCard[data-provider="codex"]').waitFor();
+  assert.equal(await app.evaluate(() => (globalThis as any).recovered), "old");
+});
+
+test("a cancelled provider login cannot complete a later Add for the same CLI", async t => {
+  const view = await open(t, "light");
+  const { app, page, commit } = view;
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = { configured: [], accounts: [], defaults: {}, providers: [
+      { id: "codex", name: "Codex", login: ["login"], models: [{ id: "two", name: "Two", efforts: [] }] },
+    ] };
+    engine.startEngine();
+  });
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  const button = (name: string) => sheet.getByRole("button", { name, exact: true });
+  const progress = (request: string, step: string, account_id?: string) => deliver(view, [{
+    topic: "accounts://connect", payload: { id: "codex", request, progress: { step, account_id } },
+  }]);
+  async function start() {
+    await button("Add provider").click();
+    await button("Codex").click();
+    await button("Use CLI account").click();
+    const request = await app.evaluate(() => (globalThis as any).loginRequest.request);
+    await progress(request, "starting");
+    await sheet.getByText("Starting sign-in…", { exact: true }).waitFor();
+    return request;
+  }
+  const first = await start();
+  await button("Cancel").click();
+  const second = await start();
+  await progress(first, "connected", "cancelled");
+  assert.equal(await app.evaluate(() => (globalThis as any).confirmed), undefined);
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  assert.ok(await sheet.getByText("Starting sign-in…", { exact: true }).isVisible());
+  assert.ok(second && second !== first);
+  await progress(second, "connected", "work");
+  await sheet.locator('.providerCard[data-provider="codex"]').waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).confirmed), { account_id: "work", request: second });
+});
+
 async function hideDefault(t: TestContext) {
   const { app, page, commit } = await open(t, "light");
   await page.setViewportSize({ width: 1440, height: 850 });
@@ -337,6 +455,7 @@ async function hideDefault(t: TestContext) {
     const engine = globalThis as any;
     engine.pilot = { id: "scout", name: "Scout", role: "Reviews changes", agent: "codex", model: "two" };
     engine.catalog = {
+      configured: ["claude", "codex"],
       providers: [
         { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
         { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: ["low", "high"] }] },
@@ -529,6 +648,30 @@ test("a replacement draft keeps even a shared prefix when dispatch succeeds", as
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
 });
 
+test("a human channel post needs no provider while a new coding thread still does", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.channels = [{ id: "n4", title: "Design" }];
+    engine.catalog = { configured: [], providers: [], defaults: {} };
+    engine.startEngine([]);
+  });
+  await page.getByText("Add a provider to start", { exact: true }).waitFor();
+  await box.fill("Keep this draft");
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  await page.getByTitle("Workspace", { exact: true }).click();
+  await page.getByText("Design", { exact: true }).first().click();
+  await page.locator("header").getByText("Design", { exact: true }).waitFor();
+  await box.fill("Hi everyone");
+  await page.locator(".composer .send:enabled").click({ timeout: 2000 });
+  await page.waitForFunction(() => !document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value);
+  const post = await app.evaluate(() => (globalThis as any).post);
+  assert.equal(post.thread, "4");
+  assert.equal(post.text, "Hi everyone");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
 async function threadPair(t: TestContext, delayDetail = false, working = false) {
   const { app, page, box, commit } = await open(t, "light");
   // A small CI display can clamp the native window until the 440px sidebar leaves no room for the title.
@@ -537,7 +680,7 @@ async function threadPair(t: TestContext, delayDetail = false, working = false) 
   await app.evaluate((_, { delay, working }) => {
     const engine = globalThis as any;
     if (delay) {
-      engine.catalog = { providers: [{ id: "claude", name: "Test", models: [
+      engine.catalog = { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] }, { id: "two", name: "Two", efforts: [] },
       ] }], defaults: {} };
       engine.detailGate = new Promise((resolve, reject) => {
@@ -575,6 +718,111 @@ async function loadingThread(t: TestContext, steer = false) {
   return { ...pair, release };
 }
 
+async function remoteComposer(t: TestContext) {
+  const view = await open(t, "light");
+  const { app, page, commit } = view;
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.hosts = [
+      { key: "unreported", name: "Studio", online: true },
+      { key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] },
+    ];
+    engine.catalog = { configured: ["codex"], providers: [
+      { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] },
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"] }, { id: "three", name: "Three", efforts: ["high"] }] },
+    ], defaults: { efforts: {} } };
+    engine.detailGate = Promise.resolve();
+    engine.startEngine([
+      { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
+      { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
+    ]);
+  });
+  const model = page.locator(".composeBar .model");
+  await model.filter({ hasText: "Other" }).waitFor();
+  const target = async (name: string) => {
+    await page.getByRole("group", { name: "Where it runs" }).locator("button").nth(1).click();
+    await page.getByText(name, { exact: true }).filter({ visible: true }).last().click();
+  };
+  return { ...view, model, target };
+}
+
+test("new remote sends use only the host offers and leave local choices alone", async t => {
+  const { app, page, box, model, target } = await remoteComposer(t);
+  await target("Birch");
+  await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
+  await model.click();
+  // The current pick opens effort first. Change models to exercise the default write guard.
+  await page.locator(".picker .pickModel").click();
+  const rows = page.locator(".picker .modelRow button.grow");
+  await rows.first().waitFor();
+  assert.deepEqual(await page.locator(".pickProvider h4").allTextContents(), ["Claude"]);
+  assert.deepEqual(await rows.allTextContents(), ["Two", "Three"]);
+  await rows.filter({ hasText: "Three" }).click();
+  await page.keyboard.press("Escape");
+  assert.equal(await app.evaluate(() => (globalThis as any).savedDefault), undefined);
+  await target("This computer");
+  await model.filter({ hasText: "Other" }).waitFor();
+  await target("Birch");
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.machine, "birch");
+  assert.equal(payload.model, "three");
+  assert.equal(payload.provider, "claude");
+});
+
+test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {
+  const { app, page, box, model } = await remoteComposer(t);
+  await page.locator(".threadLink").getByText("Remote", { exact: true }).click();
+  await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.thread_id, "1");
+  assert.equal(payload.provider, "claude");
+  assert.equal(payload.model, "two");
+});
+
+test("unreported offers and a missing host never borrow local or namesake providers", async t => {
+  const { app, page, box, target } = await remoteComposer(t);
+  await target("Studio");
+  await box.fill("Keep me");
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  await page.locator(".threadLink").getByText("Unlisted", { exact: true }).click();
+  await page.locator("header").getByText("Unlisted", { exact: true }).waitFor();
+  await box.fill("Still here");
+  await page.getByText("Birch is unavailable.", { exact: true }).waitFor({ timeout: 3000 });
+  await box.press("Enter");
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("a thread cannot silently switch from a missing provider to a configured default", async t => {
+  const { app, page, box, visit } = await threadPair(t, true);
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog.providers.push({ id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] });
+    engine.catalog.configured = ["codex"];
+    engine.catalog.defaults.efforts = {};
+  });
+  await page.getByTitle("Refresh", { exact: true }).click();
+  await page.locator(".composeBar .model").filter({ hasText: "Other" }).waitFor();
+  await visit("1");
+  await box.fill("Keep this draft");
+  await box.press("Enter");
+  await app.evaluate(() => (globalThis as any).releaseDetail());
+  await page.locator(".composeBar .model").filter({ hasText: "Select model" }).waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  await page.locator(".composeBar .model").click();
+  await page.locator(".picker .modelRow button.grow").click();
+  assert.ok(await page.locator(".composer .send").isEnabled());
+});
+
 test("a loading thread sends once on its own model and accepts an intentional repeat", async t => {
   const { app, page, box, release } = await loadingThread(t);
   await box.press("Enter");
@@ -605,7 +853,7 @@ test("a loading thread keeps the Send button's steer on the running thread", asy
 });
 
 // A main-process RPC can overtake webContents.send. Release the blocked read only after delivery.
-async function deliver(pair: Awaited<ReturnType<typeof threadPair>>, events: object[]) {
+async function deliver(pair: Pick<Awaited<ReturnType<typeof open>>, "app" | "page">, events: object[]) {
   await pair.page.evaluate(() => {
     const unlisten = window.nova.listen(({ topic }) => {
       if (topic !== "test://delivered") return;

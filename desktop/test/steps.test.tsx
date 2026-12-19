@@ -26,6 +26,33 @@ test("a step row reads as a verb, a target and a glyph kind", () => {
   assert.equal(parseStep("Reading").kind, "think");
 });
 
+test("long commands leave room for the exit status and timer", () => {
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const aside = css.match(/\.steps \.aside \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(aside, /flex:\s*none;/);
+  const target = css.match(/\.steps \.what \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(target, /white-space:\s*nowrap;/);
+  assert.match(target, /text-overflow:\s*ellipsis;/);
+});
+
+// A click must never wrap the command or change the height of a live row.
+test("indented command text stays on one line, never beside the timer", () => {
+  const command = "python3 -c 'if ready:\n    print(" + "value".repeat(160) + ")'";
+  const row = { id: 2, role: "assistant", kind: "step", body: JSON.stringify({
+    type: "step", kind: "term", label: "Ran", target: command, detail: "exit 1", status: "failed",
+  }) };
+  for (const rows of [stepRows([row]), workLog([row], "", { active: true }).log]) {
+    const html = renderToStaticMarkup(<Steps rows={rows} seconds={9} active />);
+    const preview = html.match(/<span class="what truncate" title="[^"]*">([^<]*)<\/span>/)?.[1];
+    assert.doesNotMatch(html, /commandPreview|aria-expanded=/);
+    assert.equal(preview, command.replaceAll("'", "&#x27;"));
+    const aside = html.slice(html.indexOf('class="aside"'));
+    assert.doesNotMatch(aside, /print|value/);
+    assert.match(aside, /exit 1/);
+    assert.match(aside, /9s/);
+  }
+});
+
 test("a finished run folds to how long it took and what it did", () => {
   const html = renderToStaticMarkup(<Steps rows={run} seconds={40} />);
   assert.match(html, /Worked for 40s/);

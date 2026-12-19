@@ -66,6 +66,9 @@ pub struct V2ThreadRow {
     pub elapsed_secs: u64,
     /// When its running turn began (ms since the epoch); `None` while nothing runs. A view counts its clock from it.
     pub started_at_ms: Option<i64>,
+    /// Stable host identity for matching that computer's provider offers.
+    #[serde(default)]
+    pub machine_key: Option<String>,
     pub machine_name: String,
     pub machine_transport: String,
     /// The agent the thread runs on now (`Store::thread_side`), for the row's provider mark.
@@ -1260,6 +1263,9 @@ impl Api {
                 status,
                 elapsed_secs,
                 started_at_ms,
+                machine_key: target
+                    .filter(|_| machine_transport != "local")
+                    .map(str::to_owned),
                 machine_name,
                 machine_transport,
                 agent: agents
@@ -2210,6 +2216,11 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(pinned)).unwrap()["machine_key"],
+            "ab12cd34"
+        );
+        assert!(serde_json::to_value(row(here)).unwrap()["machine_key"].is_null());
         assert_ne!(row(pinned).machine_transport, "local");
         assert_eq!(row(pinned).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
@@ -2243,6 +2254,10 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(hosted)).unwrap()["machine_key"],
+            "unlisted-remote-host"
+        );
         assert_ne!(row(hosted).machine_transport, "local");
         assert_eq!(row(hosted).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");

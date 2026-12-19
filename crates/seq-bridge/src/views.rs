@@ -22,6 +22,36 @@ pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
     }
 }
 
+/// Older releases recorded automatic imports by provider, never by account. A second account or an
+/// isolated home is an explicit choice even if that provider was once imported automatically.
+pub fn models(api: &Api) -> R<Value> {
+    let accounts = api.accounts_list()?;
+    let adopted = api
+        .store
+        .lock()
+        .map_err(e)?
+        .kv("accounts.adopted")
+        .map_err(e)?
+        .unwrap_or_default();
+    let mut configured = Vec::new();
+    for group in &accounts {
+        if group.accounts.len() == 1 && adopted.lines().any(|id| id == group.provider) {
+            let live = api.live.get().ok_or("Accounts unavailable")?;
+            let db =
+                seq_accounts::Accounts::open(live.data.clone(), live.home.clone()).map_err(e)?;
+            let row = db.get(&group.accounts[0].id).map_err(e)?;
+            if row.imported && row.model.as_deref() == Some("default") {
+                continue;
+            }
+        }
+        configured.push(&group.provider);
+    }
+    Ok(
+        json!({"providers": Api::list_models().providers, "defaults": api.v2_model_defaults()?,
+        "accounts": accounts, "configured": configured}),
+    )
+}
+
 pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
     let db = api.store.lock().map_err(e)?;
     let mut prefs: serde_json::Map<String, Value> = db
@@ -105,7 +135,7 @@ fn valid_setting(key: &str, value: &Value) -> bool {
                 .all(|mode| mode.as_str().is_some_and(|s| s.len() <= 80))
         }),
         "lowPower" | "split" | "wrap" | "words" | "compact" => value.is_boolean(),
-        "stars" | "hidden" => value
+        "stars" | "hidden" | "added" => value
             .as_array()
             .is_some_and(|rows| rows.iter().all(Value::is_string)),
         "keybinds" => value

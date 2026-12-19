@@ -424,7 +424,9 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "memory_recalled" => json!(api.memory_recalled(get(p, "thread_id")?)?),
         "memory_restore" => json!(api.memory_restore(get(p, "id")?)?),
         "memory_scan_secrets" => json!(Api::memory_scan_secrets(get(p, "body")?)),
-        "models_refresh" => json!(block_on(api.models_refresh(get(p, "force")?))?),
+        "models_refresh" => json!(block_on(
+            api.models_refresh(get(p, "force")?, get(p, "providers")?)
+        )?),
         "name_thread" => json!(block_on(api.name_thread(
             get(p, "thread_id")?,
             get(p, "prompt")?,
