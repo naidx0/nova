@@ -323,7 +323,7 @@ pub(crate) fn boot_with_seqd(
             } else {
                 PeerMode::Pairing
             };
-            start_peers(&live, peer_start, mode).map_err(BootError::Failed)?;
+            start_peers_inner(&live, peer_start, mode, true).map_err(BootError::Failed)?;
         }
     }
     // A signed-in machine binds its session and takes a waiting circle without Settings ever opening.
@@ -371,14 +371,33 @@ pub fn start_peers(
     peer_start: PeerStart,
     mode: PeerMode,
 ) -> Result<(), String> {
+    start_peers_inner(live, peer_start, mode, false)
+}
+
+fn start_peers_inner(
+    live: &Arc<seq_shell::live::Live>,
+    peer_start: PeerStart,
+    mode: PeerMode,
+    automatic: bool,
+) -> Result<(), String> {
     let connect = !matches!(mode, PeerMode::Pairing);
     static START: Mutex<()> = Mutex::new(());
     let _one = START.lock().map_err(seq_shell::e)?;
     if live.peers.get().is_none() {
         let p: Peers = Arc::new(peer_start(&live.data.join("peers")));
         // Repair a legacy private name before the first card can be made or the peer becomes visible.
-        if let Err(why) = seq_shell::peers::sync::name_peers(&live.store, &p) {
-            eprintln!("Peer chats kept their name: {why}");
+        if p.running() {
+            if let Err(why) = seq_shell::peers::sync::name_peers(&live.store, &p) {
+                // Keep local startup usable and leave the slot free for a retry after repair.
+                p.shutdown();
+                eprintln!("Peer startup paused while checking the profile: {why}");
+                if automatic {
+                    return Ok(());
+                }
+                return Err(
+                    "Could not verify your profile name. Check your profile and try again.".into(),
+                );
+            }
         }
         if connect {
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
