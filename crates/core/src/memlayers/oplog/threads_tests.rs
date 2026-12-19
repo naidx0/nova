@@ -1884,3 +1884,75 @@ fn a_pilots_dm_carries_its_memory_when_both_computers_opened_it_offline() {
     assert!(recalls(other));
     assert_eq!(bodies(&mac, other).len(), 2);
 }
+
+#[test]
+fn linked_project_follows_folder_edits_without_rekeying_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let result = std::process::Command::new("git")
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", dir.path().join("empty"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    git(&["init", "--bare", "source"]);
+    let ssh = dir.path().join("first");
+    let https = dir.path().join("second");
+    let folder = ssh.to_str().unwrap();
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let t = pc.create_thread("Review", "codex", None).unwrap();
+    pc.add_message(t, "user", "text", "check").unwrap();
+    let send = || {
+        pc.log_linked_conversations().unwrap();
+        sync(&pc, &mac)
+    };
+    assert!(send() > 0);
+    let copy = titled(&mac, "Review");
+    let project = || {
+        let owner = mac.thread_owner(copy).unwrap().unwrap();
+        assert_eq!(owner.device, pc.mem_device().unwrap());
+        assert_eq!(mac.thread_project(copy), None);
+        owner.project
+    };
+    assert_eq!(project(), None);
+
+    // Memory already knows this folder from before the checkout existed.
+    let memory = pc.sync_uid("project", folder).unwrap();
+    assert!(memory.starts_with("path:"));
+    for (name, url) in [
+        ("first", "git@example.org:Team/Tool.git"),
+        ("second", "https://reader@example.org/team/tool.git"),
+    ] {
+        git(&["clone", "source", name]);
+        git(&["-C", name, "remote", "set-url", "origin", url]);
+    }
+    let local = super::project_key(https.to_str().unwrap());
+    assert_eq!(local, "git:example.org/team/tool");
+    pc.set_thread_project(t, Some(folder)).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project(), Some(local.clone()));
+    assert_eq!(pc.sync_uid("project", folder).unwrap(), memory);
+    assert_eq!(send(), 0);
+
+    git(&[
+        "-C",
+        "second",
+        "remote",
+        "set-url",
+        "origin",
+        "https://example.org/team/other.git",
+    ]);
+    pc.set_thread_project(t, https.to_str()).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project().as_deref(), Some("git:example.org/team/other"));
+    pc.set_thread_project(t, None).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project(), None);
+    assert_eq!(pc.thread_owner(t).unwrap(), None);
+    mac.log_linked_conversations().unwrap();
+    assert_eq!(sync(&mac, &pc), 0);
+}
