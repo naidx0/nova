@@ -2,7 +2,7 @@
 import React, { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
 import { Host, notice } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
@@ -1283,4 +1283,126 @@ test("Cancel is available while the review snapshot is still being read", async 
   await act(async () => cancel.click());
   expect(window.nova.call).toHaveBeenCalledWith("code_review.cancel", { thread: "17" });
   await act(async () => finish(review));
+});
+
+test("a live prose burst advances between deliveries without replaying history or delaying completion", async () => {
+  const frames = new Map();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", fn => { frames.set(++id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", key => frames.delete(key));
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const render = (text, streaming = true) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
+  const tick = async ms => {
+    const next = [...frames.values()];
+    frames.clear();
+    await act(async () => next.forEach(fn => fn(ms)));
+    return host.textContent;
+  };
+  const start = "These words are already on the screen.";
+  await render(start);
+  expect(host.textContent).toBe(start);
+  await render(start + " Now");
+  expect(host.textContent).toBe(start + " Now");
+  const line = start + " Now we can read the next few words as they arrive.";
+  const before = 1000;
+  vi.spyOn(performance, "now").mockReturnValue(before);
+  await render(line);
+  const first = host.textContent;
+  expect(first.length).toBeGreaterThan(start.length + 4);
+  expect(first.length).toBeLessThan(line.length);
+  const middle = await tick(before + 48);
+  expect(middle.startsWith(first)).toBe(true);
+  expect(middle.length).toBeGreaterThan(first.length);
+  expect(middle.length).toBeLessThan(line.length);
+  expect(await tick(before + 160)).toBe(line);
+  expect(frames.size).toBe(0);
+
+  const more = line + " Another group of words lands here.";
+  await render(more);
+  expect(host.textContent.length).toBeLessThan(more.length);
+  await render(more + " And another one follows right behind it.");
+  expect(host.textContent.startsWith(more)).toBe(true);
+  await render(more, false);
+  expect(host.textContent).toBe(more);
+  expect(frames.size).toBe(0);
+  expect(await tick(before + 1000)).toBe(more);
+});
+
+test("prose pacing respects motion preferences, replacement text and structured Markdown", async () => {
+  const render = (text) => act(async () => root.render(<Reply text={text} streaming inline />));
+  const first = "The";
+  const next = first + " first reply is already here.";
+  await render(first);
+  await render(next);
+  expect(host.textContent).toBe(next);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  document.documentElement.dataset.motion = "low";
+  try {
+    await render(next + " More text arrives in one piece.");
+    expect(host.textContent).toBe(next + " More text arrives in one piece.");
+  } finally {
+    delete document.documentElement.dataset.motion;
+  }
+  await render("Read");
+  await render("Read **all the linked words together**");
+  expect(host.querySelector("strong").textContent).toBe("all the linked words together");
+  await render("Different");
+  await render("Different words arrive in one big batch.");
+  await render("A replacement message is visible immediately.");
+  expect(host.textContent).toBe("A replacement message is visible immediately.");
+});
+
+test("advancing a burst leaves selected text in the live paragraph alone", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  let advance;
+  vi.stubGlobal("requestAnimationFrame", fn => { advance = fn; return 1; });
+  const render = text => act(async () => root.render(<Reply text={text} streaming />));
+  await render("Hello");
+  const line = "Hello from the last frame before completion";
+  await render(line);
+  const node = host.querySelector("p").firstChild;
+  window.getSelection().setBaseAndExtent(node, 0, node, 5);
+  await act(async () => advance(performance.now() + 140));
+  expect(host.textContent).toBe(line);
+  expect(window.getSelection().toString()).toBe("Hello");
+});
+
+test("a prose delta inside code can be copied in full immediately", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const render = text => act(async () => root.render(<Reply text={"\x60\x60\x60js\n" + text} streaming inline />));
+  await render('const welcome = "Hello');
+  const code = 'const welcome = "Hello from the last frame before completion';
+  await render(code);
+  expect(host.querySelector("pre code").textContent.trimEnd()).toBe(code);
+});
+
+test.each([true, false])("finished stream flushes a pending paragraph with saved prompt %s", async prompt => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  // jsdom has no Web Animations for the Working indicator.
+  const native = Element.prototype.animate;
+  Element.prototype.animate = () => ({ startTime: 0, cancel() {} });
+  onTestFinished(() => { Element.prototype.animate = native; });
+  const messages = prompt ? [{ id: 1, role: "user", body: "Go", created_at: 0 }] : [];
+  const render = (live, finished) => act(async () => root.render(<Transcript messages={messages}
+    working live={live} finished={finished} artifacts={[]} open={vi.fn()} />));
+  await render("Hello", false);
+  await act(() => vi.dynamicImportSettled());
+  const line = "Hello from the last frame before completion";
+  await render(line, true);
+  expect(host.querySelector("article").textContent).toBe(line);
+  expect(host.querySelector("article.streaming")).toBeNull();
+});
+
+test("done between frames finishes the paragraph without replacing selected words", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} />));
+  await render("Hello", true);
+  const line = "Hello from the last frame before completion";
+  await render(line, true);
+  const node = host.querySelector("p").firstChild;
+  window.getSelection().setBaseAndExtent(node, 0, node, 5);
+  await render(line, false);
+  expect(host.textContent).toBe(line);
+  expect(window.getSelection().toString()).toBe("Hello");
+  expect(host.querySelector("p").firstChild).toBe(node);
 });

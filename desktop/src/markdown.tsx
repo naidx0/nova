@@ -1,4 +1,4 @@
-import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState } from "react";
+import { createContext, isValidElement, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
@@ -197,6 +197,7 @@ function InlineCode({ className, children }: React.PropsWithChildren<{ className
 const keepUrl = (url: string) => (fileUrlOrDrive.test(url) ? url : defaultUrlTransform(url));
 const plugins = [gfm],
   components = {
+    p: Paragraph,
     pre: Code,
     code: InlineCode,
     a: Link,
@@ -308,11 +309,14 @@ export function pieces(block: string, last: boolean, streaming: boolean): Piece[
   prose(lines.length);
   return out;
 }
-const Block = memo(function Block({ text }: { text: string }) {
+const Live = createContext(false);
+const Block = memo(function Block({ text, live = false }: { text: string; live?: boolean }) {
   return (
-    <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
-      {text}
-    </Markdown>
+    <Live.Provider value={live}>
+      <Markdown skipHtml remarkPlugins={plugins} components={components} urlTransform={keepUrl}>
+        {text}
+      </Markdown>
+    </Live.Provider>
   );
 });
 // A fence's visual: its source never changes once it closed, so the card keeps its frame and its controls' values.
@@ -324,7 +328,7 @@ const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: strin
   return (
     pieces(text, true, streaming).map((p, j) =>
       "text" in p ? (
-        <Block key={j} text={p.text} />
+        <Block key={j} text={p.text} live={streaming} />
       ) : p.state === "closed" ? (
         <Fence key={j} source={p.ui} />
       ) : p.state === "pending" ? (
@@ -408,13 +412,56 @@ function layout(list: string[], settled: number, startedLive: boolean): Part[] {
   }
   return out;
 }
+// Spend at most a few frames on a burst of ordinary prose. Each new delivery
+// catches up to the previous one, so a fast provider never builds a playback queue.
+function proseStops(previous: string, text: string) {
+  const added = text.length - previous.length;
+  if (added < 5 || added > 512 || !text.startsWith(previous)) return [];
+  const tail = text.slice(previous.length);
+  if (!/^[\p{L}\p{M}\p{N} ,.!?'’“”]+$/u.test(tail) ||
+      typeof document === "undefined" || document.documentElement.dataset.motion === "low" ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
+  const words = [...tail.matchAll(/\S+(?= +\S)/g)].map(m => previous.length + m.index + m[0].length);
+  const stride = Math.ceil((words.length + 1) / 5);
+  return words.filter((_, i) => (i + 1) % stride === 0);
+}
+
+function Paragraph({ children }: React.PropsWithChildren) {
+  const streaming = useContext(Live);
+  const text = typeof children === "string" ? children : "";
+  const [batch, setBatch] = useState({ text, stops: [] as number[] });
+  const [step, setStep] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!streaming || !batch.stops.length) return;
+    const start = performance.now();
+    let frame = requestAnimationFrame(advance);
+    function advance(now: number) {
+      const next = Math.min(batch.stops.length, Math.max(0, Math.floor((now - start) / 20)));
+      setStep(next);
+      if (next < batch.stops.length) frame = requestAnimationFrame(advance);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [batch, streaming]);
+  if (batch.text !== text) {
+    const stops = streaming ? proseStops(batch.text, text) : [];
+    setBatch({ text, stops });
+    if (step) setStep(0);
+    return <p>{children}</p>;
+  }
+  if (!batch.stops.length) return <p>{children}</p>;
+  // Append sibling text nodes. Replacing the selected prefix clears Chromium's selection.
+  const ends = [...batch.stops, text.length];
+  return <p>{ends.slice(0, streaming ? step + 1 : ends.length).map((end, i) => text.slice(ends[i - 1] ?? 0, end))}</p>;
+}
+
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
   const parse = useMemo(createBlockParser, []);
   const [startedLive] = useState(streaming);
   const list = streaming ? parse(text) : blocks(text);
   const draw = (b: string, key: number, live: boolean) => inline
     ? <InlineBlock key={key} text={b} streaming={live} />
-    : <Block key={key} text={b} />;
+    : <Block key={key} text={b} live={live} />;
   return layout(list, streaming ? list.length - 1 : list.length, startedLive).map((p) => p.ch === undefined
     ? draw(p.blocks[0], p.at, streaming && p.at === list.length - 1)
     : (
