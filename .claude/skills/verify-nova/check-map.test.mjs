@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -25,4 +26,29 @@ test("the active recipes only point at files in this checkout", () => {
     assert.deepEqual(missing(body), [], file);
     assert.doesNotMatch(body, /verify-nova\.mjs (?:build|run|launch|pair|doctor)\b/, file);
   }
+});
+
+test("Cargo exposes each test target named by the routing recipes", () => {
+  const root = new URL("../../../", base);
+  const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"], {
+    cwd: root, encoding: "utf8", windowsHide: true,
+  }));
+  const targets = new Map(metadata.packages.map((pkg) => [
+    pkg.name, pkg.targets.filter((t) => t.kind.includes("test")).map((t) => t.name),
+  ]));
+  const commands = read("SKILL.md").split("\n").filter((line) => line.startsWith("cargo nextest run "));
+  assert.ok(commands.length, "missing Rust routing recipes");
+  const errors = [];
+  const valid = (pkg, name) => targets.get(pkg)?.includes(name) ?? false;
+  for (const line of commands) {
+    const pkg = line.match(/ -p (\S+)/)?.[1];
+    assert.ok(targets.has(pkg), line);
+    assert.match(line, / --no-tests fail\b/);
+    const name = line.match(/ --test (\S+)/)?.[1];
+    if (name && !valid(pkg, name)) errors.push([pkg, name, targets.get(pkg)]);
+  }
+  assert.deepEqual(errors, []);
+  const [pkg, names] = [...targets].find(([, list]) => list.length > 0);
+  assert.ok(valid(pkg, names[0]));
+  assert.equal(valid(pkg, names[0] + "_missing"), false);
 });
