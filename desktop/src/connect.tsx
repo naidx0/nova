@@ -24,6 +24,27 @@ export function useOwnerFolder(thread: string | undefined, owner: ConnectMachine
   return online && reply && reply.thread === thread && reply.owner === owner ? reply.path : undefined;
 }
 
+const STATE_WORDS = {
+  this: ["This computer", "green"], online: ["Online", "green"], connecting: ["Connecting", "muted"],
+  allow: ["Waiting for you to allow it", "NeedsYou"], waiting: ["Waiting to be allowed", "NeedsYou"],
+  offline: ["Offline", "muted"], update: ["Needs an update", "NeedsYou"], removed: ["Access removed", "red"],
+} as const;
+
+/** The one word a computer's row shows, and its tone. A state this app does not know reads Offline (fail closed). */
+export function machineWord(m: Pick<ConnectMachine, "status" | "online" | "seen_at" | "version">, now = Date.now()) {
+  const status = m.status ?? (m.online ? "online" : "offline");
+  const [word, tone] = Object.hasOwn(STATE_WORDS, status) ? STATE_WORDS[status] : STATE_WORDS.offline;
+  if (status === "update" && m.version) return { word: word + " (" + m.version + ")", tone };
+  if (word === "Offline" && m.seen_at) {
+    const at = new Date(m.seen_at);
+    const today = at.toDateString() === new Date(now).toDateString();
+    return { word: "Offline since " + (today
+      ? at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" })), tone };
+  }
+  return { word, tone };
+}
+
 export function useConnect() {
   const [status, setStatus] = useState<ConnectStatus>();
   const [rows, setRows] = useState<ConnectMachine[]>([]);

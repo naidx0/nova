@@ -1125,6 +1125,23 @@ svg.bot[style*="--mark-size"] {
 .connectState.Active {
   color: var(--add-text);
 }
+/* A computer's reason sits under its one state word; the account chip and fingerprint wait under Details. */
+.connectPanel .connectReason {
+  margin: 0;
+  color: var(--t2);
+}
+.connectDetail {
+  flex: 1;
+  min-width: 0;
+}
+.connectDetail > summary {
+  width: max-content;
+  color: var(--t2);
+  cursor: pointer;
+}
+.connectDetail > .connectIdentity {
+  margin-top: 8px;
+}
 /* Headless server opens like Another account server: one quiet line until asked for. */
 .connectHeadless > :not(summary) {
   margin-top: 8px;

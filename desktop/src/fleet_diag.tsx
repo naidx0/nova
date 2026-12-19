@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { connect, label, reason, type ConnectPing } from "./api";
 // Loaded only from pages, so this import adds nothing to the launch chunk.
 import { rungName } from "./pages";
-import { Activity } from "./icons";
+import { Activity, Copy } from "./icons";
+import { copyText } from "./artifact_actions";
 
 /** Ask about one computer. A call that fails before the engine answers is still a report the person reads. */
 export async function testConnection(key: string): Promise<ConnectPing> {
@@ -38,7 +39,30 @@ export function tester(show: (report: ConnectPing | undefined) => void, busy: (o
   };
 }
 
-export function PingReport({ report }: { report: ConnectPing }) {
+/** The computer a report is about, as its row shows it. */
+export type About = { name: string; word: string; reason: string };
+
+const path = (r: ConnectPing) => !r.transport ? "Unknown" : r.transport === "mailbox" ? "No live link" : rungName(r.transport);
+
+/** The plain text Copy diagnostics puts on the clipboard, for a message or an issue. */
+export function diagnostics(about: About, r: ConnectPing) {
+  return [
+    "Computer: " + about.name,
+    "State: " + about.word,
+    about.reason && "Reason: " + about.reason,
+    "Reachable: " + (r.reachable ? "yes" : "no"),
+    "Path: " + path(r),
+    r.rtt_ms != null && "Round trip: " + r.rtt_ms + " ms",
+    r.version && "Version: " + r.version,
+    r.os && "OS: " + r.os,
+    "Agent CLIs: " + (r.providers.length ? r.providers.join(", ") : "none"),
+    r.problem && "Problem: " + r.problem,
+    r.hint && "Hint: " + r.hint,
+  ].filter(Boolean).join("\n");
+}
+
+export function PingReport({ report, about }: { report: ConnectPing; about?: About }) {
+  const [copied, setCopied] = useState(false);
   return <>
     <div className="connectStats" role="status">
       <span className={report.reachable ? "machineState green" : "machineState red"}>
@@ -51,10 +75,16 @@ export function PingReport({ report }: { report: ConnectPing }) {
     </div>
     {report.problem && <p><span className="red">{report.problem}</span></p>}
     {report.hint && <p>{report.hint}</p>}
+    {about && <div className="connectActions">
+      <button className="pill" onClick={() => void copyText(diagnostics(about, report)).then(setCopied)}>
+        <Copy />
+        {copied ? "Copied" : "Copy diagnostics"}
+      </button>
+    </div>}
   </>;
 }
 
-export function TestConnection({ machine }: { machine: string }) {
+export function TestConnection({ machine, about }: { machine: string; about?: About }) {
   const [report, show] = useState<ConnectPing>();
   const [busy, setBusy] = useState(false);
   const [test] = useState(() => tester(show, setBusy));
@@ -66,6 +96,6 @@ export function TestConnection({ machine }: { machine: string }) {
         {busy ? "Testing…" : "Test connection"}
       </button>
     </div>
-    {report && <PingReport report={report} />}
+    {report && <PingReport report={report} about={about} />}
   </>;
 }

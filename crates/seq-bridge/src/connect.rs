@@ -1,7 +1,9 @@
 //! One Connect login, and at most one open Add a device invite, per authenticated desktop or headless bridge.
 use crate::boot;
 use seq_shell::{
-    account::{check_code, refresh, AccountStatus, Login, Machine, MachineState, Signin},
+    account::{
+        check_code, refresh, AccountStatus, DeviceState, Login, Machine, MachineState, Signin,
+    },
     connect_invite::Invites,
     e,
     peers::{connect, KeyId},
@@ -35,20 +37,124 @@ impl Client {
     }
 }
 
+/// The one state a computer shows on its row (`ConnectMachine.status`, docs/CORE-API.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    This,
+    Online,
+    /// Admitted, and the device link to it is not up yet.
+    Connecting,
+    /// Another computer waits for this one's allow.
+    Allow,
+    /// This computer waits for another's allow.
+    Waiting,
+    Offline,
+    /// Online, on an older Nova release than this computer.
+    Update,
+    Removed,
+}
+
+impl Standing {
+    fn code(self) -> &'static str {
+        match self {
+            Self::This => "this",
+            Self::Online => "online",
+            Self::Connecting => "connecting",
+            Self::Allow => "allow",
+            Self::Waiting => "waiting",
+            Self::Offline => "offline",
+            Self::Update => "update",
+            Self::Removed => "removed",
+        }
+    }
+}
+
+fn release(v: &str) -> Option<[u64; 3]> {
+    let mut parts = v
+        .strip_prefix('v')
+        .unwrap_or(v)
+        .split('.')
+        .map(|p| p.parse().ok());
+    let out = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(out)
+}
+
+/// One state and its reason for computer `m`, as this computer sees it. `theirs` is the release it answered with.
+/// Only a live link to a computer both are admitted with is online; every other case is not (fail closed).
+fn standing(
+    s: &AccountStatus,
+    m: &Machine,
+    theirs: Option<&str>,
+    ours: &str,
+) -> (Standing, String) {
+    let this = s.machine.as_ref().is_some_and(|mine| mine.key == m.key);
+    let device = s.devices.iter().find(|d| d.key == m.key.to_hex());
+    let name = &m.name;
+    match (this, m.state, s.bound) {
+        (true, MachineState::Revoked, _) => (
+            Standing::Removed,
+            "This computer was removed from your account. Sign in again to ask to rejoin.".into(),
+        ),
+        (false, MachineState::Revoked, _) => (
+            Standing::Removed,
+            format!("{name} was removed from your account and can no longer reach your threads."),
+        ),
+        (true, MachineState::Active, true) => (Standing::This, "You are using this computer.".into()),
+        (true, MachineState::Pending, _) => (
+            Standing::Waiting,
+            "Type this computer's code on a computer already in your account, or use Add a device there.".into(),
+        ),
+        (false, MachineState::Pending, true) => (
+            Standing::Allow,
+            format!("Type the code {name} shows, or allow it from Add a device."),
+        ),
+        (false, MachineState::Active, true) => match device {
+            Some(d) if d.linked && d.online => match (theirs.and_then(release), release(ours)) {
+                (Some(t), Some(o)) if t < o => (
+                    Standing::Update,
+                    format!(
+                        "{name} runs Nova {}, this computer runs {ours}. Update it so threads and previews keep working.",
+                        theirs.unwrap_or_default()
+                    ),
+                ),
+                _ => (Standing::Online, format!("{name} is linked and answering.")),
+            },
+            Some(d) if d.linked => (
+                Standing::Offline,
+                format!("{name} is asleep, closed or off the network. Its threads stay readable here; sending waits until it is back."),
+            ),
+            _ => (
+                Standing::Connecting,
+                format!("{name} is allowed in your account. The link starts once Nova is open on it."),
+            ),
+        },
+        (true, MachineState::Active, false) => (
+            Standing::Offline,
+            "Nova could not confirm this computer with your account. Check again, or sign in again.".into(),
+        ),
+        (false, _, false) => (
+            Standing::Offline,
+            format!("This computer is not in your account yet, so it cannot reach {name}."),
+        ),
+    }
+}
+
 fn row(s: &AccountStatus, m: &Machine) -> Value {
     let key = m.key.to_hex();
     let this = s.machine.as_ref().is_some_and(|mine| mine.key == m.key);
     let device = s.devices.iter().find(|d| d.key == key);
-    let online =
-        s.bound && m.state == MachineState::Active && (this || device.is_some_and(|d| d.online));
+    let ours = env!("CARGO_PKG_VERSION");
+    let (now, reason) = standing(s, m, this.then_some(ours), ours);
+    let online = matches!(now, Standing::This | Standing::Online | Standing::Update);
     let transport = match device.and_then(|d| d.path.as_deref()).filter(|_| online) {
         Some("direct") => Some("Direct P2P"),
         Some("relay") => Some("Relay"),
         _ => None,
     };
     let mut v = json!({"key":key,"name":m.name,"this":this,"state":format!("{:?}",m.state),
-           "online":online,"transport":transport,"os":this.then_some(std::env::consts::OS),"providers":[],"rtt_ms":null,
-           "version":this.then_some(env!("CARGO_PKG_VERSION"))});
+           "online":online,"status":now.code(),"reason":reason,"seen_at":null,
+           "transport":transport,"os":this.then_some(std::env::consts::OS),"providers":[],"rtt_ms":null,
+           "version":this.then_some(ours)});
     // A pending computer's code is read off its own screen and typed on the approver, never handed to the approver.
     if this || m.state != MachineState::Pending {
         v["fingerprint"] = json!(m.key.fingerprint());
@@ -93,6 +199,7 @@ fn machines(api: &Api, s: &AccountStatus) -> R<Value> {
         let mut v = row(s, m);
         if let Some(d) = devices.iter().find(|d| d.key == v["key"]) {
             v["providers"] = json!(d.agents.iter().map(|a| &a.provider).collect::<Vec<_>>());
+            v["seen_at"] = json!(d.seen_at);
         }
         if v["online"] == true && v["this"] == false {
             if let Ok(info) = connect::info(api, m.key) {
@@ -100,6 +207,10 @@ fn machines(api: &Api, s: &AccountStatus) -> R<Value> {
                 v["providers"] = info["providers"].clone();
                 v["rtt_ms"] = info["rtt_ms"].clone();
                 v["version"] = info["version"].clone();
+                let (now, reason) =
+                    standing(s, m, info["version"].as_str(), env!("CARGO_PKG_VERSION"));
+                v["status"] = json!(now.code());
+                v["reason"] = json!(reason);
             }
         }
         rows.push(v)
@@ -431,5 +542,114 @@ mod tests {
         assert_eq!(pending.len(), 2);
         assert!(pending[1].get("fingerprint").is_none(), "{}", pending[1]);
         assert_eq!(row(&s, &active)["fingerprint"], active.key.fingerprint());
+    }
+
+    fn fleet(
+        me: &Machine,
+        other: &Machine,
+        bound: bool,
+        device: Option<DeviceState>,
+    ) -> AccountStatus {
+        AccountStatus {
+            url: None,
+            signed_in: true,
+            bound,
+            person: None,
+            machine: Some(me.clone()),
+            machines: vec![me.clone(), other.clone()],
+            devices: device.into_iter().collect(),
+        }
+    }
+
+    /// Every combination of account state, device link, link liveness and version gives one state with a reason, and
+    /// only a live link to an admitted computer reads online: anything else is never shown as online (fail closed).
+    #[test]
+    fn each_computer_has_exactly_one_state_with_a_reason() {
+        let me = machine(0, MachineState::Active);
+        let states = [
+            MachineState::Pending,
+            MachineState::Active,
+            MachineState::Revoked,
+        ];
+        let links = [None, Some(false), Some(true)];
+        let versions = [
+            None,
+            Some("0.9.0"),
+            Some("1.0.0"),
+            Some("2.0.0"),
+            Some("junk"),
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for bound in [true, false] {
+            for state in states {
+                for link in links {
+                    for live in [false, true] {
+                        for theirs in versions {
+                            let other = machine(1, state);
+                            let device = link.map(|linked| DeviceState {
+                                key: other.key.to_hex(),
+                                linked,
+                                online: linked && live,
+                                ..Default::default()
+                            });
+                            let s = fleet(&me, &other, bound, device);
+                            let (standing, reason) = standing(&s, &other, theirs, "1.0.0");
+                            seen.insert(standing.code());
+                            assert!(!reason.is_empty(), "{standing:?}");
+                            let expect = match (bound, state, link, live, theirs) {
+                                (_, MachineState::Revoked, ..) => Standing::Removed,
+                                (true, MachineState::Pending, ..) => Standing::Allow,
+                                (true, MachineState::Active, None | Some(false), ..) => {
+                                    Standing::Connecting
+                                }
+                                (true, MachineState::Active, Some(true), true, Some("0.9.0")) => {
+                                    Standing::Update
+                                }
+                                (true, MachineState::Active, Some(true), true, _) => {
+                                    Standing::Online
+                                }
+                                _ => Standing::Offline,
+                            };
+                            assert_eq!(
+                                standing, expect,
+                                "{bound} {state:?} {link:?} {live} {theirs:?}"
+                            );
+                            let online = row(&s, &other)["online"] == true;
+                            assert_eq!(
+                                online,
+                                matches!(expect, Standing::Online | Standing::Update),
+                                "{expect:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // This computer: in the account, waiting for its allow, or removed.
+        for (state, bound, expect) in [
+            (MachineState::Active, true, Standing::This),
+            (MachineState::Active, false, Standing::Offline),
+            (MachineState::Pending, false, Standing::Waiting),
+            (MachineState::Revoked, false, Standing::Removed),
+        ] {
+            let mine = machine(0, state);
+            let s = fleet(&mine, &machine(1, MachineState::Active), bound, None);
+            let (standing, reason) = standing(&s, &mine, Some("1.0.0"), "1.0.0");
+            assert_eq!(standing, expect, "{state:?} {bound}");
+            assert!(!reason.is_empty());
+            seen.insert(standing.code());
+        }
+        assert_eq!(seen.len(), 8, "{seen:?}");
+        // The row carries the one state, its reason and the time it was last seen.
+        let other = machine(1, MachineState::Active);
+        let gone = DeviceState {
+            key: other.key.to_hex(),
+            linked: true,
+            ..Default::default()
+        };
+        let v = row(&fleet(&me, &other, true, Some(gone)), &other);
+        assert_eq!(v["status"], "offline", "{v}");
+        assert!(v["reason"].as_str().unwrap().contains("Air"), "{v}");
+        assert!(v["seen_at"].is_null(), "{v}");
     }
 }
