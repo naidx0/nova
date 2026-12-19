@@ -991,6 +991,40 @@ fn linked_profile_preserves_a_local_settlement_across_replay_before_the_next_wak
 }
 
 #[test]
+fn linked_copy_keeps_local_edits_until_its_owner_changes_it() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let t = pc.create_thread("Review", "codex", None).unwrap();
+    pc.add_message(t, "user", "text", "check").unwrap();
+    pc.log_linked_conversations().unwrap();
+    mac.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Review");
+    mac.set_thread_settled(copy, true, 1234).unwrap();
+    mac.set_thread_pinned(copy, true).unwrap();
+    mac.rename_thread(copy, "Read later").unwrap();
+    let local = state(&mac, copy);
+
+    mac.mem_rebuild().unwrap();
+    assert_eq!(state(&mac, copy), local);
+    mac.log_linked_conversations().unwrap();
+    mac.mem_rebuild().unwrap();
+    assert_eq!(state(&mac, copy), local);
+    assert_eq!(sync(&mac, &pc), 0, "the copy never published its edits");
+    assert_eq!(
+        mac.thread_owner(copy).unwrap().unwrap().device,
+        pc.mem_device().unwrap()
+    );
+
+    pc.rename_thread(t, "Final review").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    assert_eq!(state(&mac, copy), state(&pc, t));
+    mac.mem_rebuild().unwrap();
+    assert_eq!(state(&mac, copy), state(&pc, t));
+}
+
+#[test]
 fn linked_profile_keeps_the_legacy_author_even_after_a_local_reply() {
     let pc = Store::memory_db().unwrap();
     let mac = Store::memory_db().unwrap();
