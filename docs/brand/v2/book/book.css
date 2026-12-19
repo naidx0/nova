@@ -328,7 +328,6 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .pkTitle b { font-weight: 550; font-size: 14px; color: var(--t1); }
 .pkTitle span { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--t3); }
 .levels { display: grid; gap: 0; margin-bottom: 18px; }
-.levels > div { display: grid; grid-template-columns: 54px 1fr; align-items: center; }
 .levels .effortTrack { margin: 6px 4px; }
 .menuDemo { display: grid; grid-template-columns: 220px 1fr; gap: 28px; align-items: start; }
 .menu.big { width: 220px; }

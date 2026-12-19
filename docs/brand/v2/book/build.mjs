@@ -565,7 +565,8 @@ pages.push(page("Elements", `
     </div>
     <div>
       ${eyebrow("The same track, every level")}
-      <div class="levels">${["Low", "Medium", "High", "Extra", "Max"].map((l, i) => `<div><span class="meta">${l}</span>${effortTrack(i)}</div>`).join("")}</div>
+      <div class="levels">${[0, 1, 2, 3, 4].map((i) => effortTrack(i)).join("")}</div>
+      <p class="meta">Low, Medium, High, Extra, Max: five stops on one fade.</p>
       ${eyebrow("Menus")}
       <div class="menuDemo"><div class="menu big"><div class="mi on">${icon("Check", 13)}<span>Opus 5.5</span></div><div class="mi"><i></i><span>Sonnet 5.5</span></div><div class="mi"><i></i><span>Haiku 5.5</span></div></div>
         <ul class="rules tightList"><li>Anchored to the control that opened it, never centred.</li><li>Rows 28 px, a check in violet on the chosen one.</li><li>One level: no menu inside a menu, no form.</li><li>Instant from the keyboard; a press opens it in 160 ms (<code>--t-menu</code>), eased out.</li></ul></div>
