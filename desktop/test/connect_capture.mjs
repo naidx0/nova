@@ -38,7 +38,7 @@ writeFileSync(join(world, "main.cjs"), `
     row("here", "Desk", "this", "Active", true, { reason: "You are using this computer." }),
     row("birch", "Birch", "online", "Active", true, { reason: "Birch is linked to this computer." }),
     row("elm", "Elm", "connecting", "Active", false, { reason: "Elm is allowed in your account. The link starts once the app is open on it." }),
-    row("fir", "Fir", "allow", "Pending", false, { reason: "Type the code Fir shows, or allow it from Add a device." }),
+    row("fir", "Fir", "allow", "Pending", false, { reason: "Fir needs your approval to join your account." }),
     row("pine", "Pine", "offline", "Active", false, { seen_at: now - 2 * hour,
       reason: "You can read Pine’s threads here. Keep your draft and press Send when Pine is online." }),
     row("oak", "Oak", "update", "Active", true, { version: "0.3.2",
@@ -131,6 +131,8 @@ try {
       assert.equal(await draft.inputValue(), "Check the redirect");
       const toast = page.locator(".connectToast");
       await toast.waitFor();
+      assert.equal(await toast.locator("p").innerText(), "Type the code Fir shows");
+      assert.ok(await toast.getByLabel("Code shown on Fir").isVisible());
       for (const [width, height] of [[1024, 680], [1440, 940]]) {
         await page.setViewportSize({ width, height });
         await page.screenshot({ path: join(shots, "thread-offline-" + width + "-" + theme + ".png") });

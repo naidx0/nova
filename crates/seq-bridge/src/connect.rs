@@ -100,11 +100,11 @@ fn standing(
         (true, MachineState::Active, true) => (Standing::This, "You are using this computer.".into()),
         (true, MachineState::Pending, _) => (
             Standing::Waiting,
-            "Type this computer's code on a computer already in your account, or use Add a device there.".into(),
+            "Approve this computer on another computer linked to your account.".into(),
         ),
         (false, MachineState::Pending, true) => (
             Standing::Allow,
-            format!("Type the code {name} shows, or allow it from Add a device."),
+            format!("{name} needs your approval to join your account."),
         ),
         (false, MachineState::Active, true) => match device {
             Some(d) if d.linked && d.online => match (theirs.and_then(release), release(ours)) {
@@ -584,6 +584,33 @@ mod tests {
         let v = row(&s, &me);
         assert_eq!(v["status"], "removed");
         assert_eq!(v["reason"], "This computer was removed from your account. Use another computer linked to your account.");
+    }
+
+    #[test]
+    fn pending_reasons_leave_the_approval_method_to_the_controls() {
+        let active = machine(0, MachineState::Active);
+        let pending = machine(1, MachineState::Pending);
+        for linked in [false, true] {
+            let device = DeviceState {
+                key: pending.key.to_hex(),
+                linked,
+                ..Default::default()
+            };
+            let approver = fleet(&active, &pending, true, Some(device));
+            let v = status(&approver);
+            assert_eq!(
+                v["pending"][0]["reason"],
+                "Air needs your approval to join your account."
+            );
+            assert!(v["pending"][0].get("fingerprint").is_none());
+        }
+        let joining = fleet(&pending, &active, false, None);
+        let v = status(&joining);
+        assert_eq!(
+            v["machine"]["reason"],
+            "Approve this computer on another computer linked to your account."
+        );
+        assert_eq!(v["machine"]["fingerprint"], pending.key.fingerprint());
     }
 
     /// Every combination of account state, device link, link liveness and version gives one state with a reason, and
