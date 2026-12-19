@@ -5,6 +5,7 @@ use serde::{de::IgnoredAny, Deserialize};
 use serde_json::{Map, Value};
 
 const LEGACY_NAME: &str = "desktop.legacy_peer_digest";
+const UNVERIFIED: &str = "unverified";
 const LOCAL: &str = "desktop.preferences";
 pub(super) const KEY: &str = "desktop.profile";
 const FIELDS: [&str; 2] = ["name", "portrait"];
@@ -128,22 +129,30 @@ fn private_name(profile: &Value) -> Option<&str> {
     name.as_str().filter(|_| !eligible("name", name))
 }
 
+fn malformed_identity(doc: &Value) -> bool {
+    doc.get("profile")
+        .is_some_and(|p| !p.is_object() || p.get("name").is_some_and(|name| !name.is_string()))
+}
+
 impl Store {
     /// Return the portable name and whether an older desktop copied a private name into this peer.
     pub fn desktop_peer_name(&self, peer: &str) -> Result<(Option<String>, bool)> {
         let doc = read(&self.conn)?.ok_or(rusqlite::Error::InvalidQuery)?;
         // A malformed value is not evidence that the old peer name is safe to publish.
-        if doc
-            .get("profile")
-            .is_some_and(|p| !p.is_object() || p.get("name").is_some_and(|name| !name.is_string()))
-        {
+        if malformed_identity(&doc) {
             return Err(rusqlite::Error::InvalidQuery);
         }
         let profile = &doc["profile"];
         let private = private_name(profile);
         let legacy = self.kv(LEGACY_NAME)?;
         let copied = private == Some(peer)
-            || legacy.is_some_and(|old| old == crate::proof::sha256_hex(peer.as_bytes()));
+            || legacy.is_some_and(|old| {
+                if old == UNVERIFIED {
+                    !eligible("name", &Value::from(peer))
+                } else {
+                    old == crate::proof::sha256_hex(peer.as_bytes())
+                }
+            });
         let shared = profile["name"].as_str().filter(|_| private.is_none());
         Ok((shared.map(str::to_owned), copied))
     }
@@ -161,7 +170,13 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let old = read(&tx)?.ok_or(rusqlite::Error::InvalidQuery)?;
         // Peers may start long after the first edit. Keep only a local comparison for the old peer record.
-        if old["profile"]["name"] != prefs["profile"]["name"] {
+        if malformed_identity(&old) {
+            // Settings can repair the document before peers start. There is no old name to compare.
+            tx.execute(
+                "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
+                (LEGACY_NAME, UNVERIFIED),
+            )?;
+        } else if old["profile"]["name"] != prefs["profile"]["name"] {
             if let Some(name) = private_name(&old["profile"]) {
                 tx.execute(
                     "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
@@ -181,6 +196,9 @@ pub(super) fn fold(c: &Connection, patch: &Value) -> Result<()> {
     }
     uid_of(c, "pref", KEY)?;
     let mut doc = read(c)?.ok_or(rusqlite::Error::InvalidQuery)?;
+    if malformed_identity(&doc) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     if doc["profile"].is_null() {
         doc["profile"] = Value::Object(Map::new());
     }

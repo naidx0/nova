@@ -121,6 +121,14 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
             .emit("settings://changed", json!({"desktop":true}));
         return settings(api, None);
     }
+    // Leave malformed data on disk for repair, but never pass it to the profile editor.
+    if let Some(profile) = prefs.get_mut("profile") {
+        if let Some(fields) = profile.as_object_mut() {
+            fields.retain(|_, value| value.is_string());
+        } else {
+            prefs.remove("profile");
+        }
+    }
     // Continuity (Settings > Usage) lives in the engine's own settings, which turns read: never in the desktop's.
     prefs.insert(
         "auto_resume_on_reset".into(),
