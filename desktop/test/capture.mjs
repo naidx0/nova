@@ -889,14 +889,7 @@ try {
   await review.getByRole("button", { name: "navigation.test.ts:3" }).click();
   await page.locator(".benchPane[data-tool=Files] .cm-content").waitFor();
   await click("Close tools");
-  // Overview never narrows the chat box: a drawer over the chat's right edge in a narrow window, docked beside the full
-  // column, which moves left of it, where the window has room. The footer line shows the branch, never the computer.
-  const centres = () =>
-    page.evaluate(() => {
-      const box = (q) => document.querySelector(q).getBoundingClientRect();
-      const w = box(".workspace"), c = box(".composer");
-      return [Math.round(w.left + w.width / 2), Math.round(c.left + c.width / 2), Math.round(c.width)];
-    });
+  // The footer line shows the branch, never the computer.
   const foot = page.locator(".composerArea footer");
   assert.match(await foot.locator(".branch").innerText(), /^[\w./-]+$/, "the footer leads with the branch");
   assert.doesNotMatch(await foot.innerText(), /This computer/, "and never the computer");
@@ -950,56 +943,96 @@ try {
     await page.locator(".usageMenu").waitFor({ state: "detached" });
   }
   await page.mouse.move(0, 0);
-  // Narrower than the column, its gutters and Overview (main.tsx overviewFits), Overview is a drawer.
+  // Overview docks only where the column stays centred on the chat pane with Overview beside it (main.tsx
+  // overviewFits); narrower, it is a drawer over the chat that moves nothing. At every width the transcript's column and
+  // the composer share the pane's centre and width, and the transcript's scrollbar sits at the chat's outer edge (the
+  // pane's, or Overview's when docked), outside the text.
   const wide = await page.context().newCDPSession(page);
   const height = await page.evaluate(() => innerHeight);
-  await wide.send("Emulation.setDeviceMetricsOverride", { width: 1200, height, deviceScaleFactor: 0, mobile: false });
-  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  const [room, box, width] = await steady(centres);
-  assert.ok(Math.abs(room - box) <= 2, "chat box centred before Overview: " + room + " " + box);
-  await btn("Overview");
-  await page.locator('.overview[data-drawer="open"]').waitFor();
-  await page.waitForTimeout(550);
-  const drawn = await page.evaluate(() => {
-    const o = document.querySelector(".overview").getBoundingClientRect(),
-      c = document.querySelector(".center").getBoundingClientRect();
-    return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
-  });
-  assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
-  assert.deepEqual(await steady(centres), [room, box, width], "the drawer moves nothing under it");
-  assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
-  assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
-  await snap("overview-drawer");
-  await page.keyboard.press("Escape");
-  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  await foot.waitFor();
-  await page.locator(".tb[data-overview]").hover();
-  await page.locator('.overview[data-drawer="open"]').waitFor();
-  await page.mouse.move(400, 500);
-  await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
-  // Docked, the column keeps its full width and moves into the room left of Overview: at the default 1440px window
-  // with the sidebar open, and wider.
-  const beside = () =>
+  const paneAt = async (pane) => {
+    for (let i = 0; i < 4; i++) {
+      const [inner, now] = await page.evaluate(() => [innerWidth, document.querySelector(".center").getBoundingClientRect().width]);
+      if (Math.abs(now - pane) < 0.5) return;
+      await wide.send("Emulation.setDeviceMetricsOverride", { width: Math.round(inner + pane - now), height, deviceScaleFactor: 0, mobile: false });
+      await steady(() => page.evaluate(() => document.querySelector(".center").getBoundingClientRect().width));
+    }
+    assert.fail("the chat pane never reached " + pane + "px");
+  };
+  const geometry = () =>
     page.evaluate(() => {
-      const box = (q) => document.querySelector(q).getBoundingClientRect();
-      const w = box(".workspace"), o = box(".overview"), c = box(".composer");
-      return [Math.round((w.left + o.left) / 2), Math.round(c.left + c.width / 2), Math.round(c.width), o.left >= c.right];
+      const p = document.querySelector(".center").getBoundingClientRect(),
+        c = document.querySelector(".composer").getBoundingClientRect(),
+        t = document.querySelector(".chat .transcript"),
+        s = t.getBoundingClientRect(),
+        m = t.querySelector(".measure").getBoundingClientRect(),
+        o = document.querySelector(".center .overview:not([data-drawer])")?.getBoundingClientRect();
+      return {
+        pane: p.left + p.width / 2, composer: c.left + c.width / 2, column: m.left + m.width / 2,
+        width: c.width, measure: m.width, text: m.right, composerRight: c.right,
+        // Both gutters are reserved, so the right scrollbar is the right half of what clientWidth leaves out.
+        bar: s.right - (t.offsetWidth - t.clientWidth) / 2, edge: s.right, room: o ? o.left : p.right, docked: !!o,
+      };
     });
-  for (const size of [1440, 1760]) {
-    await wide.send("Emulation.setDeviceMetricsOverride", { width: size, height, deviceScaleFactor: 0, mobile: false });
-    await page.locator(".overview").waitFor({ state: "detached" });
-    const [, , wideWidth] = await steady(centres);
+  const checkGeometry = (g, at) => {
+    assert.ok(Math.abs(g.column - g.pane) <= 1, at + ": the transcript is centred on the pane: " + g.column + " " + g.pane);
+    assert.ok(Math.abs(g.composer - g.pane) <= 1, at + ": the composer is centred on the pane: " + g.composer + " " + g.pane);
+    assert.ok(Math.abs(g.width - g.measure) <= 1, at + ": the composer is the column's width: " + g.width + " " + g.measure);
+    assert.ok(g.bar >= g.text, at + ": the scrollbar is outside the text: " + g.bar + " " + g.text);
+    assert.ok(Math.abs(g.edge - g.room) <= 1, at + ": the scrollbar is at the chat's outer edge: " + g.edge + " " + g.room);
+    assert.ok(g.room >= g.composerRight && g.room >= g.text, at + ": nothing is under Overview");
+  };
+  // The chat inset responds to window width. Pane-only tests can miss both breakpoints with the sidebar open.
+  for (const width of [1151, 1150, 1001, 1000, 940]) {
+    await wide.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+    assert.equal(await page.evaluate(() => innerWidth), width);
+    checkGeometry(await steady(geometry), width + "px window");
+    if (width === 940) await snap("chat-narrow");
+  }
+  for (const pane of [1024, 1134, 1304, 1600]) {
+    const docks = pane >= 1328;
+    await paneAt(pane);
+    if (docks) await page.locator(".overview").waitFor({ state: "detached" });
+    else await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+    const before = await steady(geometry);
+    checkGeometry(before, pane + "px");
     await btn("Overview");
+    if (!docks) {
+      await page.locator('.overview[data-drawer="open"]').waitFor();
+      await page.waitForTimeout(550);
+      const drawn = await page.evaluate(() => {
+        const o = document.querySelector(".overview").getBoundingClientRect(),
+          c = document.querySelector(".center").getBoundingClientRect();
+        return { right: Math.round(c.right - o.right), top: Math.round(o.top - c.top), width: Math.round(o.width) };
+      });
+      assert.deepEqual(drawn, { right: 8, top: 8, width: 264 }, "the drawer rests 8px inside the chat's right edge");
+      assert.deepEqual(await steady(geometry), before, pane + "px: the drawer moves nothing under it");
+      assert.ok(await foot.isHidden(), "the open drawer replaces the footer");
+      assert.equal(await foot.getAttribute("inert"), "", "the covered footer takes no focus");
+      if (pane === 1024) await snap("overview-drawer");
+      await page.keyboard.press("Escape");
+      await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+      await foot.waitFor();
+      if (pane === 1134) {
+        await page.mouse.move(400, 500);
+        await page.locator(".tb[data-overview]").hover();
+        await page.locator('.overview[data-drawer="open"]').waitFor();
+        await page.mouse.move(400, 500);
+        await page.locator('.overview[data-drawer="shut"]').waitFor({ state: "attached" });
+      }
+      continue;
+    }
     await page.locator(".center .overview:not([data-drawer])").waitFor();
-    const [room2, box2, width2, clear] = await steady(beside);
-    assert.ok(Math.abs(room2 - box2) <= 2, "chat box centred left of Overview: " + room2 + " " + box2);
-    assert.equal(width2, wideWidth, "the column keeps its full width beside Overview");
-    assert.ok(clear, "Overview clears the chat box");
-    if (size === 1440) await btn("Overview");
+    const docked = await steady(geometry);
+    assert.ok(docked.docked, pane + "px: Overview docks");
+    checkGeometry(docked, pane + "px docked");
+    assert.ok(Math.abs(docked.width - before.width) <= 1, "the column keeps its full width beside Overview");
   }
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
+  // The pressed Overview button above names the panel, so its head repeats no title: only the control that shuts it.
+  assert.equal((await page.locator(".overview .ovHead").innerText()).trim(), "", "no second Overview title");
+  assert.equal(await page.locator(".overview").getAttribute("aria-label"), "Overview");
   // The context window is one solid bar, as the plans are, never a grid of cells.
   assert.equal(await page.locator(".overview .meter").count(), 0);
   assert.ok(await page.locator(".overview .usageRow .quotaBar").evaluateAll((bars) =>

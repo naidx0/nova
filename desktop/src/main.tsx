@@ -504,9 +504,9 @@ const SLASH: [command: string, hint: string, everyProvider: boolean][] = [
 ];
 export const slashCommands = (provider: string) =>
   SLASH.filter(([, , every]) => every || provider === "claude" || provider === "codex").map(([c, hint]) => [c, hint] as const);
-// Overview docks beside the chat where the full 744px column, its 28px gutters and the 264px Overview fit; the column
-// moves left of it (theme.css .chat[data-beside]) and never narrows.
-export const overviewFits = (width: number) => width >= 744 + 2 * 28 + 264;
+// Overview docks beside the chat where the full 744px column stays centred on the pane with its 28px gutters and the
+// 264px Overview on each side (theme.css .chat[data-beside]); the column never narrows or moves off centre.
+export const overviewFits = (width: number) => width >= 744 + 2 * (28 + 264);
 type Drawer = "" | "peek" | "open";
 // The Overview drawer's moves: a rest on its button peeks, a press opens or shuts it at once. A press cancels a pending
 // hover, so a peek timed before the press never lands after it.
@@ -663,8 +663,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     clearTimeout(peekTimer.current);
     peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
   };
-  // Overview docks beside the chat where the full column, its gutters and Overview fit (overviewFits): the column and
-  // the composer move left of it and never narrow. Elsewhere Overview is a drawer over a veiled chat.
+  // Overview docks beside the chat where the centred column, its gutters and Overview fit (overviewFits): the column and
+  // the composer keep the pane's centre and never narrow. Elsewhere Overview is a drawer over a veiled chat.
   // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
   const room = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
