@@ -518,6 +518,11 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
             .owner_mentions_thread(tid, target)
             .unwrap()
     });
+    let view = snapshot();
+    assert!(view["run_id"].is_null(), "the owner turn is still running");
+    assert!(view["messages"].as_array().unwrap().iter().any(|row| {
+        row["role"] == "agent" && row["body"].as_str().unwrap().contains("settle this")
+    }));
     stop(b);
     stop(a);
 }
