@@ -5886,6 +5886,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
           else {
             github.current = undefined;
             link?.changed(result.status);
+            if (!result.status.signed_in) stop("GitHub sign-in didn’t finish. Try again.");
           }
         } catch (e) { stop(e); }
       }, Math.min(seconds * 1000, expires - Date.now()));
