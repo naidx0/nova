@@ -868,7 +868,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [pickAt, point] = useState(0),
     [quiet, hush] = useState("");
   const [setupAt, anchorSetup] = useState<Point>();
-  const [project, repo] = useState<string>(),
+  const [checkout, pickCheckout] = useState<{ path: string; remote?: string }>();
+  const project = checkout?.path;
+  function repo(path?: string, remote?: string) {
+    pickCheckout(path ? { path, remote } : undefined);
+  }
+  const
     [machine, computer] = useState("local"),
     [worktree, branch] = useState(false);
   const [localPick, choose] = useState<Data>(),
@@ -1024,7 +1029,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // Before any pick, the first repository here, in its most recent checkout.
   const localPath = elsewhere ? undefined : project || projectOptions.find(p => p.path)?.path || home.projects[0]?.path;
   const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
-  const origin = elsewhere || localCheckout?.remote;
+  const origin = elsewhere || checkout?.remote || localCheckout?.remote;
+  const needsCheckout = newThread && !elsewhere && home.projects.length > 0;
+  const replaced = newThread && !elsewhere && checkout?.remote && checkouts.data && checkout.remote !== localCheckout?.remote;
+  // Once a draft has a destination, refreshing the list must not redirect it to another clone or fork.
+  useEffect(() => {
+    if (newThread && !elsewhere && text && localPath && !checkout?.remote && localCheckout?.remote) {
+      repo(localPath, localCheckout.remote);
+    }
+  }, [newThread, elsewhere, text, localPath, checkout?.remote, localCheckout?.remote]);
   const projectTitle = origin ? projectName(origin) : "";
   // This computer's checkouts of the chosen repository, offered in the computer step when there are several.
   const localCheckouts = (localPath && projectOptions.find(p => p.paths.includes(localPath))?.paths) || [];
@@ -1041,7 +1054,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (p.path || !p.origin || !host) {
       changeDestination("local");
       away(undefined);
-      if (p.path) repo(p.path);
+      if (p.path) repo(p.path, p.origin);
       return;
     }
     // Only another computer has it: start there, in its checkout.
@@ -1651,7 +1664,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
   const hostName = chosen?.name || (current as Data)?.machine_name || "The other computer";
-  const unoffered = !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
+  const unoffered = replaced ? "The checkout changed. Choose the project again."
+    : needsCheckout && checkouts.error ? "Could not check this project. Refresh to try again."
+    : !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
@@ -1660,8 +1675,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
     : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
-  const ready = !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
-  const failed = snapshots.error || (!channel && models.error) || detail.error;
+  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
@@ -2815,7 +2830,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         current={machine === "local" && path === localPath}
                         onClick={() => {
                           changeDestination("local");
-                          repo(path);
+                          repo(path, origin || undefined);
                         }}
                       />
                     )) : (
