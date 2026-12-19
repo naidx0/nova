@@ -8,13 +8,16 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 
 ## First run and adding a provider
 
-Nova opens on **New thread**. If Claude Code or Codex has conversations in folders that still exist, Nova offers
+Nova opens on **New thread**. Choose **Add provider** to connect your first provider without importing projects,
+or **Skip** to set up later in **Settings > Providers**. Use **Add provider** there for each additional provider.
+
+If Claude Code or Codex has conversations in folders that still exist, Nova offers
 **Bring in your work from Claude Code and Codex**. Uncheck any projects you want to leave out. The list starts
 with up to 200 recent threads per provider. Choose **Load older threads** for more. Nova leaves the root folder,
 your home folder and the CLI home folders unchecked. The sheet counts skipped transcripts over 32 MB.
 
 If you start typing or switch views while Nova looks for projects, the sheet stays closed. Choose
-**Import your Claude Code and Codex threads** when you're ready.
+**Set up Nova** or **Import your Claude Code and Codex threads** when you're ready.
 
 Choose **Skip** to start fresh. You can return to **Settings > General > Project history** at any time.
 Choose **Import projects** to scan again or check an import running in the background. Nova leaves out its

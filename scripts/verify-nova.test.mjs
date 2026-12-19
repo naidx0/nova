@@ -17,6 +17,16 @@ const NEUTRAL = { win32: "Desk PC", darwin: "Studio Mac" }[process.platform] ?? 
 const tmp = (tag) => fs.mkdtempSync(path.join(os.tmpdir(), `vn-${tag}-`));
 const host = os.hostname().split(".")[0];
 
+test("only a first-run capture starts without the setup marker", t => {
+  for (const firstRun of [true, false]) {
+    const base = fs.realpathSync(tmp("setup"));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };
+    const env = vn.makeWorld(run, { env: [], firstRun }, fileURLToPath(import.meta.url));
+    assert.equal(fs.existsSync(path.join(env.SEQUENCE_DATA, "first-run.json")), !firstRun);
+  }
+});
+
 test("the app is given a neutral computer name, never this one's", () => {
   const base = tmp("world");
   const run = { world: path.join(base, "world"), evidence: path.join(base, "evidence") };

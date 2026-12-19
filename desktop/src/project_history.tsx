@@ -43,9 +43,10 @@ export function ProjectList({ folders, excluded, toggle }: {
   </div>;
 }
 
-export default function HistorySheet({ first, visible, ready, background, backgroundFailure, close, finish }: {
+export default function HistorySheet({ first, visible, addProvider, ready, background, backgroundFailure, close, finish }: {
   first: boolean;
   visible: boolean;
+  addProvider?: () => void;
   ready: () => void;
   background: () => void;
   backgroundFailure: (message: string) => void;
@@ -77,7 +78,7 @@ export default function HistorySheet({ first, visible, ready, background, backgr
     fail("");
     try {
       const page = await rpc("history.list", { seen: seenKeys(items) });
-      if (first && !dialog.current?.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
+      if (first && !addProvider && !dialog.current?.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
       const known = new Set(items.filter(i => i.sensitive).map(i => i.resolved));
       exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.resolved)).map(i => i.resolved)]));
       countOversized(page.oversized || 0);
@@ -125,13 +126,16 @@ export default function HistorySheet({ first, visible, ready, background, backgr
     dialog.current?.close();
     background();
   };
+  const setupOnly = addProvider && !items.length && !oversized;
   return <dialog ref={dialog} className="updateSheet historySheet" aria-labelledby="historyTitle"
     onCancel={e => { e.preventDefault(); cancel(); }} onKeyDown={e => e.stopPropagation()}>
     <div className="updateJump">
-      <b id="historyTitle">Bring in your work from Claude Code and Codex</b>
+      <b id="historyTitle">{setupOnly ? "Add your first provider" : "Bring in your work from Claude Code and Codex"}</b>
     </div>
     <div>
-      <p>Choose projects to add as read-only conversations on this computer.</p>
+      <p>{setupOnly ? "Choose a provider to start a thread. You can also add one later in Settings under Providers."
+        : "Choose projects to add as read-only conversations on this computer."}</p>
+      {addProvider && !setupOnly && <p>You can add a provider without importing projects.</p>}
       {oversized > 0 && <p>{oversized} {oversized === 1 ? "transcript" : "transcripts"} over 32 MB skipped.</p>}
       {error && <p role="alert">{error}</p>}
     </div>
@@ -149,7 +153,9 @@ export default function HistorySheet({ first, visible, ready, background, backgr
       </> : <>
         {loading ? <span role="status">Finding threads…</span> :
           more || error ? <button className="sq row" onClick={scan}>{error ? "Try again" : "Load older threads"}</button> :
-          !count && !items.length ? <span>No local threads found.</span> : null}
+          !setupOnly && !count && !items.length ? <span>No local threads found.</span> : null}
+        {addProvider && <button className={setupOnly ? "sq solid" : "sq row"}
+          onClick={() => void dismiss().then(addProvider).catch(e => fail(reason(e)))}>Add provider</button>}
         <button className="sq row ml-auto" onClick={cancel}>{first ? "Skip" : "Close"}</button>
         {!!folders.length && <button className="sq solid" disabled={!count || loading} onClick={bring}>
           Import {count} {count === 1 ? "project" : "projects"}
