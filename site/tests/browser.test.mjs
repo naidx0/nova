@@ -532,11 +532,21 @@ test('dark mode uses neutral ink on the print and the aperture responds to the p
       const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
       return pixels.some((v, i) => i % 4 === 2 && v - pixels[i - 2] > 40);
     });
+    // The site's one accent is the app's violet, kept for what needs a person, so the pointer lifts
+    // the dots in a second neutral rather than a colour: the print stays grey through the response.
+    const lifted = () => hero.evaluate(el => {
+      const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
+      let grey = 0;
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i + 3] > 64 && pixels[i] > 60 && pixels[i] < 200) grey++;
+      return grey;
+    });
     assert.ok(!await blue());
+    const rest = await lifted();
     const bounds = await hero.boundingBox();
     await page.mouse.move(bounds.x + bounds.width * .74, bounds.y + bounds.height * .26);
     await page.waitForTimeout(350);
-    assert.ok(await blue());
+    assert.ok(!await blue());
+    assert.ok(await lifted() > rest + 40, 'the pointer lifts the dots under it');
     await page.mouse.move(1, 1);
     await page.waitForTimeout(1050);
     assert.ok(!await blue());
@@ -802,6 +812,7 @@ test('the footer draws the Nova blueprint and reacts to the pointer', { skip }, 
     assert.equal(await canvas.count(), 1);
     await word.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await page.waitForFunction(() => document.querySelector('.signature canvas').width > 300);
+    // The lens fills the letters in the footer's own ink: no colour, only more of the drawing inked.
     const tinted = () => canvas.evaluate(el => {
       const pixels = el.getContext('2d').getImageData(0, 0, el.width, el.height).data;
       let blue = 0, ink = 0;
@@ -809,14 +820,16 @@ test('the footer draws the Nova blueprint and reacts to the pointer', { skip }, 
         if (pixels[i + 3] > 64) ink++;
         if (pixels[i + 2] - pixels[i] > 35) blue++;
       }
-      return { blue, coverage: ink / (pixels.length / 4) };
+      return { blue, ink, coverage: ink / (pixels.length / 4) };
     });
     const still = await tinted();
     assert.ok(still.coverage > .1 && still.coverage < .48);
     assert.equal(still.blue, 0);
     await canvas.hover({position: {x: 24, y: 55}});
     await page.waitForTimeout(250);
-    assert.ok((await tinted()).blue > 40);
+    const lit = await tinted();
+    assert.equal(lit.blue, 0);
+    assert.ok(lit.ink > still.ink + 40, 'the pointer inks the letters under it');
     await page.mouse.move(0, 0);
     await page.waitForTimeout(750);
     assert.deepEqual(await tinted(), still);
