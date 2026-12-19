@@ -4205,6 +4205,7 @@ button[role="switch"][aria-checked="true"] i {
   transform: translateX(14px);
 }
 .bench {
+  --chat-inset: 18px;
   padding: 0 12px 14px;
   position: relative;
   flex: 1;
