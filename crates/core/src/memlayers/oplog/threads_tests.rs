@@ -929,6 +929,62 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
 }
 
 #[test]
+fn linked_side_thread_finds_its_parent_after_a_later_batch() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let parent = pc.create_thread("Plan", "codex", None).unwrap();
+    let side = pc.create_thread("Check", "codex", Some(parent)).unwrap();
+    pc.create_thread("Private draft", "codex", None).unwrap();
+    pc.add_message(side, "user", "text", "verify").unwrap();
+    pc.set_thread_settled(side, true, 1234).unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Check");
+    assert_eq!(thread_count(&mac), 1, "neither empty thread travelled");
+    assert_eq!(tree(&mac, &["Check"])[0].1, None);
+    let owner = mac.thread_owner(copy).unwrap().unwrap().device;
+
+    pc.add_message(parent, "agent", "text", "done").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let check = || {
+        assert_eq!(thread_count(&mac), 2, "the unrelated draft stayed private");
+        assert_eq!(tree(&mac, &["Check"])[0].1.as_deref(), Some("Plan"));
+        assert_eq!(mac.thread_marks().unwrap()[&copy].settled_at, Some(1234));
+        assert_eq!(mac.thread_owner(copy).unwrap().unwrap().device, owner);
+    };
+    check();
+    mac.mem_rebuild().unwrap();
+    check();
+    assert_eq!(sync(&mac, &pc), 0, "attaching the copy did not echo it");
+}
+
+#[test]
+fn linked_side_threads_cannot_become_each_others_ancestors() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let a = pc.create_thread("A", "codex", None).unwrap();
+    let b = pc.create_thread("B", "codex", Some(a)).unwrap();
+    pc.conn
+        .execute("UPDATE threads SET parent_id=?1 WHERE id=?2", [b, a])
+        .unwrap();
+    for t in [a, b] {
+        pc.add_message(t, "user", "text", "hello").unwrap();
+        pc.log_linked_conversations().unwrap();
+        sync(&pc, &mac);
+    }
+    let roots = || {
+        tree(&mac, &["A", "B"])
+            .iter()
+            .filter(|t| t.1.is_none())
+            .count()
+    };
+    assert_eq!(roots(), 1);
+    mac.mem_rebuild().unwrap();
+    assert_eq!(roots(), 1);
+}
+
+#[test]
 fn linked_profile_preserves_a_local_settlement_across_replay_before_the_next_wake() {
     let s = Store::memory_db().unwrap();
     let t = s.create_thread("Review", "codex", None).unwrap();
