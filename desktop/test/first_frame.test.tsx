@@ -1100,24 +1100,26 @@ for (const boundary of ["account switch", "disconnect"]) for (const stage of ["s
   });
 }
 
-test("Compose keeps follow-up attachments out of the next account while awaiting a reply", async t => {
-  const pair = await pendingSend(t, "new");
-  const { app, box, page } = pair;
-  await box.fill("next @thr");
-  await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
-  await page.getByRole("button", { name: "Remove thread Thread 2" }).waitFor();
-  await attachPicture(pair, "next.png");
-  await deliver(pair, switched);
-  await box.fill("unrelated");
-  await pair.finish(true);
-  await page.locator(".composer .send:enabled").waitFor();
-  await box.press("Enter");
-  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
-  assert.deepEqual(await app.evaluate(() => {
-    const { payload, saves } = globalThis as any;
-    return [payload.text, payload.mentions, saves || 0];
-  }), ["unrelated", [], 0]);
-});
+for (const topic of ["account://changed", "connect://status"]) {
+  test("Compose keeps follow-up attachments out of the next account during " + topic, async t => {
+    const pair = await pendingSend(t, "new");
+    const { app, box, page } = pair;
+    await box.fill("next @thr");
+    await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+    await page.getByRole("button", { name: "Remove thread Thread 2" }).waitFor();
+    await attachPicture(pair, "next.png");
+    await deliver(pair, switched.map(event => ({ ...event, topic })));
+    await box.fill("unrelated");
+    await pair.finish(true);
+    await page.locator(".composer .send:enabled").waitFor();
+    await box.press("Enter");
+    await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+    assert.deepEqual(await app.evaluate(() => {
+      const { payload, saves } = globalThis as any;
+      return [payload.text, payload.mentions, saves || 0];
+    }), ["unrelated", [], 0]);
+  });
+}
 
 test("Compose drops a queued image when the account changes before readiness", async t => {
   const pair = await open(t, "light");
