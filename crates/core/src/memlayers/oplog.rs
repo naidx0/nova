@@ -2378,6 +2378,26 @@ pub struct ThreadOwner {
     pub key: Option<String>,
 }
 
+// A missing row must never mean local when the sidebar predates an unlink or deletion.
+const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL
+    FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id WHERE o.dropped IS NULL";
+
+fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, Option<ThreadOwner>)> {
+    let id = r.get(0)?;
+    let Some(device) = r.get(1)? else {
+        return Ok((id, None));
+    };
+    Ok((
+        id,
+        Some(ThreadOwner {
+            device,
+            project: r.get(2)?,
+            key: r.get(3)?,
+            confirmed: r.get(4)?,
+        }),
+    ))
+}
+
 /// The device of the first op of note `?1` that carried source `?2`, found through the note's own ops.
 const SOURCE_FIRST: &str =
     "SELECT device FROM mem_ops WHERE uid=?1 AND json_extract(body,'$.source')=?2
@@ -2431,6 +2451,24 @@ impl Store {
             )
             .optional()
             .map_err(db)
+    }
+
+    /// Current mesh routes. Only a present row without an owner can be local.
+    pub fn thread_routes(&self) -> Result<HashMap<i64, Option<ThreadOwner>>, String> {
+        let mut st = self.conn.prepare_cached(THREAD_ROUTES).map_err(db)?;
+        let rows = st.query_map([], thread_route_row).map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
+    /// Recheck a preview against the same live rows as the mesh, including on cached listeners.
+    pub fn preview_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
+        self.conn
+            .prepare_cached(&format!("{THREAD_ROUTES} AND t.id=?1"))
+            .map_err(db)?
+            .query_row([id], thread_route_row)
+            .optional()
+            .map_err(db)
+            .map(|route| route.and_then(|(_, owner)| owner))
     }
 
     /// Every copy here of another computer's thread still in the thread list, by its id here: [`Store::thread_owner`]

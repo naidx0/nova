@@ -599,7 +599,8 @@ top-level threads (not archived, not `member` or `handoff`) on every one of the 
 already syncs; call it off the UI thread (store reads go through the read owner, folders' git remotes are read on the
 blocking pool).
 
-- A thread's computer: a copy of another computer's thread (`Store::thread_owners`) is its owner's, by its machine key
+- A thread's computer: the mesh checks the sidebar against `Store::thread_routes` and omits copies dropped since
+  the sidebar read. Only a present row without a copy owner can be local. A copy uses its owner's machine key
   (confirmed `key`, else grouped by the log's `device` id with an empty row `machine_key`). A copy always has
   `this_machine: false`, including when only a reply writer is known. Other threads use the computer named by
   `room_summary.host_device_id` or this computer if none is named. A computer missing from Devices appears as
@@ -5980,7 +5981,13 @@ the registry. Device and access credentials stay out of desktop responses.
 A localhost link in a synced thread requires `thread` (the local thread id as a string) and the expected owner
 `key`. Only explicit machine previews omit `thread`. Before asking, after the reply and at each stream, Nova checks
 the copy's confirmed owner, portable id, link and admission. The host must confirm the portable id and serve the
-port announced by that very thread. A missing or stale match fails without trying another computer or a local URL.
+port announced by that very thread. A room placement alone cannot authorize forwarding. A missing, dropped or
+stale match fails without trying another computer or a local URL.
+
+On the sealed channel both `connect.preview` and `connect.open` use `{thread,thread_port}` for a thread, where
+`thread` is its portable id. The preview reply echoes that id. Only machine requests use `{port}`. Mixed shapes
+are refused. An older receiver requires `port`, so it cannot dial a thread stream even if a browser reuses a
+listener after the host reconnects. There is no retry with a machine request.
 
 Add a device admits a computer with no typed code. `connect.invite_start` mints 128 random bits held in memory only,
 for ten minutes and one use, and listens on the account server's relay in the room `SHA-256("nova-connect-invite-v1\n"

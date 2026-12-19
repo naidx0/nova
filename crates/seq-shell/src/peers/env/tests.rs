@@ -817,6 +817,150 @@ fn announce(pc: &Pc, port: u16) {
         .unwrap();
 }
 
+#[test]
+fn room_placement_without_a_copy_cannot_authorize_a_preview() {
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let key = b.key.to_hex();
+    let id = {
+        let db = a.store.lock().unwrap();
+        let id = db.create_thread("Placed", "codex", None).unwrap();
+        db.resolve_or_create_room(
+            id,
+            None,
+            sequence_core::ids::RoomKind::CodeThread,
+            Some(&key),
+            None,
+        )
+        .unwrap();
+        assert!(db.thread_owner(id).unwrap().is_none());
+        id
+    };
+    let api = api_of(&a);
+    let mesh = api.v2_mesh_threads().unwrap();
+    let placed = mesh
+        .projects
+        .iter()
+        .flat_map(|p| &p.threads)
+        .find(|t| t.thread_id == id.to_string())
+        .unwrap();
+    assert!(!placed.this_machine);
+    assert_eq!(placed.machine_key, key);
+    assert_eq!(
+        crate::peers::connect::thread_port_forward(&api, &key, 4321, id).unwrap_err(),
+        crate::peers::thread_files::HOST_OFFLINE
+    );
+}
+
+#[test]
+fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
+    use crate::peers::{connect, thread_files};
+    use std::io::{ErrorKind, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let copy = studio_thread_copied(&a, &b);
+    let here = start(&a);
+    let there = start(&b);
+    a.peers.connect.update(&[b.key]);
+    b.peers.connect.update(&[a.key]);
+    here.call(b.key, "env_describe", json!({}), WAIT).unwrap();
+    let api = api_of(&a);
+    let host = thread_files::host_of(&api, copy).unwrap().unwrap();
+    let service = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    service.set_nonblocking(true).unwrap();
+    let port = service.local_addr().unwrap().port();
+    let set_port = |port| {
+        let db = b.store.lock().unwrap();
+        let id = db.thread_with_uid(&host.uid).unwrap().unwrap();
+        db.set_kv(
+            &crate::live::app_url_key(id),
+            &format!("http://localhost:{port}/"),
+        )
+        .unwrap();
+    };
+    set_port(port);
+    let key = b.key.to_hex();
+    let url = connect::thread_port_forward(&api, &key, port, copy).unwrap();
+    let browser = |url: &str| {
+        let tcp = TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap();
+        tcp.set_read_timeout(Some(WAIT)).unwrap();
+        tcp
+    };
+    let serves = |url: &str| {
+        let mut client = browser(url);
+        let start = std::time::Instant::now();
+        let mut server = loop {
+            match service.accept() {
+                Ok((tcp, _)) => break tcp,
+                Err(e) if e.kind() == ErrorKind::WouldBlock && start.elapsed() < WAIT => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(e) => panic!("preview did not dial: {e}"),
+            }
+        };
+        server.write_all(b"x").unwrap();
+        let mut byte = [0];
+        client.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"x");
+    };
+    serves(&url);
+    // Even a still-admitted peer cannot serve a dropped copy.
+    assert_eq!(
+        a.store
+            .lock()
+            .unwrap()
+            .drop_thread_owners(|_| false)
+            .unwrap(),
+        1
+    );
+    assert!(connect::thread_port_forward(&api, &key, port, copy).is_err());
+    assert_eq!(browser(&url).read(&mut [0]).unwrap(), 0);
+    assert_eq!(service.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    assert_eq!(
+        a.store
+            .lock()
+            .unwrap()
+            .drop_thread_owners(|_| true)
+            .unwrap(),
+        1
+    );
+    net.cut(a.key, b.key);
+    assert!(!thread_files::online(&api, &host));
+    set_port(port - 1);
+    announce(&b, port);
+    b.peers.connect.legacy_preview.store(true, SeqCst);
+    assert!(net.mend(a.key, b.key));
+    here.call(b.key, "env_describe", json!({}), WAIT).unwrap();
+    // The old receiver really does dial this other thread's port despite the supplied uid.
+    let id = here
+        .call(
+            b.key,
+            "connect.open",
+            json!({"thread":host.uid,"port":port}),
+            WAIT,
+        )
+        .unwrap();
+    drop(service.accept().unwrap());
+    here.call(b.key, "connect.close", json!({"id":id}), WAIT)
+        .unwrap();
+    assert!(connect::thread_port_forward(&api, &key, port, copy).is_err());
+    let before = there.served.load(SeqCst);
+    let mut cached = browser(&url);
+    let closed = cached.read(&mut [0]);
+    assert_eq!(
+        service.accept().unwrap_err().kind(),
+        ErrorKind::WouldBlock,
+        "cached URL dialed another thread"
+    );
+    assert_eq!(closed.unwrap(), 0);
+    assert!(there.served.load(SeqCst) > before);
+    serves(&connect::port_forward(&api, &key, port).unwrap());
+}
+
 /// An idle preview stream asks the other computer less and less often, down to about once a second, and the first
 /// bytes either way bring it back to full speed.
 #[test]
@@ -1604,6 +1748,28 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
         .unwrap_err()
         .message
         .contains("not a preview"));
+    assert!(here
+        .call(
+            studio.key,
+            "connect.open",
+            json!({"thread":uid,"thread_port":port}),
+            WAIT
+        )
+        .unwrap_err()
+        .message
+        .contains("not a preview"));
+    assert!(here
+        .call(
+            studio.key,
+            "connect.open",
+            json!({"thread_port":port,"port":port}),
+            WAIT
+        )
+        .is_err());
+    assert_eq!(
+        service.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     set_preview(port);
     studio.peers.connect.update(&[]);
     assert!(preview(copy, studio.key).is_err());

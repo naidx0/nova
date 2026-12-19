@@ -47,13 +47,17 @@ pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
 /// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A
 /// copy whose computer or portable id is not known yet is offline: nothing is read from this disk in its place.
 pub fn host_of(api: &Api, id: i64) -> R<Option<Host>> {
-    host_in(&*api.store.lock().map_err(e)?, id)
+    let s = api.store.lock().map_err(e)?;
+    s.thread_owner(id)?
+        .map(|owner| confirmed_host(&s, id, owner))
+        .transpose()
 }
 
-pub(super) fn host_in(s: &Store, id: i64) -> R<Option<Host>> {
-    let Some(owner) = s.thread_owner(id)? else {
-        return Ok(None);
-    };
+pub(super) fn confirmed_host(
+    s: &Store,
+    id: i64,
+    owner: sequence_core::memlayers::ThreadOwner,
+) -> R<Host> {
     // A reply can identify its writer before the thread's owner arrives.
     if !owner.confirmed {
         return Err(HOST_OFFLINE.into());
@@ -62,7 +66,7 @@ pub(super) fn host_in(s: &Store, id: i64) -> R<Option<Host>> {
         .and_then(KeyId::from_hex)
         .ok_or(HOST_OFFLINE)?;
     let uid = s.thread_uid(id)?.ok_or(HOST_OFFLINE)?;
-    Ok(Some(Host { key, uid }))
+    Ok(Host { key, uid })
 }
 
 /// This computer's peer node: not started yet reads as the host being offline.

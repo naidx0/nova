@@ -1,5 +1,5 @@
 //! The v2 sidebar's threads on every one of the person's computers, from what the mesh already syncs: the copies of
-//! other computers' threads the device sync keeps here (`Store::thread_owners`) and each linked computer's heartbeat.
+//! other computers' threads the device sync keeps here (`Store::thread_routes`) and each linked computer's heartbeat.
 //! A project is its repository ([`sequence_core::memlayers::project_repo`] of the folder's portable key: one git remote
 //! in any spelling, else the folder), so one repository's threads from this Mac, the PC and a server are one project,
 //! each thread still naming its computer. Call it off the UI thread: it waits for its reads, and the folders' git
@@ -121,9 +121,16 @@ impl Api {
     }
 
     /// [`Api::v2_mesh_threads`] over the computers `machines`.
-    pub(crate) fn mesh_threads_with(&self, mut machines: Vec<MeshMachine>) -> R<V2MeshThreads> {
-        let snap = self.sidebar_summary_snapshot();
-        let owners = self.reads(|s| s.thread_owners())?;
+    pub(crate) fn mesh_threads_with(&self, machines: Vec<MeshMachine>) -> R<V2MeshThreads> {
+        self.mesh_from_snapshot(machines, &self.sidebar_summary_snapshot())
+    }
+
+    fn mesh_from_snapshot(
+        &self,
+        mut machines: Vec<MeshMachine>,
+        snap: &crate::sidebar::SidebarSnapshot,
+    ) -> R<V2MeshThreads> {
+        let routes = self.reads(|s| s.thread_routes())?;
         if !machines.iter().any(|m| m.this) {
             machines.insert(
                 0,
@@ -141,12 +148,12 @@ impl Api {
         let rows: Vec<_> = snap
             .threads
             .iter()
-            .filter(|t| super::coding_row(t))
+            .filter(|t| super::coding_row(t) && routes.contains_key(&t.id))
             .collect();
         // This computer's folders by their repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = rows
             .iter()
-            .filter(|t| !owners.contains_key(&t.id))
+            .filter(|t| routes[&t.id].is_none())
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -166,7 +173,7 @@ impl Api {
         let mut by_machine: Vec<Vec<V2MeshProject>> = vec![vec![]; machines.len()];
         for t in rows {
             let summary = snap.summary_by_thread.get(&t.id);
-            let owner = owners.get(&t.id);
+            let owner = routes[&t.id].as_ref();
             // A copy is its owner's; a thread placed on a linked computer is that one's; else this computer's.
             let named = owner
                 .filter(|o| o.confirmed)
@@ -569,6 +576,43 @@ mod tests {
             (loose.workspace.as_str(), loose.folder.as_str()),
             ("notes", notes.as_str())
         );
+    }
+
+    #[test]
+    fn unlink_after_sidebar_read_never_turns_a_copy_into_a_local_preview() {
+        let mut pc = Store::memory_db().unwrap();
+        pc.set_auto_thread_backfill(true);
+        let t = pc.create_thread("Far", "codex", None).unwrap();
+        pc.add_message(t, "user", "text", "go").unwrap();
+        let mac = Store::memory_db().unwrap();
+        mac.create_thread("Here", "codex", None).unwrap();
+        mac.mem_apply(&pc.mem_ops_since(&pc.mem_device().unwrap(), 0).unwrap())
+            .unwrap();
+        mac.key_thread_owners(|_| Some("pc-key".into())).unwrap();
+        let api = api(mac);
+        let snap = api.sidebar_summary_snapshot();
+        let rows = || {
+            api.mesh_from_snapshot(vec![], &snap)
+                .unwrap()
+                .projects
+                .into_iter()
+                .flat_map(|p| p.threads)
+                .collect::<Vec<_>>()
+        };
+        assert!(rows()
+            .iter()
+            .any(|t| t.title == "Far" && !t.this_machine && t.machine_key == "pc-key"));
+        assert_eq!(
+            api.store
+                .lock()
+                .unwrap()
+                .drop_thread_owners(|_| false)
+                .unwrap(),
+            1
+        );
+        let after = rows();
+        assert!(after.iter().any(|t| t.title == "Here" && t.this_machine));
+        assert!(after.iter().all(|t| t.title != "Far"));
     }
 
     /// A copy whose computer Devices does not list is still shown, under a computer of its own that is offline; this

@@ -1,6 +1,6 @@
 //! Connect runs inside the sealed env channel. Both ends additionally require a current account admission.
 use super::commands::Peers;
-use super::thread_files::{host_in, host_of, HOST_OFFLINE};
+use super::thread_files::{confirmed_host, Host, HOST_OFFLINE};
 use crate::{e, Api, R};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use seq_peer::{
@@ -31,6 +31,8 @@ const MAX_PARTS: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct Connect {
+    #[cfg(test)]
+    pub(super) legacy_preview: std::sync::atomic::AtomicBool,
     state: Mutex<State>,
 }
 
@@ -198,20 +200,42 @@ impl Connect {
                 json!({"os":std::env::consts::OS,"providers":providers,"version":env!("CARGO_PKG_VERSION")}),
             );
         }
+        // The legacy receiver reads only the top-level port and ignores any thread.
+        #[cfg(test)]
+        let legacy;
+        #[cfg(test)]
+        let args = if matches!(method, "connect.open" | "connect.preview")
+            && self
+                .legacy_preview
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            let port: u16 = serde_json::from_value(args["port"].clone()).map_err(e)?;
+            legacy = json!({"port":port});
+            &legacy
+        } else {
+            args
+        };
         // Read before taking the Connect state, as `connect.take` writes after leaving it.
         let target = match method {
             "connect.open" | "connect.preview" => {
-                let port = serde_json::from_value(args["port"].clone()).map_err(e)?;
-                let allowed = if let Some(thread) = args.get("thread") {
+                let (port, allowed) = if let Some(thread) = args.get("thread") {
+                    if args.get("port").is_some() {
+                        return Err("A machine port is not a preview for a specific thread".into());
+                    }
+                    let port = serde_json::from_value(args["thread_port"].clone()).map_err(e)?;
                     let uid = thread.as_str().ok_or("Missing thread")?;
                     let db = store.lock().map_err(e)?;
                     let id =
                         sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
                     let url =
                         crate::live::thread_app_url(&db, id).ok_or("No preview for this thread")?;
-                    vec![loopback_port(&url).ok_or("Invalid preview")?]
+                    (port, vec![loopback_port(&url).ok_or("Invalid preview")?])
                 } else {
-                    self.previews(store, port)?
+                    if args.get("thread_port").is_some() {
+                        return Err("Missing thread".into());
+                    }
+                    let port = serde_json::from_value(args["port"].clone()).map_err(e)?;
+                    (port, self.previews(store, port)?)
                 };
                 Some(
                     LoopbackGuard::with_allowed_ports(from, allowed)
@@ -591,7 +615,8 @@ struct Preview {
 impl Preview {
     fn args(&self) -> Value {
         match &self.thread {
-            Some((_, uid)) => json!({"port":self.port,"thread":uid}),
+            // An older host ignores thread and dials any announced port, even after reconnect.
+            Some((_, uid)) => json!({"thread_port":self.port,"thread":uid}),
             None => json!({"port":self.port}),
         }
     }
@@ -599,7 +624,7 @@ impl Preview {
     fn check(&self, peers: &Peers, store: &Mutex<Store>) -> R<()> {
         if let Some((id, uid)) = &self.thread {
             let db = store.lock().map_err(e)?;
-            let host = host_in(&db, *id)?.ok_or(HOST_OFFLINE)?;
+            let host = preview_host(&db, *id)?;
             if host.key != self.key || host.uid != *uid || db.thread_with_uid(uid)? != Some(*id) {
                 return Err(HOST_OFFLINE.into());
             }
@@ -612,17 +637,21 @@ impl Preview {
     }
 }
 
+fn preview_host(db: &Store, id: i64) -> R<Host> {
+    confirmed_host(db, id, db.preview_owner(id)?.ok_or(HOST_OFFLINE)?)
+}
+
 pub fn thread_port_forward(api: &Api, expected: &str, port: u16, id: i64) -> R<String> {
-    let host = host_of(api, id)?.ok_or(HOST_OFFLINE)?;
-    if host.key.to_hex() != expected {
+    let Host { key, uid } = preview_host(&*api.store.lock().map_err(e)?, id)?;
+    if key.to_hex() != expected {
         return Err(HOST_OFFLINE.into());
     }
     listen(
         api,
         Preview {
-            key: host.key,
+            key,
             port,
-            thread: Some((id, host.uid)),
+            thread: Some((id, uid)),
         },
     )
 }
@@ -646,7 +675,7 @@ fn listen(api: &Api, preview: Preview) -> R<String> {
     // The other computer says why it will not serve a port now, not the browser later.
     preview.check(&peers, &api.store)?;
     let reply = ask(&peers, key, "connect.preview", preview.args())?;
-    // Older hosts only check the machine-wide port list and return null.
+    // Only a host that confirmed the portable id may authorize a listener.
     if preview
         .thread
         .as_ref()
