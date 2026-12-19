@@ -457,7 +457,7 @@ test("a stale cached effort cannot request paid speed", async (t) => {
 });
 
 test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env, events } = await session(t);
   const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
   const [first, other] = await models();
   const pick = { provider: "claude", model: first.id, effort: "Deep-v2" };
@@ -516,7 +516,7 @@ test("a discovered effort reaches both the model preference and the launched CLI
     assert.ok(run, `the ${model} Pilot received the group ask`);
     assert.equal(flag(run.argv, "--effort"), pick.effort, "a group ask launches the Pilot at its saved effort");
   }
-  const text = "@Finch check this channel post";
+  const text = "@Finch I prefer short reports.";
   const replies = await call("post", { thread: String(room), text });
   assert.equal(replies.length, 1, JSON.stringify(replies));
   assert.notEqual(replies[0].kind, "error", replies[0].body);
@@ -524,6 +524,10 @@ test("a discovered effort reaches both the model preference and the launched CLI
   const member = lines(env.FAKE_SPAWN_LOG).find(s => recipients.has(s.pid) && flag(s.argv, "--model") === pick.model);
   assert.ok(member, "the channel post reached Finch");
   assert.equal(flag(member.argv, "--effort"), pick.effort, "the channel post uses Finch's exact effort");
+  // Closing the bridge while the post's memory reader starts can leave its Windows pipe open.
+  const learned = () => events.some(e => e.topic === "memory://changed" && e.payload?.facts === room);
+  for (let i = 0; i < 150 && !learned(); i++) await delay(100);
+  assert.ok(learned(), "the fake memory reader finished the channel post");
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
