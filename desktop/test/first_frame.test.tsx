@@ -85,7 +85,8 @@ before(async () => {
       if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }] };
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
+      if (op === "default") global.savedDefault = args;
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
       if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
@@ -567,6 +568,83 @@ async function loadingThread(t: TestContext, steer = false) {
   };
   return { ...pair, release };
 }
+
+async function remoteComposer(t: TestContext) {
+  const view = await open(t, "light");
+  const { app, page, commit } = view;
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.hosts = [
+      { key: "unreported", name: "Studio", online: true },
+      { key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] },
+    ];
+    engine.catalog = { configured: ["codex"], providers: [
+      { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] },
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"] }] },
+    ], defaults: { efforts: {} } };
+    engine.detailGate = Promise.resolve();
+    engine.startEngine([
+      { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
+      { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
+    ]);
+  });
+  const model = page.locator(".composeBar .model");
+  await model.filter({ hasText: "Other" }).waitFor();
+  const target = async (name: string) => {
+    await page.getByRole("group", { name: "Where it runs" }).locator("button").nth(1).click();
+    await page.getByText(name, { exact: true }).filter({ visible: true }).last().click();
+  };
+  return { ...view, model, target };
+}
+
+test("new remote sends use only the host offers and leave local choices alone", async t => {
+  const { app, page, box, model, target } = await remoteComposer(t);
+  await target("Birch");
+  await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
+  await model.click();
+  const rows = page.locator(".picker .modelRow button.grow");
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 1);
+  await rows.click();
+  assert.equal(await app.evaluate(() => (globalThis as any).savedDefault), undefined);
+  await target("This computer");
+  await model.filter({ hasText: "Other" }).waitFor();
+  await target("Birch");
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.machine, "birch");
+  assert.equal(payload.provider, "claude");
+});
+
+test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {
+  const { app, page, box, model } = await remoteComposer(t);
+  await page.locator(".threadLink").getByText("Remote", { exact: true }).click();
+  await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.thread_id, "1");
+  assert.equal(payload.provider, "claude");
+  assert.equal(payload.model, "two");
+});
+
+test("unreported offers and a missing host never borrow local or namesake providers", async t => {
+  const { app, page, box, target } = await remoteComposer(t);
+  await target("Studio");
+  await box.fill("Keep me");
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  await page.locator(".threadLink").getByText("Unlisted", { exact: true }).click();
+  await page.locator("header").getByText("Unlisted", { exact: true }).waitFor();
+  await box.fill("Still here");
+  await box.press("Enter");
+  assert.ok(await page.locator(".composer .send").isDisabled());
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
 
 test("a thread cannot silently switch from a missing provider to a configured default", async t => {
   const { app, page, box, visit } = await threadPair(t, true);

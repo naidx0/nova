@@ -2196,6 +2196,11 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(pinned)).unwrap()["machine_key"],
+            "ab12cd34"
+        );
+        assert!(serde_json::to_value(row(here)).unwrap()["machine_key"].is_null());
         assert_ne!(row(pinned).machine_transport, "local");
         assert_eq!(row(pinned).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
@@ -2229,6 +2234,10 @@ mod tests {
                 .find(|t| t.id == id.to_string())
                 .unwrap()
         };
+        assert_eq!(
+            serde_json::to_value(row(hosted)).unwrap()["machine_key"],
+            "unlisted-remote-host"
+        );
         assert_ne!(row(hosted).machine_transport, "local");
         assert_eq!(row(hosted).machine_name, "Another computer");
         assert_eq!(row(here).machine_transport, "local");
