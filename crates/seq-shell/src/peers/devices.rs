@@ -13069,6 +13069,7 @@ mod tests {
                 && !laptop.offered_agents(&owner).is_empty()
                 && !laptop.offered_agents(&writer).is_empty()
         });
+        let circle = trio.m[1].social.circle().unwrap().clone();
         let dir = tempfile::tempdir().unwrap();
         let (api, _) = session_app(trio.m.remove(1), dir.path(), vec![]);
         let copy = {
@@ -13079,6 +13080,29 @@ mod tests {
             assert_eq!(s.thread_owner(id).unwrap().unwrap().device, other);
             id
         };
+        let sidebar_row = || {
+            // The sync pump can bind a key even for a provisional owner.
+            let keyed = api
+                .store
+                .lock()
+                .unwrap()
+                .key_thread_owners(|d| circle.device_key(d).map(|k| k.to_hex()))
+                .unwrap();
+            assert_eq!(keyed, 1);
+            let sidebar = api.v2_workbench_snapshot().unwrap();
+            let row = sidebar
+                .threads
+                .iter()
+                .find(|t| t.id == copy.to_string())
+                .unwrap();
+            assert!(row.copy);
+            assert!(row.folder.is_empty());
+            assert_ne!(row.machine_transport, "local");
+            row.clone()
+        };
+        let waiting = sidebar_row();
+        assert_eq!(waiting.machine_name, "Another computer");
+        assert_eq!(waiting.machine_key, None);
         let reply = || {
             api.v2_send_prompt(
                 serde_json::from_value(json!({
@@ -13115,6 +13139,9 @@ mod tests {
         );
         assert_eq!(api.thread_messages(copy, None, None).unwrap().len(), 1);
         api.store.lock().unwrap().mem_apply(&first).unwrap();
+        let confirmed = sidebar_row();
+        assert_eq!(confirmed.machine_name, "Home PC");
+        assert_eq!(confirmed.machine_key, Some(owner.to_hex()));
         assert_eq!(reply(), Ok(copy.to_string()));
         assert_eq!(asks(), [owner.to_hex()]);
     }
