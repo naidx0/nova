@@ -1421,3 +1421,68 @@ async fn a_runs_cache_writes_are_stored_and_priced() {
     let cost = rows[0].cost_usd.unwrap();
     assert!((cost - (0.003 + 0.375)).abs() < 1e-9, "{cost}");
 }
+
+#[test]
+fn reconciliation_partial_claude_fixture_in_both_orders() {
+    let pending = Mutex::default();
+    let mut logs = std::collections::BTreeMap::new();
+    let mut events = Vec::new();
+    for line in include_str!("../../../../../tests/fixtures/claude-stream-real.jsonl").lines() {
+        events.extend(seq_providers::claude::map_line(line, &pending));
+        let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+        v["timestamp"] = json!("2026-10-21T10:00:00Z");
+        v["sessionId"] = json!("s");
+        if let Some(e) = seq_usage::sources::claude_line(&v.to_string(), "a", "p") {
+            logs.insert(e.request_id.clone(), e);
+        }
+    }
+    let logs: Vec<_> = logs.into_values().collect();
+    assert_eq!(logs.len(), 3);
+    assert_eq!(logs.iter().map(|e| e.output).sum::<u64>(), 24);
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "claude", None)
+        .unwrap();
+    for before in 0..=logs.len() {
+        let db = Arc::new(Mutex::new(
+            seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+        ));
+        for log in &logs[..before] {
+            db.lock().unwrap().insert(log).unwrap();
+        }
+        for event in &events {
+            store_run_usage(
+                &store,
+                &db,
+                None,
+                thread,
+                "claude",
+                "a",
+                "s",
+                &logs[0].model,
+                seq_usage::RunClass::ChatTurn,
+                event,
+            );
+        }
+        let db = db.lock().unwrap();
+        for log in &logs[before..] {
+            db.insert(log).unwrap();
+        }
+        for log in &logs {
+            db.insert(log).unwrap();
+        }
+        let rows = db.events(0, None).unwrap();
+        assert_eq!(
+            rows.iter().map(|e| e.tokens()).sum::<u64>(),
+            182717,
+            "{before} logs first"
+        );
+        assert_eq!(rows.iter().map(|e| e.output).sum::<u64>(), 506);
+        assert_eq!(rows.iter().map(|e| e.reasoning).sum::<u64>(), 154);
+        assert!(rows
+            .iter()
+            .all(|e| e.task_class == seq_usage::RunClass::ChatTurn));
+    }
+}

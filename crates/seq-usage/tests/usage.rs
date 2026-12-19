@@ -1936,3 +1936,148 @@ fn codex_counts_archived_threads_in_a_windows_profile() {
     assert_eq!(u.events(0, Some("acc_codex")).unwrap().len(), 2);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn reconciliation_waits_before_matching_identified_calls() {
+    concurrent_turn(
+        "turn-identified",
+        [("one".into(), [100, 50, 0, 0, 0])].into(),
+    );
+}
+
+#[test]
+fn reconciliation_waits_before_matching_fallback() {
+    concurrent_turn("turn-fallback", Default::default());
+}
+
+fn concurrent_turn(tag: &str, calls: std::collections::BTreeMap<String, [u64; 5]>) {
+    let path = tmp(tag).join("usage.db");
+    let u = Usage::open(&path, UTC()).unwrap();
+    let time = "2026-10-21T12:00:00Z";
+    let mut run = run_usage("s", ms(time), None);
+    run.task_class = RunClass::Bot;
+    let log = sources::claude_line(&claude_log_line("one", "s", time), "acc_claude", "p").unwrap();
+    // The scanner's matching row only becomes visible at commit.
+    let scanner = Connection::open(&path).unwrap();
+    scanner.execute_batch("BEGIN IMMEDIATE").unwrap();
+    scanner.execute("INSERT INTO usage_events(provider,account_id,session_id,project,model,ts,day,input,output,cache_write,cache_read,reasoning,cost_usd,cost_source,dedupe_key,source,request_id)
+        VALUES('claude','acc_claude','s','p',?1,?2,'2026-10-21',100,50,0,0,0,?3,'estimate',?4,'log','one')",
+        rusqlite::params![log.model,log.ts,log.cost_usd,log.dedupe_key]).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        scanner.execute_batch("COMMIT").unwrap();
+    });
+    let result = u.insert_turn(run, &calls);
+    release.join().unwrap();
+    result.unwrap();
+    assert_eq!(tokens_by_source(&u), [(Source::Log, 150)]);
+    assert_eq!(u.events(0, None).unwrap()[0].task_class, RunClass::Bot);
+}
+
+#[test]
+fn reconciliation_codex_missing_total_and_legacy_identity() {
+    use sources::{codex_line, CodexOut, CodexState};
+    for (total, expected) in [(None, 1), (Some(150), 1), (Some(300), 2)] {
+        for log_first in [true, false] {
+            let u = Usage::memory(UTC()).unwrap();
+            let mut state = CodexState {
+                session: "s".into(),
+                model: "gpt-5".into(),
+                ..Default::default()
+            };
+            let mut line = serde_json::json!({"type":"event_msg","timestamp":"2026-10-21T12:00:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":50}}}});
+            if let Some(n) = total {
+                line["payload"]["info"]["total_token_usage"] =
+                    serde_json::json!({"total_tokens":n});
+            }
+            let CodexOut::Usage(mut log) = codex_line(&line.to_string(), &mut state, "a").remove(0)
+            else {
+                panic!()
+            };
+            if log_first {
+                log.request_id.clear();
+                u.insert(&log).unwrap();
+            } // Legacy logs kept the total only in the key.
+            let mut run = run_usage("s", log.ts, Some("codex:s:150"));
+            run.provider = "codex".into();
+            run.account_id = "a".into();
+            run.model = state.model;
+            u.insert_run(run).unwrap();
+            if !log_first {
+                u.insert(&log).unwrap();
+            }
+            let rows = u.events(0, None).unwrap();
+            assert_eq!(rows.len(), expected, "{total:?}, log first {log_first}");
+            assert!(rows.iter().any(|e| e.request_id == "codex:s:150"));
+        }
+    }
+}
+
+#[test]
+fn reconciliation_grows_matched_row_and_original_rollup() {
+    let time = "2026-10-21T12:00:00Z";
+    for log_first in [true, false] {
+        let u = Usage::memory(UTC()).unwrap();
+        let mut log =
+            sources::claude_line(&claude_log_line("one", "s", time), "acc_claude", "logs").unwrap();
+        let mut run = run_usage("s", log.ts + 86_400_000, Some("one"));
+        run.output = 80;
+        run.reasoning = 35;
+        run.task_class = RunClass::Bot;
+        if log_first {
+            u.insert(&log).unwrap();
+        }
+        u.insert_run(run.clone()).unwrap();
+        if !log_first {
+            u.insert(&log).unwrap();
+        }
+        let check = |output| {
+            let rows = u.events(0, None).unwrap();
+            assert_eq!(rows.len(), 1);
+            let row = &rows[0];
+            assert_eq!(
+                (row.output, row.reasoning, row.task_class),
+                (output, 35, RunClass::Bot)
+            );
+            let day = u.series(2, run.ts, None).unwrap();
+            assert_eq!(day.len(), 1);
+            assert_eq!(day[0].tokens, 100 + output);
+            assert!(close(
+                day[0].cost_usd,
+                pricing::cost(&run.model, 100, output, 0, 0).unwrap()
+            ));
+        };
+        check(80);
+        for output in [110, 10] {
+            log.output = output;
+            assert!(!u.insert(&log).unwrap());
+            check(110);
+        }
+    }
+}
+
+#[test]
+fn reconciliation_partial_turn_does_not_claim_distinct_messages() {
+    let time = "2026-10-21T12:00:00Z";
+    for log_first in [true, false] {
+        let u = Usage::memory(UTC()).unwrap();
+        let log =
+            |id| sources::claude_line(&claude_log_line(id, "s", time), "acc_claude", "p").unwrap();
+        let mut run = run_usage("s", ms(time), None);
+        run.task_class = RunClass::Bot;
+        if log_first {
+            u.insert(&log("other")).unwrap();
+        }
+        u.insert_turn(run, &[("one".into(), [100, 5, 0, 0, 0])].into())
+            .unwrap();
+        if !log_first {
+            assert!(u.insert(&log("other")).unwrap());
+        }
+        assert!(!u.insert(&log("one")).unwrap());
+        let rows = u.events(0, None).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|e| e.request_id == "other" && e.task_class == RunClass::Unknown));
+    }
+}
