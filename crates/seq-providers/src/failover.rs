@@ -1092,38 +1092,50 @@ async fn turn(
                 if turn_ended {
                     continue;
                 }
+                // Drivers enqueue the resolution while responding. Keep reading even after the person
+                // answers or a full event queue can block that very reply.
+                let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
                 let mut overflow = false;
-                let decision = {
-                    let approval = host.approve_why(&tool, input);
+                let mut replying = false;
+                {
+                    let approval = async {
+                        let (decision, why) = host.approve_why(&tool, input).await;
+                        replying = true;
+                        let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                    };
                     tokio::pin!(approval);
                     loop {
                         tokio::select! {
                             biased;
-                            _ = &mut *stop => break None,
-                            decision = &mut approval => break Some(decision),
-                            event = s.events().recv() => {
+                            _ = &mut *stop => break,
+                            _ = &mut approval => break,
+                            event = events.recv() => {
                                 // A persistent session can end a turn without closing its channel.
                                 turn_ended = matches!(event, None | Some(AgentEvent::Exit { .. } | AgentEvent::Done { .. }));
                                 if let Some(ev) = event {
                                     let size = crate::json_to_string(&ev).map_or(usize::MAX, |s| s.len());
                                     if queued.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - queued_bytes {
                                         overflow = true;
-                                        break None;
+                                        break;
                                     }
                                     queued_bytes += size;
                                     queued.push_back((ev, size));
                                 }
                                 if turn_ended {
-                                    break None;
+                                    break;
                                 }
                             }
                         }
                     }
-                };
+                }
+                *s.events() = events;
                 if stop_requested(stop) {
                     *outcome = Outcome::Stopped;
-                    let _ =
-                        tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny)).await;
+                    if !replying {
+                        let _ =
+                            tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny))
+                                .await;
+                    }
                     interrupt(s).await;
                     return End::Finished;
                 }
@@ -1134,9 +1146,6 @@ async fn turn(
                     interrupt(s).await;
                     let _ = out.send(AgentEvent::Error { message }).await;
                     return End::Finished;
-                }
-                if let Some((d, why)) = decision {
-                    let _ = s.respond_with(&id, d, why.as_deref()).await;
                 }
             }
             AgentEvent::Done { summary } => {
@@ -1844,7 +1853,14 @@ mod keep_tests {
     }
 
     fn scripted(turns: Vec<Vec<AgentEvent>>) -> (Box<dyn Session>, Probe) {
-        let (tx, events) = mpsc::channel(64);
+        scripted_with_capacity(turns, 64)
+    }
+
+    fn scripted_with_capacity(
+        turns: Vec<Vec<AgentEvent>>,
+        capacity: usize,
+    ) -> (Box<dyn Session>, Probe) {
+        let (tx, events) = mpsc::channel(capacity);
         let probe = Probe {
             prompts: Arc::default(),
             closed: Arc::default(),
@@ -1883,7 +1899,20 @@ mod keep_tests {
         async fn interrupt(&mut self) -> crate::Result<()> {
             Ok(())
         }
-        async fn respond(&mut self, _id: &str, _decision: Decision) -> crate::Result<()> {
+        async fn respond(&mut self, id: &str, decision: Decision) -> crate::Result<()> {
+            if id == "blocked" {
+                self.tx.send(text("replying")).await.unwrap();
+                return std::future::pending().await;
+            }
+            self.tx.send(text("before")).await.unwrap();
+            self.tx
+                .send(AgentEvent::ApprovalResolved {
+                    id: id.into(),
+                    decision,
+                })
+                .await
+                .unwrap();
+            self.tx.send(done()).await.unwrap();
             Ok(())
         }
         async fn fork(&mut self) -> crate::Result<String> {
@@ -1969,6 +1998,54 @@ mod keep_tests {
         let (tx, rx) = oneshot::channel();
         std::mem::forget(tx);
         rx
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_a_blocked_approval_reply() {
+        let (session, probe) = scripted(vec![vec![AgentEvent::Approval {
+            id: "blocked".into(),
+            tool: "example".into(),
+            label: "A question".into(),
+            input: Value::Null,
+        }]]);
+        let (stop, stopped) = oneshot::channel();
+        let host = plain();
+        let run = keep_turn(&host, session, "first", None, stopped);
+        tokio::pin!(run);
+        assert!(futures::poll!(&mut run).is_pending());
+        assert_eq!(*probe.prompts.lock().unwrap(), ["first"]);
+        stop.send(()).unwrap();
+        let (_, outcome, kept, _) = tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .expect("Stop cancels the reply");
+        assert_eq!(outcome, Outcome::Stopped);
+        assert!(kept.is_none());
+    }
+
+    #[tokio::test]
+    async fn full_provider_queue_during_an_approval_reply_keeps_event_order_and_the_session() {
+        let approval = AgentEvent::Approval {
+            id: "request".into(),
+            tool: "example".into(),
+            label: "A question".into(),
+            input: Value::Null,
+        };
+        let (session, _) = scripted_with_capacity(vec![vec![approval], vec![done()]], 1);
+        let (said, outcome, kept, events) =
+            keep_turn(&plain(), session, "first", None, no_stop()).await;
+        assert_eq!((said.as_str(), outcome), ("before", Outcome::Finished));
+        assert!(
+            matches!(events.as_slice(), [
+            AgentEvent::Text { .. },
+            AgentEvent::ApprovalResolved { id, decision: Decision::Allow },
+            AgentEvent::Done { .. },
+            AgentEvent::Exit { .. }
+        ] if id == "request"),
+            "{events:?}"
+        );
+        let (_, outcome, _, _) =
+            keep_turn(&plain(), kept.unwrap().session, "next", None, no_stop()).await;
+        assert_eq!(outcome, Outcome::Finished);
     }
 
     #[tokio::test]
