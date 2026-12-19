@@ -443,6 +443,18 @@ pub struct DevicePlace {
 }
 
 impl DevicePlace {
+    /// A repository-bound prompt must reach the runner with both fields intact.
+    pub fn check_checkout(folder: Option<&str>, repo: &str) -> Result<(), &'static str> {
+        if !folder.is_some_and(|f| plain_line(f, MAX_FOLDER_CHARS) && !f.contains(char::is_control))
+            || repo.len() > crate::pilot::MAX_TITLE_CHARS
+            || !plain_line(repo, MAX_TITLE_CHARS)
+            || repo.contains(char::is_control)
+        {
+            return Err("The checkout path or repository name is too long or contains unsupported characters. Choose another checkout.");
+        }
+        Ok(())
+    }
+
     pub fn is_none(&self) -> bool {
         *self == DevicePlace::default()
     }

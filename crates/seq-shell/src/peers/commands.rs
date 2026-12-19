@@ -1162,7 +1162,7 @@ fn ask_target(
         }
         (
             thread.project,
-            super::devices::device_place_of(&s, parent, &d.key),
+            super::devices::device_place_of(&s, parent, &d.key)?,
         )
     };
     let portable = if let Some(t) = mate.filter(|t| t.device.is_none()) {

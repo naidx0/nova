@@ -1742,16 +1742,19 @@ pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
 /// named as it is here, and the folder it was started in there, when it was started there, with the repository that
 /// computer reported for it: every prompt carries it, so that computer refuses a folder that is no longer a checkout of it.
-pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
-    let there = (s.run_on_project(thread_id).ok().flatten()).filter(|p| p.device == key);
-    DevicePlace {
+pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> R<DevicePlace> {
+    let there = s
+        .run_on_project(thread_id)
+        .map_err(crate::e)?
+        .filter(|p| p.device == key);
+    Ok(DevicePlace {
         thread: s.sync_uid("thread", &thread_id.to_string()).ok(),
         title: s.thread(thread_id).ok().flatten().map(|t| t.title),
         repo: (there.as_ref())
             .and_then(|p| p.project.strip_prefix("git:"))
             .map(str::to_string),
         folder: there.map(|p| p.folder),
-    }
+    })
 }
 
 pub(crate) fn placement(
@@ -3911,6 +3914,9 @@ impl Machine {
     ) -> R<seq_peer::PilotEnvelope> {
         use sequence_core::groupchat::{default_model, ModelAsk, Pinned};
         // What of the place may travel: an id, one plain line, a one-line path (the envelope refuses anything else).
+        if let Some(repo) = &place.repo {
+            DevicePlace::check_checkout(place.folder.as_deref(), repo)?;
+        }
         let place = place.clone().checked();
         let provider = (self.offered_agents(k).into_iter())
             .find(|a| a.id == agent && !a.provider.is_empty())

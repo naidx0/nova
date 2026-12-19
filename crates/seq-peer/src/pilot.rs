@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub const PILOT_ENVELOPE_V: u32 = 1;
+// A v1 runner would ignore work_repo and run in whatever now occupies the folder.
+const CHECKOUT_ENVELOPE_V: u32 = 2;
 pub const PILOT_ENVELOPE_DOMAIN: &[u8] = b"seq-peer/v1/pilot-envelope\n";
 pub const MAX_PILOT_ENVELOPE_BYTES: usize = 64 * 1024;
 pub const MAX_INSTRUCTIONS_BYTES: usize = 32 * 1024;
@@ -201,6 +203,14 @@ fn is_canonical_lowercase_uuid_v7(s: &str) -> bool {
 }
 
 impl PilotEnvelope {
+    fn wire_version(&self) -> u32 {
+        if self.work_repo.is_some() {
+            CHECKOUT_ENVELOPE_V
+        } else {
+            PILOT_ENVELOPE_V
+        }
+    }
+
     /// Validate route, canonical lowercase RFC 9562 UUIDv7 `pilot_id`, required fields, caps, and
     /// absence of Unicode tag / control characters.
     pub fn validate(&self) -> Result<(), PilotEnvelopeError> {
@@ -317,7 +327,7 @@ impl SignedPilotEnvelope {
         }
         let sig = id.sign(&signing_bytes(&body));
         Ok(SignedPilotEnvelope {
-            v: PILOT_ENVELOPE_V,
+            v: envelope.wire_version(),
             signer: id.key(),
             sig: hex(&sig),
             body,
@@ -349,7 +359,7 @@ impl SignedPilotEnvelope {
         chat_id: &str,
         message_id: &str,
     ) -> Result<PilotEnvelope, PilotEnvelopeError> {
-        if self.v != PILOT_ENVELOPE_V {
+        if !matches!(self.v, PILOT_ENVELOPE_V | CHECKOUT_ENVELOPE_V) {
             return Err(PilotEnvelopeError::Version(self.v));
         }
         if self.body.len() > MAX_PILOT_ENVELOPE_BYTES {
@@ -376,6 +386,9 @@ impl SignedPilotEnvelope {
             return Err(PilotEnvelopeError::MessageMismatch);
         }
         pe.validate()?;
+        if self.v != pe.wire_version() {
+            return Err(PilotEnvelopeError::Version(self.v));
+        }
         Ok(pe)
     }
 
