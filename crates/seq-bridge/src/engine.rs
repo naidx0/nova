@@ -794,7 +794,12 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         }
         "usage_by_person" => json!(api.usage_by_person(get(p, "from")?, get(p, "to")?)?),
         "v2_memory_snapshot" => json!(api.v2_memory_snapshot()?),
-        "v2_mesh_threads" => json!(api.v2_mesh_threads()?),
+        "v2_mesh_threads" => {
+            let id = get::<Option<String>>(p, "preview_thread")?
+                .map(|s| s.parse::<i64>().map_err(|_| "Invalid preview thread"))
+                .transpose()?;
+            json!(api.v2_mesh_threads(id)?)
+        }
         "v2_set_model_effort" => {
             api.v2_set_model_effort(get(p, "provider")?, get(p, "model")?, get(p, "effort")?)?;
             Value::Null
@@ -964,4 +969,85 @@ fn seen_marks_only_up_to_the_row_the_screen_showed() {
         (&u["last_seen_id"], &u["unread"]),
         (&json!(shown), &json!(1))
     );
+}
+
+#[cfg(test)]
+#[test]
+fn the_preview_lookup_can_select_a_side_thread_without_listing_it_in_the_sidebar() {
+    let (_dir, api) = test_api();
+    let (parent, child, uid) = {
+        let db = api.store.lock().unwrap();
+        let parent = db.create_thread("Parent", "codex", None).unwrap();
+        let child = db.create_thread("Side", "codex", Some(parent)).unwrap();
+        let room = db.room_by_thread_id(child).unwrap().unwrap();
+        (parent.to_string(), child.to_string(), room.room_uid)
+    };
+    let rows = |args| {
+        let mesh = dispatch(&api, "v2_mesh_threads", &args).unwrap();
+        mesh["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["threads"].as_array().unwrap().iter().cloned())
+            .collect::<Vec<_>>()
+    };
+    let sidebar = rows(json!({}));
+    assert_eq!(sidebar.len(), 1);
+    assert_eq!(sidebar[0]["thread_id"], parent);
+    let selected = rows(json!({"preview_thread":child}));
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["thread_id"], child);
+    assert_eq!(selected[0]["preview_uid"], uid);
+    assert!(rows(json!({"preview_thread":"999"})).is_empty());
+    let remote = {
+        let db = api.store.lock().unwrap();
+        let parent_id = parent.parse().unwrap();
+        db.create_remote_task_on(
+            "Remote",
+            "codex",
+            parent_id,
+            None,
+            "show it",
+            "",
+            Some("Studio"),
+            None,
+        )
+        .unwrap()
+        .0
+    };
+    assert!(
+        rows(json!({"preview_thread":remote.to_string()})).is_empty(),
+        "the delegated thread has no authorized preview owner"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn a_thread_pinned_to_a_linked_computer_cannot_offer_local_loopback() {
+    let (_dir, api) = test_api();
+    let id = api
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Pinned", "codex", None)
+        .unwrap();
+    let lookup = || {
+        dispatch(
+            &api,
+            "v2_mesh_threads",
+            &json!({"preview_thread":id.to_string()}),
+        )
+        .unwrap()
+    };
+    let pin = |key| {
+        api.store
+            .lock()
+            .unwrap()
+            .set_kv(&format!("run_on:{id}"), key)
+            .unwrap()
+    };
+    pin("linked");
+    assert_eq!(lookup()["projects"], json!([]));
+    pin("");
+    assert_eq!(lookup()["projects"][0]["threads"][0]["this_machine"], true);
 }

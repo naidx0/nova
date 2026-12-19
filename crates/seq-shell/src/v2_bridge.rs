@@ -2055,7 +2055,7 @@ mod tests {
         let snap = api.v2_workbench_snapshot().unwrap();
         assert_eq!(snap.threads.len(), 1);
         assert_eq!(snap.threads[0].id, lead);
-        let mesh = api.v2_mesh_threads().unwrap();
+        let mesh = api.v2_mesh_threads(None).unwrap();
         let ids: Vec<_> = mesh
             .projects
             .iter()
@@ -3254,8 +3254,11 @@ mod tests {
         // Once a real localhost app URL and a running child session exist, both project cleanly.
         {
             let s = api.store.lock().unwrap();
-            s.set_kv(&crate::live::app_url_key(tid), "http://localhost:4391/")
-                .unwrap();
+            s.set_kv(
+                &crate::live::app_url_key(&s, tid).unwrap(),
+                "http://localhost:4391/",
+            )
+            .unwrap();
             let sub = s
                 .create_thread_as("Run dev server", "codex", Some(tid), "chat", None)
                 .unwrap();

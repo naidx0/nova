@@ -114,6 +114,29 @@ before(async () => {
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
+      if (global.sidePreview) {
+        if (op === "detail") return args.thread === "1" ? {
+          preview_uid: "local-parent", messages: [], detail: { thread_id: "1", subagents: [
+            { id: "2", title: "Remote child", machine_name: "Studio Mac" }
+          ] }
+        } : {
+          preview_uid: "remote-child", detail: {thread_id: "2"}, messages: [
+            {id:1, role:"user", kind:"text", body:"Show the site"},
+            {id:2, role:"agent", kind:"text", body:"[Preview site](http://localhost:4321/docs)"}
+          ]
+        };
+        if (op === "v2_mesh_threads") {
+          global.previewThread = args.preview_thread;
+          return {projects:[{threads:[
+          {thread_id:"1", preview_uid:"local-parent", this_machine:true},
+          {thread_id:"2", preview_uid:"remote-child", this_machine:false, machine_key:"mac"}
+          ]}]};
+        }
+        if (op === "connect.port_forward") {
+          global.forwarded = args;
+          throw Error("Mac offline");
+        }
+      }
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
       if (op === "models_refresh") { global.refreshed = args.providers; return global.catalog; }
       if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
@@ -1860,4 +1883,22 @@ test("side buttons and Mac swipes walk the same thread history as Back and Forwa
     await page.waitForTimeout(200);
     await at("3");
   }
+});
+
+test("a side thread opens its own preview even with a local parent", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.sidePreview = true;
+    engine.startEngine([{ id:"1", title:"Parent", workspace:"Studio", folder:"/studio", status:"Idle" }]);
+  });
+  await page.locator(".threadLink").getByText("Parent", { exact:true }).click();
+  await page.getByTitle("1 side thread", { exact:true }).click();
+  await page.getByText("Remote child", { exact:true }).first().click();
+  await page.getByText("Preview site", { exact:true }).click();
+  await page.getByText("Mac offline", { exact:true }).first().waitFor();
+  assert.equal(await app.evaluate(() => (globalThis as any).previewThread), "2");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).forwarded),
+    { key:"mac", port:4321, thread:"2", preview_uid:"remote-child" });
 });

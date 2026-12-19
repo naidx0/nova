@@ -3,6 +3,7 @@
 use crate::artifacts::{Artifact, ArtifactMeta};
 use crate::event::AgentEvent;
 use crate::group::{self, AgentOrigin, Attribution, ChatMember, MemberKind};
+use crate::memlayers::ThreadOwner;
 pub use crate::threadstatus::{status_move, ThreadStatus};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -277,6 +278,38 @@ pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::
          SELECT 1 FROM ancestry WHERE id=?1",
     )?
     .exists([child, parent])
+}
+
+// A missing row must never mean local when the sidebar predates an unlink or deletion.
+const THREAD_ROUTES: &str = "SELECT t.id, o.device, o.project, o.key, o.guess IS NULL,
+    CASE WHEN o.id IS NULL THEN r.room_uid ELSE
+      (SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(t.id AS TEXT)) END
+    FROM threads t LEFT JOIN sync_thread_owner o ON o.id=t.id
+    LEFT JOIN rooms r ON r.thread_id=t.id WHERE o.dropped IS NULL";
+
+pub struct ThreadRoute {
+    pub owner: Option<ThreadOwner>,
+    /// Local room UUID or, on a copy, its portable thread UID.
+    pub preview_uid: Option<String>,
+}
+
+fn thread_route_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, ThreadRoute)> {
+    let owner = match r.get(1)? {
+        Some(device) => Some(ThreadOwner {
+            device,
+            project: r.get(2)?,
+            key: r.get(3)?,
+            confirmed: r.get(4)?,
+        }),
+        None => None,
+    };
+    Ok((
+        r.get(0)?,
+        ThreadRoute {
+            owner,
+            preview_uid: r.get(5)?,
+        },
+    ))
 }
 
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
@@ -3611,7 +3644,12 @@ impl Store {
         }
         for (g, _) in gone.iter().rev() {
             tx.execute("DELETE FROM drafts WHERE route=?1", [format!("t{g}")])?;
+            tx.execute(
+                "DELETE FROM app_kv WHERE key IN (SELECT 'thread.app_url.' || room_uid FROM rooms WHERE thread_id=?1)",
+                [g],
+            )?;
             for key in [
+                format!("thread.app_url.{g}"),
                 placed_run_key(*g),
                 crate::teammates::dm_thread_key(*g),
                 crate::resume::key(*g),
@@ -4137,6 +4175,22 @@ impl Store {
         }
         Ok(out)
     }
+    /// Current mesh routes. Only a present row without an owner can be local.
+    pub fn thread_routes(&self) -> Result<std::collections::HashMap<i64, ThreadRoute>> {
+        let mut st = self.conn.prepare_cached(THREAD_ROUTES)?;
+        let rows = st.query_map([], thread_route_row)?;
+        rows.collect()
+    }
+
+    /// Recheck a preview against the same live rows as the mesh, including on cached listeners.
+    pub fn preview_route(&self, id: i64) -> Result<Option<ThreadRoute>> {
+        self.conn
+            .prepare_cached(&format!("{THREAD_ROUTES} AND t.id=?1"))?
+            .query_row([id], thread_route_row)
+            .optional()
+            .map(|route| route.map(|(_, row)| row))
+    }
+
     pub fn threads(&self) -> Result<Vec<Thread>> {
         let mut s = self.conn.prepare_cached(&format!(
             "SELECT {THREAD_COLS} FROM threads WHERE {} AND {} ORDER BY updated_at DESC, id DESC",

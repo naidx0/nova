@@ -315,8 +315,21 @@ pub fn dispatch(
                 ))
             })?;
             const VISIBLE: i64 = 2000;
+            let identity = || -> R<_> {
+                Ok(api
+                    .store
+                    .lock()
+                    .map_err(e)?
+                    .preview_route(tid)
+                    .map_err(e)?
+                    .and_then(|r| r.preview_uid))
+            };
+            let preview_uid = identity()?;
             let mut rows =
                 api.thread_messages(tid, imported.as_ref().map(|_| VISIBLE + 1), None)?;
+            if preview_uid != identity()? {
+                return Err("This thread changed while it was opening.".into());
+            }
             if let Some(source) = &mut imported {
                 if rows.len() > VISIBLE as usize {
                     rows.remove(0);
@@ -337,7 +350,7 @@ pub fn dispatch(
                     }
                 }
             }
-            json!({"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
+            json!({"preview_uid":preview_uid,"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
         }
         "artifact" => {
             let id = p["id"].as_i64().ok_or("Missing artifact")?;

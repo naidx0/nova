@@ -592,16 +592,22 @@ Pilots with custom approval words stay local until the remote protocol can enfor
 `v2_thread_action(thread_id, action)` accepts `Pin`, `Unpin`, `Rename(title)`, `Settle`, `Unsettle` or `Archive`.
 Settling preserves pin and activity time. Unsettling returns a pinned thread to Pinned and other threads to their project.
 
-`v2_mesh_threads` -> `{projects: [V2MeshProject], machines: [{key, name, this, online, live_runs, projects:
-[V2MeshProject]}]}`, where `V2MeshProject` is `{id, name, remote: string | null, threads: [{thread_id, title, status,
+`v2_mesh_threads` `{preview_thread?: string}` -> `{projects: [V2MeshProject], machines: [{key, name, this, online, live_runs, projects:
+[V2MeshProject]}]}`, where `V2MeshProject` is `{id, name, remote: string | null, threads: [{thread_id, preview_uid, title, status,
 machine_key, machine_name, this_machine, updated_at}]}` and `status` is a `V2ThreadStatus`. The v2 sidebar's
 top-level threads (not archived, not `member` or `handoff`) on every one of the person's computers, from what the mesh
 already syncs; call it off the UI thread (store reads go through the read owner, folders' git remotes are read on the
 blocking pool).
 
-- A thread's computer: a copy of another computer's thread (`Store::thread_owners`) is its owner's, by its machine key
-  (`key`, else the log's `device` id); else the computer `room_summary.host_device_id` names; else this computer. A
-  computer Devices does not list is added as `Another computer`, offline.
+- With `preview_thread`, return only that thread. This includes an open chat side thread, which resolves its own
+  links independently of its parent. Missing and archived rows give no match. A remote pin or delegated
+  task without a confirmed copy cannot authorize a preview on this computer.
+- A thread's computer: the mesh checks the sidebar against `Store::thread_routes` and omits copies dropped since
+  the sidebar read. Only a present row without a copy owner can be local. A copy uses its owner's machine key
+  (confirmed `key`, else grouped by the log's `device` id with an empty row `machine_key`). A copy always has
+  `this_machine: false`, including when only a reply writer is known. Other threads use the computer named by
+  `room_summary.host_device_id` or this computer if none is named. A computer missing from Devices appears as
+  `Another computer`, offline.
 - A thread's project is its repository: `project_repo` of its folder's `project_key` here, or of the copy's synced
   `project`. One git repository is one project on every computer, whatever its remote's spelling or the folder's
   path, so `projects` holds one `nova` with this computer's and the linked computers' threads, each naming its
@@ -5974,7 +5980,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
-| `connect.port_forward` | `{key,port}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
+| `connect.port_forward` | `{key,port,thread?,preview_uid?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<room_uid>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
 | `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
@@ -5982,6 +5988,21 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.invite_cancel` | `{}` | `null`; emits `connect://invite` with `state:"cancelled"` when an invite was open |
 | `connect.invite_allow` | `{key}`, the `key` of a `pending_allow` event | `ConnectStatus`; emits `connect://invite` with `state:"done"` (or `"cancelled"` when the admit failed) |
 | `connect.invite_join` | `{link}` from the other computer's Add a device | `{state:"sent",host}`; refused unless this computer is signed in to that server and waiting |
+
+The desktop `detail` reply and mesh row carry `preview_uid`, the local room UUID for a local thread or the
+portable thread ID for a copy. A clicked localhost link requires that the two match. A missing ID disables the
+link. A synced link passes `thread` (the local thread number as a string), the displayed `preview_uid` and the
+expected owner `key` to `connect.port_forward`. Only explicit machine previews omit both thread fields. Before asking, after the reply and at each stream, Nova checks
+the copy's confirmed owner, portable id, link and admission. The host must confirm the portable id and serve the
+port announced by that very thread. A room placement alone cannot authorize forwarding. A missing, dropped or
+stale match fails without trying another computer or a local URL. The sidebar matches threads and routes from
+the same store revision. The host keeps each announcement under the local room UUID, so a replacement thread
+cannot inherit the old port. A numeric announcement from an older version needs a fresh `App:` line.
+
+On the sealed channel both `connect.preview` and `connect.open` use `{thread,thread_port}` for a thread, where
+`thread` is its portable id. The preview reply echoes that id. Only machine requests use `{port}`. Mixed shapes
+are refused. An older receiver requires `port`, so it cannot dial a thread stream even if a browser reuses a
+listener after the host reconnects. There is no retry with a machine request.
 
 Add a device admits a computer with no typed code. `connect.invite_start` mints 128 random bits held in memory only,
 for ten minutes and one use, and listens on the account server's relay in the room `SHA-256("nova-connect-invite-v1\n"

@@ -12,14 +12,18 @@ impl Live {
         project: Option<String>,
         outcome: &fo::Outcome,
         reply: &str,
+        app_key: Option<&str>,
     ) -> crate::settlement::SettlementNotice {
         let mut notice =
             crate::settlement::settle(self.store.clone(), thread_id, run_id, project, outcome)
                 .await;
-        notice.app_url = seq_providers::brief::app_url(reply);
-        // Kept, so the preview opens it again after a restart; a later turn without one leaves it.
-        if let Some(url) = &notice.app_url {
-            let _ = self.store.guard().set_kv(&app_url_key(thread_id), url);
+        // The room may have been removed while settlement was in progress.
+        if let (Some(key), Some(url)) = (app_key, seq_providers::brief::app_url(reply)) {
+            let store = self.store.guard();
+            if app_url_key(&store, thread_id).as_deref() == Some(key) {
+                let _ = store.set_kv(key, &url);
+                notice.app_url = Some(url);
+            }
         }
         let _ = self.events.send("thread://settlement", &notice);
         // A team check that failed goes back to the agent as its next turn (check_fix.rs).

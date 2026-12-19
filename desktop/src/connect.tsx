@@ -228,16 +228,17 @@ export function HandoffItem({ machine, thread, begin, done, fail }: {
     }} />;
 }
 
-// Resolve by thread id, never by a display name shared by several machines.
-export async function previewUrl(address: string, thread: string, mesh: Data) {
+// A replacement can reuse the thread number while the mesh request is in flight.
+export async function previewUrl(address: string, thread: string, mesh: Data, previewUid: string | null | undefined) {
   const owner = mesh.projects.flatMap((p: Data) => p.threads)
     .find((t: Data) => t.thread_id === thread);
-  if (owner?.this_machine) return address;
+  if (!previewUid || owner?.preview_uid !== previewUid) throw Error("Preview unavailable.");
+  if (owner.this_machine) return address;
   const url = new URL(address);
-  if (!owner?.machine_key) throw Error("Could not find this thread’s computer.");
+  if (!owner?.machine_key) throw Error("Preview unavailable.");
   if (url.protocol !== "http:" || Number(url.port) < 1024)
     throw Error("Remote previews need an HTTP port from 1024 to 65535.");
-  const local = new URL((await connect.port_forward(owner.machine_key, Number(url.port))).url);
+  const local = new URL((await connect.port_forward(owner.machine_key, Number(url.port), thread, previewUid)).url);
   if (local.protocol !== "http:" || local.hostname !== "127.0.0.1" || !local.port)
     throw Error("Invalid forwarded address.");
   local.pathname = url.pathname;

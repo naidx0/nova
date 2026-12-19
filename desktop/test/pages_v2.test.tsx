@@ -926,21 +926,35 @@ test("Continue on sends the thread to an online active peer only", async (t) => 
   assert.deepEqual(handoff.mock.calls[0].arguments, ["peer", "42"]);
 });
 
+test("a link cannot follow a reused thread number, even on the same computer", async (t) => {
+  const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
+  for (const local of [true, false]) {
+    const mesh = { projects: [{ threads: [
+      { thread_id: "2", this_machine: local, machine_key: peer.key, preview_uid: "replacement" },
+    ] }] };
+    await assert.rejects(fleet.previewUrl("http://localhost:4321", "2", mesh, "original"), /Preview unavailable/);
+  }
+  assert.equal(forward.mock.callCount(), 0);
+});
+
 test("preview uses the thread owner key, keeps the route and never falls back to local on failure", async (t) => {
   const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
   const mesh = { projects: [{ threads: [
-    { thread_id: "1", this_machine: true, machine_key: "here" },
-    { thread_id: "2", this_machine: false, machine_key: peer.key },
+    { thread_id: "1", preview_uid: "uid1", this_machine: true, machine_key: "here" },
+    { thread_id: "2", preview_uid: "uid2", this_machine: false, machine_key: peer.key },
+    { thread_id: "3", preview_uid: "uid3", this_machine: false, machine_key: "" },
   ] }] };
   const url = "http://localhost:4321//docs?a=1#intro";
-  assert.equal(await fleet.previewUrl("http://localhost:4321", "1", mesh), "http://localhost:4321");
-  assert.equal(await fleet.previewUrl(url, "1", mesh), url);
+  assert.equal(await fleet.previewUrl("http://localhost:4321", "1", mesh, "uid1"), "http://localhost:4321");
+  assert.equal(await fleet.previewUrl(url, "1", mesh, "uid1"), url);
   assert.equal(forward.mock.callCount(), 0);
-  assert.equal(await fleet.previewUrl(url, "2", mesh), "http://127.0.0.1:56422//docs?a=1#intro");
-  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321]);
-  await assert.rejects(fleet.previewUrl(url, "missing", mesh));
+  assert.equal(await fleet.previewUrl(url, "2", mesh, "uid2"), "http://127.0.0.1:56422//docs?a=1#intro");
+  assert.deepEqual(forward.mock.calls[0].arguments, ["peer", 4321, "2", "uid2"]);
+  await assert.rejects(fleet.previewUrl(url, "missing", mesh, "uidmissing"));
+  await assert.rejects(fleet.previewUrl(url, "3", mesh, "uid3"));
+  assert.equal(forward.mock.callCount(), 1);
   forward.mock.mockImplementation(async () => { throw Error("Offline"); });
-  await assert.rejects(fleet.previewUrl(url, "2", mesh), /Offline/);
+  await assert.rejects(fleet.previewUrl(url, "2", mesh, "uid2"), /Offline/);
 });
 
 test("Google callback only accepts its own browser origin and retires after one response", async (t) => {

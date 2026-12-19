@@ -1842,22 +1842,25 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     </>
   );
   // Localhost links open beside the chat in the Browser tool; external links open in the system browser.
+  const previewUid = detail.data?.preview_uid;
+  const sidePreviewUid = sideData.data?.preview_uid;
   const navigation = useRef(0);
-  useEffect(() => { navigation.current++; }, [thread, page]);
-  const followLink = useCallback(async (url: string) => {
+  useEffect(() => { navigation.current++; }, [thread, page, previewUid, child?.id, sidePreviewUid]);
+  const followLink = useCallback(async (url: string, side?: { id: string; uid?: string | null }) => {
     const id = ++navigation.current;
     try {
       const parsed = new URL(url);
       if (!["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
         return await window.nova.openExternal(url);
-      const target = thread && coding
-        ? await previewUrl(url, thread, await rpc("v2_mesh_threads"))
+      const source = side?.id ?? (coding ? thread : undefined);
+      const target = source
+        ? await previewUrl(url, source, await rpc("v2_mesh_threads", { preview_thread: source }), side ? side.uid : previewUid)
         : url;
       if (id === navigation.current) open({ tool: "Browser", url: target } as Panel);
     } catch (e) {
       if (id === navigation.current) report(reason(e));
     }
-  }, [thread, coding]);
+  }, [thread, coding, previewUid]);
   const planner = planOf(thread ? detail.data?.detail.limits : undefined, provider?.id);
   const account = sub(planner)?.id;
   const plans = limits.filter((a) => a.provider === planner && (!account || a.account_id === account));
@@ -1916,6 +1919,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </button>
                   </div>
                   {sideData.error}
+                  <Follow.Provider value={url => followLink(url, { id: child.id, uid: sidePreviewUid })}>
                   <ProjectFiles.Provider value={sideFiles(child, projectFiles)}>
                   <Transcript
                     key={child.id}
@@ -1928,6 +1932,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                   />
                   </ProjectFiles.Provider>
+                  </Follow.Provider>
                   {sideQuestions.map((q) => (
                     <Approval key={q.item.id} question={q} refresh={() => refreshThread(String(q.item.thread_id))} />
                   ))}
