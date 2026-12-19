@@ -550,6 +550,7 @@ export function Browser({
         askSignin(at ? { url: String(at), from: String(from) } : undefined);
       } else if (ev.topic === "preview.failed") {
         const { url: at = "", description = "" } = ev as Partial<Failure>;
+        askSignin(undefined);
         fail({ url: String(at), description: String(description) });
       }
     });
