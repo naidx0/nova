@@ -97,29 +97,29 @@ impl Live {
         thread_id: i64,
         depth: u32,
         stop: Option<&mut oneshot::Receiver<()>>,
+        reply_mark: Option<&str>,
     ) -> Result<sequence_core::agent_slots::Slot, String> {
         let slots = sequence_core::agent_slots::global();
         if let Some(slot) = slots.try_acquire(depth) {
             return Ok(slot);
         }
-        // First sync can assign a portable thread id while we wait. The room is stable from creation.
-        let room = |s: &sequence_core::Store| {
-            s.room_by_thread_id(thread_id)
-                .ok()
-                .flatten()
-                .map(|r| r.room_uid)
+        // Only signed replies carry a fixed identity. A local thread can sync for the first time while waiting.
+        let current = |s: &sequence_core::Store| {
+            reply_mark.is_none_or(|mark| crate::peers::commands::same_reply(s, thread_id, mark))
         };
-        let (prior, uid) = {
+        let prior = {
             let s = self.store.guard();
+            if !current(&s) {
+                return Err("The original thread is unavailable.".into());
+            }
             let prior = s.thread(thread_id).ok().flatten().map(|t| t.status);
-            let uid = room(&s);
             let _ = s.set_status(thread_id, "queued");
-            (prior, uid)
+            prior
         };
         let restore = |live: &Live| {
             if let Some(status) = prior.as_deref() {
                 let s = live.store.guard();
-                if uid.is_some() && room(&s) == uid {
+                if current(&s) {
                     let _ = s.set_status(thread_id, status);
                 }
             }

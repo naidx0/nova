@@ -1364,7 +1364,7 @@ impl Live {
         let started = async {
             // The machine-wide agent slot (ticket 1054): idle warm CLIs give theirs up first, then the turn waits.
             let slot = self
-                .agent_slot(thread_id, depth, stop.as_deref_mut())
+                .agent_slot(thread_id, depth, stop.as_deref_mut(), reply_mark.as_deref())
                 .await?;
             spec.keepalive.push(Arc::new(slot));
             // A run another of the person's computers placed in a folder here starts only in a folder this computer

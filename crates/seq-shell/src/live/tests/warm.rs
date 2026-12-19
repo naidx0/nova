@@ -1778,7 +1778,7 @@ async fn a_turn_waiting_for_a_slot_closes_one_warm_session_however_late_its_slot
         "control: every slot a turn may take is held by a warm session"
     );
     let slot = live
-        .agent_slot(thread + 1, 0, None)
+        .agent_slot(thread + 1, 0, None, None)
         .await
         .expect("the turn gets the closed session's slot");
     assert_eq!(
@@ -1804,7 +1804,7 @@ async fn first_sync_while_waiting_for_a_slot_restores_the_local_status() {
         .create_thread("Local", "claude", None)
         .unwrap();
     assert_eq!(live.store.guard().thread_uid(id).unwrap(), None);
-    let waiting = live.agent_slot(id, 0, None);
+    let waiting = live.agent_slot(id, 0, None, None);
     tokio::pin!(waiting);
     tokio::select! {
         biased;
