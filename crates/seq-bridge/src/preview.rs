@@ -680,11 +680,11 @@ pub fn serve(api: &Api) {
 pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
     Ok(match method {
         "preview.detect" => {
-            let root = crate::files::folder(api, p)?;
+            let (root, _) = crate::files::command_scope(api, p)?;
             json!({"dev":detect(&root).map(|d| d.json()),"server":server_status(),"link":LINK.status()})
         }
         "preview.run" => {
-            let root = crate::files::folder(api, p)?;
+            let (root, _) = crate::files::command_scope(api, p)?;
             let dev = detect(&root).ok_or("This project has no dev script to run")?;
             start(&root, &dev, api.events.clone())?
         }

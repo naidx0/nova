@@ -12,6 +12,7 @@ use sequence_core::{sync::Mutex, Store};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// What the window shows when the computer that runs a thread cannot be reached now.
@@ -30,6 +31,10 @@ pub const SHARED_GUEST: &str =
 
 /// The folder the host may read for this thread, shared by the bridge and the show tool.
 pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
+    sequence_core::sessions::working_folder(s, &local_thread(s, id)?).map_err(e)
+}
+
+fn local_thread(s: &Store, id: i64) -> R<sequence_core::store::Thread> {
     if s.thread_owner(id)?.is_some() {
         return Err(NOT_LOCAL.into());
     }
@@ -41,7 +46,30 @@ pub fn local_folder(s: &Store, id: i64) -> R<Option<String>> {
     {
         return Err(SHARED_GUEST.into());
     }
-    sequence_core::sessions::working_folder(s, &thread).map_err(e)
+    Ok(thread)
+}
+
+/// A pin or delegation can leave a local checkout on the thread. It is not a command target.
+pub fn command_folder(api: &Api, id: i64) -> R<(PathBuf, String)> {
+    let local = crate::v2_bridge::defaults::local_key(api.live.get().map(Arc::as_ref));
+    let s = api.store.lock().map_err(e)?;
+    let thread = local_thread(&s, id)?;
+    if s.kv(&super::devices::run_on_key(id))
+        .map_err(e)?
+        .is_some_and(|key| !key.trim().is_empty())
+        || s.room_by_thread_id(id)
+            .map_err(e)?
+            .and_then(|r| r.host_device_id)
+            .is_some_and(|host| !host.is_empty() && Some(&host) != local.as_ref())
+        || sequence_core::sessions::check_local_resume(&s, &thread).is_err()
+    {
+        return Err(NOT_LOCAL.into());
+    }
+    let folder = sequence_core::sessions::working_folder(&s, &thread)
+        .map_err(e)?
+        .ok_or("Select a project first")?;
+    let project = crate::live::thread_project(&s, id).unwrap_or_default();
+    Ok((PathBuf::from(folder), project))
 }
 
 /// The host of thread `id` when it is a copy of another computer's thread; `None` for a thread this computer runs. A

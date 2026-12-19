@@ -26,26 +26,35 @@ pub fn here(api: &Api, p: &Value) -> R<()> {
 
 /// The folder a thread this computer runs works in, else the chosen project; never one for a copy ([`here`]).
 pub fn folder(api: &Api, p: &Value) -> R<PathBuf> {
-    folder_and_project(api, p).map(|(folder, _)| folder)
+    if let Some(id) = p["thread"].as_str() {
+        let s = api.store.lock().map_err(e)?;
+        return remote::local_folder(&s, id.parse().map_err(e)?)?
+            .map(PathBuf::from)
+            .ok_or("Select a project first".into());
+    }
+    project(api, p).map(PathBuf::from)
 }
 
-/// [`folder`] and the project it belongs to: a thread's worktree belongs to the project it was made from.
-pub fn folder_and_project(api: &Api, p: &Value) -> R<(PathBuf, String)> {
-    let found = if let Some(id) = p["thread"].as_str() {
-        let id = id.parse::<i64>().map_err(e)?;
-        let s = api.store.lock().map_err(e)?;
-        let folder = remote::local_folder(&s, id)?;
-        let project = seq_shell::live::thread_project(&s, id).unwrap_or_default();
-        folder.map(|folder| (folder, project))
-    } else {
-        api.projects_list()?
-            .into_iter()
-            .find(|r| Some(&*r.path) == p["project"].as_str())
-            .map(|r| (r.path.clone(), r.path))
-    };
-    found
-        .map(|(folder, project)| (PathBuf::from(folder), project))
+fn project(api: &Api, p: &Value) -> R<String> {
+    api.projects_list()?
+        .into_iter()
+        .find(|r| Some(&*r.path) == p["project"].as_str())
+        .map(|r| r.path)
         .ok_or("Select a project first".into())
+}
+
+/// Resolve execution separately from file access. A thread always wins over a fallback project.
+pub fn command_scope(api: &Api, p: &Value) -> R<(PathBuf, String)> {
+    if !p["thread"].is_null() {
+        let id = p["thread"]
+            .as_str()
+            .ok_or("Invalid thread")?
+            .parse()
+            .map_err(e)?;
+        return remote::command_folder(api, id);
+    }
+    let path = project(api, p)?;
+    Ok((PathBuf::from(&path), path))
 }
 
 // Only an existing, listed skill can be edited. Resolve its location here, never
@@ -1461,6 +1470,112 @@ pub(crate) mod tests {
             .unwrap()
             .id;
         (own, copy)
+    }
+
+    // The Windows shell starts with /d, so the test runs no user startup commands.
+    #[cfg(windows)]
+    #[test]
+    fn an_open_terminal_refuses_new_input_after_a_remote_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = Arc::new(api_in(dir.path()));
+        let (own, _) = mine_and_theirs(&api, &dir.path().to_string_lossy());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        let mut call = |method: &str, args| {
+            terminals.submit(1, method.into(), args).unwrap();
+            loop {
+                let msg = rx.blocking_recv().unwrap();
+                if msg["id"] == 1 {
+                    return msg["error"]["message"].clone();
+                }
+            }
+        };
+        let open = json!({"id":"t","thread":own.to_string(),"rows":25,"cols":80});
+        assert_eq!(call("terminal.open", open), Value::Null);
+        let input = json!({"id":"t","data":"\u{1b}[1;1R"});
+        assert_eq!(call("terminal.write", input.clone()), Value::Null);
+        api.store
+            .lock()
+            .unwrap()
+            .set_kv(&format!("run_on:{own}"), "linked")
+            .unwrap();
+        assert_eq!(call("terminal.write", input), NOT_LOCAL);
+        assert_eq!(call("terminal.close", json!({"id":"t"})), Value::Null);
+    }
+
+    #[test]
+    fn remote_placement_cannot_start_local_project_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(app.join(".nova")).unwrap();
+        std::fs::write(
+            app.join(".nova/actions.json"),
+            r#"{"actions":[{"name":"Seed","command":"echo seeded","kind":"other"}]}"#,
+        )
+        .unwrap();
+        let api = Arc::new(api_in(dir.path()));
+        let path = app.to_string_lossy();
+        let (own, copy) = mine_and_theirs(&api, &path);
+        let hosted = {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Hosted", "claude", None, "chat", Some(&path))
+                .unwrap();
+            s.resolve_or_create_room(
+                id,
+                None,
+                sequence_core::ids::RoomKind::CodeThread,
+                Some("another-host"),
+                None,
+            )
+            .unwrap();
+            id
+        };
+        let side = {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Side", "claude", Some(own), "chat", Some(&path))
+                .unwrap();
+            sequence_core::sessions::set_runs_on(&s, id, "Laptop").unwrap();
+            id
+        };
+        let pin = |key: &str| {
+            api.store
+                .lock()
+                .unwrap()
+                .set_kv(&format!("run_on:{own}"), key)
+                .unwrap()
+        };
+        let scope = |id: i64| json!({"thread": id.to_string(), "project": path, "name": "Seed", "id": "test"});
+        let ask = || crate::actions::dispatch(&api, "actions.run", &scope(own)).unwrap();
+        assert_eq!(ask()["approve"]["command"], "echo seeded");
+        pin("linked");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        for id in [hosted, own, side, copy] {
+            let p = scope(id);
+            for method in [
+                "actions.list",
+                "actions.run",
+                "preview.detect",
+                "preview.run",
+            ] {
+                let result = crate::rpc::dispatch(
+                    &api,
+                    Default::default(),
+                    Default::default(),
+                    None,
+                    method,
+                    p.clone(),
+                );
+                assert_eq!(result.unwrap_err(), NOT_LOCAL, "{method} on {id}");
+            }
+            // Omit dimensions so even a regression cannot start a real shell.
+            terminals.submit(1, "terminal.open".into(), p).unwrap();
+            assert_eq!(rx.blocking_recv().unwrap()["error"]["message"], NOT_LOCAL);
+        }
+        pin("");
+        assert_eq!(ask()["approve"]["command"], "echo seeded");
     }
 
     /// A thread this computer runs shows its own picture through the same reader another computer is answered with;
