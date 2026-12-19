@@ -83,6 +83,8 @@ before(async () => {
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
       if (op === "models_refresh") { global.refreshed = args.providers; return global.catalog; }
       if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
+      if (op === "accounts_connect") { global.loginRequest = args; return null; }
+      if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
@@ -296,6 +298,45 @@ test("a discovered default cannot start a chat until Add succeeds on this comput
   assert.ok(await send.isEnabled());
   assert.equal(await box.inputValue(), "Keep this draft");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("a cancelled provider login cannot complete a later Add for the same CLI", async t => {
+  const view = await open(t, "light");
+  const { app, page, commit } = view;
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = { configured: [], accounts: [], defaults: {}, providers: [
+      { id: "codex", name: "Codex", login: ["login"], models: [{ id: "two", name: "Two", efforts: [] }] },
+    ] };
+    engine.startEngine();
+  });
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  const button = (name: string) => sheet.getByRole("button", { name, exact: true });
+  const progress = (request: string, step: string, account_id?: string) => deliver(view, [{
+    topic: "accounts://connect", payload: { id: "codex", request, progress: { step, account_id } },
+  }]);
+  async function start() {
+    await button("Add provider").click();
+    await button("Codex").click();
+    await button("Use CLI account").click();
+    const request = await app.evaluate(() => (globalThis as any).loginRequest.request);
+    await progress(request, "starting");
+    await sheet.getByText("Starting sign-in…", { exact: true }).waitFor();
+    return request;
+  }
+  const first = await start();
+  await button("Cancel").click();
+  const second = await start();
+  await progress(first, "connected", "cancelled");
+  assert.equal(await app.evaluate(() => (globalThis as any).confirmed), undefined);
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  assert.ok(await sheet.getByText("Starting sign-in…", { exact: true }).isVisible());
+  assert.ok(second && second !== first);
+  await progress(second, "connected", "work");
+  await sheet.locator('.providerCard[data-provider="codex"]').waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).confirmed), { account_id: "work", request: second });
 });
 
 async function hideDefault(t: TestContext) {
@@ -703,7 +744,7 @@ test("a loading thread keeps the Send button's steer on the running thread", asy
 });
 
 // A main-process RPC can overtake webContents.send. Release the blocked read only after delivery.
-async function deliver(pair: Awaited<ReturnType<typeof threadPair>>, events: object[]) {
+async function deliver(pair: Pick<Awaited<ReturnType<typeof open>>, "app" | "page">, events: object[]) {
   await pair.page.evaluate(() => {
     const unlisten = window.nova.listen(({ topic }) => {
       if (topic !== "test://delivered") return;

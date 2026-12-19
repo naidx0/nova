@@ -55,6 +55,68 @@ fn provider_choices_survive_restart_on_this_computer_only() {
     assert_eq!(models(&b)["configured"], json!([]));
 }
 
+#[test]
+fn an_unconfirmed_provider_login_stays_private_across_restarts() {
+    let root = tempfile::tempdir().unwrap();
+    let boot = || start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    let models = |app: &crate::boot::Booted| call(app, "models", json!({})).unwrap();
+    let login = |app: &crate::boot::Booted, request: &str| {
+        call(
+            app,
+            "accounts_connect_own",
+            json!({"provider":"codex","request":request}),
+        )
+        .unwrap();
+        let mut result = None;
+        wait(|| {
+            while let Ok((topic, event)) = app.events.try_recv() {
+                if topic != "accounts://connect" {
+                    continue;
+                }
+                let step = &event["progress"];
+                assert_ne!(step["step"], "failed", "{step}");
+                if step["step"] == "connected" {
+                    result = Some(step["account_id"].clone());
+                    return true;
+                }
+            }
+            false
+        });
+        result.unwrap()
+    };
+
+    let first = boot();
+    let cancelled = login(&first, "cancelled");
+    assert_eq!(models(&first)["configured"], json!([]));
+    assert_eq!(models(&first)["accounts"], json!([]));
+    drop(first);
+    let second = boot();
+    assert_eq!(models(&second)["configured"], json!([]));
+    let accepted = login(&second, "accepted");
+    assert_ne!(accepted, cancelled);
+    assert!(call(
+        &second,
+        "accounts_confirm_login",
+        json!({"account_id":cancelled,"request":"accepted"})
+    )
+    .is_err());
+    assert_eq!(models(&second)["accounts"], json!([]));
+    call(
+        &second,
+        "accounts_confirm_login",
+        json!({"account_id":accepted,"request":"accepted"}),
+    )
+    .unwrap();
+    drop(second);
+    let saved = models(&boot());
+    assert_eq!(saved["configured"], json!(["codex"]));
+    assert_eq!(
+        saved["accounts"][0]["accounts"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(saved["accounts"][0]["accounts"][0]["id"], accepted);
+}
+
 fn devices(app: &crate::boot::Booted) -> Value {
     call(app, "devices_list", json!({})).unwrap()
 }
