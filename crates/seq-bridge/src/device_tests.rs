@@ -847,6 +847,16 @@ fn a_linked_computers_question_reaches_home_and_is_answered_once() {
         })
     });
     assert!(said(&seen) > arrived, "its answer is said, so Home reloads");
+    // The desktop withdraws a resolved card by thread and id even when Home cannot reload.
+    for kind in ["approval_resolved", "approval"] {
+        let (_, payload) = seen
+            .iter()
+            .find(|(topic, v)| {
+                topic == "thread://event" && v["thread_id"] == tid && v["event"]["type"] == kind
+            })
+            .expect(kind);
+        assert_eq!(payload["event"]["id"], id, "{kind} must match Home");
+    }
     assert!(
         answer(tid, &id, "allow").is_err(),
         "a late answer sends nothing"
