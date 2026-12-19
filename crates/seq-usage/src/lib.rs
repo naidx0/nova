@@ -1466,7 +1466,8 @@ pub fn by_class(evs: &[UsageEvent]) -> Vec<ClassRow> {
 /// `ts BETWEEN` (not `ABS(ts-?6)<=?7`, which no index can seek) lets the `(session_id, ts)` index answer the session
 /// branch with a range seek, so an insert does not walk every earlier row of its session.
 /// Check both feed keys before matching by time. Only an unpaired row can accept a new key.
-/// Old Codex logs used one zero-total key per session, so recognize their replay by timestamp and counters.
+/// Check the exact timestamp and counters for zero-total logs too. Old keys omitted the delta,
+/// and moving history to another account leaves its previous account id in the key.
 const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2 AND (
     dedupe_key=?16 OR paired_key=?16 OR
     (?4<>'' AND request_id=?4 AND (source<>?3 OR paired_key IS NOT NULL)) OR
@@ -1479,7 +1480,7 @@ const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND 
             (?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log'
                 OR dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*'))))
           OR (?1='codex' AND source='log' AND ?3='log' AND ?4='' AND ts=?6
-              AND dedupe_key='codex:'||session_id||':0'))))
+              AND (dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*')))))
     ORDER BY (dedupe_key=?16 OR paired_key IS ?16) DESC,
         ((request_id=?4 OR dedupe_key=?4) AND ?4<>'') DESC, (source=?3) DESC, id LIMIT 1";
 
