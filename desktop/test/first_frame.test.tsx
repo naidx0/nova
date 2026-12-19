@@ -95,6 +95,10 @@ before(async () => {
         });
         throw Error("Test refusal");
       }
+      if (op === "detail" && args.thread === "1" && global.detailGate) {
+        await global.detailGate;
+        return { detail: { thread_id: "1", seat: {agent:"claude", model:"two"} }, messages: [] };
+      }
       if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: [] };
       if (op === "detail") return new Promise(() => {});
       if (op === "changes") return [];
@@ -113,7 +117,11 @@ before(async () => {
     ipcMain.handle("update", (_, op) => op === "resume" && theme === "dark" ? { page: "Usage" } : null);
     ipcMain.handle("roomLink", () => theme === "dark" ? "sequence://join/abcd-efgh-ijkl-mnop" : undefined);
     ipcMain.handle("connectLink", () => {});
-    ipcMain.handle("saveImage", () => "/studio/image.png");
+    ipcMain.handle("saveImage", async () => {
+      global.savingImage = true;
+      await global.imageGate;
+      return "/studio/image.png";
+    });
     global.reads = 0;
     ipcMain.handle("clipboardImage", () => { global.reads++; return null; });
     app.whenReady().then(() => {
@@ -435,19 +443,174 @@ test("a replacement draft keeps even a shared prefix when dispatch succeeds", as
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
 });
 
-async function pendingSend(t: TestContext, from: "1" | "new") {
+async function threadPair(t: TestContext, delayDetail = false, working = false) {
   const { app, page, box, commit } = await open(t, "light");
   // A small CI display can clamp the native window until the 440px sidebar leaves no room for the title.
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
-  await app.evaluate(() => (globalThis as any).startEngine(["1", "2"].map(id => ({
-    id, title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
-  }))));
+  await app.evaluate((_, { delay, working }) => {
+    const engine = globalThis as any;
+    if (delay) {
+      engine.catalog = { providers: [{ id: "claude", name: "Test", models: [
+        { id: "one", name: "One", efforts: [] }, { id: "two", name: "Two", efforts: [] },
+      ] }], defaults: {} };
+      engine.detailGate = new Promise((resolve, reject) => {
+        engine.releaseDetail = resolve;
+        engine.failDetail = () => reject(Error("Detail unavailable"));
+      });
+    }
+    engine.startEngine(["1", "2"].map(id => ({
+      id, title: "Thread " + id, workspace: "Studio", branch: "main", status: working ? "Working" : "Idle",
+    })));
+  }, { delay: delayDetail, working });
   const visit = async (id: string) => {
     const title = "Thread " + id;
     await page.locator(".threadLink").getByText(title, { exact: true }).click();
     await page.locator("header").getByText(title, { exact: true }).waitFor();
   };
+  return { app, page, box, visit };
+}
+
+async function loadingThread(t: TestContext, steer = false) {
+  const pair = await threadPair(t, true, steer);
+  const { app, page, box, visit } = pair;
+  await visit("1");
+  await page.locator(".composeBar .model").filter({ hasText: "One" }).waitFor();
+  await box.fill("first");
+  if (steer) await page.getByTitle("Send", { exact: true }).click();
+  else await box.press("Enter");
+  const release = async () => {
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+    await app.evaluate(() => (globalThis as any).releaseDetail());
+    await page.locator(".composeBar .model").filter({ hasText: "Two" }).waitFor();
+    // Let the effect that consumes the newly loaded detail commit before checking the bridge.
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  return { ...pair, release };
+}
+
+test("a loading thread sends once on its own model and accepts an intentional repeat", async t => {
+  const { app, page, box, release } = await loadingThread(t);
+  await box.press("Enter");
+  await release();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  assert.equal(await box.inputValue(), "");
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.thread_id, "1");
+  assert.equal(payload.model, "two");
+  await app.evaluate(() => (globalThis as any).finish());
+  await box.fill("first");
+  await page.locator(".composer .send:enabled").click();
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first", "first"]);
+  await app.evaluate(() => (globalThis as any).finish(false));
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.equal(await box.inputValue(), "first");
+});
+
+test("a loading thread keeps the Send button's steer on the running thread", async t => {
+  const { app, page, release } = await loadingThread(t, true);
+  await release();
+  await page.getByTitle("Stop", { exact: true }).waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  assert.equal(await app.evaluate(() => (globalThis as any).payload.thread_id), "1");
+  await app.evaluate(() => (globalThis as any).finish());
+});
+
+// A main-process RPC can overtake webContents.send. Release the blocked read only after delivery.
+async function deliver(pair: Awaited<ReturnType<typeof threadPair>>, events: object[]) {
+  await pair.page.evaluate(() => {
+    const unlisten = window.nova.listen(({ topic }) => {
+      if (topic !== "test://delivered") return;
+      unlisten();
+      document.documentElement.dataset.delivered = "yes";
+    });
+  });
+  await pair.app.evaluate(({ BrowserWindow }, events) => {
+    const win = BrowserWindow.getAllWindows()[0].webContents;
+    for (const event of events) win.send("event", event);
+    win.send("event", { topic: "test://delivered" });
+  }, events);
+  await pair.page.waitForFunction(() => document.documentElement.dataset.delivered === "yes");
+}
+
+const switched = ["a", "b"].map(id => ({ topic: "account://changed", payload: { signed_in: true, person: { id } } }));
+const archivedThread = (archived: boolean) => ({ topic: "thread://archived", payload: { thread_id: 1, archived } });
+
+for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry while offline", "account switch", "archive and restore", "ancestor deletion"]) {
+  test("a loading thread drops the pending send after " + cancel, async t => {
+    const pair = await loadingThread(t);
+    const { app, page, box, visit, release } = pair;
+    if (cancel === "edit") {
+      await box.fill("changed");
+      await box.fill("first");
+    } else if (cancel === "escape") await box.press("Escape");
+    else if (cancel === "leave") {
+      await visit("2");
+      await visit("1");
+    } else if (["account switch", "archive and restore", "ancestor deletion"].includes(cancel)) {
+      await deliver(pair, cancel === "account switch" ? switched :
+        cancel === "archive and restore" ? [true, false].map(archivedThread) :
+          [{ topic: "thread://deleted", payload: { thread_id: 2 } }]);
+    } else {
+      if (cancel === "error") {
+        await app.evaluate(() => (globalThis as any).failDetail());
+        await page.getByText("Detail unavailable").waitFor();
+        await app.evaluate(() => (globalThis as any).detailGate = Promise.resolve());
+      } else {
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
+        await page.getByText(disconnected).waitFor();
+        if (cancel === "retry while offline") await box.press("Enter");
+      }
+      await app.evaluate(({ BrowserWindow }, topic) =>
+        BrowserWindow.getAllWindows()[0].webContents.send("event", { topic }), cancel === "error" ? "threads://live" : "online");
+    }
+    await release();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+    assert.ok(await page.locator(".composer .send").isEnabled());
+    assert.equal(await box.inputValue(), "first");
+  });
+}
+
+for (const change of ["initial status", "unrelated archive"]) {
+  test("a loading thread keeps the pending send after " + change, async t => {
+    const pair = await loadingThread(t);
+    await deliver(pair, change === "initial status" ? [{ ...switched[0], topic: "connect://status" }] :
+      [{ topic: "thread://archived", payload: { thread_id: 2, archived: true } }]);
+    await pair.release();
+    assert.deepEqual(await pair.app.evaluate(() => (globalThis as any).sends), ["first"]);
+    await pair.app.evaluate(() => (globalThis as any).finish());
+  });
+}
+
+test("an archive while saving an image cancels dispatch", async t => {
+  const pair = await threadPair(t);
+  const { app, page, visit, box } = pair;
+  await visit("1");
+  await box.fill("first");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.imageGate = new Promise(resolve => engine.releaseImage = resolve);
+  });
+  await box.evaluate(el => {
+    const data = new DataTransfer();
+    data.items.add(new File(["image"], "image.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Remove image.png" }).waitFor();
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  await deliver(pair, [true, false].map(archivedThread));
+  assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
+  await app.evaluate(() => (globalThis as any).releaseImage());
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+  assert.equal(await box.inputValue(), "first");
+});
+
+async function pendingSend(t: TestContext, from: "1" | "new") {
+  const { app, page, box, visit } = await threadPair(t);
   // A failed send says so under the composer of the visit that sent, and only while that visit is in front.
   const finish = async (ok: boolean, inView = true) => {
     await app.evaluate((_, success) => (globalThis as any).finish(success), ok);
