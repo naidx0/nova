@@ -1634,8 +1634,14 @@ impl Api {
 }
 
 impl Api {
-    pub(crate) fn online_thread_owner(&self, device: &str) -> R<ThreadComputer> {
-        self.owner_computer(device, &self.devices_list()?.devices)
+    pub(crate) fn online_thread_owner(
+        &self,
+        owner: &sequence_core::memlayers::ThreadOwner,
+    ) -> R<ThreadComputer> {
+        if !owner.confirmed {
+            return Err("Waiting for the thread's computer to sync.".into());
+        }
+        self.owner_computer(&owner.device, &self.devices_list()?.devices)
             .filter(|c| c.online && c.linked)
             .ok_or_else(|| "This thread's computer is offline.".into())
     }
@@ -13015,6 +13021,101 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_waits_for_the_owner_when_another_computers_message_arrives_first() {
+        let mut trio = Trio::new(&MemNetwork::new());
+        for m in &mut trio.m {
+            m.set_runner(true);
+            m.set_device_agents(vec![("claude".into(), "Claude".into(), "claude".into())]);
+        }
+        trio.pair(0, 1);
+        trio.pair(1, 2);
+        let owner = trio.m[0].key();
+        let writer = trio.m[2].key();
+        let mut source = sequence_core::Store::memory_db().unwrap();
+        source.set_auto_thread_backfill(true);
+        let original = source.create_thread("Build", "claude", None).unwrap();
+        source
+            .add_message(original, "user", "text", "build")
+            .unwrap();
+        let uid = source.thread_uid(original).unwrap().unwrap();
+        let home = source.mem_device().unwrap();
+        let first = source.mem_ops_since(&home, 0).unwrap();
+
+        // The phone replies on its copy. The laptop gets the phone's chain before Home's.
+        let phone = sequence_core::Store::memory_db().unwrap();
+        phone.mem_apply(&first).unwrap();
+        let theirs = phone.thread_with_uid(&uid).unwrap().unwrap();
+        phone
+            .add_message(theirs, "user", "text", "check it")
+            .unwrap();
+        let other = phone.mem_device().unwrap();
+        // Pairing finishes before the joiner's circle has necessarily arrived.
+        trio.until("the phone has joined the circle", |t| {
+            t.m[2].social.circle().is_some_and(|c| c.is_member(&writer))
+        });
+        assert!(trio.m[0].sync_bind(&home));
+        assert!(trio.m[2].sync_bind(&other));
+        trio.until("both computers can take a reply", |t| {
+            let laptop = &t.m[1];
+            let Some(circle) = laptop.social.circle() else {
+                return false;
+            };
+            circle.device_key(&home) == Some(owner)
+                && circle.device_key(&other) == Some(writer)
+                && !laptop.offered_agents(&owner).is_empty()
+                && !laptop.offered_agents(&writer).is_empty()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (api, _) = session_app(trio.m.remove(1), dir.path(), vec![]);
+        let copy = {
+            let s = api.store.lock().unwrap();
+            s.mem_apply(&phone.mem_ops_since(&other, 0).unwrap())
+                .unwrap();
+            let id = s.thread_with_uid(&uid).unwrap().unwrap();
+            assert_eq!(s.thread_owner(id).unwrap().unwrap().device, other);
+            id
+        };
+        let reply = || {
+            api.v2_send_prompt(
+                serde_json::from_value(json!({
+                    "thread_id": copy.to_string(), "model": "claude-sonnet-4-6",
+                    "effort": "high", "text": "continue"
+                }))
+                .unwrap(),
+            )
+        };
+        let asks = || {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    Ok(m.dev
+                        .device_asks
+                        .iter()
+                        .map(|a| a.recipient_key.clone())
+                        .collect::<Vec<_>>())
+                })
+                .unwrap()
+        };
+        let result = reply();
+        assert!(
+            asks().is_empty(),
+            "sent a prompt to the message writer: {result:?}"
+        );
+        assert_eq!(
+            result.unwrap_err(),
+            "Waiting for the thread's computer to sync."
+        );
+        assert_eq!(
+            api.v2_stop_thread(copy.to_string()).unwrap_err(),
+            "Waiting for the thread's computer to sync."
+        );
+        assert_eq!(api.thread_messages(copy, None, None).unwrap().len(), 1);
+        api.store.lock().unwrap().mem_apply(&first).unwrap();
+        assert_eq!(reply(), Ok(copy.to_string()));
+        assert_eq!(asks(), [owner.to_hex()]);
+    }
+
+    #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
         continue_on_owner(false);
     }
@@ -13043,6 +13144,8 @@ mod tests {
             .unwrap();
         s.add_message(original, "user", "text", "first prompt")
             .unwrap();
+        // A continuation needs the owner's thread record, as sent by the linked sync pass.
+        s.log_linked_conversations().unwrap();
         let uid = s.thread_uid(original).unwrap().unwrap();
         let dev = s.mem_device().unwrap();
         assert!(home.sync_bind(&dev));
