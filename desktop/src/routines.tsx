@@ -797,7 +797,6 @@ export function RoutineEditor({ edit, home, project, refresh, form, pilot, templ
               <input
                 type="number"
                 min={5}
-                step={5}
                 aria-label="Minutes between runs"
                 value={d.minutes}
                 onChange={(e) => set({ minutes: Number(e.target.value) })}
