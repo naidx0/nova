@@ -826,7 +826,12 @@ test("the reply sets on whole-pixel lines, and a step that settles rises in on t
   assert.ok(size >= 14 && size <= 15, "reply size " + size);
   assert.ok(lineHeight >= 1.55 && lineHeight <= 1.6, "line height " + lineHeight);
   assert.ok(Number.isInteger(size * lineHeight), size * lineHeight + "px lines");
-  assert.match(rule(".steps.live > .step:not(.now)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
+  // Changed expectation: a live run's settled lines were its last step alone, beside the live line; every settled line
+  // is now in the run's list, so each rises in there as it lands, and the live line does not.
+  assert.match(rule(".steps.live > .stepList > :is(.step, .stack, .said, .thought)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
+  const live = renderToStaticMarkup(<Steps rows={["Ran  ls", "Ran  cargo test"]} seconds={1} active />);
+  assert.match(live, /^<div class="steps live" aria-live="polite"><div class="stepList"><div class="step" data-kind="run">/);
+  assert.match(live, /<\/div><\/div><div class="step now" data-kind="run">/, "the live line stands outside the list");
   const enter = css.slice(css.indexOf("@keyframes enter {"), css.indexOf("\n}", css.indexOf("@keyframes enter {")));
   assert.deepEqual([...enter.matchAll(/\n\s*([a-z-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
 });

@@ -622,13 +622,15 @@ export const Log = ({ rows, root }: { rows: StepInput[]; root?: string }) => (
   <List steps={group(rows.map(toStep))} root={root} />
 );
 const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: "", more: "", text: "" };
-// Live: earlier steps fold under a count, the last one stays, then the one line happening now.
-// Done: one line, how long and what it did; it opens to every step. Folds stay mounted
+// Live: every step and word so far stays in view, in order (reads in a row group as one line), then the one line
+// happening now. Done: one line, how long and what it did; it opens to every step. Folds stay mounted
 // once opened so closing animates instead of vanishing.
-export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, root, waiting }: {
+export const Steps = memo(function Steps({ rows, seconds, active, writing, hideThinking, root, waiting }: {
   rows: StepInput[];
   seconds: number;
   active?: boolean;
+  // The live turn's words are streaming under the run: its steps are all done, and the line under the reply ticks.
+  writing?: boolean;
   hideThinking?: boolean;
   // While the turn waits on its subagents, this line stands where the step happening now would.
   waiting?: React.ReactNode;
@@ -638,7 +640,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, 
   const [open, set] = useState(false);
   const [seen, see] = useState(false);
   const clock = useClock(!!active && !hideThinking, seconds);
-  if (hideThinking || (!rows.length && !active)) return null;
+  if (hideThinking || (!rows.length && (!active || writing))) return null;
   const parsed = rows.map(toStep);
   const steps = group(parsed);
   const toggle = (
@@ -665,19 +667,11 @@ export const Steps = memo(function Steps({ rows, seconds, active, hideThinking, 
     </div>
   );
   if (active) {
-    const live = steps.at(-1) ?? thinking;
-    const done = steps.slice(0, -1);
-    const older = done.slice(0, -1);
+    const done = writing ? steps : steps.slice(0, -1);
     return (
       <div className="steps live" aria-live="polite">
-        {!!older.length && (
-          <>
-            {toggle(`${older.length} ${older.length === 1 ? "step" : "steps"}`)}
-            {fold(older)}
-          </>
-        )}
-        {done.slice(-1).map((s) => <Row key={older.length} step={s} root={root} />)}
-        {waiting ?? <Row key="now" step={live} clock={clock} root={root} />}
+        {!!done.length && <List steps={done} root={root} />}
+        {waiting ?? (!writing && <Row key="now" step={steps.at(-1) ?? thinking} clock={clock} root={root} />)}
       </div>
     );
   }

@@ -244,7 +244,8 @@ const TurnSection = memo(function TurnSection({
         rows={log}
         hideThinking={!!conversation}
         root={root}
-        active={active && !reply.length}
+        active={active}
+        writing={!!reply.length}
         waiting={waiting.length || command ? (
           <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
             stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
