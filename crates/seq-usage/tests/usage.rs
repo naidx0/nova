@@ -2081,3 +2081,46 @@ fn reconciliation_partial_turn_does_not_claim_distinct_messages() {
             .any(|e| e.request_id == "other" && e.task_class == RunClass::Unknown));
     }
 }
+
+#[test]
+fn reconciliation_distinct_partial_turns_survive_same_millisecond_and_reopen() {
+    let db = tmp("partial-reopen").join("usage.db");
+    let time = "2026-10-21T12:00:00Z";
+    let run = run_usage("s", ms(time), None);
+    {
+        let u = Usage::open(&db, UTC()).unwrap();
+        for id in ["one", "two"] {
+            u.insert_turn(run.clone(), &[(id.into(), [100, 5, 0, 0, 0])].into())
+                .unwrap();
+        }
+    }
+    let u = Usage::open(&db, UTC()).unwrap();
+    assert_eq!(
+        tokens_by_source(&u),
+        [(Source::Run, 150), (Source::Run, 150)]
+    );
+    for id in ["one", "two"] {
+        let log = sources::claude_line(&claude_log_line(id, "s", time), "acc_claude", "p").unwrap();
+        assert!(!u.insert(&log).unwrap());
+    }
+    assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 300);
+}
+
+#[test]
+fn reconciliation_fully_logged_partial_turn_keeps_reasoning_inside_output() {
+    let u = Usage::memory(UTC()).unwrap();
+    let time = "2026-10-21T12:00:00Z";
+    let mut run = run_usage("s", ms(time), None);
+    run.reasoning = 32;
+    run.task_class = RunClass::Bot;
+    let log = sources::claude_line(&claude_log_line("one", "s", time), "acc_claude", "p").unwrap();
+    assert!(u.insert(&log).unwrap());
+    for _ in 0..2 {
+        u.insert_turn(run.clone(), &[("one".into(), [100, 5, 0, 0, 0])].into())
+            .unwrap();
+    }
+    assert_eq!(tokens_by_source(&u), [(Source::Log, 150)]);
+    let rows = u.events(0, None).unwrap();
+    assert_eq!((rows[0].reasoning, rows[0].task_class), (32, RunClass::Bot));
+    assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 150);
+}
