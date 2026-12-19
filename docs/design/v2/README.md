@@ -1,8 +1,8 @@
 # Nova v2 design
 
 Interactive studies for Nova v2. `round-18.html` is the locked desktop reference. It is one self-contained page (fonts, icons and script inlined); open it in a browser. Study lists the feedback and
-what changed, App is the clickable app, Kit has the rules. `brand-book.html` is the brand book, synced to round 18 and
-framing it live. `review-index.html` links both.
+what changed, App is the clickable app, Kit has the rules. `brand-book.html` is the specimen library, synced to round 18 and
+framing it live; the brand book to read and share is `docs/brand/v2/book/index.html`. `review-index.html` links both.
 
 How it is built, from `docs/design/v2`:
 

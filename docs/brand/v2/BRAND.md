@@ -10,7 +10,8 @@ Read it before you design, review or build any Nova screen. The values live in c
 | The ten Pilot shapes | `desktop/src/bots.json` (`shapes`), drawn by `Bot` in `desktop/src/roster.tsx` |
 | The fonts | `desktop/src/fonts/Geist.woff2`, `desktop/src/fonts/GeistMono.woff2` |
 | The mark | `docs/design/v2/brand/orbital-aperture.svg`, with light and dark tiles beside it |
-| The living reference | `docs/design/v2/brand-book.html` and `docs/design/v2/round-18.html` |
+| The brand book to read and share | [`book/index.html`](book/index.html), a page-by-page guide with stills of the app and the site, built by `book/build.mjs`, which also prints `target/brand/nova-brand-book.pdf` when asked for a PDF (`scripts/brand-book.test.mjs` fails when it is stale) |
+| The living reference | `docs/design/v2/brand-book.html` (the specimen library) and `docs/design/v2/round-18.html` |
 | The homepage the app's language comes from | `site/src/landing/desktop.css` (read it; the site keeps its own tokens) |
 | The rules as a skill | `.claude/skills/nova-design/SKILL.md` |
 
@@ -24,8 +25,8 @@ when:
   selector;
 - a TypeScript file in `desktop/src` spells a raw colour.
 
-The marketing site keeps its own book in `docs/brand/concepts/good-company/` (the site's tests read it); it does not
-govern the app.
+The website follows this book too: the orbital aperture, the NOVA wordmark, Geist and the neutral ground. Its own
+values live in `site/src/brand/brand.css`, and the homepage's layout in `site/src/landing/desktop.css`.
 
 ## Principles
 
