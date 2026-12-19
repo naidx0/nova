@@ -155,7 +155,7 @@ before(async () => {
         global.folder = args.folder;
         return null;
       }
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", name: "Desk", online: true, running: [], queued: 0, providers: global.catalog.providers }, ...(global.hosts || [])] };
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", name: "Desk", online: true, running: [], queued: 0, providers: global.catalog.providers }, ...(global.hosts || []).map(m => ({ running: [], queued: 0, ...m }))] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
@@ -1039,7 +1039,7 @@ test("a linked refusal after send succeeds stays with the sending thread", async
   await deliver(view, [{ topic, payload }]);
   assert.equal(await alert.count(), 0);
   await visit("Remote");
-  await alert.getByText(payload.text, { exact: false }).waitFor({ timeout: 3000 });
+  await alert.filter({ hasText: payload.text }).waitFor({ timeout: 3000 });
   assert.match(await alert.innerText(), /Machines/);
   await box.fill("first");
   await box.press("Enter");
@@ -1057,7 +1057,6 @@ test("Machines changes only this computer's work folder after an explicit choice
   await app.evaluate(({ ipcMain }) => {
     const engine = globalThis as any;
     engine.folders = [];
-    engine.hosts.forEach((m: any) => Object.assign(m, { running: [], queued: 0 }));
     const picks = [undefined, "/denied", "/studio"];
     ipcMain.handle("folder", (_, project) => project === false ? picks.shift() : "/unexpected");
   });
@@ -1065,13 +1064,14 @@ test("Machines changes only this computer's work folder after an explicit choice
   await page.getByRole("button", { name: "Machines", exact: true }).click();
   const choose = page.getByRole("button", { name: "Choose work folder" });
   await page.locator(".connectCard").first().waitFor();
+  await choose.waitFor({ timeout: 3000 });
   assert.equal(await choose.count(), 1);
   const local = page.locator(".connectCard").filter({ hasText: "This computer" });
   assert.equal(await local.getByRole("button", { name: "Choose work folder" }).count(), 1);
   assert.doesNotMatch(await local.innerText(), /other-project/);
   await choose.click();
   await choose.click();
-  await local.getByRole("alert").getByText("Folder denied").waitFor();
+  await local.getByRole("alert").filter({ hasText: "Folder denied" }).waitFor();
   await choose.click();
   await local.getByText("/studio", { exact: true }).waitFor();
   assert.equal(await local.getByRole("alert").count(), 0);
