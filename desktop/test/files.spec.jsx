@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: false }); });
 vi.mock("../src/editor", () => ({ default: () => null }));
 vi.mock("../src/file_preview", async (original) => ({ ...(await original()), default: () => null }));
-const { Files } = await import("../src/workbench");
+const { Browser, Files } = await import("../src/workbench");
 
 let files, host, root, scrolled;
 beforeEach(() => {
@@ -173,4 +173,66 @@ test("a quiet copy loses its folder when admission refreshes stop, even with a l
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a failed passkey handoff lets the person retry the original page and ignores late failures", async ({ onTestFinished }) => {
+  const listeners = new Set();
+  const openExternal = vi.fn().mockResolvedValue(undefined);
+  const bridge = window.nova;
+  onTestFinished(() => { window.nova = bridge; });
+  window.nova = {
+    ...bridge, openExternal, preview: vi.fn(),
+    listen: (f) => { listeners.add(f); return () => listeners.delete(f); },
+  };
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const from = "https://studio.test/project";
+  const signin = (url = "https://github.com/login") => act(async () => {
+    for (const send of listeners) send({ topic: "preview.signin", from, url });
+  });
+  const click = () => act(async () => host.querySelector(".previewNote button").click());
+  const error = () => host.querySelector('.previewNote [role="alert"]');
+  await act(async () => root.render(<Browser start={from} hidden={false} />));
+  await signin();
+  const viewport = host.querySelector(".viewport");
+  openExternal.mockRejectedValueOnce(Error("private host detail"));
+  await click();
+  expect(openExternal.mock.calls).toEqual([[from]]);
+  expect(error()?.textContent).toMatch(/browser.*try again/i);
+  expect(host.textContent).not.toContain("private host detail");
+  expect(host.querySelector(".viewport")).toBe(viewport);
+  await click();
+  expect(openExternal.mock.calls).toEqual([[from], [from]]);
+  expect(error()).toBeNull();
+
+  const older = Promise.withResolvers();
+  openExternal.mockReturnValueOnce(older.promise);
+  await click();
+  await click();
+  expect(openExternal).toHaveBeenCalledTimes(4);
+  await act(async () => older.reject(Error("late")));
+  expect(error()).toBeNull();
+
+  const previous = Promise.withResolvers();
+  openExternal.mockReturnValueOnce(previous.promise);
+  await click();
+  await signin("https://appleid.apple.com/");
+  await act(async () => previous.reject(Error("previous page")));
+  expect(error()).toBeNull();
+  openExternal.mockRejectedValueOnce(Error("failed"));
+  await click();
+  expect(error()).toBeTruthy();
+  await signin("");
+  expect(host.querySelector(".previewNote")).toBeNull();
+
+  // A link can fail before it commits. The host sends only preview.failed in that case.
+  await signin();
+  const pending = Promise.withResolvers();
+  openExternal.mockReturnValueOnce(pending.promise);
+  await click();
+  await act(async () => {
+    for (const send of listeners) send({ topic: "preview.failed", url: "https://next.test/", description: "Offline" });
+  });
+  await act(async () => pending.reject(Error("old handoff")));
+  expect(host.querySelector(".previewFailed")?.textContent).toContain("next.test");
+  expect(host.querySelector(".previewNote")).toBeNull();
 });
