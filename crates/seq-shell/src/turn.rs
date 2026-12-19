@@ -708,7 +708,7 @@ impl Api {
         {
             return Err("Answer the pending question or approval before continuing.".into());
         }
-        let mode = live::continuation_mode(s, id, agent)?;
+        let mode = live::thread_mode(s, id, agent)?;
         if self.hub.run_read_only(run) && !matches!(mode.as_deref(), Some("plan" | "read-only")) {
             return Err("Choose a read-only mode before continuing.".into());
         }

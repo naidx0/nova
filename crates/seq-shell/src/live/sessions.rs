@@ -265,7 +265,8 @@ impl Live {
             }
         }
         let extra = failover_args(agent, start.model.as_deref(), start.effort.as_deref());
-        self.open_in(
+        let how = Opening::TakeOver(start.picks_mode);
+        self.open_with(
             agent,
             program,
             thread_id,
@@ -273,8 +274,11 @@ impl Live {
             start.depth,
             extra,
             start.project,
+            how,
+            None,
         )
         .await
+        .map(|opened| opened.session)
     }
 
     /// Whether a thread continues in the vendor's own session when no warm one is kept (the `native_resume` setting in
