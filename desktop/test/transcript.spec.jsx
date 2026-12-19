@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Transcript } from "../src/thread";
+import { queries, useQuery } from "../src/api";
+import { notice } from "../src/message_base";
+import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
 import { PilotModel } from "../src/roster";
-import { blocks, createBlockParser } from "../src/markdown";
+import Reply, { blocks, createBlockParser } from "../src/markdown";
 
 vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: true }); });
 vi.mock("../src/file_preview", async (original) => {
@@ -46,10 +49,263 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  queries.dispatch("offline");
+  queries.dispatch("online");
   window.nova.call.mockReset();
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+const request = { item: { id: "ask", thread_id: 7, label: "Choose a project" } };
+const action = text => [...host.querySelectorAll("button")].find(b => b.textContent === text);
+const submit = () => host.querySelector("form").requestSubmit();
+
+test("a form submit before the last step cannot send a partial answer", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }, { id: "extras", type: "picks", options: ["Docs"] }] };
+  await act(async () => root.render(<Approval question={question} refresh={vi.fn()} />));
+  host.querySelector("input").value = "Draft";
+  await act(async () => submit());
+  expect(window.nova.call).not.toHaveBeenCalled();
+});
+
+test("Next cannot submit an already filled last step", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }, { id: "branch" }] };
+  await act(async () => root.render(<Approval question={question} refresh={vi.fn()} />));
+  host.querySelector("input").value = "Studio";
+  await act(async () => action("Next").click());
+  host.querySelector('[name="branch"]').value = "main";
+  await act(async () => action("Back").click());
+  // Chromium commits the step change before the click's default action.
+  document.addEventListener("click", () => flushSync(() => {}), { once: true });
+  await act(async () => action("Next").click());
+  expect(window.nova.call).not.toHaveBeenCalled();
+  await act(async () => action("Send answers").click());
+  expect(window.nova.call).toHaveBeenCalledOnce();
+});
+
+test("a pending decline cannot advance past an empty required field", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }, { id: "branch" }] };
+  const decline = Promise.withResolvers();
+  window.nova.call.mockReturnValueOnce(decline.promise).mockResolvedValueOnce({ pending: [question] });
+  await act(async () => root.render(<Approval question={question} refresh={vi.fn()} />));
+  await act(async () => action("Decline").click());
+  const next = action("Next");
+  expect(next.disabled).toBe(true);
+  await act(async () => next.click());
+  await act(async () => decline.reject(Error("Decline failed")));
+  expect(host.querySelector("fieldset:not([hidden]) input").name).toBe("name");
+  expect(next.disabled).toBe(false);
+  host.querySelector("input").value = "Studio";
+  await act(async () => next.click());
+  expect(host.querySelector("fieldset:not([hidden]) input").name).toBe("branch");
+});
+
+test("failed reply and Home reads keep the draft until a manual retry succeeds", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }] };
+  function Thread() {
+    const { data } = useQuery("home");
+    return data?.pending.map(q => <Approval key={q.item.id} question={q} refresh={() => queries.refresh(["home"])} />);
+  }
+  const bridge = window.nova.call.mockResolvedValueOnce({ pending: [question] })
+    .mockRejectedValueOnce(Error("Delivery failed")).mockRejectedValue(Error("Status unavailable"));
+  await act(async () => root.render(<Thread />));
+  const input = host.querySelector("input");
+  input.value = "Studio";
+  await act(async () => submit());
+  expect(bridge.mock.calls[2][0]).toBe("home");
+  expect(host.querySelector("input")).toBe(input);
+  await act(async () => queries.dispatch("peers://device_question"));
+  expect(queries.query("home").getSnapshot().error).toBe("Status unavailable");
+  expect(host.querySelector("input").value).toBe("Studio");
+  expect(host.querySelector('[role="alert"]').textContent).toBe("Delivery failed");
+  const answers = () => bridge.mock.calls.filter(([method]) => method === "answer");
+  expect(answers()).toHaveLength(1);
+  bridge.mockResolvedValueOnce(true).mockResolvedValueOnce({ pending: [] });
+  await act(async () => action("Send answers").click());
+  expect(answers()).toEqual(Array(2).fill(["answer", { thread: "7", id: "ask", decision: "reply", answers: { name: "Studio" } }]));
+  expect(host.querySelector("form")).toBeNull();
+});
+
+test("an incomplete answer keeps every field for correction", async () => {
+  const question = { ...request, vendor: true, fields: [
+    { id: "name", label: "Name" }, { id: "extras", label: "Extras", type: "picks", options: ["Tests", "Docs"] },
+  ] };
+  const refresh = vi.fn();
+  window.nova.call.mockRejectedValueOnce(Error("Question expired or incomplete"))
+    .mockResolvedValueOnce({ pending: [question] }).mockResolvedValueOnce(true);
+  await act(async () => root.render(<Approval question={question} refresh={refresh} />));
+  const name = host.querySelector("input");
+  name.value = "Draft";
+  await act(async () => action("Next").click());
+  const extras = host.querySelectorAll("input[type=checkbox]");
+  await act(async () => { extras[0].click(); submit(); });
+  expect(host.querySelector('[role="alert"]').textContent).toMatch(/check your answers/i);
+  expect(name.value).toBe("Draft");
+  expect(extras[0].checked).toBe(true);
+  await act(async () => action("Back").click());
+  name.value = "Studio";
+  await act(async () => action("Next").click());
+  await act(async () => { extras[1].click(); submit(); });
+  expect(window.nova.call).toHaveBeenLastCalledWith("answer", {
+    decision: "reply", id: "ask", thread: "7", answers: { name: "Studio", extras: ["Tests", "Docs"] },
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("an expired question refreshes and explains the disappearance even with the same id elsewhere", async () => {
+  const explain = vi.spyOn(notice, "background").mockImplementation(() => {});
+  const refresh = vi.fn(() => root.render(null));
+  window.nova.call.mockRejectedValueOnce(Error("Question expired or incomplete"))
+    .mockResolvedValueOnce({ pending: [{ item: { ...request.item, thread_id: 8 } }] });
+  await act(async () => root.render(<Approval question={request} refresh={refresh} />));
+  await act(async () => action("Decline").click());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(explain).toHaveBeenCalledWith("fail", expect.stringMatching(/no longer open/i));
+  expect(host.querySelector("form")).toBeNull();
+});
+
+test("a run that ended stays closed even when the pending list is unavailable", async () => {
+  const explain = vi.spyOn(notice, "background").mockImplementation(() => {});
+  const refresh = vi.fn();
+  const ended = "That question is no longer open: its run ended.";
+  window.nova.call.mockRejectedValueOnce(Error(ended)).mockRejectedValue(Error("Offline"));
+  await act(async () => root.render(<Approval question={{ ...request, device: true }} refresh={refresh} />));
+  await act(async () => action("Approve").click());
+  expect(explain).toHaveBeenCalledWith("fail", ended);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(action("Decline").disabled).toBe(true);
+});
+
+test.each(["thread", "Control"])("an open device approval in %s retries only by hand and locks through refresh", async surface => {
+  const question = { item: { ...request.item, id: "device:ask" }, device: true };
+  const refresh = vi.fn(), retry = Promise.withResolvers();
+  const home = { pending: [question], workbench: { threads: [] }, channels: [], pilots: [], spaces: [], projects: [] };
+  await act(async () => root.render(surface === "thread" ? <Approval question={question} refresh={refresh} />
+    : <Station page="Control" visible home={home} machines={[]} jobs={{ jobs: [] }} refresh={refresh} />));
+  const bridge = window.nova.call.mockClear();
+  bridge.mockRejectedValueOnce(Error("Could not reach that computer. Try again when it is online."))
+    .mockResolvedValueOnce(home).mockReturnValueOnce(retry.promise);
+  const deny = action(surface === "thread" ? "Decline" : "Deny");
+  await act(async () => action("Approve").click());
+  expect(host.querySelector('[role="alert"]').textContent).toContain("Try again when it is online");
+  expect(action("Approve").disabled).toBe(false);
+  const repeat = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+  action("Approve").dispatchEvent(repeat);
+  expect(repeat.defaultPrevented).toBe(true);
+  expect(bridge.mock.calls.map(([method]) => method)).toEqual(["answer", "home"]);
+  await act(async () => { action("Approve").click(); deny.click(); });
+  expect(deny.disabled).toBe(true);
+  expect(action("Approve").disabled).toBe(true);
+  await act(async () => retry.resolve(true));
+  await act(async () => deny.click());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(bridge).toHaveBeenCalledTimes(3);
+  expect(bridge).toHaveBeenLastCalledWith("answer", { thread: "7", id: "device:ask", decision: "allow" });
+});
+
+function Decisions() {
+  const { data } = useQuery("home");
+  const [thread, open] = React.useState();
+  const refresh = () => queries.refresh(["home"]);
+  if (!data) return null;
+  if (!thread) return <Station page="Control" visible home={data} machines={[]} jobs={{ jobs: [] }}
+    refresh={refresh} go={(_, id) => open(id)} />;
+  return <>
+    <button onClick={() => open()}>Control</button>
+    {data.pending.filter(q => String(q.item.thread_id) === thread).map(q =>
+      <Approval key={q.item.id} question={q} refresh={refresh} />)}
+  </>;
+}
+
+const localHome = { pending: [request], workbench: { threads: [] }, channels: [], pilots: [], spaces: [], projects: [] };
+const review = () => host.querySelector(".approvalRow .wide").click();
+const answersSent = () => window.nova.call.mock.calls.filter(([name]) => name === "answer");
+
+test.each(["pending", "retained"])("Review cannot resubmit a %s Control decision", async phase => {
+  const attempt = Promise.withResolvers();
+  let unavailable = false;
+  window.nova.call.mockImplementation(async method => {
+    if (method === "answer") return attempt.promise;
+    if (method === "home" && unavailable) throw Error("Status unavailable");
+    if (method === "home") return localHome;
+  });
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  if (phase === "pending") {
+    await act(async () => review());
+    await act(async () => submit());
+    expect(answersSent()).toHaveLength(1);
+    expect(action("Approve").disabled).toBe(true);
+  }
+  unavailable = true;
+  await act(async () => attempt.resolve(true));
+  expect(queries.query("home").getSnapshot().error).toBe("Status unavailable");
+  if (phase === "retained") await act(async () => review());
+  await act(async () => submit());
+  expect(answersSent()).toHaveLength(1);
+  expect(action("Decline").disabled).toBe(true);
+  unavailable = false;
+  await act(async () => queries.refresh(["home"]));
+  expect(action("Approve").disabled).toBe(true);
+  await act(async () => action("Control").click());
+  expect(action("Deny").disabled).toBe(true);
+});
+
+test("a rejected Control decision unlocks Review for a manual retry", async () => {
+  const attempt = Promise.withResolvers();
+  window.nova.call.mockImplementation(async method => method === "answer" ? attempt.promise : localHome);
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  await act(async () => review());
+  expect(action("Approve").disabled).toBe(true);
+  await act(async () => attempt.reject(Error("Delivery failed")));
+  expect(host.querySelector('[role="alert"]').textContent).toBe("Delivery failed");
+  expect(action("Approve").disabled).toBe(false);
+  expect(answersSent()).toHaveLength(1);
+  window.nova.call.mockResolvedValueOnce(true);
+  await act(async () => action("Decline").click());
+  expect(answersSent()).toHaveLength(2);
+  expect(action("Approve").disabled).toBe(true);
+});
+
+test("Home clears a decision only when its own thread and question disappear", async () => {
+  const other = { item: { ...request.item, thread_id: 8 } };
+  let home = localHome;
+  window.nova.call.mockImplementation(async method => method === "answer" ? true : home);
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  expect(action("Approve").disabled).toBe(true);
+  home = { ...localHome, pending: [other] };
+  await act(async () => queries.refresh(["home"]));
+  expect(action("Approve").disabled).toBe(false);
+  home = localHome;
+  await act(async () => queries.refresh(["home"]));
+  expect(action("Approve").disabled).toBe(false);
+});
+
+test.each(["answer", "home"])("a late %s result cannot unlock a reused question in a new session", async phase => {
+  const old = Promise.withResolvers();
+  window.nova.call.mockImplementation(async method => method === "answer" ? old.promise : localHome);
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  const check = Promise.withResolvers();
+  if (phase === "home") {
+    window.nova.call.mockReturnValueOnce(check.promise);
+    await act(async () => old.reject(Error("Old session")));
+    expect(window.nova.call.mock.calls.at(-1)[0]).toBe("home");
+  }
+  await act(async () => queries.dispatch("account://changed", { signed_in: true, person: { id: phase } }));
+  expect(action("Approve").disabled).toBe(false);
+  window.nova.call.mockResolvedValueOnce(true);
+  await act(async () => action("Approve").click());
+  expect(answersSent()).toHaveLength(2);
+  const count = window.nova.call.mock.calls.length;
+  await act(async () => phase === "answer" ? old.reject(Error("Old session")) : check.resolve(localHome));
+  expect(window.nova.call.mock.calls).toHaveLength(count);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(action("Deny").disabled).toBe(true);
 });
 
 test("the review picker offers only visible agents the engine can hold to reads", async () => {
@@ -259,6 +515,75 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
     expect(Array.from(pane.querySelectorAll("section .prompt")).at(-1).textContent).toBe("Prompt 99");
     expect(pane.querySelector(".streaming")).toBe(article);
   }
+});
+
+test.each([
+  [0, "enci", ""], [0, "enci", "\n\nSummary"], [2, "Ink", ""], [2, "Ink", "\n\nSummary"],
+])("a selection in cell %i survives the second table settling (%s before %j)", async (index, selected, suffix) => {
+  const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+  const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
+  await render(tables, true);
+  expect(host.querySelector(".mdTables")).toBeNull();
+  const cell = host.querySelectorAll("td")[index].firstChild;
+  const range = document.createRange();
+  const start = cell.textContent.indexOf(selected);
+  range.setStart(cell, start);
+  range.setEnd(cell, start + selected.length);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(selection.toString()).toBe(selected);
+  if (suffix) {
+    await render(tables + suffix, true);
+    expect(selection.toString()).toBe(selected);
+  }
+  await render(tables + suffix, false);
+  expect(selection.toString()).toBe(selected);
+  expect(selection.anchorNode).toBe(cell);
+  selection.removeAllRanges();
+  expect(host.querySelectorAll(".mdTables > section > table")).toHaveLength(2);
+});
+
+test("a selection in cell two survives partial rows, then a table too long to group", async () => {
+  const first = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |";
+  const text = first + "\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+  const render = (suffix, streaming) => act(async () => root.render(<Reply text={text + suffix} streaming={streaming} inline />));
+  await render("", true);
+  const cell = host.querySelectorAll("td")[2].firstChild;
+  const selection = window.getSelection();
+  // A text node has no child nodes to select. Check a real nonempty range before streaming.
+  const range = document.createRange();
+  range.setStart(cell, 0);
+  range.setEnd(cell, 3);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(selection.toString()).toBe("Ink");
+  for (const suffix of ["\nPaper", "\nPaper | 4", "\nPaper | 4".repeat(12)]) {
+    await render(suffix, true);
+    expect(selection.toString()).toBe("Ink");
+    expect(selection.anchorNode).toBe(cell);
+  }
+  await render("\nPaper | 4".repeat(12), false);
+  expect(selection.toString()).toBe("Ink");
+  expect(host.querySelector(".mdTables")).toBeNull();
+  selection.removeAllRanges();
+});
+
+test("a selection in a settled heading survives the table delimiter arriving", async () => {
+  const first = "## First\n\n| Item | Count |\n|---|---|\n| Pencils | 2 |";
+  const text = first + "\n\n## Second\n\n| Item | Cost |";
+  const render = (suffix, streaming) => act(async () => root.render(<Reply text={text + suffix} streaming={streaming} inline />));
+  await render("", true);
+  const heading = host.querySelectorAll("h2")[1];
+  const selection = window.getSelection();
+  selection.selectAllChildren(heading);
+  expect(selection.toString()).toBe("Second");
+  await render("\n|---|---|", true);
+  expect(selection.toString()).toBe("Second");
+  await render("\n|---|---|\n| Ink | 5 |", false);
+  expect(host.querySelectorAll(".mdTables h2")[1]).toBe(heading);
+  expect(selection.toString()).toBe("Second");
+  selection.removeAllRanges();
 });
 
 test("a streaming parser agrees with a fresh split at every partial line and after edits", () => {

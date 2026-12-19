@@ -1509,9 +1509,12 @@ fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_th
         .store
         .lock()
         .unwrap()
-        .create_thread("Mine", "claude", None)
+        .create_thread_as("Site", "claude", None, "chat", Some(&s(&laptop.app)))
         .unwrap();
     assert!(files::host_of(&api, own).unwrap().is_none());
+    assert_eq!(files::owner_folder(&api, own, &studio.key.to_hex()), None);
+    let folder = || files::owner_folder(&api, copy, &studio.key.to_hex());
+    assert_eq!(folder(), None);
 
     let refused = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
     assert!(refused.contains("admitted"), "{refused}");
@@ -1524,12 +1527,43 @@ fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_th
     assert!(!files::online(&api, &host), "linked, not admitted");
     laptop.peers.connect.update(&[studio.key]);
     assert!(files::online(&api, &host), "linked and admitted");
+    assert_eq!(folder(), None, "no admission on the studio");
     let refused = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
     assert!(
         refused.contains("admitted"),
         "the studio has not admitted the laptop: {refused}"
     );
     studio.peers.connect.update(&[laptop.key]);
+
+    assert_eq!(files::owner_folder(&api, copy, &laptop.key.to_hex()), None);
+    assert_eq!(folder(), Some(s(&studio.app)));
+    let id = studio
+        .store
+        .lock()
+        .unwrap()
+        .thread_with_uid(&host.uid)
+        .unwrap()
+        .unwrap();
+    let worktree = |path: &Path| {
+        studio
+            .store
+            .lock()
+            .unwrap()
+            .set_thread_worktree(id, Some((&s(path), &s(&studio.app))))
+            .unwrap();
+    };
+    worktree(&studio.elsewhere);
+    assert_eq!(folder(), Some(s(&studio.elsewhere)));
+    worktree(&studio.home.join(".ssh"));
+    assert_eq!(folder(), None);
+    worktree(&studio.home.join("missing"));
+    assert_eq!(folder(), None);
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .set_thread_worktree(id, None)
+        .unwrap();
 
     let (mime, bytes) = files::thread_file(&api, &host, "shots/home.png").unwrap();
     assert_eq!((mime.as_str(), bytes.len()), ("image/png", 16));
@@ -1568,6 +1602,7 @@ fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_th
 
     // The studio takes back its admission: it answers nothing more.
     studio.peers.connect.update(&[]);
+    assert_eq!(folder(), None, "admission withdrawn");
     let no = files::thread_file(&api, &host, "shots/home.png").unwrap_err();
     assert!(no.contains("admitted"), "{no}");
     studio.peers.connect.update(&[laptop.key]);
@@ -1581,7 +1616,16 @@ fn a_thread_from_another_computer_shows_its_pictures_pages_and_artifacts_from_th
         files::thread_artifacts(&api, &host).unwrap_err(),
         HOST_OFFLINE
     );
+    assert_eq!(folder(), None);
     assert!(asked.elapsed() < WAIT, "an unlinked host is told at once");
+    assert!(net.mend(laptop.key, studio.key));
+    while !files::online(&api, &host) {
+        assert!(asked.elapsed() < WAIT, "the studio reconnects");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(folder(), Some(s(&studio.app)));
+    laptop.peers.connect.update(&[]);
+    assert_eq!(folder(), None);
 }
 
 /// A picture the person pasted into a thread the studio runs, open on the laptop: it comes from the studio's

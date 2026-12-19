@@ -51,7 +51,13 @@ output, td, th, .num, text { font-variant-numeric: tabular-nums; }
 output { color: var(--t1); font-weight: 600; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
-.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+/* Keep at most two columns. Stack when either would be too narrow for a labelled control. */
+.grid2 {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(20em, 50% - 6px)), 1fr));
+  overflow-wrap: anywhere;
+}
 .metric { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .num { font-family: var(--mono); }
 svg { display: block; width: 100%; height: auto; overflow: visible; color: var(--t2); margin: 0 0 8px; }

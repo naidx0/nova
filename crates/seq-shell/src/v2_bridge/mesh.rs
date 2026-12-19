@@ -540,6 +540,7 @@ mod tests {
             ("nova", "nova"),
             "one repository, one project on both computers"
         );
+        assert!(copy.copy && !mine.copy);
         assert_eq!(mine.folder, worktree, "this computer's own folder");
         assert_eq!(copy.folder, "", "a copy's folder stays on its computer");
         assert_eq!(mine.machine_transport, "local");

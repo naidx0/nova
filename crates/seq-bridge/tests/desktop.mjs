@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "") {
+async function session(t, registry = "", traceClaude = false) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
@@ -27,6 +27,7 @@ async function session(t, registry = "") {
   );
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
+  if (traceClaude) env.FAKE_HOME_CAPTURE = join(world, "claude-started.json");
   const child = spawn(resolve("target/debug/seq-bridge"), [], {
     env,
     windowsHide: true,
@@ -90,6 +91,29 @@ test("discovering and refreshing models never adds providers to a fresh computer
   const { accounts } = await call("models");
   assert.equal(accounts[0].accounts.length, 1);
   assert.deepEqual((await call("settings")).hidden, ["removed:claude"]);
+});
+
+test("model refresh can narrow the providers added here but cannot enable another CLI", async (t) => {
+  const { call, env } = await session(t, "", true);
+  // The fake writes this on every invocation, even --version, before any model discovery.
+  async function refresh(params, expected) {
+    writeFileSync(env.FAKE_HOME_CAPTURE, "");
+    await call("models_refresh", { force: true, ...params });
+    const started = statSync(env.FAKE_HOME_CAPTURE).size > 0;
+    assert.equal(started, expected, "Claude started for " + JSON.stringify(params));
+  }
+  await refresh({}, false);
+  await refresh({ providers: ["claude"] }, false);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["claude"] } });
+  await refresh({}, true); // Hiding a picker row keeps the provider connected.
+  await refresh({ providers: [] }, false);
+  await refresh({ providers: ["codex"] }, false);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  await call("settings.save", { patch: { added: [], hidden: [] } });
+  await refresh({ providers: ["codex", "claude"] }, true);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["removed:claude"] } });
+  await refresh({ providers: ["claude"] }, false);
+  await refresh({}, false);
 });
 
 test("child sessions and thread detail name only the remote computer", async (t) => {
@@ -486,6 +510,52 @@ test("a message sent while the turn runs steers it: the turn stops and the messa
   for (let i = 0; i < 150 && !(await said()).includes("Steer: use the blue button"); i++) await delay(100);
   assert.match(await said(), /Steer: use the blue button/, "the steer ran as the next turn");
   assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), [], "nothing is left queued");
+});
+
+test("identical vendor questions take reverse replies, cancellation and a typed decline by id", { timeout: 40000 }, async (t) => {
+  const { call, project } = await session(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id, text: "PARALLEL QUESTIONS",
+    effort: model.recommended || model.efforts[0] || "",
+  });
+  const pending = async (count) => {
+    for (let i = 0; i < 100; i++) {
+      const cards = (await call("home")).pending.filter((q) => String(q.item.thread_id) === thread);
+      if (cards.length === count || i === 99) {
+        assert.equal(cards.length, count, "simultaneous questions still waiting");
+        return cards.map((q) => q.item.id);
+      }
+      await delay(50);
+    }
+  };
+  const ids = await pending(5);
+  assert.equal(new Set(ids).size, 5);
+  const answer = (n, decision, more = {}) => call("answer", { thread, id: ids[n], decision, ...more });
+  await answer(4, "decline", { reason: "  use a scratch folder  " });
+  // The CLI withdraws ask-1 when it receives the first reply.
+  assert.deepEqual(await pending(3), [ids[0], ids[2], ids[3]]);
+  for (const n of [1, 4]) await assert.rejects(answer(n, "reply", { answers: { q0: "late" } }), /expired/i);
+  await answer(3, "deny");
+  await answer(2, "reply", { answers: { q0: "blue" } });
+  await answer(0, "reply", { answers: { q0: "green" } });
+  await pending(0);
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 100 && (await status()) !== "done"; i++) await delay(50);
+  assert.equal(await status(), "done");
+  const messages = (await call("detail", { thread })).messages;
+  const events = messages.filter((m) => m.role === "agent").map((m) => JSON.parse(m.body));
+  const resolutions = events.filter((e) => e.type === "approval_resolved" && ids.includes(e.id));
+  assert.deepEqual(resolutions.map((e) => [e.id, e.decision]).sort(), [
+    [ids[0], "allow"], [ids[1], "deny"], [ids[2], "allow"], [ids[3], "deny"], [ids[4], "deny"],
+  ].sort());
+  const receipts = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
+  assert.match(receipts, /received ask-4 deny \[use a scratch folder\]/);
+  assert.match(receipts, /received ask-3 deny \[(?!use a scratch folder)[^\]]+\]/);
+  assert.match(receipts, /received ask-2 allow \[blue\]/);
+  assert.match(receipts, /received ask-0 allow \[green\]/);
+  assert.doesNotMatch(receipts, /received ask-1/);
+  assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
 });
 
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
@@ -1187,11 +1257,18 @@ test("project history undo removes one batch and only its new project, then perm
   assert.equal((await call("history.import",{items})).added,2);
 });
 
-test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
-  const { call, project, env } = await session(t);
+async function databaseSession(t) {
+  // Node runs after hooks in registration order. Windows cannot remove the world with SQLite still open.
+  let db;
+  t.after(() => db?.close());
+  const world = await session(t);
   const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
-  t.after(() => db.close());
+  db = new DatabaseSync(join(world.env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  return { ...world, db };
+}
+
+test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
+  const { call, project, env, db } = await databaseSession(t);
   db.exec("PRAGMA busy_timeout=5000");
   const add = () => String(db.prepare("INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Draft','claude',?,1,1)").run(project).lastInsertRowid);
   const thread = add(), other = add();
@@ -1273,11 +1350,8 @@ test("output_file resolves only this local thread's stored artifact or file widg
 });
 
 test("output_handler_roots includes projects, other worktrees and the application stores", async (t) => {
-  const { call, project, env } = await session(t);
-  const { DatabaseSync } = await import("node:sqlite");
+  const { call, project, env, db } = await databaseSession(t);
   const store = join(env.SEQUENCE_DEBUG_PROFILE, "app");
-  const db = new DatabaseSync(join(store, "sequence.db"));
-  t.after(() => db.close());
   const other = join(project, "..", "other"), tree = join(project, "..", "tree");
   db.prepare("INSERT INTO threads(title,agent,project,worktree,created_at,updated_at) VALUES('Other','claude',?,?,1,1)").run(other, tree);
   const roots = await call("output_handler_roots");
@@ -1285,16 +1359,13 @@ test("output_handler_roots includes projects, other worktrees and the applicatio
 });
 
 test("project history excludes pre-upgrade resume records without usage, including parked seats", async t => {
-  const { call, env, project } = await session(t);
+  const { call, env, project, db } = await databaseSession(t);
   const put = logs(env);
   put("claude", project, "fork", 1);
   put("codex", project, "parked", 2);
   put("codex", project, "other", 3);
   const stale = (await call("history.list")).items.filter(item => item.key !== "codex:other");
   assert.equal(stale.length, 2);
-  const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
-  t.after(() => db.close());
   const id = db.prepare("INSERT INTO threads(title,agent,created_at,updated_at) VALUES('Fork','claude',1,1)").run().lastInsertRowid;
   const save = db.prepare("INSERT INTO app_kv(key,value) VALUES(?,?)");
   save.run("resume." + id, ["claude","default",project,"config","fork"].join("\t"));
@@ -1310,7 +1381,7 @@ test("project history rejects a selected folder redirected to a CLI home", async
   logs(env)("codex", link, "alias", 1);
   const { items } = await call("history.list");
   assert.equal(items[0].sensitive, false);
-  rmSync(link);
+  unlinkSync(link);
   symlinkSync(join(env.HOME, ".claude"), link, "junction");
   const result = await call("history.import", {items});
   assert.deepEqual([result.added, result.failed], [0, 1]);
@@ -1352,7 +1423,7 @@ test("project history stores one canonical project even if an alias moves after 
   assert.equal(items.length, 2);
   assert.equal(new Set(items.map(i => i.resolved)).size, 1);
   assert.equal((await call("history.import",{items})).added, 2);
-  rmSync(link);
+  unlinkSync(link);
   symlinkSync(join(env.HOME, ".claude"), link, "junction");
   const home = await call("home");
   assert.deepEqual(home.projects.map(p => p.path), [project]);

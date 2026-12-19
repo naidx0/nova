@@ -1,7 +1,7 @@
 use crate::files;
 use seq_shell::peers::commands::{now_ms, Peers};
 use seq_shell::{accounts::AccountLimits, e, Api, R};
-use sequence_core::{sync::Mutex, Store};
+use sequence_core::{accounts::ProviderAccounts, sync::Mutex, Store};
 use serde_json::{json, Value};
 
 const KEY: &str = "desktop.preferences";
@@ -24,8 +24,7 @@ pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
 
 /// Older releases recorded automatic imports by provider, never by account. A second account or an
 /// isolated home is an explicit choice even if that provider was once imported automatically.
-pub fn models(api: &Api) -> R<Value> {
-    let accounts = api.accounts_list()?;
+fn configured_providers(api: &Api, accounts: &[ProviderAccounts]) -> R<Vec<String>> {
     let adopted = api
         .store
         .lock()
@@ -34,7 +33,7 @@ pub fn models(api: &Api) -> R<Value> {
         .map_err(e)?
         .unwrap_or_default();
     let mut configured = Vec::new();
-    for group in &accounts {
+    for group in accounts {
         if group.accounts.len() == 1 && adopted.lines().any(|id| id == group.provider) {
             let live = api.live.get().ok_or("Accounts unavailable")?;
             let db =
@@ -44,8 +43,36 @@ pub fn models(api: &Api) -> R<Value> {
                 continue;
             }
         }
-        configured.push(&group.provider);
+        configured.push(group.provider.clone());
     }
+    Ok(configured)
+}
+
+// The caller can narrow this computer's choices, never add to them. Bare hidden IDs only hide picker rows.
+pub fn refresh_providers(api: &Api, requested: Option<Vec<String>>) -> R<Vec<String>> {
+    let mut allowed = configured_providers(api, &api.accounts_list()?)?;
+    let prefs = settings(api, None)?;
+    let ids = |key: &str| -> R<Vec<String>> {
+        Ok(prefs
+            .get(key)
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(e)?
+            .unwrap_or_default())
+    };
+    allowed.extend(ids("added")?);
+    let hidden = ids("hidden")?;
+    allowed.retain(|id| {
+        requested.as_ref().is_none_or(|list| list.contains(id))
+            && !hidden.contains(&format!("removed:{id}"))
+    });
+    Ok(allowed)
+}
+
+pub fn models(api: &Api) -> R<Value> {
+    let accounts = api.accounts_list()?;
+    let configured = configured_providers(api, &accounts)?;
     Ok(
         json!({"providers": Api::list_models().providers, "defaults": api.v2_model_defaults()?,
         "accounts": accounts, "configured": configured}),

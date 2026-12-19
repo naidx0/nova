@@ -184,10 +184,11 @@ for line in sys.stdin:
     if meth == "initialize": out({"id": i, "result": {"userAgent": "fake-codex"}})
     elif meth == "model/list":
         if os.environ.get("FAKE_MODELS_FAIL"): out({"id": i, "error": {"code": -32000, "message": "not signed in"}}); continue
-        def mdl(id, name, desc, effs, default, hidden=False):
+        def mdl(id, name, desc, effs, default, hidden=False, tiers=()):
             return {"id": id, "model": id, "displayName": name, "description": desc, "hidden": hidden, "isDefault": id == "gpt-6.1-sol", "defaultReasoningEffort": default,
-                    "supportedReasoningEfforts": [{"reasoningEffort": e, "description": e} for e in effs], "inputModalities": ["text"]}
-        allm = [mdl("gpt-6.1-sol", "GPT-6.1-Sol", "Latest workhorse", ["low", "medium", "high", "xhigh", "max", "ultra"], "low"),
+                    "supportedReasoningEfforts": [{"reasoningEffort": e, "description": e} for e in effs], "inputModalities": ["text"],
+                    "serviceTiers": [{"id": t, "name": n, "description": n} for t, n in tiers]}
+        allm = [mdl("gpt-6.1-sol", "GPT-6.1-Sol", "Latest workhorse", ["low", "medium", "high", "xhigh", "max", "ultra"], "low", tiers=[("priority", "Fast")]),
                 mdl("gpt-6-luna", "GPT-6-Luna", "Fast and affordable", ["low", "medium", "high"], "medium"),
                 mdl("gpt-old", "GPT-Old", "Hidden", ["low"], "low", hidden=True)]
         if p.get("cursor") is None and os.environ.get("FAKE_MODELS_PAGES"):

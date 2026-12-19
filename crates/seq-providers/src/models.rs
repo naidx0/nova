@@ -7,7 +7,7 @@
 //! `models` is read from it. Results are cached in a small JSON file, keyed by the CLI version, so
 //! the picker opens instantly and a CLI update refreshes the list.
 use crate::{proc, AccountEnv, Error, Result, SessionSpec};
-use sequence_core::providers::{safe_model_id, Model, Provider, Registry};
+use sequence_core::providers::{safe_model_id, Model, Provider, Registry, Speed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -103,6 +103,16 @@ fn claude_model(v: &Value) -> Option<Model> {
         clean_text(desc_raw)
     };
     let label = generic.then(|| first.to_string()).filter(|l| !l.is_empty());
+    // Claude Code's one speed beyond its default: fast mode, which the model says it takes.
+    let speeds = if v["supportsFastMode"].as_bool() == Some(true) {
+        vec![Speed {
+            id: "fast".into(),
+            name: "Fast".into(),
+            desc: "Faster replies, billed at a higher rate".into(),
+        }]
+    } else {
+        vec![]
+    };
     let supports = v["supportsEffort"].as_bool().unwrap_or(false);
     let efforts = if supports {
         effort_levels(
@@ -138,6 +148,7 @@ fn claude_model(v: &Value) -> Option<Model> {
         .or(efforts.first())
         .cloned();
     Some(Model {
+        speeds,
         context: claude_context(resolved, &id),
         id,
         name,
@@ -164,6 +175,8 @@ fn claude_extras(have: &[Model], resolved: &BTreeMap<String, String>) -> Vec<Mod
                 name: "Opus Plan".into(),
                 desc: "Opus plans, Sonnet builds".into(),
                 label: None,
+                // Part of its run is Sonnet's, which takes no fast mode.
+                speeds: vec![],
                 ..o.clone()
             });
         }
@@ -179,6 +192,7 @@ fn claude_extras(have: &[Model], resolved: &BTreeMap<String, String>) -> Vec<Mod
                     desc: format!("{} with the 1M window", b.name),
                     context: 1_000_000,
                     label: None,
+                    speeds: vec![],
                     ..b.clone()
                 });
             }
@@ -200,6 +214,43 @@ pub fn parse_claude_models(models: &Value) -> Vec<Model> {
     let extras = claude_extras(&out, &resolved);
     out.extend(extras);
     out
+}
+
+/// A Codex model's service tiers, by the ids and names `model/list` gives (`serviceTiers`; the deprecated
+/// `additionalSpeedTiers`, named by id, only when a server sends nothing else). An id that is not a safe value is dropped.
+fn codex_speeds(m: &Value) -> Vec<Speed> {
+    let listed: Vec<Speed> = (m["serviceTiers"].as_array().into_iter().flatten())
+        .filter_map(|t| {
+            let id = t["id"].as_str()?;
+            Some(Speed {
+                id: id.into(),
+                name: clean_text(t["name"].as_str().unwrap_or(id)),
+                desc: clean_text(t["description"].as_str().unwrap_or("")),
+            })
+        })
+        .collect();
+    let speeds = if m["serviceTiers"].is_array() {
+        listed
+    } else {
+        (m["additionalSpeedTiers"].as_array().into_iter().flatten())
+            .filter_map(|t| {
+                let id = t.as_str()?;
+                let mut name = id.to_string();
+                if let Some(c) = name.get_mut(..1) {
+                    c.make_ascii_uppercase();
+                }
+                Some(Speed {
+                    id: id.into(),
+                    name,
+                    desc: String::new(),
+                })
+            })
+            .collect()
+    };
+    speeds
+        .into_iter()
+        .filter(|s| safe_model_id(&s.id))
+        .collect()
 }
 
 /// Parse a Codex `model/list` page (`data`).
@@ -229,7 +280,9 @@ pub fn parse_codex_models(data: &Value) -> Vec<Model> {
                         .map(String::from)
                         .or_else(|| efforts.iter().find(|e| *e == "medium").cloned());
                     let name = m["displayName"].as_str().unwrap_or(&id).replace('-', " ");
+                    let speeds = codex_speeds(m);
                     Some(Model {
+                        speeds,
                         name,
                         desc: clean_text(m["description"].as_str().unwrap_or("")),
                         context: 272_000,
@@ -256,6 +309,7 @@ pub fn parse_acp_models(models: &Value) -> Vec<Model> {
                         return None;
                     }
                     Some(Model {
+                        speeds: vec![],
                         name: m["name"].as_str().unwrap_or(&id).to_string(),
                         desc: clean_text(m["description"].as_str().unwrap_or("")),
                         context: 1_000_000,
@@ -337,6 +391,7 @@ pub fn parse_acp_session(result: &Value) -> Vec<Model> {
                         continue;
                     }
                     out.push(Model {
+                        speeds: vec![],
                         name: x["name"].as_str().unwrap_or(id).to_string(),
                         desc: clean_text(x["description"].as_str().unwrap_or("")),
                         context: 1_000_000,
@@ -609,6 +664,7 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
             .filter(|level| active_efforts.iter().any(|e| e == level))
             .map(String::from),
         label: None,
+        speeds: vec![],
     }];
     let mut seen = std::collections::BTreeSet::new();
     for m in &arr {
@@ -625,6 +681,7 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
         let is_active = provider == active_provider && id == active_id;
         let efforts = pi_efforts(m);
         out.push(Model {
+            speeds: vec![],
             name: m["name"].as_str().unwrap_or(&slug).to_string(),
             desc: clean_text(m["description"].as_str().unwrap_or("")),
             context: pi_context(m),
@@ -1353,6 +1410,79 @@ mod tests {
         let t = clean_text("Opus 5.5 \u{b7} Best for work \u{b7} ~2\u{d7} usage");
         assert_eq!(t, "Opus 5.5, Best for work, ~2x usage");
         assert!(!t.contains('\u{b7}'));
+    }
+
+    /// Speeds are the CLI's own, model by model: Codex's `serviceTiers` by id and name (the deprecated
+    /// `additionalSpeedTiers` only when a server sends nothing else), Claude Code's `supportsFastMode` as its one Fast.
+    /// A model that advertises none offers none, `opusplan` (part of it runs on Sonnet) offers none, and an id that
+    /// is not a safe value is dropped.
+    #[test]
+    fn speeds_are_only_what_the_cli_advertises() {
+        use sequence_core::providers::Speed;
+        let speed = |id: &str, name: &str, desc: &str| Speed {
+            id: id.into(),
+            name: name.into(),
+            desc: desc.into(),
+        };
+        let codex = |extra: Value| {
+            let mut m = json!({"id": "m", "model": "m", "displayName": "M", "description": "", "hidden": false,
+                "defaultReasoningEffort": "low", "supportedReasoningEfforts": []});
+            m.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_codex_models(&json!([m])).remove(0).speeds
+        };
+        assert_eq!(
+            codex(json!({
+                "serviceTiers": [
+                    {"id": "priority", "name": "Fast", "description": "1.5x speed"},
+                    {"id": "x y", "name": "Unsafe", "description": ""}
+                ],
+                "additionalSpeedTiers": ["ignored"]
+            })),
+            [speed("priority", "Fast", "1.5x speed")]
+        );
+        assert_eq!(
+            codex(json!({"additionalSpeedTiers": ["fast"]})),
+            [speed("fast", "Fast", "")],
+            "the older list, named by its id"
+        );
+        assert_eq!(codex(json!({})), []);
+        assert_eq!(codex(json!({"serviceTiers": []})), []);
+
+        let claude = parse_claude_models(&json!([
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus",
+             "description": "Opus 5.5 \u{b7} Best", "supportsFastMode": true},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-4-6", "displayName": "Sonnet",
+             "description": "Sonnet 4.6 \u{b7} Routine", "supportsFastMode": false},
+            {"value": "haiku", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku",
+             "description": "Haiku 4.5 \u{b7} Quick"}
+        ]));
+        let of = |id: &str| claude.iter().find(|m| m.id == id).unwrap().speeds.clone();
+        assert_eq!(
+            of("opus"),
+            [speed(
+                "fast",
+                "Fast",
+                "Faster replies, billed at a higher rate"
+            )]
+        );
+        assert_eq!(of("sonnet"), []);
+        assert_eq!(of("haiku"), []);
+        assert_eq!(of("opusplan"), [], "Opus plans, Sonnet builds");
+    }
+
+    #[test]
+    fn only_advertised_claude_aliases_have_speeds() {
+        let models = parse_claude_models(&json!([
+            {"value":"opus", "resolvedModel":"claude-opus-4-6", "supportsFastMode":true},
+            {"value":"sonnet[1m]", "supportsFastMode":true}
+        ]));
+        let speeds = |id: &str| &models.iter().find(|m| m.id == id).unwrap().speeds;
+        assert_eq!(speeds("opus")[0].id, "fast");
+        assert_eq!(speeds("sonnet[1m]")[0].id, "fast");
+        assert!(speeds("opusplan").is_empty());
+        assert!(speeds("opus[1m]").is_empty());
     }
 
     #[test]

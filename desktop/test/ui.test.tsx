@@ -64,7 +64,7 @@ const app = await import("../src/main");
 const thread = await import("../src/thread");
 const picker = await import("../src/picker");
 const bench = await import("../src/workbench");
-const { said } = await import("../src/api");
+const { said, keptSpeed } = await import("../src/api");
 
 test("a stopped turn's exit ends its live reply, as done and error do", () => {
   // A Stop ends the turn with `exit` alone (no `done`): a live reply left open kept the thread Working and its Stop
@@ -462,6 +462,26 @@ test("effort stops name the actual request even when a provider adds a level", (
     assert.match(slider, /aria-checked="true" aria-label="X-high"/);
     assert.equal(picker.effortKey("End", 0, levels.length), levels.length - 1);
   }
+});
+
+test("speed offers Default and only the speeds the model's CLI advertises, each saying what it costs", () => {
+  const fast = { id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate" };
+  const rows = renderToStaticMarkup(<picker.Speeds speeds={[fast]} value="" pick={none} />);
+  assert.match(rows, /role="radiogroup" aria-label="Speed"/);
+  assert.deepEqual([...rows.matchAll(/role="radio" aria-checked="(true|false)"/g)].map((m) => m[1]), ["true", "false"]);
+  assert.match(rows, />Default<\/span>/);
+  assert.match(rows, />Fast<\/span><small class="truncate">Faster replies, billed at a higher rate<\/small>/);
+  const picked = renderToStaticMarkup(<picker.Speeds speeds={[fast]} value="fast" pick={none} />);
+  assert.deepEqual([...picked.matchAll(/aria-checked="(true|false)"/g)].map((m) => m[1]), ["false", "true"]);
+  // A pick is the model's own: another model, or one whose CLI stopped advertising it, reads as Default.
+  const opus = { id: "opus", name: "Opus", efforts: [], speeds: [fast] };
+  const sonnet = { id: "sonnet", name: "Sonnet", efforts: [] };
+  const claude = { id: "claude", name: "Claude Code", plan: "", models: [opus, sonnet] } as never;
+  const defaults = { default: null, efforts: {}, speeds: { "claude/opus": "fast", "claude/sonnet": "fast" } };
+  assert.equal(keptSpeed(defaults, claude, opus), "fast");
+  assert.equal(keptSpeed(defaults, claude, sonnet), "");
+  assert.equal(keptSpeed(undefined, claude, opus), "");
+  assert.ok(rule(".menu .speedSlots .item"), "speed rows are menu items");
 });
 
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
@@ -1631,6 +1651,24 @@ test("a form a server or agent asks for says who asks and what, above its fields
   assert.match(renderToStaticMarkup(<thread.Approval question={other} refresh={none} />), /<b>Question<\/b>/);
 });
 
+test("a linked computer's question offers only Decline and a one-time Approve, with no raw input", () => {
+  const local = { item: { id: "q1", thread_id: 7, label: "Run git fetch", tool: "Bash", input: { command: "git fetch" } }, vendor: false, once: null };
+  const control = renderToStaticMarkup(<thread.Approval question={local} refresh={none} />);
+  assert.match(control, />Always allow</, "control: a local question may be allowed always");
+  assert.match(control, /<pre>/);
+  const device = {
+    item: { id: "device:dev-1:r1:ap1", thread_id: 7, label: "Delete stale.txt?", tool: "device", input: null },
+    vendor: false, fields: null, once: "Asked on Home PC. Your answer covers this request only.",
+    device: { key: "ab", name: "Home PC" },
+  };
+  const html = renderToStaticMarkup(<thread.Approval question={device} refresh={none} />);
+  assert.match(html, /<b>Delete stale\.txt\?<\/b>/);
+  assert.match(html, /<p>Asked on Home PC\. Your answer covers this request only\.<\/p>/);
+  assert.doesNotMatch(html, /Always allow|<pre>/);
+  assert.match(html, />Decline</);
+  assert.match(html, />Approve</);
+});
+
 test("side threads open from a button in the thread's header, never a strip laid over the messages", () => {
   const one = renderToStaticMarkup(<bench.SideThreads agents={[{ id: "7", title: "Fix the tests", model: "opus", running: true }]}
     pending={[]} open={none} />);
@@ -2002,19 +2040,21 @@ test("a failed handoff that was sent again draws neither its divider nor its mes
   assert.match(threadSource, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
 });
 
-test("a copy of another computer's thread opens its file links in this computer's folder of the same repository", () => {
+test("a copied thread never borrows a local folder even for the same repository", () => {
   const row = (id: string, workspace: string, repo: string, folder = "") =>
     ({ id, workspace, repo, folder }) as Parameters<typeof app.rootOf>[0] & {};
   const mine = row("1", "atlas", "git:github.com/acme/atlas", "/work/atlas");
   const other = row("2", "atlas", "git:gitlab.com/else/atlas", "/work/else-atlas");
   const copy = row("3", "atlas", "git:github.com/acme/atlas");
   const stranger = row("4", "atlas", "git:example.com/third/atlas");
-  const rows = [other, mine, copy, stranger];
-  assert.equal(app.rootOf(mine, rows), "/work/atlas", "its own folder");
-  assert.equal(app.rootOf(copy, rows), "/work/atlas", "the same repository's, not the other atlas");
-  assert.equal(app.rootOf(stranger, rows), undefined, "a name alone never matches");
-  assert.equal(app.rootOf(undefined, rows), undefined);
-  assert.match(source, /root=\{current \? rootOf\(current, rows\) : scope\.project\}/);
+  copy.copy = true;
+  assert.equal(app.rootOf(other), "/work/else-atlas");
+  assert.equal(app.rootOf(mine), "/work/atlas", "its own folder");
+  // Repository identity groups rows but grants no local file access.
+  assert.equal(app.rootOf(copy), undefined, "even an identical repository is a local decoy");
+  assert.equal(app.rootOf(stranger), undefined, "a name alone never matches");
+  assert.equal(app.rootOf(undefined), undefined);
+  assert.match(source, /root=\{current \? rootOf\(current\) : scope\.project\}/);
 });
 
 test("a command a side thread runs can be stopped from its panel: every transcript gets a Stop for its turn", () => {

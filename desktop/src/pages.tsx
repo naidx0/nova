@@ -1,4 +1,5 @@
 import { fileKind } from "./file_kind";
+import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
 import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
@@ -364,20 +365,12 @@ const QUIET = ["idle", "done", "watching", "paused"];
 const live = (j: RemoteJob) => !["completed", "blocked", "cancelled", "failed"].includes(j.state);
 
 function Decide({ thread, id, done }: { thread: string; id: string; done: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, fail] = useState("");
-  const answer = (decision: "allow" | "deny") => {
-    setBusy(true);
-    fail("");
-    rpc("answer", { thread, id, decision })
-      .then(done, (e) => fail(reason(e)))
-      .finally(() => setBusy(false));
-  };
+  const { answer, busy, error } = useAnswer(thread, id, done);
   return (
-    <span className="decide">
+    <span className="decide" onKeyDown={preventRepeat}>
       {error && <small className="red" role="alert">{error}</small>}
-      <button className="pill" disabled={busy} onClick={() => answer("deny")}>Deny</button>
-      <button className="pill primary" disabled={busy} onClick={() => answer("allow")}>Approve</button>
+      <button className="pill" disabled={busy} onClick={() => answer({ decision: "deny" })}>Deny</button>
+      <button className="pill primary" disabled={busy} onClick={() => answer({ decision: "allow" })}>Approve</button>
     </span>
   );
 }

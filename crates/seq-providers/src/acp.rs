@@ -1825,27 +1825,39 @@ impl AcpSession {
                             model,
                         })
                         .await;
-                    if let Some(m) = modes {
-                        let listed: Vec<_> = m
-                            .available_modes
-                            .iter()
-                            .map(|x| (x.id.to_string(), x.name.clone(), x.description.clone()))
-                            .collect();
+                    let listed: Vec<_> = modes
+                        .iter()
+                        .flat_map(|m| &m.available_modes)
+                        .map(|x| (x.id.to_string(), x.name.clone(), x.description.clone()))
+                        .collect();
+                    let mut ev = modes.as_ref().map(|m| {
                         crate::modes::remember_advertised(
                             &mode_provider,
                             &listed,
                             &m.current_mode_id.to_string(),
                         );
-                        let mut ev = start_mapper.lock().unwrap().start_mode(&m);
-                        if let Some(id) = want_mode
-                            .as_deref()
-                            .filter(|w| listed.iter().any(|(id, _, _)| id == w))
-                        {
-                            let req = SetSessionModeRequest::new(session.clone(), id.to_string());
-                            if conn.send_request(req).block_task().await.is_ok() {
-                                ev = start_mapper.lock().unwrap().mode(id.to_string());
-                            }
+                        start_mapper.lock().unwrap().start_mode(m)
+                    });
+                    // A pick the session cannot take never runs as the agent's own mode, which may ask less.
+                    if let Some(id) = want_mode.as_deref() {
+                        let set = listed.iter().any(|(l, _, _)| l == id)
+                            && conn
+                                .send_request(SetSessionModeRequest::new(
+                                    session.clone(),
+                                    id.to_string(),
+                                ))
+                                .block_task()
+                                .await
+                                .is_ok();
+                        if !set {
+                            let _ = ready_tx.send(Err(Error::Refused(format!(
+                                "This agent does not offer the {id} permission mode now. Choose a permission mode before continuing."
+                            ))));
+                            return Ok(());
                         }
+                        ev = Some(start_mapper.lock().unwrap().mode(id.to_string()));
+                    }
+                    if let Some(ev) = ev {
                         let _ = tx.send(ev).await;
                     }
                     let _ = ready_tx.send(Ok(()));

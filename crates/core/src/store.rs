@@ -242,6 +242,43 @@ CREATE TABLE IF NOT EXISTS bot_outward(proposal_id INTEGER PRIMARY KEY, plan TEX
 "#;
 
 const THREAD_COLS: &str = "id,title,agent,status,parent_id,updated_at,kind,project,topic,archived,pinned,(SELECT substr(m.body,1,200) FROM messages m WHERE m.thread_id=threads.id AND m.role='agent' AND m.kind='text' ORDER BY m.id DESC LIMIT 1),worktree,CASE WHEN worktree<>'' THEN (SELECT p.bot||char(31)||p.id FROM bot_actions a JOIN bot_proposals p ON p.id=a.proposal_id WHERE a.thread_id=threads.id) END";
+pub(crate) fn linked_conversations(c: &Connection) -> rusqlite::Result<Vec<i64>> {
+    // Keep a copy's edits across replays of the same operation, even after its dirty flag goes.
+    c.execute(
+        "UPDATE sync_thread_owner SET local_base_hash=(
+           SELECT hash FROM mem_ops WHERE kind='thread' AND uid=(
+             SELECT uid FROM sync_uids WHERE kind='thread' AND local=CAST(sync_thread_owner.id AS TEXT)
+           ) ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1
+         ) WHERE id IN (SELECT id FROM sync_threads_dirty)",
+        [],
+    )?;
+    // Imported history and copies owned elsewhere are never ours to publish.
+    c.execute(
+        "DELETE FROM sync_threads_dirty WHERE EXISTS (SELECT 1 FROM sync_thread_owner o WHERE o.id=sync_threads_dirty.id)
+         OR EXISTS (SELECT 1 FROM threads t WHERE t.id=sync_threads_dirty.id AND t.imported IS NOT NULL)",
+        [],
+    )?;
+    c.prepare_cached(
+        "SELECT d.id FROM sync_threads_dirty d WHERE EXISTS
+         (SELECT 1 FROM messages m WHERE m.thread_id=d.id AND m.uid IS NOT NULL AND m.uid!='')
+         ORDER BY d.id",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+/// Never close a cycle, even when two linked computers sent contradictory parent links.
+pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "WITH RECURSIVE ancestry(id) AS (
+            SELECT ?2 UNION SELECT t.parent_id FROM threads t JOIN ancestry a ON t.id=a.id
+            WHERE t.parent_id IS NOT NULL
+         )
+         SELECT 1 FROM ancestry WHERE id=?1",
+    )?
+    .exists([child, parent])
+}
+
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
     Ok(Thread {
         id: r.get(0)?,
@@ -801,6 +838,8 @@ CREATE TABLE IF NOT EXISTS threads(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle',
   parent_id INTEGER REFERENCES threads(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id);
+CREATE TABLE IF NOT EXISTS sync_waiting_parent(child INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sync_waiting_parent_uid ON sync_waiting_parent(parent);
 -- A receipt survives manual discard. Undo checks the vendor key too, since thread ids can be reused.
 CREATE TABLE IF NOT EXISTS import_receipts(
   key TEXT PRIMARY KEY, batch TEXT NOT NULL, file_key TEXT NOT NULL, thread INTEGER NOT NULL,
@@ -1188,7 +1227,8 @@ const HISTORY_COLS: &str =
 /// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
 ///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it. A routine run records
 ///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
-pub(crate) const SCHEMA_VERSION: i64 = 58;
+/// 59: a queued prompt's id cannot be reused while a window still holds it or a steer is retrying.
+pub(crate) const SCHEMA_VERSION: i64 = 59;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2386,6 +2426,19 @@ ALTER TABLE memory_v12 RENAME TO memory;"
                 [crate::teammates::ACCESS_NOTICE],
             )?;
         }
+        if v < 59 {
+            // Keep existing ids: pending origins, permission modes and open windows refer to them.
+            conn.execute_batch(
+                "ALTER TABLE turn_queue RENAME TO turn_queue_old;
+                 CREATE TABLE turn_queue(
+                   id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+                   text TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, who TEXT);
+                 INSERT INTO turn_queue(id,thread_id,text,position,created_at,who)
+                   SELECT id,thread_id,text,position,created_at,who FROM turn_queue_old;
+                 DROP TABLE turn_queue_old;
+                 CREATE INDEX turn_queue_thread ON turn_queue(thread_id, position);",
+            )?;
+        }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
         Ok(())
     };
@@ -3580,7 +3633,7 @@ impl Store {
             ] {
                 tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
             }
-            // Its queued turns' modes, kept by queue id: the rows go with the thread, their ids are given out again.
+            // Its queued turns' modes, kept by queue id: the rows go with the thread.
             let queued: Vec<i64> = tx
                 .prepare_cached("SELECT id FROM turn_queue WHERE thread_id=?1")?
                 .query_map([g], |r| r.get(0))?
@@ -9346,10 +9399,8 @@ mod tests {
             );
         }
         let fresh = s.queue_add_as(kept, "next", None).unwrap();
-        assert!(
-            own.contains(&fresh.id),
-            "a freed queue id is given out again"
-        );
+        // Schema 59 retires even ids freed by a cascading thread deletion.
+        assert!(own.iter().all(|id| *id < fresh.id));
         assert_eq!(s.queue_take_next(kept).unwrap().unwrap().id, theirs.id);
         assert_eq!(
             s.take_next_mode(kept),
@@ -9385,8 +9436,7 @@ mod tests {
     }
 
     /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
-    /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
-    /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.
+    /// take their own. A person's message never inherits an old origin or mode, and a corrupt record fails closed.
     #[test]
     fn a_queued_turns_origin_goes_with_its_own_row_and_never_to_a_reused_id() {
         use crate::approval::{Mode, Origin};
@@ -9427,8 +9477,20 @@ mod tests {
             )
             .unwrap();
         assert!(s.queue_remove(gone.id).unwrap());
+        // Schema 59 retires the id. Plant pre-upgrade metadata at the next id to keep testing its cleanup.
+        let next = gone.id + 1;
+        s.set_kv(
+            &crate::turnqueue::queue_origin_key(next),
+            &serde_json::to_string(&friend).unwrap(),
+        )
+        .unwrap();
+        s.set_kv(
+            &crate::turnqueue::queue_mode_key(next),
+            &serde_json::to_string(&Mode::Skip).unwrap(),
+        )
+        .unwrap();
         let mine = s.queue_add_as(t, "mine", None).unwrap();
-        assert_eq!(mine.id, gone.id, "the removed row's id is given out again");
+        assert_eq!(mine.id, next);
         let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
         assert_eq!(o, None, "the person's message is nobody else's");
         assert_eq!(s.take_next_mode(t), None, "nor in another's mode");
@@ -10569,6 +10631,36 @@ mod tests {
                 why: Unattributed::NoOrigin
             }
         );
+    }
+
+    #[test]
+    fn upgrading_the_queue_keeps_pending_ids_and_never_recycles_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.db");
+        let s = Store::open(&path).unwrap();
+        let t = s.create_thread("Draft", "claude", None).unwrap();
+        s.conn
+            .execute_batch(
+                "DROP TABLE turn_queue;
+                 CREATE TABLE turn_queue(
+                   id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+                   text TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, who TEXT);
+                 CREATE INDEX turn_queue_thread ON turn_queue(thread_id, position);
+                 PRAGMA user_version=58;",
+            )
+            .unwrap();
+        let first = s.queue_add(t, "Earlier").unwrap();
+        let last = s.queue_add_as(t, "Again", Some("PR watch")).unwrap();
+        let before = s.queue_reorder(t, &[last.id, first.id]).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.queue_list(t).unwrap(), before);
+        assert!(s.queue_remove(last.id).unwrap());
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let repeat = s.queue_add_as(t, "Again", Some("PR watch")).unwrap();
+        assert!(repeat.id > last.id);
+        assert_eq!(s.queue_list(t).unwrap()[0].id, first.id);
     }
 
     const CHAT_TABLES: [&str; 4] = ["thread_seen", "goals", "turn_queue", "turn_next"];

@@ -27,6 +27,7 @@ export type Thread = {
   workspace: string;
   /** Its folder on this computer; empty for a copy of another computer's thread. */
   folder?: string;
+  copy?: boolean;
   /** Its project's identity on every computer: `git:host/owner/repo`, `path:<hash>` for a folder with no remote. */
   repo?: string;
   pinned: boolean;
@@ -62,6 +63,8 @@ export type Model = {
   efforts: string[];
   recommended?: string;
   label?: string;
+  /** Speeds the CLI advertises beyond its own default, by its own ids and names. */
+  speeds?: { id: string; name: string; desc: string }[];
 };
 /** One installed CLI on Settings > Providers: its version against the newest the background check found. */
 export type CliUpdate = {
@@ -748,7 +751,14 @@ type ModelPick = { provider: string; model: string; effort: string };
 export type Defaults = {
   default: (Omit<ModelPick, "effort"> & { effort: string | null }) | null;
   efforts: Record<string, string>;
+  /** The speed picked per `provider/model`, only one the model advertises now. */
+  speeds?: Record<string, string>;
 };
+/** The speed picked for `m` on this computer, while its CLI still advertises it; "" is the CLI's own default. */
+export function keptSpeed(defaults: Defaults | undefined, p: Provider, m: Model): string {
+  const id = defaults?.speeds?.[p.id + "/" + m.id] || "";
+  return m.speeds?.some((s) => s.id === id) ? id : "";
+}
 type SearchResult = {
   threads: Thread[];
   pilots: Pilot[];
@@ -1131,6 +1141,7 @@ export interface DesktopRpc {
   changes: [ProjectScope, Change[]];
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
+  owner_folder: [{ thread: string; machine_key: string }, string | null];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
   output_handler_roots: [NoArgs, string[]];
   output_file: [OutputRef, DesktopRpc["file_locate"][1] & { root: string; stored?: boolean }];
@@ -1717,6 +1728,10 @@ export interface DesktopRpc {
   v2_mesh_threads: [NoArgs, Data];
   v2_set_model_effort: [
     { provider: string; model: string; effort: string },
+    null,
+  ];
+  v2_set_model_speed: [
+    { provider: string; model: string; speed: string; machine?: string; thread_id?: string },
     null,
   ];
   workspace_link_project: [

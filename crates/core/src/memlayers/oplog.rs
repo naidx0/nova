@@ -545,6 +545,7 @@ END;"
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
+const LINKED_CONVERSATIONS: &str = "sync.linked_conversations";
 
 /// `app_kv` flag written by [`crate::store::Store::set_auto_thread_backfill`]. Missing or anything but `"1"`
 /// means off, so a rebuild cannot dump every local thread when a device links.
@@ -675,36 +676,23 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     }))
 }
 
-/// The newest `thread` op of thread `uid`: its body as logged and as read.
+/// The newest `thread` op of thread `uid`: its hash, state and writer.
 fn newest_thread(
     c: &rusqlite::Connection,
     uid: &str,
 ) -> rusqlite::Result<Option<(String, ThreadBody, String)>> {
-    Ok(c
-        .prepare_cached(
-            "SELECT body, device FROM mem_ops WHERE uid=?1 AND kind='thread' ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
-        )?
-        .query_row([uid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .optional()?
-        .map(|(b, by)| {
-            let t = crate::json_from_str(&b).unwrap_or_default();
-            (b, t, by)
-        }))
-}
-
-/// Parent `uid`'s newest `thread` op as logged, when it is newer than child `child`'s newest.
-fn newer_parent(
-    c: &rusqlite::Connection,
-    uid: &str,
-    child: &str,
-) -> rusqlite::Result<Option<String>> {
     c.prepare_cached(
-        "SELECT p.body FROM mem_ops p WHERE p.uid=?1 AND p.kind='thread'
-           AND (p.hlc, p.device, p.seq) > (SELECT k.hlc, k.device, k.seq FROM mem_ops k WHERE k.uid=?2 AND k.kind='thread'
-                                           ORDER BY k.hlc DESC, k.device DESC, k.seq DESC LIMIT 1)
-         ORDER BY p.hlc DESC, p.device DESC, p.seq DESC LIMIT 1",
+        "SELECT hash, body, device FROM mem_ops WHERE uid=?1 AND kind='thread'
+         ORDER BY hlc DESC, device DESC, seq DESC LIMIT 1",
     )?
-    .query_row([uid, child], |r| r.get(0))
+    .query_row([uid], |r| {
+        let body: String = r.get(1)?;
+        Ok((
+            r.get(0)?,
+            crate::json_from_str(&body).unwrap_or_default(),
+            r.get(2)?,
+        ))
+    })
     .optional()
 }
 
@@ -715,8 +703,16 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
         .query_row([AUTO_THREAD_BACKFILL], |r| r.get(0))
         .optional()?;
-    // Missing key is off: a store that never opted in does not scan every thread into the log.
-    thread_pending_with(c, on.as_deref() == Some("1"))
+    if on.as_deref() == Some("1") {
+        return thread_pending_with(c, true);
+    }
+    // A fold may run between the sync worker's passes or while disconnected.
+    if c.prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
+        .exists([LINKED_CONVERSATIONS])?
+    {
+        log_thread_changes(c, crate::store::linked_conversations(c)?)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn thread_pending_with(
@@ -734,26 +730,31 @@ pub(crate) fn thread_pending_with(
     if !ready {
         return Ok(());
     }
+    mark_initial_threads(c)?;
+    let dirty: Vec<i64> = c
+        .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    log_thread_changes(c, dirty)
+}
+
+fn mark_initial_threads(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     let backfilled = c
         .prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
         .exists([THREADS_BACKFILLED])?;
     if !backfilled {
         let me = device(c)?;
-        // Threads whose messages only other computers logged came from them: the first to log one owns it.
-        let (mut mine, mut theirs) = (HashSet::new(), BTreeMap::new());
+        // A reply from this computer does not make it the author of an older conversation.
+        let mut authors = BTreeMap::new();
         let mut st = c.prepare(
-            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc",
+            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc, device, seq",
         )?;
         let rows = st.query_map([LOCAL], |r| {
             Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {
             if let (Some(uid), by) = row? {
-                if by == me {
-                    mine.insert(uid);
-                } else {
-                    theirs.entry(uid).or_insert(by);
-                }
+                authors.entry(uid).or_insert(by);
             }
         }
         let threads: Vec<(i64, Option<String>)> = c
@@ -764,9 +765,7 @@ pub(crate) fn thread_pending_with(
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (id, uid) in threads {
-            let came = uid
-                .filter(|u| !mine.contains(u))
-                .and_then(|u| theirs.get(&u));
+            let came = uid.and_then(|u| authors.get(&u)).filter(|by| *by != &me);
             match came {
                 // A Pilot's DM is every computer's own.
                 Some(_) if dm_pilot(c, id)?.is_some() => {}
@@ -789,10 +788,10 @@ pub(crate) fn thread_pending_with(
             [THREADS_BACKFILLED],
         )?;
     }
-    let dirty: Vec<i64> = c
-        .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    Ok(())
+}
+
+fn log_thread_changes(c: &rusqlite::Connection, dirty: Vec<i64>) -> rusqlite::Result<()> {
     for id in dirty {
         c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
         let Some(b) = thread_body(c, id)? else {
@@ -847,6 +846,7 @@ pub(crate) fn bind_thread(c: &rusqlite::Connection, id: i64, uid: &str) -> rusql
         "INSERT OR REPLACE INTO sync_uids(kind,local,uid) VALUES('thread',?1,?2),('chat',?1,?2)",
         params![id.to_string(), uid],
     )?;
+    attach_waiting(c, uid, id)?;
     rebind_chat_notes(c, uid, id)
 }
 
@@ -996,6 +996,7 @@ fn home(
                 "INSERT INTO sync_dm_alias(uid, thread_id) VALUES(?1,?2)",
                 params![uid, own],
             )?;
+            attach_waiting(c, uid, own)?;
             rebind_chat_notes(c, uid, own)?;
             own
         }
@@ -1073,7 +1074,7 @@ pub(crate) fn not_dropped(col: &str) -> String {
 /// The mark that an older store's owners were read off its log ([`owners_on_open`]).
 const OWNERS_READ: &str = "sync.owners";
 
-/// The owner table's columns an older store gains on open (`key`, `guess`) and, once, its owners read off the log
+/// The owner table's extra columns on open, including the operation a local edit was based on and, once, its owners read off the log
 /// ([`owners_from_log`]), in one savepoint and marked done by a mark of their own: a stop between them (a crash, a busy
 /// store the app and the daemon both open) leaves none of it done, and the next open does all of it.
 pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -1084,6 +1085,7 @@ pub(crate) fn owners_on_open(c: &rusqlite::Connection) -> rusqlite::Result<()> {
             ("key", "TEXT"),
             ("guess", "INTEGER"),
             ("dropped", "INTEGER"),
+            ("local_base_hash", "TEXT"),
         ] {
             if !c
                 .prepare("SELECT 1 FROM pragma_table_info('sync_thread_owner') WHERE name=?1")?
@@ -1165,10 +1167,15 @@ pub(crate) fn owners_from_log(c: &rusqlite::Connection) -> rusqlite::Result<()> 
 /// One `thread` op onto the threads table. Only the newest of its uid lands, so a replay never brings back an old state;
 /// its owner is folded apart ([`fold_owner`]), so an older op that names one still counts under a newer one that does
 /// not.
-fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Result<()> {
+fn thread_fold(
+    c: &rusqlite::Connection,
+    uid: &str,
+    body: &str,
+    hash: &str,
+) -> rusqlite::Result<()> {
     let b: ThreadBody = crate::json_from_str(body).unwrap_or_default();
     let newest = newest_thread(c, uid)?;
-    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(body) {
+    if newest.as_ref().map(|(n, ..)| n.as_str()) != Some(hash) {
         if let (Some(_), Some(id), Some((_, n, _))) = (&b.origin, mapped(c, uid)?, &newest) {
             fold_owner(c, uid, id, n.dm.is_some())?;
         }
@@ -1185,6 +1192,11 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
     };
     // Whose it is: another computer's (a copy here), or this one's own coming back.
     fold_owner(c, uid, id, b.dm.is_some())?;
+    if c.prepare_cached("SELECT 1 FROM sync_thread_owner WHERE id=?1 AND local_base_hash=?2")?
+        .exists(params![id, hash])?
+    {
+        return Ok(());
+    }
     let text = |s: &str| Some(s.to_string()).filter(|s| !s.is_empty());
     let kind = Some(b.kind.clone()).filter(|k| crate::store::THREAD_KINDS.contains(&k.as_str()));
     let topic = Some(b.topic.clone()).filter(|t| crate::naming::is_topic(t));
@@ -1203,32 +1215,55 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             )?;
         }
     }
-    // A side thread keeps the parent it was made under, and is placed as one made under it is (unless it was put
-    // elsewhere by hand). A parent not made here yet whose newest op is newer than the side thread's (it folds later
-    // in this pass) is made from that op first; each step up is to a newer op, so this ends. One whose newest op is
-    // older folded here before, so it was deleted here and stays deleted. One the log does not hold yet leaves it a
-    // thread of its own until a fold finds both (the parent's first op is the older, so it folds the log again).
+    // Linked conversations travel on their first message. A side thread can speak before its
+    // parent does, so remember the link without asking the sender to publish an empty draft.
+    c.execute("DELETE FROM sync_waiting_parent WHERE child=?1", [id])?;
     if let Some(p) = b.parent.as_deref() {
-        let mut parent = mapped(c, p)?;
-        if parent.is_none() {
-            if let Some(body) = newer_parent(c, p, uid)? {
-                thread_fold(c, p, &body)?;
-                parent = mapped(c, p)?;
-            }
-        }
-        if let Some(parent) = parent.filter(|&p| p != id) {
-            // Where it was put as a thread of its own; one put elsewhere by hand keeps its place.
-            let was = crate::workspaces::placed_alone(c, id)?;
-            let set = c.execute(
-                "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
-                [id, parent],
+        if let Some(parent) = mapped(c, p)? {
+            attach_side(c, id, parent)?;
+        } else {
+            c.execute(
+                "INSERT INTO sync_waiting_parent(child,parent) SELECT ?1,?2
+                 WHERE NOT EXISTS(SELECT 1 FROM sync_thread_gone WHERE uid=?2)",
+                params![id, p],
             )?;
-            if let (1.., Some(was)) = (set, was) {
-                crate::workspaces::place_again(c, id, &was)?;
-            }
         }
     }
     c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
+    Ok(())
+}
+
+/// A message or a thread op just gave this parent a local id. Preserve any pending local edits on
+/// the children, but do not echo a change made by the fold itself.
+fn attach_waiting(c: &rusqlite::Connection, uid: &str, parent: i64) -> rusqlite::Result<()> {
+    let children = c
+        .prepare_cached("DELETE FROM sync_waiting_parent WHERE parent=?1 RETURNING child")?
+        .query_map([uid], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in children {
+        let dirty = c
+            .prepare_cached("SELECT 1 FROM sync_threads_dirty WHERE id=?1")?
+            .exists([id])?;
+        attach_side(c, id, parent)?;
+        if !dirty {
+            c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+fn attach_side(c: &rusqlite::Connection, id: i64, parent: i64) -> rusqlite::Result<()> {
+    if crate::store::would_cycle(c, id, parent)? {
+        return Ok(());
+    }
+    let was = crate::workspaces::placed_alone(c, id)?;
+    let set = c.execute(
+        "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
+        [id, parent],
+    )?;
+    if let (1.., Some(was)) = (set, was) {
+        crate::workspaces::place_again(c, id, &was)?;
+    }
     Ok(())
 }
 
@@ -2010,6 +2045,7 @@ impl Fold {
         uid: &str,
         kind: &str,
         body: &str,
+        hash: &str,
     ) -> rusqlite::Result<()> {
         if self.gone.contains(uid) {
             return Ok(());
@@ -2036,7 +2072,7 @@ impl Fold {
             return Ok(());
         }
         if kind == "thread" {
-            return thread_fold(c, uid, body);
+            return thread_fold(c, uid, body, hash);
         }
         if kind == "pilot" {
             return pilot_fold(c, uid, body);
@@ -2286,10 +2322,10 @@ pub(crate) fn rebuild_from(
         }
         None => 0,
     };
-    for (uid, kind, body, _) in &ops[start..] {
+    for (uid, kind, body, hash) in &ops[start..] {
         #[cfg(test)]
         STEPS.with(|n| n.set(n.get() + 1));
-        f.step(c, uid, kind, body)?;
+        f.step(c, uid, kind, body, hash)?;
     }
     c.execute(
         "INSERT OR REPLACE INTO app_kv(key,value) VALUES(?1,'1')",
@@ -2560,6 +2596,25 @@ impl Store {
         Ok((rows, more && from.is_some()))
     }
 
+    /// Offer the state of this computer's conversations whose messages already travel. A draft
+    /// stays dirty until its first message. A received copy never publishes itself as a local thread.
+    pub fn log_linked_conversations(&self) -> Result<(), String> {
+        if self.auto_thread_backfill {
+            return Ok(());
+        }
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(db)?;
+        mark_initial_threads(&tx).map_err(db)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,'1')",
+            [LINKED_CONVERSATIONS],
+        )
+        .map_err(db)?;
+        let dirty = crate::store::linked_conversations(&tx).map_err(db)?;
+        log_thread_changes(&tx, dirty).map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
     /// The highest `seq` held of each device (the `local` chain is never offered).
     pub fn mem_vector(&self) -> Result<BTreeMap<String, i64>, String> {
         // A thread changed here joins this device's chain first, so the vector offers it.
@@ -2697,7 +2752,7 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
-        thread_pending_with(&tx, self.auto_thread_backfill).map_err(db)?;
+        thread_pending(&tx).map_err(db)?;
         let mut ops = ops.to_vec();
         crate::sort::by(&mut ops, &|a, b| {
             (&a.device, a.seq).cmp(&(&b.device, b.seq))
@@ -2813,7 +2868,7 @@ impl Store {
                             .map_err(db)?,
                         false => o.body.clone(),
                     };
-                    f.step(&tx, &o.uid, &o.kind, &body).map_err(db)?;
+                    f.step(&tx, &o.uid, &o.kind, &body, &o.hash).map_err(db)?;
                 }
             } else {
                 rebuild_from(&tx, trust).map_err(db)?;

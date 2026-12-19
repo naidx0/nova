@@ -424,9 +424,10 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
         "memory_recalled" => json!(api.memory_recalled(get(p, "thread_id")?)?),
         "memory_restore" => json!(api.memory_restore(get(p, "id")?)?),
         "memory_scan_secrets" => json!(Api::memory_scan_secrets(get(p, "body")?)),
-        "models_refresh" => json!(block_on(
-            api.models_refresh(get(p, "force")?, get(p, "providers")?)
-        )?),
+        "models_refresh" => {
+            let ids = crate::views::refresh_providers(api, get(p, "providers")?)?;
+            json!(block_on(api.models_refresh(get(p, "force")?, Some(ids)))?)
+        }
         "name_thread" => json!(block_on(api.name_thread(
             get(p, "thread_id")?,
             get(p, "prompt")?,
@@ -798,6 +799,18 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             api.v2_set_model_effort(get(p, "provider")?, get(p, "model")?, get(p, "effort")?)?;
             Value::Null
         }
+        "v2_set_model_speed" => {
+            if get::<Option<String>>(p, "machine")?.is_some_and(|m| m != "local") {
+                return Err("Choose a speed in a local chat.".into());
+            }
+            api.v2_set_model_speed(
+                get(p, "provider")?,
+                get(p, "model")?,
+                get(p, "speed")?,
+                get(p, "thread_id")?,
+            )?;
+            Value::Null
+        }
         "workspace_link_project" => json!(api.workspace_link_project(
             get(p, "workspace")?,
             get(p, "by")?,
@@ -852,10 +865,8 @@ fn research_ipc_keeps_command_arguments_out_of_witness_calls() {
     }
 }
 
-/// The app marks a channel or Pilot seen up to the row it showed: a message that came after that read stays unread.
 #[cfg(test)]
-#[test]
-fn seen_marks_only_up_to_the_row_the_screen_showed() {
+fn test_api() -> (tempfile::TempDir, Arc<Api>) {
     let dir = tempfile::tempdir().unwrap();
     let (hub, _) = sequence_core::approval::ApprovalHub::new(sequence_core::approval::Mode::Ask);
     let api = Arc::new(Api {
@@ -869,6 +880,70 @@ fn seen_marks_only_up_to_the_row_the_screen_showed() {
         events: Arc::new(seq_shell::NoEvents),
         live: Default::default(),
     });
+    (dir, api)
+}
+
+#[cfg(test)]
+#[test]
+fn remote_pickers_cannot_clear_a_local_speed() {
+    let (_dir, api) = test_api();
+    let (here, away) = {
+        let s = api.store.lock().unwrap();
+        let here = s.create_thread("Here", "claude", None).unwrap();
+        let away = s.create_thread("Away", "claude", None).unwrap();
+        s.resolve_or_create_room(
+            away,
+            None,
+            sequence_core::ids::RoomKind::CodeThread,
+            Some("offline"),
+            None,
+        )
+        .unwrap();
+        (here, away)
+    };
+    let clear = |machine: &str, thread: Option<i64>| {
+        dispatch(
+            &api,
+            "v2_set_model_speed",
+            &json!({"machine":machine, "thread_id":thread.map(|id| id.to_string()), "provider":"claude", "model":"opus", "speed":""}),
+        )
+    };
+    assert!(clear("local", Some(here)).is_ok());
+    let saved = r#"{"claude/opus":"fast"}"#;
+    api.store
+        .lock()
+        .unwrap()
+        .set_kv("v2.model_speeds", saved)
+        .unwrap();
+    assert!(clear("offline", None).is_err());
+    assert!(clear("local", Some(away)).is_err());
+    assert!(clear("local", Some(-1)).is_err());
+    assert_eq!(
+        api.store
+            .lock()
+            .unwrap()
+            .kv("v2.model_speeds")
+            .unwrap()
+            .as_deref(),
+        Some(saved)
+    );
+    clear("local", Some(here)).unwrap();
+    assert_eq!(
+        api.store
+            .lock()
+            .unwrap()
+            .kv("v2.model_speeds")
+            .unwrap()
+            .as_deref(),
+        Some("{}")
+    );
+}
+
+/// The app marks a channel or Pilot seen up to the row it showed: a message that came after that read stays unread.
+#[cfg(test)]
+#[test]
+fn seen_marks_only_up_to_the_row_the_screen_showed() {
+    let (_dir, api) = test_api();
     let (t, shown) = {
         let s = api.store.lock().unwrap();
         let t = s.create_thread("general", "", None).unwrap();

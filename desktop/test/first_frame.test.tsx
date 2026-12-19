@@ -113,6 +113,7 @@ before(async () => {
       if (op === "cli_updates") return [];
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
+      if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
       if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
@@ -132,7 +133,7 @@ before(async () => {
         await global.detailGate;
         return { detail: { thread_id: "1", seat: {agent:"claude", model:"two"} }, messages: [] };
       }
-      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: [] };
+      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: global.messages || [] };
       if (op === "detail") return new Promise(() => {});
       if (op === "changes") return [];
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
@@ -726,15 +727,18 @@ async function remoteComposer(t: TestContext) {
   await app.evaluate(() => {
     const engine = globalThis as any;
     engine.hosts = [
+      { key: "pine", name: "Pine", online: false, providers: [{ id: "claude" }] },
       { key: "unreported", name: "Studio", online: true },
       { key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] },
     ];
+    const speeds = [{ id: "fast", name: "Fast", desc: "Higher rate" }];
     engine.catalog = { configured: ["codex"], providers: [
-      { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: [] }] },
-      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"] }, { id: "three", name: "Three", efforts: ["high"] }] },
+      { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: ["high"], speeds }] },
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"], speeds }, { id: "three", name: "Three", efforts: ["high"], speeds }] },
     ], defaults: { efforts: {} } };
     engine.detailGate = Promise.resolve();
     engine.startEngine([
+      { id: "3", title: "Offline", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "pine", machine_name: "Pine" },
       { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
       { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
     ]);
@@ -747,6 +751,31 @@ async function remoteComposer(t: TestContext) {
   };
   return { ...view, model, target };
 }
+
+test("only a local picker can write a speed, including when a remote thread is offline", async t => {
+  const { app, page, model, target } = await remoteComposer(t);
+  const speed = page.getByRole("radiogroup", { name: "Speed" });
+  const writes = () => app.evaluate(() => (globalThis as any).speedWrites);
+  await model.click();
+  // A hidden Windows window can deliver its first stable frame well after the picker opens.
+  await page.waitForFunction(() => document.querySelector(".picker")?.getAnimations().length === 0);
+  await speed.getByRole("radio", { name: /Fast/ }).click({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+  const local = [{ provider: "codex", model: "other", speed: "fast", machine: "local", thread_id: undefined }];
+  assert.deepEqual(await writes(), local);
+  for (const name of ["Birch", "Remote", "Offline"]) {
+    if (name === "Birch") await target(name);
+    else {
+      await page.locator(".threadLink").getByText(name, { exact: true }).click();
+      await page.locator("header").getByText(name, { exact: true }).waitFor();
+    }
+    await model.filter({ hasText: "Two" }).click({ timeout: 3000 });
+    await page.locator(".picker .pickModel").waitFor({ timeout: 3000 });
+    assert.equal(await speed.count(), 0, name);
+    await page.keyboard.press("Escape");
+    assert.deepEqual(await writes(), local);
+  }
+});
 
 test("new remote sends use only the host offers and leave local choices alone", async t => {
   const { app, page, box, model, target } = await remoteComposer(t);
@@ -1185,6 +1214,43 @@ test("an import that adds nothing and fails on some says so in a notice", async 
   await dialog.getByText("Import 1 project").click();
   await dialog.waitFor({state:"detached"});
   await page.locator("[data-sonner-toast]").filter({hasText:"Couldn’t import 1"}).waitFor();
+});
+
+test("an inline comparison follows the width of its frame and keeps the active control", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    const html = '<section class="grid2"><div><h4>Direct lookup</h4><p class="metric">276/276</p>' +
+      '<label>Examples <input type="range" name="n" min="1" max="10" step="1" value="4"/></label></div>' +
+      '<div><h4>Ranked lookup</h4><p class="metric">272/276</p><p>Four places needed a second choice.</p></div>' +
+      '<div><h4>Manual review</h4><p>All examples checked.</p></div></section>';
+    engine.messages = [
+      { id: 1, role: "user", kind: "text", body: "Compare the two runs" },
+      { id: 2, role: "agent", kind: "widget", body: JSON.stringify({ type: "widget", kind: "inline",
+        data: { v: 1, title: "First-choice accuracy", html } }) },
+    ];
+    engine.startEngine([{ id: "1", title: "Lookup", workspace: "Studio", folder: "/studio", status: "Idle" }]);
+  });
+  await page.locator(".threadLink").getByText("Lookup", { exact: true }).click();
+  const host = page.locator(".genui");
+  const frame = host.frameLocator("iframe");
+  const slider = frame.getByRole("slider");
+  await slider.press("ArrowRight");
+  const inner = await (await host.locator("iframe").elementHandle())?.contentFrame();
+  assert.ok(inner);
+  for (const width of [680, 330, 680, 1200]) {
+    await host.evaluate((el, w) => { el.style.width = w + "px"; }, width);
+    // On macOS the sandbox can still have the previous viewport after its host resizes.
+    await inner.waitForFunction(w => window.innerWidth === w, width, { polling: 25 });
+    const layout = await frame.locator(".grid2").evaluate(el => {
+      const [a, b, third] = Array.from(el.children, c => c.getBoundingClientRect());
+      return { across: a.top === b.top && a.right < b.left, stacked: a.bottom < b.top && a.left === b.left,
+        fits: el.scrollWidth <= el.clientWidth, nextRow: third.top > b.bottom && third.left === a.left };
+    });
+    assert.deepEqual(layout, { across: width !== 330, stacked: width === 330, fits: true, nextRow: true });
+    assert.equal(await slider.inputValue(), "5");
+  }
 });
 
 test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {

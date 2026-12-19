@@ -51,15 +51,49 @@ export function PickHead({ level, model, mode, modes, showModes, list, reset, tr
     </div>
   );
 }
-// The composer and Pilot editor share the picker. Only the composer changes account defaults.
+// The speeds a model's CLI advertises, after Default (the CLI's own speed), each with what it does and costs.
+export function Speeds({ speeds, value, pick }: {
+  speeds: NonNullable<Model["speeds"]>;
+  value: string;
+  pick: (id: string) => void;
+}) {
+  const rows = [{ id: "", name: "Default", desc: "The CLI's own speed" }, ...speeds];
+  return (
+    <>
+      <h4>Speed</h4>
+      <div className="speedSlots" role="radiogroup" aria-label="Speed">
+        {rows.map((s) => (
+          <button
+            key={s.id || "default"}
+            type="button"
+            className="item"
+            role="radio"
+            aria-checked={s.id === value}
+            data-current={s.id === value || undefined}
+            onClick={() => s.id !== value && pick(s.id)}
+          >
+            <span className="itemText">
+              <span className="truncate">{s.name}</span>
+              {s.desc && <small className="truncate">{s.desc}</small>}
+            </span>
+            {s.id === value && <Check className="itemCheck" />}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+// The composer and Pilot editor share the picker. Only the composer changes account defaults and picks a speed.
 export function ModelPicker({
   provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
-  mode, moding = false, showModes = () => {}, modeTrigger, children,
+  mode, moding = false, showModes = () => {}, modeTrigger, children, speed = "", pickSpeed,
 }: {
   provider?: Provider;
   providers: Provider[];
   model?: Model;
   effort: string;
+  speed?: string;
+  pickSpeed?: (id: string) => void;
   selectModel: (p: Provider, m: Model, effort?: string) => void;
   close: () => void;
   at?: Point;
@@ -167,6 +201,9 @@ export function ModelPicker({
             />
             {children ? children : (model?.efforts.length ?? 0) > 1 && (
               <Effort levels={model.efforts} value={effort} pick={(e) => selectModel(provider, model, e)} />
+            )}
+            {!children && pickSpeed && !!model.speeds?.length && (
+              <Speeds speeds={model.speeds} value={speed} pick={pickSpeed} />
             )}
           </>
         )}

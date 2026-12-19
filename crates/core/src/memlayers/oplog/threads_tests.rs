@@ -916,7 +916,15 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
             .collect();
         assert_eq!(
             columns,
-            ["id", "device", "project", "key", "guess", "dropped"]
+            [
+                "id",
+                "device",
+                "project",
+                "key",
+                "guess",
+                "dropped",
+                "local_base_hash"
+            ]
         );
         let device: String = s
             .conn
@@ -926,6 +934,140 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
             .unwrap();
         assert_eq!(device, "pc");
     }
+}
+
+#[test]
+fn linked_side_thread_finds_its_parent_after_a_later_batch() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let parent = pc.create_thread("Plan", "codex", None).unwrap();
+    let side = pc.create_thread("Check", "codex", Some(parent)).unwrap();
+    pc.create_thread("Private draft", "codex", None).unwrap();
+    pc.add_message(side, "user", "text", "verify").unwrap();
+    pc.set_thread_settled(side, true, 1234).unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Check");
+    assert_eq!(thread_count(&mac), 1, "neither empty thread travelled");
+    assert_eq!(tree(&mac, &["Check"])[0].1, None);
+    let owner = mac.thread_owner(copy).unwrap().unwrap().device;
+
+    pc.add_message(parent, "agent", "text", "done").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let check = || {
+        assert_eq!(thread_count(&mac), 2, "the unrelated draft stayed private");
+        assert_eq!(tree(&mac, &["Check"])[0].1.as_deref(), Some("Plan"));
+        assert_eq!(mac.thread_marks().unwrap()[&copy].settled_at, Some(1234));
+        assert_eq!(mac.thread_owner(copy).unwrap().unwrap().device, owner);
+    };
+    check();
+    mac.mem_rebuild().unwrap();
+    check();
+    assert_eq!(sync(&mac, &pc), 0, "attaching the copy did not echo it");
+}
+
+#[test]
+fn linked_side_threads_cannot_become_each_others_ancestors() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    for (uid, parent) in [("A", "B"), ("B", "A")] {
+        let body = json!({"title": uid, "agent": "codex", "kind": "chat", "parent": parent});
+        super::append(&pc.conn, uid, false, "thread", body.to_string()).unwrap();
+        sync(&pc, &mac);
+    }
+    let roots = || {
+        tree(&mac, &["A", "B"])
+            .iter()
+            .filter(|t| t.1.is_none())
+            .count()
+    };
+    assert_eq!(roots(), 1);
+    mac.mem_rebuild().unwrap();
+    assert_eq!(roots(), 1);
+}
+
+#[test]
+fn linked_profile_preserves_a_local_settlement_across_replay_before_the_next_wake() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("Review", "codex", None).unwrap();
+    s.add_message(t, "user", "text", "check").unwrap();
+    s.log_linked_conversations().unwrap();
+    s.set_thread_settled(t, true, 1234).unwrap();
+    s.mem_rebuild().unwrap();
+    assert_eq!(s.thread_marks().unwrap()[&t].settled_at, Some(1234));
+}
+
+#[test]
+fn linked_copy_keeps_local_edits_until_its_owner_changes_it() {
+    let pc = Store::memory_db().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("receiver.db");
+    let mac = Store::open(&path).unwrap();
+    let t = pc.create_thread("Review", "codex", None).unwrap();
+    pc.add_message(t, "user", "text", "check").unwrap();
+    pc.log_linked_conversations().unwrap();
+    mac.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Review");
+    mac.set_thread_settled(copy, true, 1234).unwrap();
+    mac.set_thread_pinned(copy, true).unwrap();
+    mac.rename_thread(copy, "Read later").unwrap();
+    let local = state(&mac, copy);
+
+    mac.mem_rebuild().unwrap();
+    assert_eq!(state(&mac, copy), local);
+    mac.log_linked_conversations().unwrap();
+    drop(mac);
+    let mac = Store::open(&path).unwrap();
+    mac.mem_rebuild().unwrap();
+    assert_eq!(state(&mac, copy), local);
+    assert_eq!(sync(&mac, &pc), 0, "the copy never published its edits");
+    assert_eq!(
+        mac.thread_owner(copy).unwrap().unwrap().device,
+        pc.mem_device().unwrap()
+    );
+
+    // A new operation counts even when the owner changed the title back while offline.
+    pc.rename_thread(t, "Final review").unwrap();
+    pc.log_linked_conversations().unwrap();
+    pc.rename_thread(t, "Review").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    assert_eq!(state(&mac, copy), state(&pc, t));
+
+    // A pending edit must not hide a new owner change arriving before the next wake.
+    mac.set_thread_pinned(copy, true).unwrap();
+    pc.rename_thread(t, "Approved").unwrap();
+    pc.log_linked_conversations().unwrap();
+    sync(&pc, &mac);
+    assert_eq!(state(&mac, copy), state(&pc, t));
+    mac.mem_rebuild().unwrap();
+    assert_eq!(state(&mac, copy), state(&pc, t));
+}
+
+#[test]
+fn linked_profile_keeps_the_legacy_author_even_after_a_local_reply() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let t = pc.create_thread("Review", "codex", None).unwrap();
+    pc.add_message(t, "user", "text", "check").unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Review");
+    mac.conn
+        .execute_batch("DELETE FROM sync_thread_owner")
+        .unwrap();
+    mac.add_message(copy, "user", "text", "reply").unwrap();
+    mac.log_linked_conversations().unwrap();
+    assert_eq!(
+        mac.thread_owner(copy).unwrap().map(|o| o.device),
+        Some(pc.mem_device().unwrap())
+    );
+    assert!(mac
+        .mem_ops_since(&mac.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .all(|op| op.kind != "thread"));
 }
 
 /// A Mac took the PC's threads before thread state travelled. A copy made from the PC's messages alone, and one the

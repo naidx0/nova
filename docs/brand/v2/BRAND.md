@@ -191,6 +191,10 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
   -0.03em at 22 px, -0.04em at 26 px. Geist Mono is never tightened; uppercase mono opens to +0.06em.
 - Numbers that change or line up in columns use `font-variant-numeric: tabular-nums` (the body sets it).
 - Both fonts ship with the app and load with `font-display: block`, so text never flashes in a fallback face.
+- **Tables in a reply** read as rows: a hairline between rows, a stronger one under a 500 weight header, text from
+  the column's edge, wrapping between words. Two or more short tables under headings of one level, one after another,
+  share a row in pairs while the reply gives each its reading width, and stack when it is narrower. Prose, a lone table and a
+  table of 5 or more columns, more than 12 rows or long text keep the column.
 - **No middle dots (U+00B7)** in code, docs, CSS or copy. Separate with a gap; use `/` for a path.
   `crates/seq-guards/tests/no_middle_dot.rs` enforces it.
 
@@ -206,6 +210,10 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | A model's name | `.waitingOn .model` | `font: var(--f12) var(--mono)` |
 | Inline code | `code` | `background: var(--s1)`, `border-radius: 5px` |
 | Inline code in a reply | `article :not(pre) > code` | `font-size: 0.86em`, `box-shadow: inset 0 0 0 1px var(--line)` |
+| A table in a reply | `article table` | `max-width: 100%`, `overflow: auto`, `font-size: var(--f14)`, `line-height: 1.5` |
+| Its rows: hairlines, no grid | `article td` | `border-bottom: var(--hairline) solid var(--line)`, `vertical-align: top`, `overflow-wrap: break-word` |
+| Its header | `article th` | `font-weight: 500`, `color: var(--t2)`, `border-bottom-color: var(--line2)` |
+| Short tables under sibling headings | `article .mdTables` | `display: grid`, `grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--tables-min), 50% - var(--space-16))), 1fr))` |
 
 ## Colour
 
@@ -334,7 +342,8 @@ Never recolour it with an accent, stretch it or add effects.
 - **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
   in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
   step stand as the reply under the run, and the line under them keeps the clock. When the turn ends the run folds to
-  one "Worked for" line that opens to all of it, and the last words show once, as the reply.
+  one "Worked for" line that opens to all of it, and the last words show once, as the reply. Previews and cards the
+  turn shows stay out of the fold, in their place before or among the reply's words.
 - **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.

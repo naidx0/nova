@@ -1,5 +1,6 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
+import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -79,30 +80,25 @@ export function Approval({
     if (missing) (missing as HTMLInputElement).reportValidity();
     else go(at + 1);
   };
-  const answer = async (decision: string, answers?: Data) => {
-    await call("answer", {
-      decision,
-      id: q.id,
-      thread: String(q.thread_id),
-      answers,
-    });
-    refresh();
-  };
+  const { answer, busy, error } = useAnswer(String(q.thread_id), q.id, refresh);
   return (
     <form
       className={fields ? "approval ask enter" : "approval"}
+      onKeyDown={preventRepeat}
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy || !last || (vendor && !fields)) return;
+        if (!vendor) return void answer({ decision: "allow" });
         const f = new FormData(e.currentTarget);
-        answer(
-          vendor ? "reply" : "allow",
-          Object.fromEntries(
-            (fields || []).map((v: Data) => [
+        answer({
+          decision: "reply",
+          answers: Object.fromEntries(
+            fields.map((v: Data) => [
               v.id,
               v.type === "picks" ? f.getAll(v.id) : f.get(v.id),
             ]),
           ),
-        );
+        });
       }}
     >
       {fields ? (
@@ -116,7 +112,7 @@ export function Approval({
       {!vendor && question.once && <p>{question.once}</p>}
       {fields ? (
         fields.map((v: Data, i: number) => (
-          <fieldset key={v.id} hidden={i !== at}>
+          <fieldset key={v.id} hidden={i !== at} disabled={busy}>
             <legend>{v.label}</legend>
             {v.options ? (
               v.options.map((o: string) => (
@@ -135,25 +131,26 @@ export function Approval({
             )}
           </fieldset>
         ))
-      ) : !vendor ? (
+      ) : question.device ? null : !vendor ? (
         <pre>{JSON.stringify(q.input, null, 2)}</pre>
       ) : (
         <p>Private answers cannot be entered here.</p>
       )}
+      {error && <p role="alert">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button type="button" onClick={() => answer("deny")}>
+        <button type="button" disabled={busy} onClick={() => answer({ decision: "deny" })}>
           Decline
         </button>
         {!vendor && question.once === null && (
-          <button type="button" onClick={() => answer("always")}>Always allow</button>
+          <button type="button" disabled={busy} onClick={() => answer({ decision: "always" })}>Always allow</button>
         )}
-        {at > 0 && <button type="button" onClick={() => go(at - 1)}>Back</button>}
+        {at > 0 && <button type="button" disabled={busy} onClick={() => go(at - 1)}>Back</button>}
         {last ? (
-          <button disabled={vendor && !fields} className="primary">
+          <button disabled={busy || (vendor && !fields)} className="primary">
             {vendor ? "Send answers" : "Approve"}
           </button>
         ) : (
-          <button type="button" className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
+          <button key="next" type="button" disabled={busy} className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
         )}
       </div>
     </form>

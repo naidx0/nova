@@ -256,7 +256,7 @@ try {
         await page.locator('.overview[data-drawer="open"]').waitFor();
         await page.waitForTimeout(550);
       }
-      if ((name === "picker" || name === "models") && !(await page.locator(".picker").isVisible())) {
+      if ((name === "picker" || name === "picker-speed" || name === "models") && !(await page.locator(".picker").isVisible())) {
         await page.locator(".model").click();
         await page.locator(".effortTrack").waitFor();
         if (name === "models") {
@@ -439,6 +439,40 @@ try {
   assert.match(resting, /^Permissions: /);
   assert.equal(await page.locator(".composeBar [aria-label^=Permissions], .composeBar .modePick").count(), 0);
   await snap("picker");
+  // Speeds come from the CLI: until its models are refreshed the picker offers none. After Settings, Providers,
+  // Refresh models, the model's CLI advertises fast mode, so Speed lists Default (its own) and Fast under the slider;
+  // a pick is kept for that model on this computer, and Default takes it back.
+  assert.equal(await page.getByRole("radiogroup", { name: "Speed" }).count(), 0, "no speeds before discovery");
+  await page.keyboard.press("Escape");
+  await page.locator(".picker").waitFor({ state: "detached" });
+  await click("Settings");
+  await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh models" }).click();
+  await page.getByText(/models from \d+ CLIs?/).waitFor();
+  await click("Close settings");
+  await page.locator(".model").click();
+  await page.locator(".effortTrack").waitFor();
+  const speedGroup = page.getByRole("radiogroup", { name: "Speed" });
+  const speeds = speedGroup.getByRole("radio");
+  assert.deepEqual(
+    await speeds.evaluateAll((radios) => radios.map((r) => r.querySelector(".truncate").textContent)),
+    ["Default", "Fast"],
+  );
+  assert.equal(await speeds.first().getAttribute("aria-checked"), "true");
+  const pick = (await call("models")).defaults.default;
+  await speeds.last().click();
+  await page.waitForFunction(
+    async (key) => (await window.nova.call("models")).defaults.speeds?.[key] === "fast",
+    pick.provider + "/" + pick.model,
+  );
+  await page.locator('.speedSlots [aria-checked="true"]', { hasText: "Fast" }).waitFor();
+  await snap("picker-speed");
+  if (!(await page.locator(".picker").isVisible())) await page.locator(".model").click();
+  await speeds.first().click();
+  await page.waitForFunction(
+    async (key) => !(await window.nova.call("models")).defaults.speeds?.[key],
+    pick.provider + "/" + pick.model,
+  );
   await page.keyboard.press("Escape");
   await page.locator(".picker").waitFor({ state: "detached" });
   // Shift+Tab in the chat box opens the picker on the provider's own modes, one slot each; there it steps.
@@ -1378,12 +1412,17 @@ try {
     await page.locator("textarea").fill("NARRATE UNTIL " + hold);
     await click("Send");
     await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
-    const run = page.locator(".transcript section[data-turn]").last().locator(".steps");
+    // The streamed words can land under the newest turn the thread has loaded before this turn and its steps are in,
+    // so the run read is this request's, once every step and word it said is there.
+    const words = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
+      "Confirmed. One more search"];
+    const run = words.reduce((steps, w) => steps.filter({ hasText: w }),
+      page.locator(".transcript section[data-turn]").filter({ hasText: "NARRATE UNTIL " + hold }).locator(".steps"));
+    await run.waitFor();
     assert.equal(await run.getAttribute("class"), "steps live");
     const said = await run.innerText();
     assert.doesNotMatch(said, /Worked for|\d steps?\n/);
-    const order = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
-      "Confirmed. One more search"].map((words) => said.indexOf(words));
+    const order = words.map((w) => said.indexOf(w));
     assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || n > order[i - 1]), "every step and word in order: " + order);
     await snap("live-work");
     writeFileSync(hold, "");
@@ -1565,6 +1604,46 @@ try {
   rmSync(join(project, "totals.json"));
   await shootMenu(cards.filter({ has: page.locator('[title="totals.json"]') }), "missing-file-menu");
   await shootMenu(launchers.locator(".artifactChipGroup").first(), "chip-menu");
+  // A finished turn that narrated between its steps and then showed previews folds every note into Worked for; the
+  // previews and the answer stay in the open, the answer once.
+  {
+    const ask = "NARRATE, then show the inputs and publish the forecast inline.";
+    await page.locator("textarea").fill(ask);
+    await click("Send");
+    // This request's own turn, once its answer is in and the run has ended.
+    const turn = page.locator(".transcript section[data-turn]").filter({ hasText: ask })
+      .filter({ hasText: "June has the highest projected revenue." });
+    await turn.waitFor();
+    await page.locator(".working").waitFor({ state: "detached" });
+    const run = turn.locator(".steps");
+    assert.equal(await run.getAttribute("class"), "steps");
+    assert.equal(await run.locator(".head").getAttribute("aria-expanded"), "false");
+    const notes = ["Let me look at the folder first.", "Found it: the folder is empty.", "Confirmed. One more search",
+      "The research brief is ready"];
+    // Everything the turn shows outside its run.
+    const shown = await turn.evaluate((el) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = "";
+      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest(".steps")) text += n.data + "\n";
+      return text;
+    });
+    for (const words of notes) assert.ok(!shown.includes(words), "folded away: " + words);
+    assert.equal(shown.split("June has the highest projected revenue.").length - 1, 1, "the answer shows once");
+    assert.ok(!(await run.innerText()).includes("June has the highest"), "the answer is not repeated in the run");
+    // totals.json was removed for the missing-file menu above, so three of the four previews draw.
+    assert.equal(await turn.locator(".inlineFile").count(), 3);
+    const answer = await turn.getByText("June has the highest projected revenue.").boundingBox();
+    assert.ok((await turn.locator(".inlineFile").last().boundingBox()).y < answer.y, "the previews sit before the answer");
+    await run.locator(".head").scrollIntoViewIfNeeded();
+    await snap("worked-for-previews");
+    await run.locator(".head").click();
+    await run.locator('.fold[data-open="true"]').waitFor();
+    const opened = await run.innerText();
+    const order = notes.map((words) => opened.indexOf(words));
+    assert.ok(order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), "every note in order in the fold: " + order);
+    await run.locator(".head").scrollIntoViewIfNeeded();
+    await snap("worked-for-previews-open");
+  }
   await click("Artifacts");
   await shootMenu(page.locator("section").filter({ has: page.getByTitle("File actions") }).first(), "artifacts-menu");
   await click("Usage");

@@ -69,13 +69,14 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect } from "./connect";
+import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
   initial,
   rpc,
   reason,
+  keptSpeed,
   useQuery,
   useLive,
   queries,
@@ -480,10 +481,9 @@ function UsageList({ limits, providers, open }: { limits: Data[]; providers: Pro
 type Mark = { pattern: string; tone: string };
 // A project is known by its folder's name, so its threads and the new-thread line, on any computer, share one mark.
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
-// The folder a thread's file links open against: its own here, else (a copy of another computer's) this computer's
-// folder of the same repository, matched by `repo`, never by a name another repository may share.
-export function rootOf(thread: Thread | undefined, rows: Thread[]) {
-  return thread?.folder || (thread?.repo && rows.find((r) => r.folder && r.repo === thread.repo)?.folder) || undefined;
+// Repository identity groups rows. Only this thread's own local folder can resolve links.
+export function rootOf(thread: Thread | undefined) {
+  return thread?.copy ? undefined : thread?.folder || undefined;
 }
 // Every project has a mark before anyone picks one: its path chooses a tone and a pattern.
 function autoMark(path: string): Mark {
@@ -860,6 +860,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     };
   }) : legacy;
   const current = home.workbench.threads.find((t) => t.id === thread);
+  const hostState = detail.data?.host;
+  const copied = current?.copy && !shared;
+  const targets = link.status?.bound ? destinations(link.rows) : [];
+  const owner = copied ? targets.find(m => m.key === current.machine_key) : undefined;
+  const ownerFolder = useOwnerFolder(copied ? thread : undefined, owner,
+    !!hostState?.online && hostState.thread === thread && !detail.error);
+  const threadHost = useMemo(() => copied && thread
+    ? { thread, online: !!hostState?.online && hostState.thread === thread, folder: ownerFolder }
+    : hostState, [copied, thread, hostState, ownerFolder]);
   const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
   const remote = !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
   const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
@@ -895,7 +904,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       ?.accounts.find((a: Data) => a.is_default);
   const active = sub(provider?.id);
   const usage = useQuery("usage");
-  const targets = link.status?.bound ? destinations(link.rows) : [];
   const [handoff, offer] = useState<{ thread: string; at: Point }>();
   const [sending, transfer] = useState(false);
   const [dismissed, dismiss] = useState<string[]>([]);
@@ -907,7 +915,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // A guest of a shared coding thread has no folder here: its workbench reads the host's through the session.
   const guest = shared === "member";
-  const scope = { thread, project: guest ? undefined : project || home.projects[0]?.path, session: guest || undefined };
+  const scope = { thread, project: guest || copied ? undefined : project || home.projects[0]?.path, session: guest || undefined };
   const head = useQuery<string | null>(
     !guest && (scope.project || thread) ? "branch" : "",
     scope,
@@ -958,7 +966,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // An open thread keeps its folder's files listed, so a file a message names opens in Files. The list is read again
   // when its key moves.
   const listing = fileListing({
-    thread, workspace: current?.workspace, project: scope.project,
+    thread, workspace: copied ? "" : current?.workspace, project: scope.project,
     picking: popup === "Search" || mention?.[1] === "@", changed: changes.data?.length ?? 0,
   });
   const listed = useRef({ key: "", n: 0 });
@@ -1020,6 +1028,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const pilotProvider = pilot && assignedProvider(providers, pilot.agent, prefs.hidden);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
+  const speedModel = coding && !guest && !remote && (!thread || current?.machine_transport === "local")
+    ? model : undefined;
   const sidebar = work || coding;
   const notices = <Toasts theme={theme === "dark" ? "dark" : "light"} />;
   // The width the sidebar opens at, read only when it appears: a default that moved under a drag would re-snap it.
@@ -1422,7 +1432,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : !chosen.online ? hostName + " is offline."
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
-  const ready = !!snapshots.data && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const ready = !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
   const failed = snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
@@ -1568,6 +1578,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
     }
     function row(t: Thread & Data) {
+      const folder = t.copy && thread === t.id ? ownerFolder : undefined;
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
       const diff =
@@ -1629,8 +1640,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             onClick={() => go("Thread", t.id)}
           >
             <span className="rowMeta">
-              <span className="truncate grow">
-                {t.workspace.split(/[\/]/).at(-1)}
+              {t.copy && <FolderOpen />}
+              <span className={"truncate grow" + (folder ? " font-(family-name:--mono)" : "")} title={folder}>
+                {t.copy && thread === t.id ? folder || "Folder unavailable" : t.workspace.split(/[\/]/).at(-1)}
               </span>
               {state !== "Idle" && <span className={"status " + state}>
                 <Status status={state} />
@@ -1933,7 +1945,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     <Follow.Provider value={followLink}>
     <ProjectFiles.Provider value={projectFiles}>
     {/* A thread another computer runs: its pictures come from there. */}
-    <Host.Provider value={detail.data?.host}>
+    <Host.Provider value={threadHost}>
     <div
       className="shell"
       onPointerDown={(e) => {
@@ -2442,7 +2454,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(() => refreshThread(thread), (e) => report(reason(e)))}
                     stopAgent={(id) => void call("stopChild", { thread, id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
                     stopTurn={stop}
-                    root={current ? rootOf(current, rows) : scope.project}
+                    root={current ? rootOf(current) : scope.project}
                   />
                 </>
               )}
@@ -2534,6 +2546,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
+                    speed={speedModel ? keptSpeed(models.data?.defaults, provider, speedModel) : ""}
+                    pickSpeed={speedModel && ((speed) =>
+                      rpc("v2_set_model_speed", {
+                        provider: provider.id, model: speedModel.id, speed,
+                        machine: thread ? current?.machine_transport : machine, thread_id: thread,
+                      }).then(
+                        () => queries.refresh(["models"]),
+                        (e) => notice.background("fail", reason(e)),
+                      )
+                    )}
                     close={() => {
                       menu("");
                       showModes(false);
