@@ -766,6 +766,9 @@ test("a pasted Add a device link adopts its server, signs in, then joins with it
   const { host, until, button, dom } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
   await until(() => !!button(/I already use/), "the two choices");
   await React.act(async () => button(/I already use/)!.click());
+  assert.equal(!!button(/Sign in with GitHub/), false, "a fresh install cannot start discovery");
+  assert.match(host.textContent!, /Add a device, then Copy link/);
+  assert.ok(button(/^Connect$/)!.classList.contains("solid"));
   const field = host.querySelector("input[name=connect]") as HTMLInputElement;
   field.value = `https://${HOST}/add#${INVITE}`;
   await React.act(async () => {
@@ -787,7 +790,30 @@ test("a found Connect server that fails its health check saves nothing and signs
   assert.deepEqual(calls, ["check " + HOST], "nothing saved, no sign-in");
 });
 
-test("the profile menu's sign-in starts the very flow the door's button starts", async (t) => {
+for (const timing of ["already found", "found later"]) {
+  test(`profile sign-in needs confirmation of the named host (${timing})`, async (t) => {
+    const was = bridge;
+    t.after(() => { bridge = was; delete g.nova.connectCheck; });
+    const calls = registry();
+    let discover!: (host: string) => void;
+    function Door() {
+      const [found, set] = React.useState(timing === "already found" ? HOST : undefined);
+      discover = set;
+      return <pages.SignIn server={{ url: null, from: "none", found }} auth="unset" />;
+    }
+    const { host, button } = await mount(t, () => <Panel><Door /></Panel>);
+    // Even a GitHub item from a stale profile menu cannot consent to a discovered address.
+    await React.act(async () => captured.ask("github"));
+    if (timing === "found later") await React.act(async () => discover(HOST));
+    assert.deepEqual(calls, [], "no check, save or sign-in before the named offer is accepted");
+    assert.ok(host.textContent!.includes(HOST));
+    await React.act(async () => button(/Not now/)!.click());
+    assert.deepEqual(calls, []);
+    assert.equal(captured.asked, undefined);
+  });
+}
+
+test("profile sign-in follows the same flow after confirmation of the discovered host", async (t) => {
   const was = bridge;
   t.after(() => { bridge = was; delete g.nova.connectCheck; });
   const flow = async (start: (b: ReturnType<typeof mount> extends Promise<infer M> ? M : never) => Promise<void>) => {
@@ -799,14 +825,17 @@ test("the profile menu's sign-in starts the very flow the door's button starts",
     return calls;
   };
   const door = await flow(async ({ button }) => React.act(async () => button(/Sign in with GitHub/)!.click()));
-  // The menu's item asks Connect for its sign-in, then opens Computers (main.tsx `signIn`).
-  const menu = await flow(async () => React.act(async () => captured.ask("github")));
+  // Changed contract: profile navigation never accepts a server the menu did not name.
+  const menu = await flow(async ({ button }) => {
+    await React.act(async () => captured.ask("github"));
+    await React.act(async () => button(/Sign in with GitHub/)!.click());
+  });
   assert.deepEqual(menu, door);
   const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   const items = app.slice(app.indexOf('<Menu label="Account"'), app.indexOf("</Menu>", app.indexOf('<Menu label="Account"')));
   for (const label of ["Sign in with GitHub", "Sign in", "Finish \\w+ Connect setup"])
     assert.match(items, new RegExp(`label="${label}"[^>]*onClick=\\{signIn\\}`), label);
-  assert.match(app, /const signIn = \(\) => \{\s*link\.ask\("github"\);\s*go\("Machines"\);/);
+  assert.match(app, /const signIn = \(\) => \{\s*const auth = signIns\.error \? undefined : signIns\.data\?\.auth;\s*link\.ask\(auth === undefined \? "open" : menuSignIn\(auth\) === "github" \? "github" : undefined\);\s*go\("Machines"\);/);
 });
 
 test("the joining computer says it joined once, on the Pending to Active edge, and never on a relaunch", async (t) => {

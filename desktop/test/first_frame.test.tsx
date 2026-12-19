@@ -322,6 +322,23 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   assert.deepEqual(await starts(), ["github", "github", "github"]);
 });
 
+for (const provider of ["email", "google"]) test(`Connect profile opens ${provider} without requesting GitHub`, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate((_, method) => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: "https://id.example.test", auth: [method], starts: [] };
+    engine.startEngine();
+  }, provider);
+  await commit();
+  await page.getByTitle("Account", { exact: true }).click();
+  await page.locator(".profileMenu").getByText("Sign in", { exact: true }).click();
+  const sign = page.locator(".connectSign");
+  await sign.getByText(new RegExp("Sign in with " + provider, "i")).waitFor();
+  assert.doesNotMatch(await sign.innerText(), /GitHub/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).registry.starts), []);
+});
+
 // A later computer: another of the person's computers on the same GitHub account uses Connect at HOST. The page
 // leads with one door and one primary; one click adopts, signs in and waits for the other's Allow; once let in, the
 // computer says so once. Each state is shot in both themes for the proof.
