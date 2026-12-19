@@ -217,6 +217,24 @@ test("a routine the store changed on its own shows its notice once, as a quiet l
   assert.doesNotMatch(item({}), /routineNotice/);
 });
 
+test("a saved seven-minute routine accepts edits without changing its interval", () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const pilot = { id: "atlas", name: "Atlas", agent: "claude", routine: routine({ every_minutes: 7 }) };
+  const html = renderToStaticMarkup(
+    <r.RoutineEditor edit="Edit routine" home={{ projects: [], pilots: [pilot] } as any} pilot={pilot as any}
+      refresh={() => {}} form={() => {}} />,
+  );
+  const doc = JSDOM.fragment(html);
+  const minutes = doc.querySelector('[aria-label="Minutes between runs"]');
+  assert.equal(minutes.value, "7");
+  doc.querySelector("textarea").value = "Read the build log";
+  assert.ok(minutes.form.checkValidity(), "Save accepts the Pilot's interval");
+  for (const invalid of ["4", "7.5"]) {
+    minutes.value = invalid;
+    assert.equal(minutes.form.checkValidity(), false, invalid);
+  }
+});
+
 test("a Read only Pilot's routine only looks: the editor turns off Can make changes and says why", () => {
   const scout = (permission: string) => ({
     id: "scout", name: "Scout", role: "", agent: "claude", permission, routine: routine({ every_minutes: 60, access: "work" }),
