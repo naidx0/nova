@@ -217,7 +217,7 @@ def pace(ms, until=None):
     if not until: return time.sleep(ms / 1000)
     end = time.monotonic() + ms / 1000
     while not os.path.exists(until) and time.monotonic() < end: time.sleep(min(0.02, max(0, end - time.monotonic())))
-def say(mid, pieces, ms=0, line=None, until=None):
+def say(mid, pieces, ms=0, line=None, until=None, tool=None, wait=None):
     """One message as the real CLI streams it with partial messages, in the order a real turn showed: message_start;
     with FAKE_PARTIAL_THINK a thinking block first (thinking deltas, a system thinking_tokens line, its signature); the
     text block's deltas `ms` apart (`pace`, held by `until`), with a rate_limit_event and a system status line among
@@ -225,7 +225,9 @@ def say(mid, pieces, ms=0, line=None, until=None):
     FAKE_PARTIAL_TOOL_MS a tool call whose input streams for that many ms with no gap, and its result after the message;
     message_delta, message_stop.
     With FAKE_PARTIAL_TOOL_UNTIL (a path) the input streams until that file exists, FAKE_PARTIAL_TOOL_MS at most, and a
-    call whose time ran out first runs `late` instead of `ls`."""
+    call whose time ran out first runs `late` instead of `ls`.
+    `tool` ((id, name, input)): the response goes on to that call after its words, as a real one that announces its work
+    does (the caller sends its result); its stop_reason is then tool_use. `wait` runs between the words and the call."""
     _partial({"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant", "content": [], "model": MODEL}})
     whole = lambda c: _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [c]}, "parent_tool_use_id": None, "session_id": sid})
     delta = lambda ix, d: _partial({"type": "content_block_delta", "index": ix, "delta": d})
@@ -249,6 +251,13 @@ def say(mid, pieces, ms=0, line=None, until=None):
     _raw(line or {"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": "".join(pieces)}]},
                   "parent_tool_use_id": None, "session_id": sid})
     _partial({"type": "content_block_stop", "index": ix})
+    if tool:
+        if wait: wait()
+        ix += 1
+        _partial({"type": "content_block_start", "index": ix, "content_block": {"type": "tool_use", "id": tool[0], "name": tool[1], "input": {}}})
+        delta(ix, {"type": "input_json_delta", "partial_json": json.dumps(tool[2])})
+        whole({"type": "tool_use", "id": tool[0], "name": tool[1], "input": tool[2]})
+        _partial({"type": "content_block_stop", "index": ix})
     tool_ms = int(os.environ.get("FAKE_PARTIAL_TOOL_MS", "0"))
     if tool_ms:
         ix += 1
@@ -262,10 +271,18 @@ def say(mid, pieces, ms=0, line=None, until=None):
         while time.monotonic() < end and not told(): sys.stdout.write(piece * 200); sys.stdout.flush()
         whole({"type": "tool_use", "id": tu, "name": "Bash", "input": {"command": "late" if until and not told() else "ls"}})
         _partial({"type": "content_block_stop", "index": ix})
-    _partial({"type": "message_delta", "delta": {"stop_reason": "tool_use" if tool_ms else "end_turn"}})
+    _partial({"type": "message_delta", "delta": {"stop_reason": "tool_use" if tool_ms or tool else "end_turn"}})
     _partial({"type": "message_stop"})
     if tool_ms:
         _raw({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": tu, "type": "tool_result", "content": "total 0"}]}, "session_id": sid})
+def act(mid, said, tool, wait=None):
+    """One response that says `said` and goes on to call `tool` ((id, name, input)), under one message id as the real CLI
+    sends it: with partial messages its words stream and its stop_reason is tool_use; without, a whole line per block.
+    `wait` runs between the words and the call."""
+    if PARTIAL: return say(mid, _re.findall(r"\S+\s*|\s+", said) or [""], tool=tool, wait=wait)
+    _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": said}]}, "parent_tool_use_id": None, "session_id": sid})
+    if wait: wait()
+    _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [{"type": "tool_use", "id": tool[0], "name": tool[1], "input": tool[2]}]}, "parent_tool_use_id": None, "session_id": sid})
 def out(o):
     c = (o.get("message") or {}).get("content") or [] if o.get("type") == "assistant" else []
     if PARTIAL and len(c) == 1 and c[0].get("type") == "text" and not o.get("parent_tool_use_id") and not o.get("error"):
@@ -628,17 +645,13 @@ for line in turns:
         out({"type": "assistant", "message": {"id": f"msg_{n}t", "content": [{"type": "thinking", "thinking": _think}]}})
         _pause()
         for _k, (_said, _tool, _input, _result) in enumerate(_calls):
-            out({"type": "assistant", "message": {"id": f"msg_{n}n{_k}", "content": [{"type": "text", "text": _said}]}})
-            _pause()
             _tu = f"tu_narrate_{n}_{_k}"
-            out({"type": "assistant", "message": {"id": f"msg_{n}c{_k}", "content": [{"type": "tool_use", "id": _tu, "name": _tool, "input": _input}]}})
+            act(f"msg_{n}n{_k}", _said, (_tu, _tool, _input), _pause)
             _pause()
             out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _result}]}})
             if _asks and _k == 0:
-                out({"type": "assistant", "message": {"id": f"msg_{n}k", "content": [{"type": "text", "text": "Running the tests before I go on."}]}})
-                _pause()
                 _tu = f"tu_narrate_{n}_test"
-                out({"type": "assistant", "message": {"id": f"msg_{n}kc", "content": [{"type": "tool_use", "id": _tu, "name": "Bash", "input": {"command": "npm test"}}]}})
+                act(f"msg_{n}k", "Running the tests before I go on.", (_tu, "Bash", {"command": "npm test"}), _pause)
                 _pause()
                 out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "42 passed"}]}})
                 _tu = f"tu_narrate_{n}_ask"
@@ -649,20 +662,25 @@ for line in turns:
                 _said = ", ".join(f"{k}: {v}" for k, v in ((_r.get("updatedInput") or {}).get("answers") or {}).items())
                 out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": _said or "No answer.", "is_error": not _said}]}})
                 _pause()
-        # "NARRATE UNTIL <path>": after its last call it says one more line and holds there until that file exists (two
-        # minutes at most), so a capture can shoot a live turn talking after a step, then lets the answer come.
+        # "NARRATE UNTIL <path>": after its last call its answer's first line comes and the answer holds there until that
+        # file exists (two minutes at most), so a capture can shoot a live turn talking after a step, then lets the rest come.
         _hold = _re.search(r"\bNARRATE UNTIL (\S+)", _re.sub(r"<history>.*?</history>", "", text, flags=_re.S))
-        if _hold:
-            out({"type": "assistant", "message": {"id": f"msg_{n}h", "content": [{"type": "text", "text": "Nothing matched, so the brief starts from the notes alone. "}]}})
-            pace(120000, _hold.group(1))
         if _asks:
-            out({"type": "assistant", "message": {"id": f"msg_{n}n9", "content": [{"type": "text", "text": "Reading the notes once more."}]}})
-            _pause()
             _tu = f"tu_narrate_{n}_again"
-            out({"type": "assistant", "message": {"id": f"msg_{n}c9", "content": [{"type": "tool_use", "id": _tu, "name": "Read", "input": {"file_path": os.path.join(os.getcwd(), "NOTES.md")}}]}})
+            act(f"msg_{n}n9", "Reading the notes once more.", (_tu, "Read", {"file_path": os.path.join(os.getcwd(), "NOTES.md")}), _pause)
             _pause()
             out({"type": "user", "message": {"role": "user", "content": [{"tool_use_id": _tu, "type": "tool_result", "content": "No notes yet."}]}})
-        out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": "The research brief is ready: a native serving layer with a pluggable training step."}]}})
+        _brief = "The research brief is ready: a native serving layer with a pluggable training step."
+        if _hold:
+            # The answer's first words, then a hold, then the rest of it: one response that ends the turn.
+            _lead = "Nothing matched, so the brief starts from the notes alone. "
+            if PARTIAL: say(f"msg_{n}a", [_lead, _brief], 120000, until=_hold.group(1))
+            else:
+                out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _lead}]}})
+                pace(120000, _hold.group(1))
+                out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _brief}]}})
+        else:
+            out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _brief}]}})
     elif _says:
         out({"type": "assistant", "message": {"id": f"msg_{n}", "content": [{"type": "text", "text": _says}]}})
     elif os.environ.get("FAKE_REPLY_FILE"):
@@ -675,6 +693,10 @@ for line in turns:
         for _k, _pair in enumerate(_pairs if not PARTIAL else []):
             if _k and _ms: time.sleep(_ms / 1000)
             out({"type": "assistant", "message": {"id": f"msg_{n}r", "content": [{"type": "text", "text": _pair}]}})
+        # FAKE_PARTIAL_ANSWER: after the call those words announced (FAKE_PARTIAL_TOOL_MS), the answer, in a response of
+        # its own that ends the turn.
+        if os.environ.get("FAKE_PARTIAL_ANSWER"):
+            out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": os.environ["FAKE_PARTIAL_ANSWER"]}]}})
     elif fake_shot.on():
         # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo. Its
         # steps are announced as the CLI's own tools (Read, Edit or Write, Bash) with their results; nothing is run.

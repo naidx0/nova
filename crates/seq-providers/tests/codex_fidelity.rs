@@ -135,6 +135,71 @@ async fn two_agent_messages_in_one_turn_are_separate_paragraphs() {
     s.close().await;
 }
 
+/// Each text event as the run sends it on: its words and the phase it declares (`None` when it declares none).
+fn phases(evs: &[AgentEvent]) -> Vec<(String, Option<String>)> {
+    evs.iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "text")
+        .map(|v| {
+            (
+                v["delta"].as_str().unwrap().to_string(),
+                v["phase"].as_str().map(String::from),
+            )
+        })
+        .collect()
+}
+
+/// Codex declares what each agent message is (`agentMessage.phase`, on `item/started` before its first delta): every
+/// delta of a message carries its phase, so narration and the answer are told apart from the first word. A partial
+/// answer stays an answer through the checks after it. A null phase (a legacy model's) declares nothing.
+#[tokio::test]
+async fn every_codex_delta_carries_its_messages_declared_phase() {
+    let (spec1, _h1) = spec("phase", &[]);
+    let mut s = codex::CodexSession::start(spec1).await.unwrap();
+    let declared = |evs: &[AgentEvent]| -> Vec<(String, String)> {
+        phases(evs)
+            .into_iter()
+            .filter_map(|(d, p)| Some((d, p?)))
+            .collect()
+    };
+    let pair = |d: &str, p: &str| (d.to_string(), p.to_string());
+    s.prompt("two messages").await.unwrap();
+    assert_eq!(
+        declared(&until(&mut s, is_done).await),
+        [
+            pair("Hi! I'm ready ", "commentary"),
+            pair("to help with the project.", "commentary"),
+            pair("\n\nHi! What would you ", "final_answer"),
+            pair("like me to work on?", "final_answer"),
+        ]
+    );
+    s.prompt("report then check").await.unwrap();
+    let evs = until(&mut s, is_done).await;
+    assert_eq!(
+        declared(&evs),
+        [
+            pair("- Reading the parser\n", "commentary"),
+            pair("- Then the tests", "commentary"),
+            pair("\n\nThe parser is fixed: ", "partial_answer"),
+            pair("the null check was missing.", "partial_answer"),
+            pair("\n\nChecks passed.", "final_answer"),
+        ]
+    );
+    let steps = evs
+        .iter()
+        .filter(|e| matches!(e, AgentEvent::Step { .. }))
+        .count();
+    assert!(steps >= 2, "the read and the check: {evs:?}");
+    s.prompt("stream reply").await.unwrap();
+    let said = phases(&until(&mut s, is_done).await);
+    assert!(
+        said.iter().any(|(d, _)| d.contains("The parser ")),
+        "{said:?}"
+    );
+    assert!(said.iter().all(|(_, p)| p.is_none()), "{said:?}");
+    s.close().await;
+}
+
 /// 0.2: the app-server streams a reply as `item/agentMessage/delta` with its `itemId`, then sends the whole item in
 /// `item/completed`. The reply shows once, in the events and in what `drive` returns. Reasoning streams as summary
 /// deltas: each summary part shows once, as its own Thinking, and a reasoning item that did not stream shows its

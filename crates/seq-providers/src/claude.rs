@@ -2220,6 +2220,99 @@ mod tests {
         assert_eq!(said(&next), "Second turn.", "the next turn starts clean");
     }
 
+    /// Each run of text events as one reply: its words, and every phase its pieces declare, in order. Any other event
+    /// ends a reply.
+    fn replies(events: &[AgentEvent]) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = vec![];
+        let mut open = false;
+        for v in events.iter().map(|e| serde_json::to_value(e).unwrap()) {
+            if v["type"] != "text" {
+                open = false;
+                continue;
+            }
+            if !open {
+                out.push(Default::default());
+                open = true;
+            }
+            let reply = out.last_mut().unwrap();
+            reply.0.push_str(v["delta"].as_str().unwrap());
+            reply.1.extend(v["phase"].as_str().map(String::from));
+        }
+        out
+    }
+
+    /// Claude's stream declares no phase; a response's shape does. Words in a response that goes on to call a tool are
+    /// narration, said once the call starts (whole lines: the call's line, in the words' message); words in the response
+    /// that ends the turn are the answer (whole lines: the turn's successful result). Each is a text event with no words
+    /// right after the words it marks. A message with no words is marked nothing, and a turn that was stopped leaves its
+    /// last words undeclared.
+    #[test]
+    fn a_responses_shape_declares_its_words_narration_or_the_answer() {
+        let pending = Mutex::new(HashMap::new());
+        let text = |id: &str, t: &str| {
+            json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[{"type":"text","text":t}]},"session_id":"s","parent_tool_use_id":null}).to_string()
+        };
+        let call = |id: &str, tu: &str| {
+            json!({"type":"assistant","message":{"id":id,"role":"assistant","content":[{"type":"tool_use","id":tu,"name":"Bash","input":{"command":"ls"}}]},"session_id":"s","parent_tool_use_id":null}).to_string()
+        };
+        let result = |id: &str| {
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]},"session_id":"s"}).to_string()
+        };
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":"","session_id":"s"}"#;
+        let stopped = r#"{"type":"result","subtype":"error_during_execution","is_error":false,"result":"interrupted","session_id":"s"}"#;
+        let turn = [
+            text("m1", "Let me check the folder."),
+            call("m1", "t1"),
+            result("t1"),
+            call("m2", "t2"),
+            result("t2"),
+            text("m3", "The folder is empty."),
+            done.to_string(),
+        ];
+        let got: Vec<AgentEvent> = turn.iter().flat_map(|l| map_line(l, &pending)).collect();
+        assert_eq!(
+            replies(&got),
+            [
+                (
+                    "Let me check the folder.".to_string(),
+                    vec!["commentary".to_string()]
+                ),
+                (
+                    "\n\nThe folder is empty.".to_string(),
+                    vec!["final_answer".to_string()]
+                ),
+            ]
+        );
+        let stop: Vec<AgentEvent> = [text("m4", "Still looking"), stopped.to_string()]
+            .iter()
+            .flat_map(|l| map_line(l, &pending))
+            .collect();
+        assert_eq!(replies(&stop), [("Still looking".to_string(), vec![])]);
+
+        // Partial messages: the call's start marks the words before it, while its input still streams.
+        let pending = Mutex::new(HashMap::new());
+        let start = partial(
+            json!({"type":"message_start","message":{"id":"m5","type":"message","role":"assistant","content":[]}}),
+        );
+        let words = partial(
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Looking now."}}),
+        );
+        let opened = partial(
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+        );
+        let tool = partial(
+            json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t5","name":"Bash","input":{}}}),
+        );
+        let got: Vec<AgentEvent> = [start, opened, words, tool]
+            .iter()
+            .flat_map(|l| map_line(l, &pending))
+            .collect();
+        assert_eq!(
+            replies(&got),
+            [("Looking now.".to_string(), vec!["commentary".to_string()])]
+        );
+    }
+
     fn partial(event: Value) -> String {
         json!({"type":"stream_event","event":event,"session_id":"s","parent_tool_use_id":null})
             .to_string()
@@ -2640,6 +2733,39 @@ mod tests {
         let events = turn_events(case, reply, &[("FAKE_REPLY_MS", &ms.to_string())], |_| {}).await;
         let events: Vec<AgentEvent> = events.into_iter().map(|(_, e)| e).collect();
         texts(&events).into_iter().map(String::from).collect()
+    }
+
+    /// A real turn's shape, end to end through the session's reader: one response says what it will do and calls a tool,
+    /// the next answers and ends the turn. The run gets the first reply marked narration and the second the answer, each
+    /// once, with nothing between a reply and its mark, so the store and the page attribute them as the live run did.
+    #[tokio::test]
+    async fn a_session_marks_narration_and_the_answer_once_each() {
+        let got = turn_events(
+            "phase",
+            "Let me check the folder.",
+            &[
+                ("FAKE_REPLY_MS", "0"),
+                ("FAKE_PARTIAL_TOOL_MS", "1"),
+                ("FAKE_PARTIAL_ANSWER", "The folder is empty."),
+            ],
+            |_| {},
+        )
+        .await;
+        let events: Vec<AgentEvent> = got.into_iter().map(|(_, e)| e).collect();
+        assert_eq!(
+            replies(&events),
+            [
+                (
+                    "Let me check the folder.".to_string(),
+                    vec!["commentary".to_string()]
+                ),
+                (
+                    "\n\nThe folder is empty.".to_string(),
+                    vec!["final_answer".to_string()]
+                ),
+            ],
+            "{events:?}"
+        );
     }
 
     /// Lines that are no event (a block's stop, a whole text block its deltas already showed, a tool call's input as it

@@ -713,6 +713,33 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
   assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
 });
 
+test("a Codex turn's declared phases reach the page as it streams and stay with its stored replies", { timeout: 40000 }, async (t) => {
+  const { call, project, events } = await chosenSession(t, ["codex"]);
+  const model = (await call("models")).providers.find((p) => p.id === "codex").models[0];
+  const thread = await call("send", {
+    project, provider: "codex", model: model.id, text: "report then check",
+    effort: model.recommended || model.efforts?.[0] || "",
+  });
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 150 && (await status()) !== "done"; i++) await delay(100);
+  assert.equal(await status(), "done");
+  const declared = (texts) => texts.filter((e) => e.phase).map((e) => [e.delta, e.phase]);
+  const live = events.filter((e) => e.topic === "thread://event" && String(e.payload?.thread_id) === thread
+    && e.payload.event?.type === "text").map((e) => e.payload.event);
+  assert.deepEqual(declared(live), [
+    ["- Reading the parser\n", "commentary"], ["- Then the tests", "commentary"],
+    ["\n\nThe parser is fixed: ", "partial_answer"], ["the null check was missing.", "partial_answer"],
+    ["\n\nChecks passed.", "final_answer"],
+  ]);
+  // Stored, each reply is one row under its phase (the fake's echo of the prompt, undeclared, leads the first).
+  const stored = (await call("detail", { thread })).messages
+    .filter((m) => m.role === "agent" && m.kind === "text").map((m) => JSON.parse(m.body));
+  assert.deepEqual(stored.map((e) => e.phase), ["commentary", "partial_answer", "final_answer"]);
+  assert.ok(stored[0].delta.endsWith("- Reading the parser\n- Then the tests"), stored[0].delta);
+  assert.deepEqual(stored.slice(1).map((e) => e.delta),
+    ["\n\nThe parser is fixed: the null check was missing.", "\n\nChecks passed."]);
+});
+
 // Chat naming also runs the fake CLI and includes the original request in its input.
 function turnPrompts(env) {
   return existsSync(env.FAKE_PROMPT_LOG)

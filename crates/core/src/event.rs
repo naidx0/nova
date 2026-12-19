@@ -2497,4 +2497,35 @@ mod tests {
             AgentEvent::Text { delta: "ok".into() }
         );
     }
+
+    /// A text event keeps the phase its agent declared on the wire, stored and sent on; a whole Codex message that did not
+    /// stream carries its item's own. No phase, null, or a phase this build does not know is undeclared: the event stays
+    /// (never Raw) and says nothing it was not told.
+    #[test]
+    fn a_text_event_carries_its_declared_phase() {
+        let json = |ev: &AgentEvent| serde_json::to_value(ev).unwrap();
+        for phase in ["commentary", "partial_answer", "final_answer"] {
+            let line = format!(r#"{{"type":"text","delta":"ok","phase":"{phase}"}}"#);
+            assert_eq!(
+                json(&AgentEvent::parse_line(&line)),
+                serde_json::json!({"type": "text", "delta": "ok", "phase": phase})
+            );
+            let item = format!(
+                r#"{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m","text":"ok","phase":"{phase}"}}}}}}"#
+            );
+            assert_eq!(json(&AgentEvent::parse_line(&item))["phase"], phase);
+        }
+        for line in [
+            r#"{"type":"text","delta":"ok"}"#,
+            r#"{"type":"text","delta":"ok","phase":null}"#,
+            r#"{"type":"text","delta":"ok","phase":"summary"}"#,
+            r#"{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"m","text":"ok","phase":null}}}"#,
+        ] {
+            assert_eq!(
+                json(&AgentEvent::parse_line(line)),
+                serde_json::json!({"type": "text", "delta": "ok"}),
+                "{line}"
+            );
+        }
+    }
 }

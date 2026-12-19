@@ -7870,6 +7870,65 @@ mod tests {
         assert_eq!(reply_rows(&s, bare), (1, whole));
     }
 
+    /// A reply's declared phase (Codex's `agentMessage.phase`, Claude's from its response's shape) is stored with its
+    /// words, so a reloaded or synced thread tells narration from the answer as the live run did. The fold keeps it; a
+    /// piece with no words declares the reply it ends (Claude learns it after the words); a piece that declares another
+    /// phase than the reply before it starts a reply of its own even with nothing between (Codex's commentary message,
+    /// then its answer); and each reply travels to the person's other computers as one message, phase and all.
+    #[test]
+    fn a_declared_phase_is_kept_by_the_fold_and_a_new_phase_starts_a_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let record = |json: &str| {
+            let ev = crate::json_from_str::<AgentEvent>(json).unwrap();
+            s.record_run_event_id("r", t, "codex", "d0", &ev).unwrap();
+        };
+        record(r#"{"type":"text","delta":"Let me check "}"#);
+        record(r#"{"type":"text","delta":"the folder."}"#);
+        record(r#"{"type":"text","delta":"","phase":"commentary"}"#);
+        record(
+            r#"{"type":"step","kind":"term","label":"Ran","target":"ls","status":"done","id":"c1"}"#,
+        );
+        record(r#"{"type":"text","delta":"Checking ","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"once more.","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"\n\nAll ","phase":"final_answer"}"#);
+        record(r#"{"type":"text","delta":"done.","phase":"final_answer"}"#);
+        record(r#"{"type":"done","summary":""}"#);
+        let texts: Vec<serde_json::Value> = s
+            .messages(t, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "text")
+            .map(|m| serde_json::from_str(&m.body).unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                serde_json::json!({"type": "text", "delta": "Let me check the folder.", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "Checking once more.", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "\n\nAll done.", "phase": "final_answer"}),
+            ]
+        );
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.body)
+            .collect();
+        assert_eq!(travelled.len(), 3, "one message per reply: {travelled:?}");
+        for (body, phase) in travelled
+            .iter()
+            .zip(["commentary", "commentary", "final_answer"])
+        {
+            assert!(
+                body.contains(&format!("\\\"phase\\\":\\\"{phase}\\\"")),
+                "{body}"
+            );
+        }
+    }
+
     /// A reply's uid is bound when its first row is written, so its live events can carry it while it streams. It is the
     /// uid of the one row the reply is folded into and of the `msg` operation that row travels as; the next reply gets
     /// its own.

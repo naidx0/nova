@@ -537,6 +537,89 @@ test("a report before a later check stays an answer, while prose about the next 
   }
 });
 
+const phased = (id: number, delta: string, phase?: string) =>
+  ({ id, role: "assistant", kind: "text", body: JSON.stringify(phase ? { type: "text", delta, phase } : { type: "text", delta }) });
+const checked = (id: number) => stepRow(id, { kind: "term", label: "Ran", target: "check " + id, id: "c" + id });
+const asked = { id: 1, role: "user", kind: "text", body: "Fix the parser" };
+const logText = (log: ReturnType<typeof workLog>["log"]) => log.map((row) => typeof row === "string" ? row : row.text);
+
+test("a declared phase decides narration from the answer, live and settled, whatever either looks like", () => {
+  const plan = "- Read the parser\n- Run the tests";
+  const fixed = "The parser is fixed.";
+  const turn = [asked, phased(2, plan, "commentary"), checked(3), phased(4, fixed, "partial_answer"), checked(5),
+    phased(6, "Checks passed.", "final_answer")];
+  for (const active of [true, false]) {
+    const { log, reply } = workLog(turn, "", { active });
+    assert.deepEqual(reply, [fixed, "Checks passed."], "active: " + active);
+    assert.deepEqual(logText(log), [plan, "Ran  check 3", "Ran  check 5"], "active: " + active);
+  }
+  const report = "## Plan\n\n| Step | State |\n|---|---|\n| Read | next |";
+  assert.deepEqual(workLog([asked, phased(2, report, "commentary"), checked(3), phased(4, "Done.", "final_answer")], "").reply,
+    ["Done."], "narration with headings and a table folds");
+});
+
+test("live, each streamed reply goes where its phase says from its first word", () => {
+  const codex = workLog([asked], "Reading.\n\nFixed.", { active: true, breaks: [8], phases: ["commentary", "final_answer"] });
+  assert.deepEqual(codex.reply, ["\n\nFixed."]);
+  assert.deepEqual(logText(codex.log), ["Reading."]);
+  // Claude's words stream in the open until their response calls a tool; its mark then folds them, under the same run.
+  const said = workLog([asked], "Let me look.", { active: true });
+  assert.deepEqual([said.reply, said.replyKeys], [["Let me look."], [0]]);
+  const marked = workLog([asked], "Let me look.", { active: true, phases: ["commentary"] });
+  assert.deepEqual(marked.reply, []);
+  assert.deepEqual(logText(marked.log), ["Let me look."]);
+  const answer = workLog([asked, phased(2, "Let me look.", "commentary"), checked(3)], "Let me look.Found it.",
+    { active: true, breaks: [12], phases: ["commentary"] });
+  assert.deepEqual([answer.reply, answer.replyKeys], [["Found it."], [1]]);
+});
+
+test("a reloaded turn splits as it did live, before and after its pieces fold", () => {
+  // Claude: undeclared pieces, then the mark that names them, as the store keeps them until the reply's end.
+  const claude = [
+    [asked, phased(2, "Let me "), phased(3, "look."), phased(4, "", "commentary"), checked(5),
+      phased(6, "The folder "), phased(7, "is empty."), phased(8, "", "final_answer")],
+    [asked, phased(2, "Let me look.", "commentary"), checked(5), phased(6, "The folder is empty.", "final_answer")],
+  ];
+  // Codex: its narration and its answer one after the other, with nothing between them.
+  const codex = [
+    [asked, phased(2, "Hi ", "commentary"), phased(3, "there.", "commentary"), phased(4, "\n\nWhat next?", "final_answer")],
+    [asked, phased(2, "Hi there.", "commentary"), phased(4, "\n\nWhat next?", "final_answer")],
+  ];
+  for (const [turns, reply, log] of [[claude, ["The folder is empty."], ["Let me look.", "Ran  check 5"]],
+    [codex, ["\n\nWhat next?"], ["Hi there."]]] as const) {
+    for (const turn of turns) for (const active of [true, false]) {
+      const parts = workLog(turn, "", { active });
+      assert.deepEqual([parts.reply, logText(parts.log)], [reply, log], JSON.stringify({ turn, active }));
+    }
+  }
+});
+
+test("with no declared phase the last reply stands, and a thin sign-off keeps the one longer answer before it", () => {
+  const summary = "The parser now accepts empty input and reports the line of a bad token. ".repeat(6).trim();
+  const turn = [asked, phased(2, "Let me look at the parser."), checked(3), phased(4, summary), checked(5), phased(6, "Done.")];
+  const settled = workLog(turn, "");
+  assert.deepEqual(settled.reply, [summary, "Done."]);
+  assert.deepEqual(logText(settled.log), ["Let me look at the parser.", "Ran  check 3", "Ran  check 5"]);
+  assert.deepEqual(workLog(turn, "", { active: true }).reply, ["Done."], "while it runs, only the newest words stand");
+  // Housekeeping calls do not count as work, so a shorter answer before them stays.
+  const brief = "The parser now accepts empty input, reports the line and column of a bad token, keeps the old error text " +
+    "for callers that match on it, and every case has a test, including the empty file and a file that ends inside a string.";
+  const watched = stepRow(5, { kind: "tool", label: "Called", target: "watch", id: "w5", tool: { server: "t3-code", tool: "watch_pull_request" } });
+  assert.deepEqual(workLog([asked, phased(2, brief), watched, phased(6, "Done.")], "").reply, [brief, "Done."]);
+  // Bounded: a short answer across real work, two calls between, a sign-off that is no thin line, interim narration and
+  // a declared phase all leave only the last reply standing.
+  for (const [before, between, last] of [
+    [brief, [checked(3)], "Done."],
+    [summary, [checked(3), checked(5)], "Done."],
+    [summary, [checked(3)], "## Result\n\n- Parser fixed\n- Tests added"],
+    ["Let me check the tests next, then I will run the build to make sure the parser change holds up everywhere it is " +
+      "used, including the import path, the command line tool, and the two services that call it on every request.", [watched], "Done."],
+  ] as const) {
+    assert.deepEqual(workLog([asked, phased(2, before), ...between, phased(6, last)], "").reply, [last], before);
+  }
+  assert.deepEqual(workLog([asked, phased(2, summary, "commentary"), checked(3), phased(6, "Done.", "final_answer")], "").reply, ["Done."]);
+});
+
 test("the last command joins its group as soon as it finishes, including repeat runs", () => {
   const run = (id: number, status: string) => stepRow(id, { kind: "term", label: "Ran", target: "test", id: String(id), status });
   const draw = (status: string) => renderToStaticMarkup(

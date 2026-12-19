@@ -1282,6 +1282,70 @@ async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
     );
 }
 
+/// A reply's declared phase reaches the page with each piece and the store with each reply, sent back to back as a fast
+/// stream does: a mark with no words declares the words right before it (Claude learns it once the response calls a
+/// tool), a mark with no words before it marks nothing and is neither shown nor stored, and a piece that declares another
+/// phase than the reply it follows is stored as a reply of its own (Codex's narration, then its answer).
+#[tokio::test(start_paused = true)]
+async fn a_declared_phase_reaches_the_page_per_piece_and_the_store_per_reply() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let ev = |v: serde_json::Value| -> AgentEvent { serde_json::from_value(v).unwrap() };
+    for e in [
+        json!({"type": "text", "delta": "Looking "}),
+        json!({"type": "text", "delta": "around."}),
+        json!({"type": "text", "delta": "", "phase": "commentary"}),
+        json!({"type": "step", "kind": "read", "label": "Read", "target": "a.rs", "status": "done", "id": "t1"}),
+        json!({"type": "text", "delta": "", "phase": "final_answer"}),
+        json!({"type": "text", "delta": "Plan: ", "phase": "commentary"}),
+        json!({"type": "text", "delta": "check it.", "phase": "commentary"}),
+        json!({"type": "text", "delta": "\n\nIt works.", "phase": "final_answer"}),
+        json!({"type": "done", "summary": ""}),
+    ] {
+        tx.send(ev(e)).await.unwrap();
+    }
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let text = |delta: &str, phase: Option<&str>| match phase {
+        Some(p) => json!({"type": "text", "delta": delta, "phase": p}),
+        None => json!({"type": "text", "delta": delta}),
+    };
+    let pieces: Vec<serde_json::Value> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(e, _)| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "text")
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            text("Looking ", None),
+            text("around.", None),
+            text("", Some("commentary")),
+            text("Plan: ", Some("commentary")),
+            text("check it.", Some("commentary")),
+            text("\n\nIt works.", Some("final_answer")),
+        ]
+    );
+    let rows: Vec<serde_json::Value> = store
+        .lock()
+        .unwrap()
+        .messages(thread, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .map(|m| serde_json::from_str(&m.body).unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            text("Looking around.", Some("commentary")),
+            text("Plan: check it.", Some("commentary")),
+            text("\n\nIt works.", Some("final_answer")),
+        ]
+    );
+}
+
 /// A pump that dies mid-reply (the app killed, its task dropped) loses at most the words of the window it held: what
 /// it stored is the reply's start, in order, and no more than one window of pieces is missing.
 #[tokio::test(start_paused = true)]
