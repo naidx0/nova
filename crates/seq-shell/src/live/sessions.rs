@@ -102,17 +102,24 @@ impl Live {
         if let Some(slot) = slots.try_acquire(depth) {
             return Ok(slot);
         }
+        // First sync can assign a portable thread id while we wait. The room is stable from creation.
+        let room = |s: &sequence_core::Store| {
+            s.room_by_thread_id(thread_id)
+                .ok()
+                .flatten()
+                .map(|r| r.room_uid)
+        };
         let (prior, uid) = {
             let s = self.store.guard();
             let prior = s.thread(thread_id).ok().flatten().map(|t| t.status);
-            let uid = s.thread_uid(thread_id)?;
+            let uid = room(&s);
             let _ = s.set_status(thread_id, "queued");
             (prior, uid)
         };
         let restore = |live: &Live| {
             if let Some(status) = prior.as_deref() {
                 let s = live.store.guard();
-                if s.thread_uid(thread_id).is_ok_and(|current| current == uid) {
+                if uid.is_some() && room(&s) == uid {
                     let _ = s.set_status(thread_id, status);
                 }
             }

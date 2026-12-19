@@ -5668,19 +5668,25 @@ mod tests {
 
     /// A launcher for the fake claude CLI with FAKE_SPAWN_LOG set for that one program (never this test process).
     fn laptop_claude(dir: &Path) -> PathBuf {
+        laptop_claude_with_limit(dir, false)
+    }
+
+    fn laptop_claude_with_limit(dir: &Path, limited: bool) -> PathBuf {
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/fake-bins/fake-claude");
         let log = laptop_spawns(dir);
         let (path, body) = if cfg!(windows) {
             let body = format!(
-                "@echo off\r\nset FAKE_SPAWN_LOG={}\r\npython \"{}\" %*\r\n",
+                "@echo off\r\n{}set FAKE_SPAWN_LOG={}\r\npython \"{}\" %*\r\n",
+                if limited { "set FAKE_LIMIT=1\r\n" } else { "" },
                 log.display(),
                 script.display()
             );
             (dir.join("laptop-claude.cmd"), body)
         } else {
             let body = format!(
-                "#!/bin/sh\nexport FAKE_SPAWN_LOG='{}'\nexec python3 '{}' \"$@\"\n",
+                "#!/bin/sh\n{}export FAKE_SPAWN_LOG='{}'\nexec python3 '{}' \"$@\"\n",
+                if limited { "export FAKE_LIMIT=1\n" } else { "" },
                 log.display(),
                 script.display()
             );
@@ -13357,12 +13363,18 @@ mod tests {
         continue_on_owner(ReplyCase::TimedPinned);
     }
 
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_runs_in_the_same_thread() {
+        continue_on_owner(ReplyCase::Timed);
+    }
+
     enum ReplyCase {
         Original,
         Worktree,
         Reused,
         TimedReused,
         TimedPinned,
+        Timed,
     }
 
     fn continue_on_owner(case: ReplyCase) {
@@ -13458,29 +13470,16 @@ mod tests {
             super::super::runner::plan(&run, None).unwrap().prompt,
             "continue this"
         );
+        let timed = matches!(
+            case,
+            ReplyCase::Timed | ReplyCase::TimedReused | ReplyCase::TimedPinned
+        );
         let desktop_data = tempfile::tempdir().unwrap();
         let cli = sequence_core::detect::DetectedCli {
             kind: "claude".into(),
             name: "claude".into(),
-            path: laptop_claude(desktop_data.path()),
+            path: laptop_claude_with_limit(desktop_data.path(), timed),
         };
-        let timed = matches!(case, ReplyCase::TimedReused | ReplyCase::TimedPinned);
-        if timed {
-            let launcher = std::fs::read_to_string(&cli.path).unwrap();
-            std::fs::write(
-                &cli.path,
-                launcher
-                    .replace(
-                        "set FAKE_SPAWN_LOG",
-                        "set FAKE_LIMIT=1\r\nset FAKE_SPAWN_LOG",
-                    )
-                    .replace(
-                        "export FAKE_SPAWN_LOG",
-                        "export FAKE_LIMIT=1\nexport FAKE_SPAWN_LOG",
-                    ),
-            )
-            .unwrap();
-        }
         let (desktop, events) = session_app(home, desktop_data.path(), vec![cli]);
         let store = desktop.store.clone();
         *store.lock().unwrap() = s;
@@ -13500,6 +13499,31 @@ mod tests {
                         .unwrap()
                         .iter()
                         .any(|(n, _)| n == "peers://device_done")));
+                if matches!(case, ReplyCase::Timed) {
+                    assert_eq!(
+                        crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
+                        1
+                    );
+                    assert!(pump_until(&api, &desktop, &mut now, || events
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|(n, _)| n == "thread://settlement")
+                        .count()
+                        == 2));
+                    assert_eq!(
+                        store.lock().unwrap().thread_uid(original).unwrap(),
+                        Some(uid)
+                    );
+                    assert_eq!(
+                        std::fs::read_to_string(laptop_spawns(desktop_data.path()))
+                            .unwrap()
+                            .lines()
+                            .count(),
+                        2
+                    );
+                    return;
+                }
                 if matches!(case, ReplyCase::TimedPinned) {
                     store
                         .lock()

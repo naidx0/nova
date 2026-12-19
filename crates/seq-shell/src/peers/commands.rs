@@ -1672,7 +1672,22 @@ pub(crate) fn vet_placed_open(
     }
 }
 
-const REPLY_MARK: &str = "reply:";
+pub(crate) const REPLY_MARK: &str = "reply:";
+
+pub(crate) fn same_reply(s: &sequence_core::Store, thread: i64, mark: &str) -> bool {
+    let Some((_, uid)) = mark
+        .strip_prefix(REPLY_MARK)
+        .and_then(|v| v.split_once('/'))
+    else {
+        return false;
+    };
+    s.thread_uid(thread).ok().flatten().as_deref() == Some(uid)
+        && s.kv(&sequence_core::store::placed_run_key(thread))
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(mark)
+}
 
 pub(crate) fn reply_mark(env: &seq_peer::PilotEnvelope) -> R<String> {
     let uid = env

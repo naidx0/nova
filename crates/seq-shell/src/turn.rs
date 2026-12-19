@@ -852,6 +852,7 @@ impl Api {
             }),
             false,
             None,
+            None,
         )
         .await?;
         reservation.launched();
@@ -1007,6 +1008,7 @@ pub(crate) async fn start_bound_turn(
         None,
         false,
         None,
+        None,
     )
     .await
 }
@@ -1032,6 +1034,7 @@ pub(crate) async fn start_checked_turn(
     mut launch: Option<Continuation>,
     direct: bool,
     claim: Option<ClaimedTurn<'_>>,
+    timed_reply: Option<String>,
 ) -> R<()> {
     let turn_started = seq_accounts::now_ms();
     let who = source.author();
@@ -1104,7 +1107,9 @@ pub(crate) async fn start_checked_turn(
     if listed {
         match app.run_route(thread_id) {
             route
-                if (resume.is_some() || remote.and_then(|r| r.continuation()).is_some())
+                if (resume.is_some()
+                    || timed_reply.is_some()
+                    || remote.and_then(|r| r.continuation()).is_some())
                     && !matches!(route, crate::peers::devices::RunRoute::Local) =>
             {
                 return Err("Continue this run on its own computer.".into());
@@ -1526,23 +1531,22 @@ pub(crate) async fn start_checked_turn(
     let reply_mark;
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
-        reply_mark = if let Some(env) = reply {
-            let mark = crate::peers::commands::reply_mark(env)?;
-            if s.thread_uid(thread_id)? != env.origin_thread_uid
-                || s.kv(&sequence_core::store::placed_run_key(thread_id))
-                    .map_err(e)?
-                    .as_ref()
-                    != Some(&mark)
-            {
-                return Err("The original thread is unavailable.".into());
-            }
-            Some(mark)
-        } else if resume.is_some() {
+        reply_mark = if resume.is_some() {
             s.kv(&sequence_core::store::placed_run_key(thread_id))
                 .map_err(e)?
+                .filter(|v| v.starts_with(crate::peers::commands::REPLY_MARK))
         } else {
-            None
+            reply
+                .map(crate::peers::commands::reply_mark)
+                .transpose()?
+                .or(timed_reply)
         };
+        if reply_mark
+            .as_deref()
+            .is_some_and(|mark| !crate::peers::commands::same_reply(&s, thread_id, mark))
+        {
+            return Err("The original thread is unavailable.".into());
+        }
         if let Some(c) = resume {
             app.check_continuation(&s, thread_id, &c.run, &agent)?;
             if seat.is_none()
@@ -1842,8 +1846,8 @@ pub(crate) async fn start_checked_turn(
             // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
             bind_stop(&run_id);
-            if let Some(mark) = reply_mark {
-                lv.bind_reply(&run_id, mark);
+            if let Some(mark) = &reply_mark {
+                lv.bind_reply(&run_id, mark.clone());
             }
             let opened = match lv
                 .open_chat_stoppable(
@@ -1862,12 +1866,10 @@ pub(crate) async fn start_checked_turn(
             {
                 Ok(opened) => opened,
                 Err(error)
-                    if reply.is_some_and(|env| {
-                        app.store
+                    if reply_mark.as_deref().is_some_and(|mark| {
+                        !app.store
                             .lock()
-                            .ok()
-                            .and_then(|s| s.thread_uid(thread_id).ok().flatten())
-                            != env.origin_thread_uid
+                            .is_ok_and(|s| crate::peers::commands::same_reply(&s, thread_id, mark))
                     }) =>
                 {
                     // Do not settle the deleted turn into a new thread with the same number.
