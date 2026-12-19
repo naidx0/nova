@@ -280,7 +280,11 @@ test("ci.yml: every pull request and push to main runs lint, scripts, the Rust t
   for (const cmd of [/npm ci --prefix desktop/, /npx tsc --noEmit/, /npm test --prefix desktop/, /npm run build --prefix desktop/]) assert.match(winRun, cmd, `electron-windows: ${cmd}`);
   // Electron 43 downloads its binary on first use; the stamping test needs the real electron.exe before it runs.
   const winSteps = job("electron-windows").steps;
-  const electron = winSteps.findIndex((s) => /^node desktop\/node_modules\/electron\/install\.js$/.test((s.run ?? "").trim()));
+  // CI and local tests now use the same bounded installer. Keep the explicit preflight before the stamping test.
+  const pretest = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop", "package.json"), "utf8")).scripts.pretest;
+  assert.equal(pretest, "node install-electron.mjs");
+  const electron = winSteps.findIndex((s) => s.run?.trim() === pretest &&
+    s["working-directory"] === "${{ env.DEV_DRIVE_WORKSPACE }}/desktop");
   assert.ok(electron > winSteps.findIndex((s) => /npm ci --prefix desktop/.test(s.run ?? "")), "electron-windows: Electron's binary after the install");
   assert.ok(electron < winSteps.findIndex((s) => /npm test --prefix desktop/.test(s.run ?? "")), "electron-windows: and before the tests");
   for (const line of winRun.split("\n")) assert.ok(!(/cargo nextest run/.test(line) && !/--no-run/.test(line)) && !/cargo test/.test(line), `electron-windows runs no cargo test: ${line}`);
