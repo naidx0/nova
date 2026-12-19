@@ -261,25 +261,28 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
   }
 });
 
-test.each(["", "\n\nSummary"])("a selection survives the second table settling before %j", async suffix => {
+test.each([
+  [0, "enci", ""], [0, "enci", "\n\nSummary"], [2, "Ink", ""], [2, "Ink", "\n\nSummary"],
+])("a selection in cell %i survives the second table settling (%s before %j)", async (index, selected, suffix) => {
   const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
   const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
   await render(tables, true);
   expect(host.querySelector(".mdTables")).toBeNull();
-  const cell = host.querySelector("td").firstChild;
+  const cell = host.querySelectorAll("td")[index].firstChild;
   const range = document.createRange();
-  range.setStart(cell, 1);
-  range.setEnd(cell, 5);
+  const start = cell.textContent.indexOf(selected);
+  range.setStart(cell, start);
+  range.setEnd(cell, start + selected.length);
   const selection = window.getSelection();
   selection.removeAllRanges();
   selection.addRange(range);
-  expect(selection.toString()).toBe("enci");
+  expect(selection.toString()).toBe(selected);
   if (suffix) {
     await render(tables + suffix, true);
-    expect(selection.toString()).toBe("enci");
+    expect(selection.toString()).toBe(selected);
   }
   await render(tables + suffix, false);
-  expect(selection.toString()).toBe("enci");
+  expect(selection.toString()).toBe(selected);
   expect(selection.anchorNode).toBe(cell);
   selection.removeAllRanges();
   expect(host.querySelectorAll(".mdTables > section > table")).toHaveLength(2);

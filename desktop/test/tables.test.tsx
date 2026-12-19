@@ -85,3 +85,18 @@ test("while a reply streams, a table still being written is never pulled into a 
   // A finished reply is laid out whole.
   assert.equal(groups(draw(decisions + "\n" + measurements)).length, 1);
 });
+
+test("a literal identifier keeps its underscores when measuring a table", () => {
+  const id = Array(32).fill("a").join("_");
+  for (const value of [id, "`" + id + "`"]) {
+    const html = draw(decisions + "\n" + decisions.replace("Side by side", value));
+    assert.equal(html.match(/<table>/g)?.length, 2);
+    assert.equal(groups(html).length, 0, html);
+  }
+});
+
+test("a header with a mismatched delimiter stays prose outside comparison rows", () => {
+  const html = draw(decisions + "\n" + decisions.replace("Area | Choice", "Area | Choice | Status"));
+  assert.equal(html.match(/<table>/g)?.length, 1);
+  assert.equal(groups(html).length, 0, html);
+});
