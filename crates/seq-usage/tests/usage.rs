@@ -1964,7 +1964,8 @@ fn concurrent_turn(tag: &str, calls: std::collections::BTreeMap<String, [u64; 5]
         VALUES('claude','acc_claude','s','p',?1,?2,'2026-10-21',100,50,0,0,0,?3,'estimate',?4,'log','one')",
         rusqlite::params![log.model,log.ts,log.cost_usd,log.dedupe_key]).unwrap();
     let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        // SQLite's busy timeout uses real time while the other connection owns the writer.
+        std::thread::sleep(std::time::Duration::from_millis(100));
         scanner.execute_batch("COMMIT").unwrap();
     });
     let result = u.insert_turn(run, &calls);
