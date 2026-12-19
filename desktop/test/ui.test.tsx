@@ -2098,6 +2098,53 @@ test("a folder hash only identifies a project on its own computer", () => {
   assert.deepEqual(mark(here).mark, cube);
 });
 
+test("a repository only on linked computers is one choice that starts on the first computer with it", () => {
+  const nova = (path: string) => ({ name: "nova", path, remote: "github.com/team/nova" });
+  const choices = app.projectChoices([{ name: "Studio", path: "/studio", remote: null }], [
+    { key: "birch", name: "Birch", projects: [nova("D:/Work/nova"), nova("D:/Work/nova-2"), { name: "loose", path: "D:/loose", remote: null }] },
+    { key: "pine", name: "Pine", projects: [nova("/home/pine/nova")] },
+    { key: "slow", name: "Slow" },
+  ]);
+  assert.deepEqual(choices.map(c => [c.label, c.hint]), [["Studio", undefined], ["nova", "Birch, Pine"]]);
+  assert.deepEqual(choices[1].hosts, [{ key: "birch", path: "D:/Work/nova" }, { key: "pine", path: "/home/pine/nova" }]);
+  assert.equal(choices[1].origin, "github.com/team/nova");
+  assert.equal(choices[1].path, undefined, "no checkout here");
+});
+
+test("a repository on this computer and two linked ones is one choice, this computer's", () => {
+  const atlas = { name: "atlas", path: "/a/atlas", remote: "github.com/team/atlas" };
+  const choices = app.projectChoices([atlas], [
+    { key: "birch", name: "Birch", projects: [{ ...atlas, path: "D:/atlas" }] },
+    { key: "pine", name: "Pine", projects: [{ ...atlas, path: "/pine/atlas" }] },
+  ]);
+  assert.deepEqual(choices.map(c => [c.label, c.path, c.hosts.length]), [["atlas", "/a/atlas", 0]]);
+});
+
+test("a repository is labelled by its name, with its owner only beside another repository of that name", () => {
+  const sub = "gitlab.com/group/sub/atlas";
+  const alone = app.projectChoices([], [{ key: "birch", name: "Birch", projects: [{ name: "x", path: "/x", remote: sub }] }]);
+  assert.equal(alone[0].label, "atlas");
+  const both = app.projectChoices([{ name: "x", path: "/x", remote: sub }],
+    [{ key: "birch", name: "Birch", projects: [{ name: "y", path: "/y", remote: "github.com/team/atlas" }] }]);
+  assert.deepEqual(both.map(c => c.label), ["group/sub/atlas", "team/atlas"]);
+  const two = app.projectChoices([{ name: "a", path: "/a", remote: sub }, { name: "b", path: "/b", remote: sub }], []);
+  assert.deepEqual(two.map(c => [c.label, c.hint]), [["atlas", "/a"], ["atlas", "/b"]], "two checkouts of one repository");
+
+  const row = (repo: string, extra = {}) => ({ workspace: "atlas", folder: "/w", repo, ...extra });
+  assert.equal(app.groupLabels([row("git:" + sub)])(row("git:" + sub)), "atlas");
+  const label = app.groupLabels([row("git:" + sub), row("git:github.com/team/atlas")]);
+  assert.equal(label(row("git:" + sub)), "group/sub/atlas");
+  assert.equal(label(row("git:github.com/team/atlas")), "team/atlas");
+});
+
+test("a thread started on a linked computer's checkout groups with the repository here", () => {
+  const here = { workspace: "atlas", folder: "/a/atlas", repo: "git:github.com/team/atlas" };
+  const there = { ...here, folder: "D:/Work/atlas", machine_key: "birch", thread_uid: "u1" };
+  const marks = app.projectMarks([here, there], [], {});
+  assert.equal(marks(there).key, marks(here).key);
+  assert.equal(app.groupLabels([here, there])(there), "atlas");
+});
+
 test("project marks read legacy names only for a single identity, including unthreaded projects", () => {
   const saved = Object.freeze({ atlas: cube });
   const unique = app.projectMarks([atlas, synced], [{ path: atlas.folder }], saved);

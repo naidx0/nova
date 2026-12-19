@@ -1076,6 +1076,47 @@ test("one project uses the selected computer's matching checkout even with a slo
   assert.equal(sent.project_remote, "github.com/team/atlas");
 });
 
+test("a repository only on a linked computer is offered once and starts in that computer's checkout", async t => {
+  const { app, page, box } = await remoteComposer(t);
+  await app.evaluate(() => {
+    const nova = { name: "nova", remote: "github.com/team/nova" };
+    (globalThis as any).clones = [{ ...nova, path: "D:/Work/nova" }, { ...nova, path: "D:/Work/nova-2" },
+      { name: "loose", remote: null, path: "D:/loose" }];
+  });
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.locator("button").first().click();
+  const choices = page.locator('.menu[aria-label="Repository"] .item');
+  await choices.filter({ hasText: "nova" }).waitFor({ timeout: 3000 });
+  assert.deepEqual(await choices.filter({ hasText: /nova|loose|Studio/ }).allTextContents(), ["Studio", "novaBirch"]);
+  await choices.filter({ hasText: "nova" }).click();
+  await page.getByText("What should we build in nova?", { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await setup.locator("button").nth(1).innerText(), "Birch");
+  await setup.locator("button").nth(1).click();
+  const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
+  assert.equal(await here.innerText(), "This computerOpen this repo there first");
+  assert.equal(await here.isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).nextSend);
+  const sent = await app.evaluate(() => (globalThis as any).payload);
+  assert.deepEqual([sent.machine, sent.project, sent.project_remote], ["birch", "D:/Work/nova", "github.com/team/nova"]);
+});
+
+test("a repository on both computers is one choice, and a fork elsewhere is named by its owner", async t => {
+  const { page } = await remoteComposer(t, false, true);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByText("atlas", { exact: true }).click({ timeout: 3000 });
+  const choices = page.locator('.menu[aria-label="Repository"] .item').filter({ hasText: "atlas" });
+  await choices.nth(1).waitFor({ timeout: 3000 });
+  assert.deepEqual(await choices.allTextContents(), ["team/atlas", "fork/atlasBirch"]);
+});
+
 test("one project refuses a stale checkout when only a fork remains and keeps the draft", async t => {
   const { app, page, box, target } = await remoteComposer(t, false, true);
   await page.getByText("What should we build in atlas?", { exact: true }).waitFor({ timeout: 3000 });
