@@ -148,7 +148,8 @@ before(async () => {
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
       if (op === "devices_list") return { devices: [
-        { this: false, key: "birch", folder: global.remoteFolder ?? "/other-project" }, { this: true, key: "local", folder: global.folder },
+        { this: false, key: "elsewhere", online: true, folder: "/wrong/studio" },
+        { this: false, key: "birch", online: true, folder: global.remoteFolder ?? "/other-project" }, { this: true, key: "local", folder: global.folder },
       ] };
       if (op === "devices_set_folder") {
         global.folders.push(args);

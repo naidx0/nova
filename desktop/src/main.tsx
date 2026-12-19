@@ -918,7 +918,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // Host paths are opaque here. Only the send RPC gets one, never local project tools.
   const devices = useQuery<DesktopRpc["devices_list"][1]>(newThread && (remote || popup === "Machine") ? "devices_list" : "");
   function workFolder(key: string): string | undefined {
-    const folder = devices.data?.devices.find(d => !d.this && d.key === key && d.pair_number == null && d.online !== false)?.folder;
+    const folder = devices.data?.devices.find(d => !d.this && d.key === key && d.pair_number == null && d.online)?.folder;
     return folder?.trim() ? folder : undefined;
   }
   const hostFolder = remoteStart && chosen ? workFolder(chosen.key) : undefined;
@@ -965,7 +965,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // A guest of a shared coding thread has no folder here: its workbench reads the host's through the session.
   const guest = shared === "member";
-  const scope = { thread, project: guest || copied || remoteStart ? undefined : project || home.projects[0]?.path, session: guest || undefined };
+  const scope = remoteStart ? {} : { thread, project: guest || copied ? undefined : project || home.projects[0]?.path, session: guest || undefined };
   const head = useQuery<string | null>(
     !guest && (scope.project || thread) ? "branch" : "",
     scope,
@@ -2582,16 +2582,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     {remoteStart ? (
                       <button disabled title={hostFolder}>
                         <FolderOpen />
-                        <span className="truncate font-mono">{hostFolder || "Work folder"}</span>
+                        <span className="truncate font-(family-name:--mono)">{hostFolder || "Work folder"}</span>
                       </button>
                     ) : (
-                    <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
-                      {scope.project ? <ProjectMark {...markOf(scope.project).mark} /> : <Repo />}
-                      <span className="truncate">
-                        {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
-                      </span>
-                      <ChevronDown />
-                    </button>
+                      <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
+                        {scope.project ? <ProjectMark {...markOf(scope.project).mark} /> : <Repo />}
+                        <span className="truncate">
+                          {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
+                        </span>
+                        <ChevronDown />
+                      </button>
                     )}
                     <i aria-hidden />
                     <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
@@ -2655,6 +2655,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           icon={Monitor}
                           label={m.name}
                           hint={m.online ? workFolder(m.key) : "Offline"}
+                          title={m.online ? workFolder(m.key) : undefined}
                           disabled={!m.online}
                           current={machine === m.key}
                           onClick={() => {
