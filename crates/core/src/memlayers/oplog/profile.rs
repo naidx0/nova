@@ -138,27 +138,25 @@ fn malformed_identity(doc: &Value) -> bool {
 impl Store {
     /// Return the portable name and whether an older desktop copied a private name into this peer.
     pub fn desktop_peer_name(&self, peer: &str) -> Result<(Option<String>, bool)> {
-        let doc = read(&self.conn)?.ok_or(rusqlite::Error::InvalidQuery)?;
-        // A malformed value is not evidence that the old peer name is safe to publish.
-        if malformed_identity(&doc) {
+        let Some(doc) = read(&self.conn)?.filter(|doc| !malformed_identity(doc)) else {
+            // A repair can happen outside Settings. Recheck the peer before publishing anything.
+            self.set_kv(LEGACY_NAME, UNVERIFIED)?;
             return Err(rusqlite::Error::InvalidQuery);
-        }
+        };
         let profile = &doc["profile"];
         let private = private_name(profile);
         let legacy = self.kv(LEGACY_NAME)?;
         // Older versions left the peer name in place on clear. Without a name to compare,
         // don't publish a path-like alias or capture it as the fallback on the first rename.
-        let copied = private == Some(peer)
-            || match legacy.as_deref() {
-                Some(CHECKED) => false,
-                Some(UNVERIFIED) => !eligible("name", &Value::from(peer)),
-                Some(old) => old == crate::proof::sha256_hex(peer.as_bytes()),
-                None => {
-                    profile.is_object()
-                        && private.is_none()
-                        && !eligible("name", &Value::from(peer))
-                }
-            };
+        let copied = match legacy.as_deref() {
+            Some(CHECKED) => false,
+            Some(UNVERIFIED) => !eligible("name", &Value::from(peer)),
+            Some(old) => old == crate::proof::sha256_hex(peer.as_bytes()),
+            None => match private {
+                Some(original) => original == peer,
+                None => profile.is_object() && !eligible("name", &Value::from(peer)),
+            },
+        };
         let shared = profile["name"].as_str().filter(|_| private.is_none());
         Ok((shared.map(str::to_owned), copied))
     }
