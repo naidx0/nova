@@ -926,6 +926,17 @@ test("Continue on sends the thread to an online active peer only", async (t) => 
   assert.deepEqual(handoff.mock.calls[0].arguments, ["peer", "42"]);
 });
 
+test("a link cannot follow a reused thread number, even on the same computer", async (t) => {
+  const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
+  for (const local of [true, false]) {
+    const mesh = { projects: [{ threads: [
+      { thread_id: "2", this_machine: local, machine_key: peer.key, preview_uid: "replacement" },
+    ] }] };
+    await assert.rejects(fleet.previewUrl("http://localhost:4321", "2", mesh, "original"));
+  }
+  assert.equal(forward.mock.callCount(), 0);
+});
+
 test("preview uses the thread owner key, keeps the route and never falls back to local on failure", async (t) => {
   const forward = t.mock.method(connect, "port_forward", async () => ({ url: "http://127.0.0.1:56422" }));
   const mesh = { projects: [{ threads: [

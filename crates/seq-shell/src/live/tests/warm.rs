@@ -1824,3 +1824,28 @@ async fn a_warm_session_whose_process_ended_is_closed_not_reused() {
     assert_eq!(live.current_run("t7-codex-warm"), "t7-run");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_app_line_cannot_announce_a_preview_for_a_replacement_thread() {
+    let dir = scratch("late-app");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let old = thread_of(live, "claude");
+    let key = app_url_key(&live.store.lock().unwrap(), old).unwrap();
+    assert!(live.store.lock().unwrap().discard_thread(old).unwrap());
+    let new = thread_of(live, "claude");
+    assert_eq!(new, old);
+    assert_ne!(app_url_key(&live.store.lock().unwrap(), new).unwrap(), key);
+    let notice = live
+        .settle_turn(
+            old,
+            "late",
+            None,
+            &fo::Outcome::Finished,
+            "App: http://localhost:4391/",
+        )
+        .await;
+    assert_eq!(notice.app_url, None);
+    assert_eq!(thread_app_url(&live.store.lock().unwrap(), new), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
