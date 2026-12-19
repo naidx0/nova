@@ -2118,15 +2118,20 @@ impl Usage {
             self.db.execute(
                 "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
                  reasoning=reasoning+?3 WHERE id=?1",
-                params![id,run.task_class.as_str(),reasoning],
+                params![id, run.task_class.as_str(), reasoning],
             )?;
         }
-        let residual = run.into_event();
+        let mut residual = run.into_event();
         let event_id = if residual.tokens() == 0 && !matched.is_empty() {
             matched[0].0
         } else {
             if !self.insert_new(&residual)? {
-                return Ok(());
+                // Brief results can share a millisecond. The message check above
+                // already ruled out a replay of this turn.
+                if let Some(first) = ids.clone().next() {
+                    residual.dedupe_key = format!("partial:{}:{first}", residual.account_id);
+                    self.insert_new(&residual)?;
+                }
             }
             self.db.query_row(
                 "SELECT id FROM usage_events WHERE dedupe_key=?1",
@@ -2148,7 +2153,7 @@ impl Usage {
             .db
             .prepare_cached(
                 "SELECT 1 FROM claude_turn_messages m JOIN usage_events e ON e.id=m.event_id
-             WHERE m.message_id=?1 AND e.account_id=?2",
+                 WHERE m.message_id=?1 AND e.account_id=?2",
             )?
             .exists(params![message, account])?)
     }
