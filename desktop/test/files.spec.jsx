@@ -175,13 +175,15 @@ test("a quiet copy loses its folder when admission refreshes stop, even with a l
   }
 });
 
-test("a failed passkey handoff lets the person retry the original page and ignores late failures", async () => {
+test("a failed passkey handoff lets the person retry the original page and ignores late failures", async ({ onTestFinished }) => {
   const listeners = new Set();
   const openExternal = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("nova", {
-    ...window.nova, openExternal, preview: vi.fn(),
+  const bridge = window.nova;
+  onTestFinished(() => { window.nova = bridge; });
+  window.nova = {
+    ...bridge, openExternal, preview: vi.fn(),
     listen: (f) => { listeners.add(f); return () => listeners.delete(f); },
-  });
+  };
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const from = "https://studio.test/project";
   const signin = (url = "https://github.com/login") => act(async () => {
