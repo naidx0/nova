@@ -2305,16 +2305,17 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 - `first_run` returns `{ providers, done }`. `providers` is every provider a person may pick (none of
   `providers::HIDDEN`), the set-up ones first, each group in registry order:
   `{ provider, name, found, signed_in, plan? }`. `found`: Nova holds an account for it (nothing is scanned or
-  auto-found); such a tile arrives picked, and any other opens Add provider for that one provider. `signed_in`: an
+  auto-found); `signed_in`: an
   account.
   `plan`: its account's plan when known ("Max"). `done`: the first run was finished or skipped on this data folder.
-- `first_run_set_done(done)` writes or clears `<data>/first-run.json`; "Run setup again" passes `false`.
+- `first_run_set_done(done)` writes or clears `<data>/first-run.json`. **Run setup again** opens the desktop
+  setup sheet directly and leaves this marker alone.
 - Sign in is `accounts_connect(provider, request)`: the CLI's own login (`claude auth login`, `codex login --device-auth`), one
   line of progress; nothing reads or copies a token. Its plan name arrives on the account (`accounts_read_plans`).
 - `accounts_refresh { account_id }` (app command) reads that one account again: its CLI's own status (sign-in,
   identity, plan; someone else's login replaces the plan, never keeps the last one's) and its plan limits. It returns
   the `Account` and says `usage://limits` and `accounts://changed`. No other account is asked.
-- The folder question shows `nova_data::default_folder_path()` (`~/Documents/Agent Work`), which the first chat
+- The default workspace uses `nova_data::default_folder_path()` (`~/Documents/Agent Work`), which the first chat
   that needs it makes (`default_folder`).
 
 ## Models and projects (picker lane, v7)

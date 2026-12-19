@@ -5151,6 +5151,7 @@ export function Settings({
   refresh,
   home,
   machines,
+  runSetup,
   importProjects,
   historyFailure,
   undoImport,
@@ -5169,6 +5170,7 @@ export function Settings({
   refresh: () => void;
   home: Home;
   machines: Data[];
+  runSetup?: () => void;
   importProjects?: () => void;
   historyFailure?: string;
   undoImport?: (batch: string) => void;
@@ -5254,6 +5256,9 @@ export function Settings({
                     {home.projects.length === 1 ? "project" : "projects"}
                   </code>
                 </Row>
+                {importProjects && <Row title="Nova setup" note={runSetup ? "Review providers and permissions" : "Import in progress"}>
+                  <button className="sq row" disabled={!runSetup} onClick={runSetup}>Run setup again</button>
+                </Row>}
                 {importProjects && <Row title="Project history" note={historyFailure || "Bring in conversations from Claude Code and Codex"}>
                   <button className="sq row" onClick={importProjects}>Import projects</button>
                 </Row>}

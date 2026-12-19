@@ -43,9 +43,10 @@ export function ProjectList({ folders, excluded, toggle }: {
   </div>;
 }
 
-export default function HistorySheet({ first, visible, addProvider, ready, background, backgroundFailure, close, finish }: {
+export default function HistorySheet({ first, visible, setup, addProvider, ready, background, backgroundFailure, close, finish }: {
   first: boolean;
   visible: boolean;
+  setup?: { needsProvider: boolean; open: (tab: "General" | "Add provider" | "Providers" | "Approvals") => void };
   addProvider?: () => void;
   ready: () => void;
   background: () => void;
@@ -78,7 +79,8 @@ export default function HistorySheet({ first, visible, addProvider, ready, backg
     fail("");
     try {
       const page = await rpc("history.list", { seen: seenKeys(items) });
-      if (first && !addProvider && !dialog.current?.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
+      if (!dialog.current) return;
+      if (first && !addProvider && !dialog.current.open && !items.length && !page.items.length && !page.oversized) return await dismiss();
       const known = new Set(items.filter(i => i.sensitive).map(i => i.resolved));
       exclude(prev => new Set([...prev, ...page.items.filter(i => i.sensitive && !known.has(i.resolved)).map(i => i.resolved)]));
       countOversized(page.oversized || 0);
@@ -86,7 +88,8 @@ export default function HistorySheet({ first, visible, addProvider, ready, backg
       setMore(page.more);
       if (first && !items.length) ready();
     } catch (e) {
-      if (first && !items.length && !dialog.current?.open) close();
+      if (!dialog.current) return;
+      if (first && !items.length && !dialog.current.open) close();
       else fail(reason(e));
     } finally {
       load(false);
@@ -122,6 +125,7 @@ export default function HistorySheet({ first, visible, addProvider, ready, backg
     }
   }
   const cancel = () => {
+    if (!progress && setup) return setup.open("General");
     if (!progress) return void dismiss().catch(e => fail(reason(e)));
     dialog.current?.close();
     background();
@@ -130,11 +134,17 @@ export default function HistorySheet({ first, visible, addProvider, ready, backg
   return <dialog ref={dialog} className="updateSheet historySheet" aria-labelledby="historyTitle"
     onCancel={e => { e.preventDefault(); cancel(); }} onKeyDown={e => e.stopPropagation()}>
     <div className="updateJump">
-      <b id="historyTitle">{setupOnly ? "Add your first provider" : "Bring in your work from Claude Code and Codex"}</b>
+      <b id="historyTitle">{setup ? "Set up Nova" : setupOnly ? "Add your first provider" : "Bring in your work from Claude Code and Codex"}</b>
     </div>
-    <div>
-      <p>{setupOnly ? "Choose a provider to start a thread. You can also add one later in Settings under Providers."
-        : "Choose projects to add as read-only conversations on this computer."}</p>
+    <div className={setup ? "flex flex-col gap-3" : undefined}>
+      {setup && !progress && <div className="updateFoot">
+        <button className="sq row" onClick={() => setup.open(setup.needsProvider ? "Add provider" : "Providers")}>
+          {setup.needsProvider ? "Add provider" : "Manage providers"}
+        </button>
+        <button className="sq row" onClick={() => setup.open("Approvals")}>Review permissions</button>
+      </div>}
+      {(!setup || items.length > 0) && <p>{setupOnly ? "Choose a provider to start a thread. You can also add one later in Settings under Providers."
+        : "Choose projects to add as read-only conversations on this computer."}</p>}
       {addProvider && !setupOnly && <p>You can add a provider without importing projects.</p>}
       {oversized > 0 && <p>{oversized} {oversized === 1 ? "transcript" : "transcripts"} over 32 MB skipped.</p>}
       {error && <p role="alert">{error}</p>}
@@ -156,7 +166,7 @@ export default function HistorySheet({ first, visible, addProvider, ready, backg
           !setupOnly && !count && !items.length ? <span>No local threads found.</span> : null}
         {addProvider && <button className={setupOnly ? "sq solid" : "sq row"}
           onClick={() => void dismiss().then(addProvider).catch(e => fail(reason(e)))}>Add provider</button>}
-        <button className="sq row ml-auto" onClick={cancel}>{first ? "Skip" : "Close"}</button>
+        <button className="sq row ml-auto" onClick={cancel}>{first || setup ? "Skip" : "Close"}</button>
         {!!folders.length && <button className="sq solid" disabled={!count || loading} onClick={bring}>
           Import {count} {count === 1 ? "project" : "projects"}
         </button>}
