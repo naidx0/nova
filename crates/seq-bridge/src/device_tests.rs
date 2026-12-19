@@ -902,7 +902,6 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
         "codex",
         codex_b,
     );
-    call(&b, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
     // What a computer offers its links comes from the CLIs on PATH: pin it to codex, never this machine's own.
     for app in [&a, &b] {
         call(app, "devices_pair", json!({})).unwrap();
@@ -915,6 +914,14 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
             .unwrap();
     }
     link(&a, &b);
+    // Only the computer that executes the prompt needs a local provider.
+    call(&b, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
+    call(
+        &a,
+        "settings.save",
+        json!({"patch":{"hidden":["removed:codex"]}}),
+    )
+    .unwrap();
     // Birch runs what its links send in a folder it picked: without one it holds the prompt.
     let work = root.join("b").join("work");
     std::fs::create_dir_all(&work).unwrap();
