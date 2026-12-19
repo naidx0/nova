@@ -1917,7 +1917,7 @@ pub struct TeamArgs {
     /// The task's id. add: a short new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// handoff: an agent's id.
+    /// handoff: use agents[].id from who. Match by owner and role.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     /// handoff: what to do.
@@ -2506,7 +2506,7 @@ impl HarnessServer {
     }
 
     #[tool(
-        description = "Queue body for a chat agent's next turn (to: inbox thread_id). Returns {handoff_id}."
+        description = "Queue body for a local agent's next turn (to: inbox thread_id). Returns {handoff_id}."
     )]
     async fn handoff(
         &self,

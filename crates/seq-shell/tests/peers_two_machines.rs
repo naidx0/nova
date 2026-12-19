@@ -1662,7 +1662,21 @@ fn a_friends_pilot_is_on_the_roster_and_a_call_runs_as_that_pilot_on_its_owners_
         .set_thread_for("c1", "juniper-bo", 42)
         .unwrap();
     let now = w.now;
-    for to in ["juniper-bo", "alex", "nobody"] {
+    let roster = seq_mcp::TeamArgs {
+        action: "who".into(),
+        ..Default::default()
+    };
+    let (who, _) = w.pcs[bo].m().team_call(42, &roster, now).unwrap();
+    let planner = who["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["owner"] == "alex" && a["role"] == "Planner")
+        .unwrap();
+    assert_eq!(planner["name"], "Juniper");
+    let recipient = planner["id"].as_str().unwrap();
+    assert_eq!(recipient, "juniper-alex");
+    for to in ["juniper-bo", "alex", "nobody", "Juniper", "juniper", "42"] {
         let no = w.pcs[bo].m().team_call(42, &hand(to), now);
         assert_eq!(
             no.unwrap_err(),
@@ -1670,10 +1684,7 @@ fn a_friends_pilot_is_on_the_roster_and_a_call_runs_as_that_pilot_on_its_owners_
             "{to}"
         );
     }
-    let (_, wait) = w.pcs[bo]
-        .m()
-        .team_call(42, &hand("juniper-alex"), now)
-        .unwrap();
+    let (_, wait) = w.pcs[bo].m().team_call(42, &hand(recipient), now).unwrap();
     let mut wait = wait.expect("a member's handoff waits for the host");
     let mut got = vec![];
     w.until("the handoff reaches Alex's Juniper", |w| {
