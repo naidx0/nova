@@ -1153,6 +1153,91 @@ async fn queued_review(a: &App, t: i64) -> Vec<sequence_core::agent_slots::Slot>
     held
 }
 
+// Fake Codex records thread/start before replying. Withdraw desktop consent at that
+// boundary, after launch but before the first turn, without timing a sleep.
+fn withdraw_on_start(tag: &str, bin: &Path) -> (App, crate::live::FakeLogs) {
+    use crate::live::{fake_with_env, FakeLogs};
+    let logs = FakeLogs::new(bin);
+    let a = boot_with(
+        tag,
+        None,
+        None,
+        vec![DetectedCli {
+            kind: "codex".into(),
+            name: "codex".into(),
+            path: fake_with_env(bin, "fake-codex", &logs.env()),
+        }],
+    );
+    a.live
+        .provider_choices
+        .set(|api| {
+            let live = api.live.get().unwrap();
+            let cli = live
+                .detected()
+                .into_iter()
+                .find(|d| d.kind == "codex")
+                .unwrap();
+            let bin = cli.path.parent().unwrap();
+            if FakeLogs::new(bin).requests("thread/start") > 0 && !bin.join("added-again").exists()
+            {
+                return Ok(vec![]);
+            }
+            Ok(vec!["codex".into()])
+        })
+        .unwrap();
+    (a, logs)
+}
+
+#[tokio::test]
+async fn removing_the_namer_during_codex_startup_keeps_the_request_local() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("namer-start", bin.path());
+    let t = a
+        .store
+        .lock()
+        .unwrap()
+        .create_thread("Task", "codex", None)
+        .unwrap();
+    let name = |text: &str| a.api.name_thread(t, text.into(), "Done".into());
+    let denied = name("Fix toolbar spacing").await;
+    assert_eq!(logs.requests("thread/start"), 1);
+    let sent = logs.prompts();
+    std::fs::write(bin.path().join("added-again"), "").unwrap();
+    assert!(name("Check window size").await.title.is_some());
+    assert_eq!(logs.requests("thread/start"), 2);
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(denied.title.is_none());
+    assert_eq!(logs.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn removing_the_reviewer_during_codex_startup_keeps_the_diff_local() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("review-start", bin.path());
+    let t = a.thread();
+    std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
+    let review = || {
+        a.api.code_review_start(
+            t,
+            Reviewer {
+                provider: "codex".into(),
+                ..unnamed()
+            },
+        )
+    };
+    review().await.unwrap();
+    let denied = a.reviewed(t).await;
+    assert_eq!(logs.requests("thread/start"), 1);
+    let sent = logs.prompts();
+    std::fs::write(bin.path().join("added-again"), "").unwrap();
+    review().await.unwrap();
+    assert_eq!(a.reviewed(t).await.review.state, State::Done);
+    assert_eq!(logs.requests("thread/start"), 2);
+    assert!(sent.is_empty(), "removed reviewer received the diff");
+    assert_eq!(denied.review.state, State::Failed);
+    assert_eq!(logs.prompts().len(), 1);
+}
+
 #[tokio::test]
 async fn a_review_rechecks_its_provider_after_resolving_the_account() {
     let (a, t) = changed_app("provider-removed");
