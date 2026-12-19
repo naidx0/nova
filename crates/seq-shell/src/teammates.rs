@@ -850,6 +850,7 @@ impl Api {
         };
         // Auto asks the router outside the store's lock (item 4); none qualifies refuses before anything is made.
         let placed = crate::peers::commands::resolve_place(&lv, &t, placed, project.as_deref())?;
+        let reg = Self::models_for(Some(&lv));
         let (t, on_device, run) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let on_device = placed
@@ -860,7 +861,8 @@ impl Api {
                 .transpose()?;
             let run = match on_device.is_some() {
                 true => None,
-                false => Some(sequence_core::groupchat::spawn_run(
+                false => Some(sequence_core::groupchat::spawn_run_in(
+                    &reg,
                     &s,
                     thread_id,
                     &t.agent,

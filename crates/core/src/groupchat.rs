@@ -1817,17 +1817,39 @@ pub fn spawn_run(
     agent: &str,
     pilot: Option<&Teammate>,
 ) -> Result<crate::providers::DelegateRun, String> {
-    let m = spawn_model(s, Some(lead), agent, pilot);
+    spawn_run_in(crate::providers::registry(), s, lead, agent, pilot)
+}
+
+/// [`spawn_run`] against `reg`: the app passes the models this computer's CLIs reported.
+pub fn spawn_run_in(
+    reg: &crate::providers::Registry,
+    s: &Store,
+    lead: i64,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Result<crate::providers::DelegateRun, String> {
+    let m = spawn_model_in(reg, s, Some(lead), agent, pilot);
     let (model, effort) = match &m {
         Some(m) => (Some(m.model.as_str()), m.effort.as_deref()),
         None => (None, None),
     };
-    crate::providers::delegate_args(agent, model, effort)
+    crate::providers::delegate_args_in_registry(reg, agent, model, effort, false)
 }
 
 /// [`spawn_run`]'s model: the Pilot's own, then Settings' default for `agent` (`lead`'s workspace, then Main; Main with
 /// no lead), then its first listed. `None`: an agent the registry does not list.
 pub fn spawn_model(
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    pilot: Option<&Teammate>,
+) -> Option<MemberModel> {
+    spawn_model_in(crate::providers::registry(), s, lead, agent, pilot)
+}
+
+/// [`spawn_model`] against `reg`.
+pub fn spawn_model_in(
+    reg: &crate::providers::Registry,
     s: &Store,
     lead: Option<i64>,
     agent: &str,
@@ -1849,7 +1871,7 @@ pub fn spawn_model(
         added: &[],
         shown: true,
     };
-    default_model(&ask, crate::providers::registry()).map(|(_, m)| m)
+    default_model(&ask, reg).map(|(_, m)| m)
 }
 
 /// The model and effort a delegation runs (the `delegate` tool, in the app and in the standalone server; `seqd brief`
@@ -1864,22 +1886,43 @@ pub fn delegate_default(
     effort: Option<&str>,
     readonly: bool,
 ) -> (Option<String>, Option<String>) {
+    delegate_default_in(
+        crate::providers::registry(),
+        s,
+        lead,
+        agent,
+        model,
+        effort,
+        readonly,
+    )
+}
+
+/// [`delegate_default`] against `reg`.
+pub fn delegate_default_in(
+    reg: &crate::providers::Registry,
+    s: &Store,
+    lead: Option<i64>,
+    agent: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    readonly: bool,
+) -> (Option<String>, Option<String>) {
     let named = model.map(str::trim).filter(|m| !m.is_empty());
     let asked = (named.map(str::to_string), effort.map(str::to_string));
     if named.is_some() || readonly {
         return asked;
     }
-    let Some(m) = spawn_model(s, lead, agent, None) else {
+    let Some(m) = spawn_model_in(reg, s, lead, agent, None) else {
         return asked;
     };
     // The model is defaulted, not asked: an asked effort it does not list gives way to its recommended one.
-    let listed = crate::providers::registry()
+    let listed = reg
         .provider(agent)
         .and_then(|p| p.model(&m.model))
         .map(|x| (x.efforts.clone(), x.recommended.clone()));
     // A level as the lead wrote it (" High "); a word that is no level at all stays, for `delegate_args` to refuse.
     let level = asked.1.as_deref().map(|e| e.trim().to_lowercase());
-    let level = level.filter(|e| crate::providers::registry().effort_labels.contains_key(e));
+    let level = level.filter(|e| reg.effort_labels.contains_key(e));
     let effort = match (level, asked.1, listed) {
         (Some(e), _, Some((efforts, recommended))) if !efforts.contains(&e) => recommended,
         (Some(e), ..) => Some(e),

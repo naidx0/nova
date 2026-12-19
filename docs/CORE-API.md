@@ -676,7 +676,10 @@ Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`)
   effort returns `<model> has no effort called <effort>.` and writes nothing. A saved level the model no longer
   advertises is omitted when reading defaults and starting new prompts. Local Pilot profiles, direct Pilot chats
   and reviewer launches use the advertised levels for their chosen model too. This includes Auto placement on
-  this computer and follow-up messages to a local side thread.
+  this computer and follow-up messages to a local side thread. A local start with no model asked (`teammate_ask`, a
+  lead's `delegate`, `agent_spawn`, a routine's Pilot run and a session started here) picks and checks its model and
+  effort against the same list, so a Pilot saved on a discovered model, or on an effort only the CLI advertises,
+  launches as saved.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
