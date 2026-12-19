@@ -391,6 +391,31 @@ test(
   },
 );
 
+test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
+  const { call, project, env } = await session(t);
+  const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
+  const [first, other] = await models();
+  const pick = { provider: "claude", model: first.id, effort: "Deep-v2" };
+  assert.ok(!first.efforts.includes(pick.effort));
+  const cache = join(env.SEQUENCE_DATA, "models-cache.json");
+  mkdirSync(env.SEQUENCE_DATA, { recursive: true });
+  writeFileSync(cache, JSON.stringify({ providers: { claude: {
+    at_ms: Date.now(), version: null, models: [{ ...first, efforts: [...first.efforts, pick.effort] }, other],
+  } } }));
+  assert.ok((await models())[0].efforts.includes(pick.effort));
+  await assert.rejects(call("v2_set_model_effort", { ...pick, model: other.id }), /has no effort/);
+  const thread = await call("send", { ...pick, project, text: "Check this effort" });
+  for (let i = 0; i < 150; i++) {
+    if ((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text")) break;
+    await delay(100);
+  }
+  const launches = readFileSync(env.FAKE_SPAWN_LOG, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.ok(launches.some(({ argv }) => argv.some((arg, i) => arg === "--effort" && argv[i + 1] === pick.effort)),
+    "the CLI must receive the exact effort offered by this model");
+  await call("v2_set_model_effort", pick);
+  assert.equal((await call("models")).defaults.efforts["claude/" + first.id], pick.effort);
+});
+
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
   const { call, project } = await session(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
