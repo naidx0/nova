@@ -12940,6 +12940,80 @@ mod tests {
     }
 
     #[test]
+    fn stop_on_a_copy_refuses_a_continuation_on_the_previous_owner() {
+        let mut trio = Trio::new(&MemNetwork::new());
+        trio.pair(0, 1);
+        trio.pair(1, 2);
+        let owner = trio.m[0].key();
+        let previous = trio.m[2].key();
+        let mut source = sequence_core::Store::memory_db().unwrap();
+        source.set_auto_thread_backfill(true);
+        let original = source.create_thread("Review", "claude", None).unwrap();
+        source
+            .add_message(original, "user", "text", "review")
+            .unwrap();
+        let dev = source.mem_device().unwrap();
+        assert!(trio.m[0].sync_bind(&dev));
+        trio.until("the owner is known and both links can send", |t| {
+            let social = &t.m[1].social;
+            social.circle().and_then(|c| c.device_key(&dev)) == Some(owner)
+                && social.can_send(&owner)
+                && social.can_send(&previous)
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (api, _) = session_app(trio.m.remove(1), dir.path(), vec![]);
+        let copy = {
+            let store = api.store.lock().unwrap();
+            store
+                .mem_apply(&source.mem_ops_since(&dev, 0).unwrap())
+                .unwrap();
+            store
+                .thread_with_uid(&source.thread_uid(original).unwrap().unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        // A correction to the thread owner can arrive before the old run's receipt.
+        let bind = |key| {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    m.dev.runs.clear();
+                    m.dev.runs.insert(
+                        (m.device_chat(&key), "run".into()),
+                        DeviceRun {
+                            key,
+                            message_id: "prompt".into(),
+                            thread: Some(copy),
+                            task: None,
+                            text: String::new(),
+                            phase: DeviceRunPhase::Streaming { failure: None },
+                            questions: vec![],
+                        },
+                    );
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let pending = |key| {
+            api.peers()
+                .unwrap()
+                .with(|m| Ok(m.social.pending_for(&key)))
+                .unwrap()
+        };
+        bind(previous);
+        let before = (pending(previous), pending(owner));
+        let stopped = api.v2_stop_thread(copy.to_string());
+        assert_eq!((pending(previous), pending(owner)), before);
+        assert_eq!(stopped.unwrap_err(), "The linked run is no longer active.");
+        bind(owner);
+        api.v2_stop_thread(copy.to_string()).unwrap();
+        assert_eq!(
+            (pending(previous), pending(owner)),
+            (before.0, before.1 + 1)
+        );
+    }
+
+    #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
         continue_on_owner(false);
     }
