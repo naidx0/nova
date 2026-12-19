@@ -2820,7 +2820,12 @@ mod tests {
                 context_tokens,
                 context_window,
                 cost_micro_usd,
+                calls,
             }) => {
+                assert!(
+                    calls.is_empty(),
+                    "a context update identifies no model calls"
+                );
                 let totals = [
                     input_tokens,
                     output_tokens,

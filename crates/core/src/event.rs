@@ -2446,6 +2446,10 @@ mod tests {
     fn codex_token_usage_is_the_last_calls_usage() {
         let l = r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"t","turnId":"u","tokenUsage":{"total":{"totalTokens":9000,"inputTokens":8000,"cachedInputTokens":6000,"outputTokens":1000,"reasoningOutputTokens":400},"last":{"totalTokens":1650,"inputTokens":1200,"cachedInputTokens":800,"outputTokens":450,"reasoningOutputTokens":300},"modelContextWindow":272000}}}"#;
         let parsed = AgentEvent::parse_line(l);
+        assert!(serde_json::to_value(&parsed)
+            .unwrap()
+            .get("calls")
+            .is_none());
         assert_eq!(
             serde_json::to_value(&parsed).unwrap()["reasoning_tokens"],
             300,
