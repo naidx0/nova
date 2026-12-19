@@ -1021,7 +1021,16 @@ mod tests {
             let db = app.api.store.lock().unwrap();
             // A running turn finishes in Done before the steer retries.
             db.set_status(tid, "done").unwrap();
+            // Hold the start slot exactly as a concurrent retry can after the turn finishes.
+            let start = app.api.runs.reserve_start(tid).unwrap();
             drop(db);
+            let retry = |id| {
+                let req = serde_json::from_value(request(tid)).unwrap();
+                app.api.v2_try_send_queued(req, id).unwrap()
+            };
+            assert!(!retry(queue[1].id), "a queued neighbour still needs a turn");
+            assert!(retry(queue[0].id), "a removed row needs no turn");
+            drop(start);
             let req = serde_json::from_value(request(tid)).unwrap();
             assert!(app.api.v2_try_send_queued(req, queue[0].id).unwrap());
             let left = app.api.queue_list(tid).unwrap();
