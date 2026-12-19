@@ -27,7 +27,7 @@ const font = (f) => readFileSync(join(root, "desktop/src/fonts", f)).toString("b
 
 // The homepage's NOVA wordmark (site/src/landing/Halftone.tsx), drawn on its 400 by 108 drafting grid.
 const halftone = read("site/src/landing/Halftone.tsx");
-const glyphBlock = /const glyphs = new Path2D\(\[([\s\S]*?)\]\.join/.exec(halftone);
+const glyphBlock = /export const wordmark = \[([\s\S]*?)\]\.join/.exec(halftone);
 if (!glyphBlock) throw new Error("The wordmark's glyphs moved out of site/src/landing/Halftone.tsx");
 const wordmarkD = [...glyphBlock[1].matchAll(/'([^']+)'/g)].map((m) => m[1]).join(" ");
 
@@ -91,6 +91,58 @@ function curve(value) {
   }
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><rect x="${pad}" y="${Y(1)}" width="${W - 2 * pad}" height="${Y(0) - Y(1)}" fill="none" stroke="var(--line2)"/><path d="${d}" fill="none" stroke="var(--t1)" stroke-width="2"/></svg>`;
 }
+
+// ---------- live motion, read from the app ----------
+// The app's reels (desktop/src/icons.tsx) and Pilot moods (desktop/src/roster.tsx) are TypeScript; their blocks are
+// small, so the book drops the type annotations and runs them as they are. A change there changes the book.
+const untype = (ts) =>
+  ts.replace(/^type .*;$/gm, "")
+    .replace(/: \(k: number\) => Frame/g, "")
+    .replace(/(\w+)\??: (number|string)\b/g, "$1")
+    .replace(/\): Keyframe(\[\])?/g, ")")
+    .replace(/: (Reel|Keyframe\[\]|Partial<Record<Mood, Move>>)/g, "");
+const block = (src, from, to, file) => {
+  const a = src.indexOf(from), b = src.indexOf(to, a);
+  if (a < 0 || b < 0) throw new Error(`${file} no longer has the block from "${from}" to "${to}"`);
+  return src.slice(a, b);
+};
+const reels = new Function(untype(block(iconSrc, "type Frame", "// The strip", "icons.tsx")) + "\nreturn { orbit, swell, scan, ping };")();
+const rosterSrc = read("desktop/src/roster.tsx");
+const moves = new Function(untype(block(rosterSrc, "const glide", "const MOOD_MS", "roster.tsx")) + "\nreturn { BODY, GAZE, HAPPY, BLINK };")();
+const keyframes = (name, frames) =>
+  `@keyframes ${name} {${frames.map((f) => `${+(f.offset * 100).toFixed(2)}% { transform: ${f.transform};${f.easing ? ` animation-timing-function: ${f.easing};` : ""} }`).join(" ")}}`;
+// Each reel is a strip of frames seen through a square slot, stepped up one frame at a time (as useReel).
+const reelCss = Object.entries(reels).map(([k, r]) =>
+  `@keyframes reel-${k} { to { transform: translateY(-100%); } } .spin.${k} > i { animation: reel-${k} ${r.frames.length * r.tick}ms steps(${r.frames.length}) infinite; }`).join("\n");
+const moodCss = [
+  ...Object.entries(moves.BODY).map(([m, v]) => `${keyframes("body-" + m, v.keyframes)} .bot.live[data-mood="${m}"] { animation: body-${m} ${v.ms}ms linear infinite; }`),
+  ...Object.entries(moves.GAZE).map(([m, v]) => `${keyframes("gaze-" + m, v.keyframes)} .bot.live[data-mood="${m}"] .botLook { animation: gaze-${m} ${v.ms}ms linear infinite; }`),
+  // Happy hops twice now and then; a blink comes every few seconds (roster.tsx runs them once each, on a timer).
+  `${keyframes("body-happy", moves.HAPPY.map((f) => ({ ...f, offset: f.offset * 0.3 })).concat([{ offset: 1, transform: "translateY(0%) rotate(0deg) scale(1, 1)" }]))} .bot.live[data-mood="happy"] { animation: body-happy 3200ms linear infinite; }`,
+  `${keyframes("blink", [{ offset: 0, transform: "scaleY(1)" }, { offset: 0.95, transform: "scaleY(1)", easing: "cubic-bezier(0.42, 0, 0.58, 1)" }, { offset: 0.975, transform: "scaleY(0.1)", easing: "cubic-bezier(0.42, 0, 0.58, 1)" }, { offset: 1, transform: "scaleY(1)" }])} .bot.live:not([data-mood="happy"]) .botLids { animation: blink 3800ms linear infinite; }`,
+].join("\n");
+const reelNames = { working: "orbit", thinking: "swell", searching: "scan", waiting: "ping" };
+// A live glyph at the app's 14 px, or larger for a specimen; the strip keeps its crisp 2 px dots.
+// Each strip is drawn once, as a symbol, and every glyph shows it through its slot.
+const reelDefs = `<svg width="0" height="0" style="position:absolute" aria-hidden="true">${Object.entries(reels).map(([k, r]) =>
+  `<symbol id="reel-${k}" viewBox="0 0 14 ${14 * r.frames.length}">${r.frames.flatMap((f, j) => f.map((v, i) => `<rect x="${(i % 4) * 4}" y="${j * 14 + Math.floor(i / 4) * 4}" width="2" height="2" fill-opacity="${+v.toFixed(2)}"/>`)).join("")}</symbol>`).join("")}</svg>`;
+const spin = (meaning, size = 14) => {
+  const k = reelNames[meaning], n = reels[k].frames.length;
+  return `<span class="spin ${k}" style="--s:${size}px" aria-hidden="true"><i><svg viewBox="0 0 14 ${14 * n}" shape-rendering="crispEdges" fill="currentColor"><use href="#reel-${k}"/></svg></i></span>`;
+};
+let liveNo = 0;
+// A Pilot in motion: the same mark as pilot(), with its mood's loop, each one joining its loop at its own point.
+function livePilot(shape, colour, mood = "idle", size = 56) {
+  const still = pilot(shape, colour, mood, size);
+  const delay = -((liveNo++ * 977) % 4100);
+  return still
+    .replace("<svg ", `<svg class="bot live" data-mood="${mood}" style="color:var(${colour});animation-delay:${delay}ms" `)
+    .replace(/ style="color:var\([^)]*\)" aria-hidden/, " aria-hidden")
+    .replace(/(<path fill="currentColor" d="[^"]*"\/>)([\s\S]*?)(<circle|<\/svg>)/, `$1<g class="botLook"><g class="botLids">$2</g></g>$3`);
+}
+// The effort track as the picker draws it: a pill, the fade revealed from its start, the rippling grain and the knob.
+const effortTrack = (at, n = 5) =>
+  `<div class="effortTrack" style="--i:${at};--n:${n}"><span class="fill"><i></i></span>${Array.from({ length: n }, (_, i) => `<b${i === at ? " data-on" : ""}></b>`).join("")}<span class="knob"></span></div>`;
 
 // ---------- stills ----------
 const STILLS = JSON.parse(readFileSync(join(here, "stills.json"), "utf8"));
@@ -249,7 +301,7 @@ pages.push(page("Colour", `
       ${eyebrow("The one accent")}
       <h2>Violet means a person is needed.</h2>
       <p>A question waiting, an approval, a plan ready for a go-ahead, the count of what waits. It also marks keyboard
-      focus and the chosen option. It is never decoration, never a running state, and nothing else competes with it
+      focus, the chosen option and a link in a reply. It is never decoration, never a running state, and nothing else competes with it
       for "needs you".</p>
       <div class="accent">
         <div style="background:${L["--plan"]}"><code>--plan</code><span>${L["--plan"]}</span></div>
@@ -283,7 +335,7 @@ pages.push(page("Colour", `
         ${[["Claude", "--u0", 68], ["Codex", "--add-text", 32], ["Gemini", "--mark-azure", 54], ["Antigravity", "--mark-cyan", 12]].map(([n, t, v]) =>
           `<div class="uRow"><span>${n}</span><div class="bar"><i style="width:${v}%;background:var(${t})"></i><b style="left:58%"></b></div><span class="num">${v}% left</span></div>`).join("")}
       </div>
-      <h3>Effort</h3><div class="effort"><i></i></div><p class="meta">--effort-start, --effort-mid, --effort-end: rose into violet into indigo</p>
+      <h3>Effort</h3>${effortTrack(3)}<p class="meta">--effort-start, --effort-mid, --effort-end: rose into violet into indigo, under a rippling grain of dots</p>
     </div>
   </div>`));
 
@@ -339,8 +391,8 @@ pages.push(page("Surfaces", `
   <div class="surfaces">
     <div><div class="demo"><div class="flatCard">${icon("Terminal", 16)}<span>Waiting on <b>npm test</b></span><span class="meta num">0:42</span></div></div><h3>Flat card</h3><p class="meta">4 px, opaque --s1, no edge, no shadow. One thing a turn made or asks for.</p></div>
     <div><div class="demo"><div class="listGroup"><div>General</div><div>Providers</div><div>Approvals</div></div></div><h3>List group</h3><p class="meta">12 px, --card18, hairlines between rows. Settings and the Control Plane.</p></div>
-    <div><div class="demo"><button class="sq solid">Install</button><button class="sq">Later</button></div><h3>Washed action</h3><p class="meta">2 px, a 9% ink wash over a 20 px blur. One solid primary per surface.</p></div>
-    <div><div class="demo glassGround"><div class="glass"><b>Nova 0.3.9 is ready</b><span class="muted">Restart to update</span></div></div><h3>Glass sheet</h3><p class="meta">4 px, --pop at 52% over a 40 px blur. One decision at a time.</p></div>
+    <div><div class="demo washGround"><button class="sq solid">Install</button><button class="sq">Later</button></div><h3>Washed action</h3><p class="meta">2 px, a 9% ink wash over a 20 px blur, so it reads on glass and on the canvas alike. One solid primary per surface.</p></div>
+    <div><div class="demo glassGround"><div class="glass"><b>Nova 0.4.0 is ready</b><span class="muted">Restart to update</span><div class="acts"><button class="sq solid">Restart</button><button class="sq">Later</button></div></div></div><h3>Glass sheet</h3><p class="meta">4 px, --pop at 52% over a 40 px blur. One decision at a time.</p></div>
     <div><div class="demo"><div class="menu"><div>Rename</div><div>Pin</div><div class="danger">Archive</div></div></div><h3>Floating panel</h3><p class="meta">12 px, opaque --pop, --line2 edge, --pop-shadow. Menus, dialogs.</p></div>
     <div><div class="demo"><div class="pill">Ask Nova to plan the release<span class="send">${icon("ArrowUp", 14)}</span></div></div><h3>Pill</h3><p class="meta">Half its height. The composer at one line, the effort track.</p></div>
   </div>`));
@@ -362,6 +414,18 @@ pages.push(page("Motion", `
   </div>
   <p class="foot">Only running work animates: Ring for working, Wave for thinking, Dots for searching, Ping for waiting on another thread, and a shimmer on the one live line. Reduced motion turns all of it off.</p>`, { chapter: "Motion" }));
 
+// Live: the four glyphs, the shimmer and the moods, running as the app runs them.
+pages.push(page("Motion", `
+  ${eyebrow("Live")}
+  <h2>Only running work moves, and each motion means one thing.</h2>
+  <div class="reels">${[["working", "Ring", "A thread, a job or a command is running."], ["thinking", "Wave", "The model is thinking."], ["searching", "Dots", "Searching files or the web."], ["waiting", "Ping", "Waiting on another thread."]].map(([m, n, d]) =>
+    `<div>${spin(m, 56)}<b>${n}</b><span class="meta">${d}</span><span class="inline">${spin(m)}<span>14 px, in a row</span></span></div>`).join("")}</div>
+  <div class="liveRow">
+    <div class="liveLine">${spin("working")}<span class="shimmer">Running npm test in Studio</span><span class="num meta">0:42</span></div>
+    <div class="moodsLive">${[["working", "--mark-azure", "orb"], ["thinking", "--mark-ember", "hexagon"], ["waiting", "--mark-jade", "capsule"], ["happy", "--mark-amber", "diamond"], ["idle", "--mark-rose", "octagon"]].map(([m, c, s]) => `<figure>${livePilot(s, c, m, 48)}<figcaption>${m}</figcaption></figure>`).join("")}</div>
+  </div>
+  <p class="foot">Glyphs are 4 by 4 dot reels stepped by a composited transform; the shimmer is one gradient sliding through the words over 2.4 s. A Pilot hops while working, sways while thinking, perks up while waiting on you, and blinks. Reduced motion holds every one of them still.</p>`));
+
 // 13. Pilots
 const moods = ["idle", "working", "thinking", "waiting", "happy"];
 pages.push(page("Pilots", `
@@ -371,7 +435,7 @@ pages.push(page("Pilots", `
   ten colours; a Pilot without a chosen shape gets one from its id, so it looks the same everywhere. People keep their
   own avatars and are never drawn as Pilots.</p>
   <div class="pilots">${bots.shapes.map((s, i) => `<figure>${pilot(s.id, tokens.pilots.colours[i].token, "idle", 72)}<figcaption>${s.id}<br><span class="meta">${tokens.pilots.colours[i].name}</span></figcaption></figure>`).join("")}</div>
-  <div class="moods">${moods.map((m) => `<figure>${pilot("orb", "--mark-azure", m, 52)}<figcaption>${m}</figcaption></figure>`).join("")}
+  <div class="moods">${moods.map((m) => `<figure>${livePilot("orb", "--mark-azure", m, 52)}<figcaption>${m}</figcaption></figure>`).join("")}
     <p class="meta">Moods move the eyes and the body, never the colour. Waiting adds the violet cue: the Pilot needs you.</p></div>`,
   { chapter: "Pilots and icons" }));
 
@@ -410,6 +474,153 @@ pages.push(page("Voice", `
         `<div><span class="do">Do</span><p>${esc(d)}</p><span class="dont">Don't</span><p class="muted"><s>${esc(n)}</s></p></div>`).join("")}
     </div>
   </div>`, { chapter: "Voice" }));
+
+// ---------- Where things live (the rules come from BRAND.md, not from this file) ----------
+const brandMd = read("docs/brand/v2/BRAND.md");
+const mdTable = (heading) => {
+  const at = brandMd.indexOf(heading);
+  if (at < 0) throw new Error("BRAND.md has no " + heading);
+  const rows = brandMd.slice(at).split("\n").filter((l) => l.startsWith("|"));
+  const first = brandMd.slice(at).split("\n").findIndex((l) => l.startsWith("|"));
+  const lines = brandMd.slice(at).split("\n").slice(first);
+  const table = lines.slice(0, lines.findIndex((l) => !l.startsWith("|")));
+  return table.slice(2).map((l) => l.slice(1, -1).split("|").map((c) => c.trim()));
+};
+const md = (t) => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>");
+const regions = mdTable("## Where things live");
+const placements = mdTable("### Where each element may appear");
+if (regions.length < 8 || placements.length < 10) throw new Error("BRAND.md's placement tables are shorter than the book expects");
+
+pages.push(page("Where things live", `
+  <div class="mapHead">
+    <div>${eyebrow("The window, by role")}<h2>Place by role, not by pixel.</h2></div>
+    <p>Each region has one job. A screen may fold a region, move it or swap what fills it; an element only appears where
+    its row allows. Keep the rows and a redesign keeps the brand.</p>
+  </div>
+  <div class="wmap">
+    <div class="r rail"><b>1</b><span>${icon("SquarePen", 14)}${icon("MessageSquare", 14)}${icon("LayoutGrid", 14)}</span><span class="railFoot"><i class="mini"><i style="width:15%"></i></i>${icon("Search", 14)}</span></div>
+    <div class="r side"><b>2</b><em>Sidebar</em><div class="shelfMini"><i></i><i class="on"></i><i></i></div></div>
+    <div class="r head"><b>3</b><em>Header</em><span class="hBtns"><i></i><i></i><i></i></span></div>
+    <div class="r canvas"><b>4</b><em>Canvas</em><div class="flow"><i class="bub"></i><i class="ln"></i><i class="ln s"></i><i class="cardMini"></i><i class="chipMini"></i></div></div>
+    <div class="r zone"><b>5</b><em>Composer zone</em><div class="pillMini"><i></i></div></div>
+    <div class="r panel"><b>6</b><em>Side panel</em><div class="ovMini"><b>7</b><em>Overview</em><i></i><i></i><i></i></div></div>
+    <div class="r float"><b>8</b><em>Floating layer</em></div>
+  </div>
+  <ol class="mapKey">${regions.map(([r, job], i) => `<li><b>${i + 1}</b><span>${md(r)}</span><span class="meta">${md(job)}</span></li>`).join("")}</ol>`,
+  { chapter: "Where things live" }));
+
+pages.push(page("Where things live", `
+  ${eyebrow("Regions")}
+  <h2>What each region holds, and never holds.</h2>
+  <table class="rules2"><thead><tr><th>Region</th><th>Its job</th><th>Holds</th><th>Never holds</th></tr></thead>
+  <tbody>${regions.map(([r, job, holds, never]) => `<tr><td><b>${md(r)}</b></td><td>${md(job)}</td><td>${md(holds)}</td><td class="never">${md(never)}</td></tr>`).join("")}</tbody></table>`));
+
+pages.push(page("Where things live", `
+  ${eyebrow("Elements")}
+  <h2>Each element, and where it may appear.</h2>
+  <table class="rules2 tight"><thead><tr><th>Element</th><th>Shape</th><th>Lives in</th><th>Never in</th></tr></thead>
+  <tbody>${placements.map(([e, shape, lives, never]) => `<tr><td><b>${md(e)}</b></td><td>${md(shape)}</td><td>${md(lives)}</td><td class="never">${md(never)}</td></tr>`).join("")}</tbody></table>`));
+
+// The composer, two ways
+pages.push(page("Elements", `
+  ${eyebrow("Composer")}
+  <h2>One composer per place, the same pill wherever it sits.</h2>
+  <div class="grid2">
+    <div>
+      <h3>In a thread</h3>
+      <div class="stage">
+        <div class="cz"><span class="ph">Send a follow-up…</span><div class="czRow"><span class="plus">${icon("Plus", 14)}</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send">${icon("ArrowUp", 14)}</span></div></div>
+        <div class="czFoot"><span>${icon("GitBranch", 12)} master</span><span class="grow"></span><span class="fq">15% left<i class="bar"><i style="width:15%;background:var(--u0)"></i></i></span><span class="fq">Context 12%<i class="bar"><i style="width:12%;background:var(--t3)"></i></i></span></div>
+      </div>
+      <ul class="rules tightList">
+        <li>A pill at one line: 22 px corners around a 30 px text box inset 7 px. It grows; its corners never change.</li>
+        <li>Model and effort are one trigger at the right end. No permission pill, no provider logo, no second send.</li>
+        <li>The foot is plain text in <code>--t3</code>: branch, plan left, context. Bars are 8 px with 2 px corners.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>A new chat</h3>
+      <div class="stage">
+        <div class="ctxChips"><span><i class="pm"></i>Studio ${icon("ChevronDown", 12)}</span><span>${icon("Monitor", 13)} This computer ${icon("ChevronDown", 12)}</span><span>${icon("GitBranch", 13)} New worktree <i class="sw"></i></span><span>Private <i class="sw"></i></span></div>
+        <div class="cz box"><span class="ph">Describe a task or ask a question…</span><div class="czRow"><span class="plus">${icon("Plus", 14)}</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send on">${icon("ArrowUp", 14)}</span></div></div>
+      </div>
+      <ul class="rules tightList">
+        <li>A 16 px box with its footer under it. Context chips sit above it, never inside, and leave once a thread starts.</li>
+        <li>A chip is a glyph and a word: a caret when it opens a menu, a switch when it toggles.</li>
+        <li>The edge is a 1 px hairline that darkens on focus; it never takes the violet ring.</li>
+      </ul>
+    </div>
+  </div>`, { chapter: "Elements" }));
+
+// The picker, its effort track and menus
+pages.push(page("Elements", `
+  <div class="grid2">
+    <div>
+      ${eyebrow("Model picker")}
+      <h2>Effort first, the model one step away.</h2>
+      <p>One trigger opens one panel: effort's level as its title, the model under it, the permission mode beside the
+      bolt. Effort is a 28 px pill track with a 34 px knob and one fade, rose into violet into indigo. Its grain is the
+      app's own: an even grid of dots in the surface's ink, with ripples rolling out from the start.</p>
+      <div class="picker"><div class="pkHead"><span class="g">${icon("Lightning", 15)}</span><span class="g">${icon("ChevronRight", 15)}</span><div class="pkTitle"><b>High</b><span>Opus 5.5 ${icon("ChevronRight", 11)}</span></div><span class="g">${icon("Reset", 15)}</span></div>${effortTrack(2)}</div>
+    </div>
+    <div>
+      ${eyebrow("The same track, every level")}
+      <div class="levels">${["Low", "Medium", "High", "Extra", "Max"].map((l, i) => `<div><span class="meta">${l}</span>${effortTrack(i)}</div>`).join("")}</div>
+      ${eyebrow("Menus")}
+      <div class="menuDemo"><div class="menu big"><div class="mi on">${icon("Check", 13)}<span>Opus 5.5</span></div><div class="mi"><i></i><span>Sonnet 5.5</span></div><div class="mi"><i></i><span>Haiku 5.5</span></div></div>
+        <ul class="rules tightList"><li>Anchored to the control that opened it, never centred.</li><li>Rows 28 px, a check in violet on the chosen one.</li><li>One level: no menu inside a menu, no form.</li><li>Instant from the keyboard; a press opens it in 160 ms (<code>--t-menu</code>), eased out.</li></ul></div>
+    </div>
+  </div>`));
+
+// The sidebar and the Overview
+const row = (state, title, where, meta, cls = "") => `<div class="tRow ${cls}"><span class="rm"><span class="ws">${where}</span>${state}<span class="num meta">${meta}</span></span><span class="tt">${title}</span></div>`;
+pages.push(page("Elements", `
+  <div class="grid2">
+    <div>
+      ${eyebrow("Sidebar rows")}
+      <h2>A row says what it is, then how it is.</h2>
+      <div class="sideDemo">
+        <div class="shelfHead">Active <span class="num">3</span></div>
+        ${row(`<span class="st working">${spin("working")}<span class="shimmer">Working</span></span>`, `<span class="shimmer">Add an empty state to page titles</span>`, "Studio", "0:42", "live")}
+        ${row(`<span class="st needs">${icon("AlertCircle", 13)}Needs you</span>`, "Run the release checklist", "Harbor", "2m", "live")}
+        ${row(`<span class="st waiting">${spin("waiting")}Waiting</span>`, "Draft the migration notes", "Studio", "5m")}
+        <div class="shelfHead">Settled</div>
+        ${row(`<span class="st done">${icon("CheckCircle", 13)}Done</span>`, "Fix the flaky upload test", "Atlas", "1h")}
+      </div>
+      <ul class="rules tightList"><li>Three shelves at most: Pinned, Active, Settled.</li><li>Idle titles in <code>--t2</code>; a running or chosen title in <code>--t1</code> and only the running one shimmers.</li><li>State is a glyph and a word; violet only for Needs you.</li></ul>
+    </div>
+    <div>
+      ${eyebrow("Overview")}
+      <div class="ov">
+        <div class="ovS"><h4>Environment</h4><div class="ovR">${icon("Globe", 13)}<span>localhost:4321</span><span class="meta">preview</span></div><div class="ovR">${icon("Terminal", 13)}<span class="mono">npm run dev</span>${spin("working")}</div></div>
+        <div class="ovS"><h4>Changed</h4><div class="ovR">${icon("GitCompare", 13)}<span>2 files</span><span class="num"><span class="add">+5</span> <span class="del">-1</span></span></div></div>
+        <div class="ovS"><h4>Agents</h4>${[["orb", "--mark-azure", "working", "Builder", "Running the tests", "working"], ["hexagon", "--mark-ember", "thinking", "Reviewer", "Reading the diff", "thinking"], ["capsule", "--mark-jade", "waiting", "Scout", "Waiting on Builder", "waiting"]].map(([s, c, m, n, d, g]) => `<div class="ovR agent">${livePilot(s, c, m, 22)}<span>${n}</span><span class="meta grow">${d}</span>${spin(g)}</div>`).join("")}</div>
+        <div class="ovS"><h4>Plan usage</h4><div class="ovR"><span>Claude</span><i class="bar grow"><i style="width:68%;background:var(--u0)"></i><b style="left:58%"></b></i><span class="num">68%</span></div><div class="ovR"><span>Codex</span><i class="bar grow"><i style="width:32%;background:var(--add-text)"></i><b style="left:40%"></b></i><span class="num warnT">32%</span></div></div>
+      </div>
+      <p class="meta">Translucent flat cards 12 px apart, 28 px rows, no dividers. Server and command glyphs stay monochrome.</p>
+    </div>
+  </div>`));
+
+// Glass, notices and approvals
+pages.push(page("Elements", `
+  ${eyebrow("Glass, notices and asks")}
+  <h2>One decision at a time, floating; one ask in the flow.</h2>
+  <div class="grid3">
+    <div>
+      <div class="veilGround"><div class="fakePage"><i></i><i></i><i class="s"></i><i></i><i class="s"></i></div>
+        <div class="updateSheet"><b>Nova 0.4.0 is ready</b><span class="muted">Restart to finish. Your threads stay where they are.</span><div class="acts"><button class="sq solid">Restart</button><button class="sq">Later</button></div></div></div>
+      <h3>Glass sheet, with its actions</h3><p class="meta">The actions are washed actions: the same 9% ink wash and blur, so they read as part of the glass. One solid, first.</p>
+    </div>
+    <div>
+      <div class="barDemo"><span class="hb">${icon("PanelLeft", 14)}</span><div class="toast"><span class="ti needs">${icon("AlertCircle", 13)}</span><span>3 threads need you</span><button class="sq row">Open</button><span class="x">${icon("X", 12)}</span></div><span class="hb">${icon("Sliders", 14)}</span></div>
+      <div class="barDemo"><span class="hb">${icon("PanelLeft", 14)}</span><div class="toast"><span class="ti">${icon("Archive", 13)}</span><span>Archived 2 threads</span><button class="sq row">Undo</button><span class="x">${icon("X", 12)}</span></div><span class="hb">${icon("Sliders", 14)}</span></div>
+      <h3>Notice</h3><p class="meta">A 28 px line of the same glass, in place of the thread title. Undo, a person needed, or what went wrong out of sight; nothing else.</p>
+    </div>
+    <div>
+      <div class="askDemo"><div class="approvalCard"><span class="shield">${icon("Shield", 15)}</span><div><b>Run npm test in Studio?</b><span class="meta">Builder asks once</span></div></div><div class="acts"><button class="sq solid">Approve</button><button class="sq">Deny</button></div><div class="cz ghostCz"><span class="ph">Send a follow-up…</span></div></div>
+      <h3>Approval and question</h3><p class="meta">A flat card in the flow; a question floats just over the composer with <code>--pop-shadow</code>. Violet marks it.</p>
+    </div>
+  </div>`));
 
 // 16-20. In the product
 const productPage = (no, key, title, body, mode = "light") => page(`In the product`, `
@@ -464,9 +675,12 @@ const html = `<!doctype html>
 <title>Nova brand book</title>
 <meta name="claude:search" content="The Nova brand book: a page-by-page guide to the orbital aperture mark, the NOVA wordmark, colour, type, surfaces, motion, Pilots, icons and voice, with stills of the desktop app and the website. Read it like a printed brand guidelines document or style guide.">
 <!-- Generated by docs/brand/v2/book/build.mjs. Edit that, pages.json or book.css, then rebuild. -->
-<style>${css}</style>
+<style>${css}
+${reelCss}
+${moodCss}</style>
 </head>
 <body>
+${reelDefs}
 ${body}
 </body>
 </html>
