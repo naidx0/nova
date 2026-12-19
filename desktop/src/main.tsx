@@ -482,24 +482,48 @@ function UsageList({ limits, providers, open }: { limits: Data[]; providers: Pro
 }
 type Mark = { pattern: string; tone: string };
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
-type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy">;
+type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy" | "machine_key" | "thread_uid"> & { id?: string };
+function sidebarKey(t: MarkThread) {
+  if (t.repo?.startsWith("git:")) return t.repo;
+  // A path hash can be identical on unrelated computers. An unconfirmed copy has no reliable folder here.
+  if (t.copy || t.machine_key) {
+    return t.machine_key && t.repo ? "host:" + t.machine_key + ":" + t.repo : "thread:" + (t.thread_uid || t.id);
+  }
+  return t.repo || "folder:" + (t.folder || t.workspace);
+}
+
+function spansComputers(rows: Thread[]) {
+  const owners = new Map<string, string>();
+  for (const t of rows) {
+    if (!t.repo?.startsWith("git:") || (t.copy && !t.machine_key)) continue;
+    const owner = t.machine_key || "local";
+    if (owners.has(t.repo) && owners.get(t.repo) !== owner) return true;
+    owners.set(t.repo, owner);
+  }
+  return false;
+}
+
+function groupLabel(t: Thread) {
+  // Keep forks distinct without displaying the host or a raw remote URL.
+  return t.repo?.match(/^git:[\w.-]+\/([\w.-]+\/[\w.-]+)$/)?.[1] || projectName(t.workspace);
+}
+
 export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>) {
   const local = new Map<string, MarkThread>();
   const names = new Map<string, string | null>();
   function remember(name: string, key: string) {
     names.set(name, names.has(name) && names.get(name) !== key ? null : key);
   }
-  const keyOf = (t: MarkThread) => t.repo || "folder:" + ((!t.copy && t.folder) || t.workspace);
   for (const t of threads) {
-    if (!t.copy && t.folder) local.set(t.folder, t);
-    remember(projectName(t.workspace), keyOf(t));
+    if (!t.copy && !t.machine_key && t.folder) local.set(t.folder, t);
+    remember(projectName(t.workspace), sidebarKey(t));
   }
   for (const { path } of projects) {
     if (!local.has(path)) remember(projectName(path), "folder:" + path);
   }
   return (project: MarkThread | string) => {
     const t = typeof project === "string" ? local.get(project) || { workspace: project } : project;
-    const key = keyOf(t);
+    const key = sidebarKey(t);
     const name = projectName(t.workspace);
     // Old versions saved only the name. Never assign it to two different projects.
     const legacy = names.get(name) === key && Object.hasOwn(marks, name) && marks[name];
@@ -656,7 +680,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (side.isCollapsed()) side.expand();
     else side.collapse();
   }
-  const [groupByProject, group] = useState(() => localStorage.getItem("groupByProject") === "on");
+  const [grouping, group] = useState(() => localStorage.getItem("groupByProject"));
   // When the person last saw each thread: a watermark, never a state flag. Opening a thread moves it to now, and so
   // does any change to the open thread while the window is in front.
   const [visits, visit] = useState<Record<string, number>>(() =>
@@ -866,6 +890,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
+  const groupByProject = grouping === null ? spansComputers(rows) : grouping === "on";
   const models = useQuery<DesktopRpc["models"][1]>("models");
   const catalog = models.data?.providers || [];
   const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
@@ -880,6 +905,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const lands = pickScope(thread, page === "New thread");
   const fleet = useQuery<DesktopRpc["machines"][1]>("machines");
+  const localForm = fleet.data?.machines?.find(m => m.this)?.form;
   const remoteForms = useMemo(() => new Map(
     fleet.data?.machines?.filter(m => !m.this).map(m => [m.key, m.form]),
   ), [fleet.data]);
@@ -1667,7 +1693,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (groupByProject) {
       // One group per repository (`repo`), so two that share a name stay apart; it is shown by its name.
       for (const t of items) {
-        const key = t.repo || t.workspace;
+        const key = t.repo || t.folder ? sidebarKey(t) : "unfiled:" + t.id;
         if (!projects.has(key)) projects.set(key, []);
         projects.get(key)!.push(t);
       }
@@ -1675,7 +1701,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     function row(t: Thread & Data) {
       const { key, mark } = markOf(t);
       const form = t.machine_key ? remoteForms.get(t.machine_key) : null;
-      const OwnerIcon = t.machine_key || t.copy ? machineIcon(form) : Monitor;
+      const OwnerIcon = t.machine_key || t.copy ? machineIcon(form) : machineIcon(localForm || "monitor");
       const folder = t.copy && thread === t.id ? ownerFolder : undefined;
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
@@ -1817,12 +1843,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           <ChevronDown />
         </button>
         {!closed && (groupByProject ? [...projects].map(([key, threads]) => (
-          <details key={key} open>
-            <summary className="projectGroup cursor-pointer truncate p-2 text-(--t2)">
+          key.startsWith("unfiled:") ? row(threads[0]) : <details key={key} open>
+            <summary className="projectGroup cursor-pointer truncate p-2 font-medium text-(--t1)">
               <ProjectMark {...markOf(threads[0]).mark} />
-              {threads[0].workspace.split(/[\\/]/).at(-1)}
+              <span className="truncate grow">{groupLabel(threads[0])}</span>
+              <ChevronDown className="size-3.5 shrink-0" />
             </summary>
-            {threads.map(row)}
+            <div className="pl-2">{threads.map(row)}</div>
           </details>
         )) : items.map(row))}
       </section>
@@ -2349,7 +2376,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     <>
                       <Item icon={FolderOpen} label="Group by project" current={groupByProject}
                         aria-pressed={groupByProject} onClick={() => {
-                          group(!groupByProject);
+                          group(groupByProject ? "off" : "on");
                           localStorage.setItem("groupByProject", groupByProject ? "off" : "on");
                           menu("");
                         }} />

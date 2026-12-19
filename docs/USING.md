@@ -266,6 +266,10 @@ To link two of your computers directly, with no account, open **Settings > Compu
 second computer shows the same number. Then select **Confirm** on the second computer. A code works once, for 10
 minutes.
 
+When threads from two computers share a Git repository, Nova groups them by project within Pinned, Active and
+Settled. Different checkout paths are fine. Each thread keeps its own computer and folder. To switch between
+grouped and flat lists, open **Thread options** and toggle **Group by project**. Nova remembers your choice.
+
 To reply from a synced copy, open **Command Center > Machines** on the computer that owns the thread. Under
 **This computer**, select **Choose work folder** or **Change work folder** and pick the original project folder.
 This sets one work folder for all linked computers. If the host refused a reply, send it again after choosing the folder.
