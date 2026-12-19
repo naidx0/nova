@@ -1015,6 +1015,9 @@ try {
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
+  // The pressed Overview button above names the panel, so its head repeats no title: only the control that shuts it.
+  assert.equal((await page.locator(".overview .ovHead").innerText()).trim(), "", "no second Overview title");
+  assert.equal(await page.locator(".overview").getAttribute("aria-label"), "Overview");
   // The context window is one solid bar, as the plans are, never a grid of cells.
   assert.equal(await page.locator(".overview .meter").count(), 0);
   assert.ok(await page.locator(".overview .usageRow .quotaBar").evaluateAll((bars) =>
