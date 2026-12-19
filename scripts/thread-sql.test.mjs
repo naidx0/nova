@@ -24,7 +24,9 @@ const existing = {
   "crates/core/src/matememory.rs": "d32be29fe77925bf",
   "crates/core/src/memfacts.rs": "85a53f4e9752bc9e",
   "crates/core/src/memlayers.rs": "bac0f8fef6a14948",
-  "crates/core/src/memlayers/oplog.rs": "71b9cab51ed8ca97",
+  // The reply-binding triggers there split a reply where the declared phase changes (CORE-API, Reply phase); no new
+  // query, the same triggers under new names.
+  "crates/core/src/memlayers/oplog.rs": "393d9c14b6b8ba09",
   "crates/core/src/memlayers/oplog/sweep_tests.rs": "29f814c3c378b856",
   "crates/core/src/memlayers/oplog/threads_tests.rs": "c5f9ff431cc740ac",
   "crates/core/src/memlayers/oplog/uid_tests.rs": "1565c6c608821dba",
