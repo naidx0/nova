@@ -493,6 +493,12 @@ BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
 AFTER UPDATE OF title, agent, kind, topic, settled_at, color, pinned, archived, parent_id ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
+CREATE TABLE IF NOT EXISTS sync_thread_project(id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, project TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS threads_sync_project AFTER UPDATE OF project ON threads
+BEGIN
+  DELETE FROM sync_thread_project WHERE id=NEW.id;
+  INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id);
+END;
 CREATE TABLE IF NOT EXISTS sync_thread_owner(id INTEGER PRIMARY KEY, device TEXT NOT NULL, project TEXT, key TEXT, guess INTEGER, dropped INTEGER);
 CREATE TRIGGER IF NOT EXISTS threads_sync_gone AFTER DELETE ON threads
 BEGIN DELETE FROM sync_thread_owner WHERE id=OLD.id; DELETE FROM sync_threads_dirty WHERE id=OLD.id; END;
@@ -559,6 +565,27 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
         })
         .optional()?
         .filter(|v| !v.is_empty()))
+}
+
+/// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
+fn thread_project_key(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    let (folder, cached): (Option<String>, Option<String>) = c
+        .prepare_cached(
+            "SELECT t.project, p.project FROM threads t LEFT JOIN sync_thread_project p ON p.id=t.id WHERE t.id=?1",
+        )?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if cached.is_some() {
+        return Ok(cached);
+    }
+    let Some(folder) = folder.filter(|f| !f.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let key = project_key(&folder);
+    c.execute(
+        "INSERT INTO sync_thread_project(id,project) VALUES(?1,?2)",
+        params![id, key],
+    )?;
+    Ok(Some(key))
 }
 
 /// Thread `id` as its `thread` op carries it; `None` for a thread that is gone or imported (read-only, never synced).
@@ -646,18 +673,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     let (origin, project) = match (&dm, owner) {
         (Some(_), _) | (None, Some((_, _, true))) => (None, None),
         (None, Some((device, project, false))) => (Some(device), project),
-        (None, None) => {
-            let folder: Option<String> =
-                c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
-                    r.get(0)
-                })?;
-            let scope = crate::matememory::project_scope(folder.as_deref());
-            let project = match scope {
-                Some(s) => Some(uid_of(c, "project", &s)?),
-                None => None,
-            };
-            (Some(device(c)?), project)
-        }
+        (None, None) => (Some(device(c)?), thread_project_key(c, id)?),
     };
     Ok(Some(ThreadBody {
         title,
