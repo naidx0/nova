@@ -258,6 +258,18 @@ pub(crate) fn linked_conversations(c: &Connection) -> rusqlite::Result<Vec<i64>>
     .collect()
 }
 
+/// Never close a cycle, even when two linked computers sent contradictory parent links.
+pub(crate) fn would_cycle(c: &Connection, child: i64, parent: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "WITH RECURSIVE ancestry(id) AS (
+            SELECT ?2 UNION SELECT t.parent_id FROM threads t JOIN ancestry a ON t.id=a.id
+            WHERE t.parent_id IS NOT NULL
+         )
+         SELECT 1 FROM ancestry WHERE id=?1",
+    )?
+    .exists([child, parent])
+}
+
 fn thread_row(r: &rusqlite::Row) -> Result<Thread> {
     Ok(Thread {
         id: r.get(0)?,
@@ -817,6 +829,8 @@ CREATE TABLE IF NOT EXISTS threads(
   id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle',
   parent_id INTEGER REFERENCES threads(id), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_parent ON threads(parent_id);
+CREATE TABLE IF NOT EXISTS sync_waiting_parent(child INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sync_waiting_parent_uid ON sync_waiting_parent(parent);
 -- A receipt survives manual discard. Undo checks the vendor key too, since thread ids can be reused.
 CREATE TABLE IF NOT EXISTS import_receipts(
   key TEXT PRIMARY KEY, batch TEXT NOT NULL, file_key TEXT NOT NULL, thread INTEGER NOT NULL,

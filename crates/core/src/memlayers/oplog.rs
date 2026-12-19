@@ -488,8 +488,6 @@ pub(crate) const THREADS_SCHEMA: &str = concat!(
     "
 CREATE TABLE IF NOT EXISTS sync_dm_alias(uid TEXT PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS sync_waiting_parent(child INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS sync_waiting_parent_uid ON sync_waiting_parent(parent);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
@@ -1241,14 +1239,12 @@ fn attach_waiting(c: &rusqlite::Connection, uid: &str, parent: i64) -> rusqlite:
 }
 
 fn attach_side(c: &rusqlite::Connection, id: i64, parent: i64) -> rusqlite::Result<()> {
-    // Never close a cycle, even if another peer sent contradictory parent links.
+    if crate::store::would_cycle(c, id, parent)? {
+        return Ok(());
+    }
     let was = crate::workspaces::placed_alone(c, id)?;
     let set = c.execute(
-        "WITH RECURSIVE ancestry(id) AS (
-            SELECT ?2 UNION SELECT t.parent_id FROM threads t JOIN ancestry a ON t.id=a.id
-            WHERE t.parent_id IS NOT NULL
-         )
-         UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL AND ?1 NOT IN ancestry",
+        "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
         [id, parent],
     )?;
     if let (1.., Some(was)) = (set, was) {

@@ -963,14 +963,9 @@ fn linked_side_thread_finds_its_parent_after_a_later_batch() {
 fn linked_side_threads_cannot_become_each_others_ancestors() {
     let pc = Store::memory_db().unwrap();
     let mac = Store::memory_db().unwrap();
-    let a = pc.create_thread("A", "codex", None).unwrap();
-    let b = pc.create_thread("B", "codex", Some(a)).unwrap();
-    pc.conn
-        .execute("UPDATE threads SET parent_id=?1 WHERE id=?2", [b, a])
-        .unwrap();
-    for t in [a, b] {
-        pc.add_message(t, "user", "text", "hello").unwrap();
-        pc.log_linked_conversations().unwrap();
+    for (uid, parent) in [("A", "B"), ("B", "A")] {
+        let body = json!({"title": uid, "agent": "codex", "kind": "chat", "parent": parent});
+        super::append(&pc.conn, uid, false, "thread", body.to_string()).unwrap();
         sync(&pc, &mac);
     }
     let roots = || {
