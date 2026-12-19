@@ -7952,6 +7952,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn adjacent_completion_marks_keep_two_replies_and_two_sync_messages() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        for (delta, phase) in [
+            ("Looking.", None),
+            ("", Some("commentary")),
+            ("It is ", None),
+            ("fixed.", None),
+            ("", Some("final_answer")),
+        ] {
+            let e = serde_json::json!({"type":"text", "delta":delta, "phase":phase});
+            s.record_run_event_id("r", t, "codex", "d0", &serde_json::from_value(e).unwrap())
+                .unwrap();
+        }
+        s.record_run_event_id(
+            "r",
+            t,
+            "codex",
+            "d0",
+            &AgentEvent::Done {
+                summary: String::new(),
+            },
+        )
+        .unwrap();
+        let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+        let sent: Vec<_> = ops
+            .iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"kind\":\"text\""))
+            .collect();
+        assert_eq!(sent.len(), 2);
+        for (op, (words, phase)) in sent
+            .iter()
+            .zip([("Looking.", "commentary"), ("It is fixed.", "final_answer")])
+        {
+            assert!(
+                op.body.contains(words) && op.body.contains(phase),
+                "{}",
+                op.body
+            );
+        }
+        assert_eq!(s.last_answer(t).unwrap().as_deref(), Some("It is fixed."));
+    }
+
     /// A reply's phase is the one its pieces declared, so words declaring another phase start a reply of their own even
     /// when undeclared words sit between them: commentary, undeclared words, then the answer are two replies, and the
     /// answer keeps its phase in the store and on the person's other computers.

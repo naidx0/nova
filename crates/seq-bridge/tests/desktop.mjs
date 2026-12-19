@@ -740,6 +740,44 @@ test("a Codex turn's declared phases reach the page as it streams and stay with 
     ["\n\nThe parser is fixed: the null check was missing.", "\n\nChecks passed."]);
 });
 
+test("adjacent Codex messages keep the final answer outside the log live and on reload", { timeout: 40000 }, async (t) => {
+  const desktop = new URL("../../../desktop/package.json", import.meta.url);
+  const tsx = createRequire(desktop)("tsx/cjs/api");
+  const { QueryStore } = tsx.require("./src/queries.ts", fileURLToPath(desktop));
+  const { workLog } = tsx.require("./src/message.tsx", fileURLToPath(desktop));
+  const { call, project, events } = await chosenSession(t, ["codex"]);
+  const model = (await call("models")).providers.find((p) => p.id === "codex").models[0];
+  for (const text of ["phase when done", "phase when done early first", "phase when done absent first",
+    "phase when done early last"]) {
+    const thread = await call("send", { project, provider: "codex", model: model.id, text,
+      effort: model.recommended || model.efforts?.[0] || "" });
+    const status = async () => (await call("thread", { thread })).row.status;
+    for (let i = 0; i < 150 && (await status()) !== "done"; i++) await delay(100);
+    assert.equal(await status(), "done");
+    const store = new QueryStore(call);
+    const stream = store.live(thread);
+    const stop = stream.subscribe(() => {});
+    for (const { topic, payload } of events) {
+      if (topic === "thread://event" && String(payload.thread_id) === thread && payload.event.type === "text")
+        store.dispatch(topic, payload);
+    }
+    store.flush();
+    const live = stream.getSnapshot();
+    stop();
+    const { messages } = await call("detail", { thread });
+    const rows = messages.filter((m) => m.role === "agent" && m.kind === "text");
+    const answer = "\n\nIt is fixed.";
+    const views = [workLog([], live.text, { ...live, active: true }), workLog(messages, "")];
+    for (const view of views) {
+      assert.equal(view.reply.at(-1), answer, text);
+      assert.ok(!JSON.stringify(view.log).includes("It is fixed."), text);
+      if (!text.includes("absent")) assert.deepEqual(view.reply, [answer], text);
+    }
+    assert.equal(rows.length, 2);
+    assert.deepEqual(JSON.parse(rows[1].body), { type: "text", delta: answer, phase: "final_answer" });
+  }
+});
+
 // Chat naming also runs the fake CLI and includes the original request in its input.
 function turnPrompts(env) {
   return existsSync(env.FAKE_PROMPT_LOG)

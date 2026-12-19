@@ -559,7 +559,10 @@ for line in sys.stdin:
             ids = {"threadId": p["threadId"], "turnId": turn}
             for mid, phase, parts in [("msg_n", "commentary", ["Looking at ", "the parser."]),
                                       ("msg_d", "final_answer", ["It is ", "fixed."])]:
-                note("item/started", dict(ids, item={"type": "agentMessage", "id": mid, "text": ""}))
+                start = {"type": "agentMessage", "id": mid, "text": ""}
+                if mid == "msg_n" and "absent first" in text: phase = None
+                if "early first" in text and mid == "msg_n" or "early last" in text and mid == "msg_d": start["phase"] = phase
+                note("item/started", dict(ids, item=start))
                 for d in parts: note("item/agentMessage/delta", dict(ids, itemId=mid, delta=d))
                 note("item/completed", dict(ids, item={"type": "agentMessage", "id": mid, "text": "".join(parts), "phase": phase}))
         if "marker split" in text:  # a reaction marker split across streamed chunks, then prose

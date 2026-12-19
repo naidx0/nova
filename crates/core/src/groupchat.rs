@@ -3717,6 +3717,18 @@ mod tests {
             each("The form is fixed."),
             "each under its own name"
         );
+        let late = post(
+            "post-late",
+            vec![
+                said("Looking.", None),
+                said("", Some(TextPhase::Commentary)),
+                said("The form is fixed.", None),
+                said("", Some(TextPhase::FinalAnswer)),
+                done(),
+            ],
+        )
+        .await;
+        assert_eq!(late, each("The form is fixed."));
         let plain = post(
             "post-undeclared",
             vec![said("The form ", None), said("is fixed.", None), done()],

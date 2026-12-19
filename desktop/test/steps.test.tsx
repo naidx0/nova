@@ -617,6 +617,28 @@ test("a page that joins mid-turn splits the words it streams by phase, and keeps
   assert.deepEqual(tests.reply, ["so the parser is fixed."]);
 });
 
+test("reconnecting inside an answer keeps its stored suffix once and preserves repeated words", () => {
+  const answer = phased(2, "The parser is fixed.", "final_answer");
+  const stream = { active: true, phases: ["final_answer" as const] };
+  assert.deepEqual(workLog([asked, answer], "is fixed.", stream).reply, ["The parser is fixed."]);
+  assert.deepEqual(workLog([asked, answer], "is fixed. Again.", stream).reply, ["The parser is fixed. Again."]);
+  assert.deepEqual(workLog([asked, answer, checked(3)], "is fixed.", stream).reply,
+    ["The parser is fixed.", "is fixed."]);
+  assert.deepEqual(workLog([asked, answer], "The parser is fixed.The parser is fixed.", stream).reply,
+    ["The parser is fixed.The parser is fixed."]);
+});
+
+test("adjacent completion marks end only their own reply, including while the store catches up", () => {
+  const turn = [asked, phased(2, "Reading."), phased(3, "", "commentary"), phased(4, "It is "), phased(5, "fixed."),
+    phased(6, "", "final_answer")];
+  for (let i = 1; i <= turn.length; i++) {
+    const result = workLog(turn.slice(0, i), "Reading.It is fixed.",
+      { active: true, breaks: [8], phases: ["commentary", "final_answer"] });
+    assert.deepEqual([result.reply, logText(result.log)], [["It is fixed."], ["Reading."]], String(i));
+  }
+  assert.deepEqual(workLog(turn, "").reply, ["It is fixed."]);
+});
+
 test("a reloaded turn splits as it did live, before and after its pieces fold", () => {
   // Claude: undeclared pieces, then the mark that names them, as the store keeps them until the reply's end.
   const claude = [
