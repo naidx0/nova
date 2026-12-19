@@ -81,7 +81,15 @@ before(async () => {
         if (op === "connect.signin_start") {
           r.starts.push(args.provider);
           if (r.refuse) throw Error("Sign-in refused");
-          return { provider: "github", user_code: "ABCD-1234", interval: 60, expires_in: 900 };
+          return { provider: "github", attempt: String(r.starts.length), user_code: "ABCD-1234", interval: r.interval ?? 60, expires_in: 900 };
+        }
+        if (op === "connect.signin_poll") {
+          r.poll = args.attempt;
+          return new Promise(resolve => r.finish = () => resolve({ pending: false, status: { signed_in: true, pending: [] } }));
+        }
+        if (op === "connect.signin_cancel") {
+          r.cancel = args.attempt;
+          return null;
         }
       }
       if (op === "connect.status" && global.paired) return {bound:true, pending:[]};
@@ -261,6 +269,36 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   await github.click();
   await sign.getByText("Sign-in refused").waitFor();
   assert.deepEqual(await starts(), ["github", "github"]);
+});
+
+test("Connect cancels the exact GitHub poll on Cancel and on leaving Computers", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: "https://id.example.test", auth: ["github"], interval: 1, starts: [] };
+    engine.startEngine();
+  });
+  await commit();
+  await page.getByTitle("Account", { exact: true }).click();
+  await page.locator(".profileMenu").getByText("Sign in with GitHub").click();
+  const sign = page.locator(".connectSign");
+  const code = sign.getByText("ABCD-1234");
+  await code.waitFor();
+  const state = () => app.evaluate(() => {
+    const r = (globalThis as any).registry;
+    return [r.poll, r.cancel];
+  });
+  for (let i = 0; i < 100 && !await app.evaluate(() => !!(globalThis as any).registry.finish); i++)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  await sign.getByText("Cancel").click();
+  await sign.getByText("Sign in with GitHub").click();
+  await code.waitFor();
+  assert.deepEqual(await state(), ["1", "1"]);
+  await app.evaluate(() => (globalThis as any).registry.finish());
+  await page.getByTitle("Threads", { exact: true }).click();
+  await sign.waitFor({ state: "detached" });
+  assert.deepEqual(await state(), ["1", "2"]);
 });
 
 test("the first light frame keeps the live input, selection, paste and IME through commit and sends once", async t => {
