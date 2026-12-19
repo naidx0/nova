@@ -526,12 +526,16 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
   const what = step.kind === "think" ? (now ? "" : step.text.split("\n")[0]) : step.what;
   const shot = step.kind === "read" && picture.test(step.what) && step.what;
   const src = shot && !host && fileUrl(shot, root);
+  const failedMessage = step.failed && step.verb === "Messaged a thread";
+  const verb = failedMessage
+    ? step.failures === (step.n ?? 1) ? "Message not sent" : "Tried to message a thread"
+    : step.failed && step.kind === "think" ? "Failed" : step.verb;
   return (
     <>
       <div className={now ? "step now" : "step"} data-kind={step.kind} data-failed={step.failed || undefined}>
         <Glyph />
-        {now ? <Shimmer className="verb" text={step.now} />
-          : <span className="verb">{step.failed && step.kind === "think" ? "Failed" : step.verb}</span>}
+        {now && !failedMessage ? <Shimmer className="verb" text={step.now} />
+          : <span className="verb">{verb}</span>}
         {what && (
           <span className="what truncate" title={what}>
             {what}
