@@ -55,8 +55,12 @@ pub(crate) async fn ask_on(
         live.require_provider(&spec.account.provider).ok()?;
         spec.keepalive.push(std::sync::Arc::new(slot));
     }
+    let provider = spec.account.provider.clone();
     let mut s = seq_providers::open(spec).await.ok()?;
-    if s.prompt(prompt).await.is_err() {
+    // The CLI handshake can outlast the provider choice.
+    if live.is_some_and(|lv| lv.require_provider(&provider).is_err())
+        || s.prompt(prompt).await.is_err()
+    {
         s.close().await;
         return None;
     }
