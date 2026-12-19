@@ -217,7 +217,7 @@ def pace(ms, until=None):
     if not until: return time.sleep(ms / 1000)
     end = time.monotonic() + ms / 1000
     while not os.path.exists(until) and time.monotonic() < end: time.sleep(min(0.02, max(0, end - time.monotonic())))
-def say(mid, pieces, ms=0, line=None, until=None, tool=None, wait=None):
+def say(mid, pieces, ms=0, line=None, until=None, tool=None, wait=None, ends=False):
     """One message as the real CLI streams it with partial messages, in the order a real turn showed: message_start;
     with FAKE_PARTIAL_THINK a thinking block first (thinking deltas, a system thinking_tokens line, its signature); the
     text block's deltas `ms` apart (`pace`, held by `until`), with a rate_limit_event and a system status line among
@@ -227,7 +227,8 @@ def say(mid, pieces, ms=0, line=None, until=None, tool=None, wait=None):
     With FAKE_PARTIAL_TOOL_UNTIL (a path) the input streams until that file exists, FAKE_PARTIAL_TOOL_MS at most, and a
     call whose time ran out first runs `late` instead of `ls`.
     `tool` ((id, name, input)): the response goes on to that call after its words, as a real one that announces its work
-    does (the caller sends its result); its stop_reason is then tool_use. `wait` runs between the words and the call."""
+    does (the caller sends its result); its stop_reason is then tool_use. `wait` runs between the words and the call.
+    `ends`: the response ends the turn, with no FAKE_PARTIAL_TOOL_MS call."""
     _partial({"type": "message_start", "message": {"id": mid, "type": "message", "role": "assistant", "content": [], "model": MODEL}})
     whole = lambda c: _raw({"type": "assistant", "message": {"id": mid, "role": "assistant", "content": [c]}, "parent_tool_use_id": None, "session_id": sid})
     delta = lambda ix, d: _partial({"type": "content_block_delta", "index": ix, "delta": d})
@@ -258,7 +259,7 @@ def say(mid, pieces, ms=0, line=None, until=None, tool=None, wait=None):
         delta(ix, {"type": "input_json_delta", "partial_json": json.dumps(tool[2])})
         whole({"type": "tool_use", "id": tool[0], "name": tool[1], "input": tool[2]})
         _partial({"type": "content_block_stop", "index": ix})
-    tool_ms = int(os.environ.get("FAKE_PARTIAL_TOOL_MS", "0"))
+    tool_ms = 0 if ends else int(os.environ.get("FAKE_PARTIAL_TOOL_MS", "0"))
     if tool_ms:
         ix += 1
         tu = f"tu_partial_{mid}"
@@ -696,7 +697,9 @@ for line in turns:
         # FAKE_PARTIAL_ANSWER: after the call those words announced (FAKE_PARTIAL_TOOL_MS), the answer, in a response of
         # its own that ends the turn.
         if os.environ.get("FAKE_PARTIAL_ANSWER"):
-            out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": os.environ["FAKE_PARTIAL_ANSWER"]}]}})
+            _answer = os.environ["FAKE_PARTIAL_ANSWER"]
+            if PARTIAL: say(f"msg_{n}a", _re.findall(r"\S+\s*|\s+", _answer) or [""], ends=True)
+            else: out({"type": "assistant", "message": {"id": f"msg_{n}a", "content": [{"type": "text", "text": _answer}]}})
     elif fake_shot.on():
         # FAKE_SHOT (shots of the real app, tests/fixtures/README.md): the turn an agent would take, never the echo. Its
         # steps are announced as the CLI's own tools (Read, Edit or Write, Bash) with their results; nothing is run.
