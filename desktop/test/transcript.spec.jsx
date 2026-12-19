@@ -434,6 +434,50 @@ for (const surface of ["details", "DM", "editor"]) {
     });
 }
 
+test("running subagents stay accessible across steers while the lead thinks or runs a command", async () => {
+  const agents = ["Pricing", "Docs", "Finished"].map((title, i) => ({ id: String(i), title, running: i < 2 }));
+  const user = (id, body) => ({ id, role: "user", kind: "text", body, created_at: id * 1000 });
+  const row = (id, event) => ({ id, role: "assistant", kind: event.type, body: JSON.stringify(event), created_at: id * 1000 });
+  const props = { artifacts: [], open: vi.fn(), stopAgents: vi.fn(), stopAgent: vi.fn(), stopTurn: vi.fn() };
+  const messages = [user(1, "Check both"), row(2, { type: "step", kind: "tool", label: "Waited for a thread", status: "running" })];
+  const draw = (children = agents, working = true) => act(async () => root.render(
+    <Transcript {...props} messages={[...messages]} agents={children} working={working} live="" />));
+  const lines = () => [...host.querySelectorAll(".waitingOn")];
+  await draw();
+  expect(lines()).toHaveLength(1);
+  expect(lines()[0].textContent).toContain("Waiting on 2 subagents");
+  messages.push(user(3, "Include examples"), user(4, "Keep it short"));
+  await draw();
+  expect(host.textContent).toContain("Thinking");
+  expect(host.textContent).toContain("2 subagents running");
+  expect(host.textContent).not.toContain("Waiting on");
+  messages.push(row(5, { type: "thinking", delta: "Checking" }));
+  await draw();
+  expect(lines()).toHaveLength(1);
+  await act(async () => action("Details").click());
+  await act(() => vi.dynamicImportSettled());
+  const dialog = document.querySelector(".backgroundWork");
+  expect([...dialog.querySelectorAll(".bgTitle")].map(el => el.textContent)).toEqual(["Pricing", "Docs"]);
+  expect([...dialog.querySelectorAll(".bgState")].map(el => el.textContent)).toEqual(["Running", "Running"]);
+  await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent === "Stop").click());
+  expect(props.stopAgent).toHaveBeenCalledWith("0");
+  await act(async () => dialog.querySelector(".close").click());
+  messages.push(row(6, { type: "step", kind: "term", target: "npm test", status: "running" }));
+  await draw(agents.slice(1));
+  expect(lines()).toHaveLength(2);
+  expect(host.textContent).toContain("1 subagent running");
+  const stop = text => lines().find(line => line.textContent.includes(text)).querySelector("button:last-child").click();
+  stop("Docs");
+  expect(props.stopAgents).toHaveBeenCalledOnce();
+  expect(props.stopTurn).not.toHaveBeenCalled();
+  stop("npm test");
+  expect(props.stopTurn).toHaveBeenCalledOnce();
+  await draw(agents.slice(1), false);
+  expect(lines()).toHaveLength(1);
+  await draw(agents.slice(2), false);
+  expect(lines()).toHaveLength(0);
+});
+
 test("a turn without edits never inherits the working diff", async () => {
   const messages = ["Edit config", "Explain it"].map((body, id) => ({ id: id + 1, role: "user", body, created_at: id }));
   const turns = [{ id: 1, files: [{ name: ".editorconfig", add: 1, del: 0 }] }];
