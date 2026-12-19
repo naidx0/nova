@@ -289,7 +289,9 @@ fn removing_an_account_takes_its_home_so_the_next_one_starts_signed_out() {
     s.remove_with_pins(&a.id).unwrap();
     assert!(!a.home.exists(), "the home of a removed account is gone");
     let again = s.add("claude", "Account 1", None, false).unwrap();
-    assert_eq!(again.home, a.home, "the same id comes back");
+    // The account id also owns usage history, so the replacement needs its own id and home.
+    assert_ne!(again.id, a.id);
+    assert_ne!(again.home, a.home);
     assert!(
         !again.home.join(".signed-in").exists(),
         "and with no login left in it"
