@@ -1097,7 +1097,8 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
       if (text) log.push(stepInput(m, text));
     }
   });
-  if (!active && lastSaid && folded.size === runs.length) {
+  // A cleanup step can follow the answer even when an earlier visual is already visible.
+  if (!active && lastSaid && !runs.slice(lastSaid[1] + 1).some((r) => withoutDirectives(r).trim())) {
     log.splice(lastSaid[0], 1);
     folded.delete(lastSaid[1]);
   }
