@@ -21,8 +21,8 @@ Use [Linked computers](features/computers.md) and [Pilots](features/pilots.md) t
 ```sh
 cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-bridge
 cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-shell --lib -E 'test(/^(account::tests::|instance::|peers::(devices|sync|env)::|live::tests::machines::|v2_bridge::|new_project::tests::)/)'
-cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-peer --test device_links
-cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-mcp --test machines_tool
+cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-peer --test peer_suite -E 'test(/^device_links::/)'
+cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-mcp --test mcp_suite -E 'test(/^machines_tool::/)'
 cargo nextest run --locked --no-fail-fast --no-tests fail -p seq-sync
 node --test --test-concurrency=1 "deploy/nova-connect/test/*.test.mjs"
 ```
