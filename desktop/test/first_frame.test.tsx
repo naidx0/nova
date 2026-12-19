@@ -116,6 +116,7 @@ before(async () => {
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
+      if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
       if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
@@ -1392,6 +1393,29 @@ test("switching threads while creating a thread leaves the destination open", as
   assert.equal(await box.inputValue(), "second thread");
   await page.getByTitle("Compose", { exact: true }).click();
   assert.equal(await box.inputValue(), "next draft");
+});
+
+test("a catalog failure leaves first provider setup available after Refresh with no history", async t => {
+  const { app, page, commit } = await open(t, "dark");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.fresh = engine.emptyScan = engine.catalogFailed = true;
+    engine.setupCalls = [];
+    engine.catalog = { providers: [{ id: "claude", name: "Claude", models: [] }], configured: [], accounts: [], defaults: {} };
+    engine.startEngine();
+  });
+  await page.getByText(/Provider catalog unavailable/).first().waitFor();
+  await app.evaluate(() => { (globalThis as any).catalogFailed = false; });
+  await page.getByTitle("Refresh", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add your first provider" });
+  await dialog.getByRole("button", { name: "Add provider" }).waitFor();
+  const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
+  assert.ok(calls.includes("history.list"));
+  assert.ok(!calls.includes("first_run_set_done"));
+  await dialog.getByRole("button", { name: "Skip" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await app.evaluate(() => (globalThis as any).skipped), true);
 });
 
 for (const empty of [true, false]) {
