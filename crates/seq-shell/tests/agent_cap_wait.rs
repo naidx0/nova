@@ -186,10 +186,8 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
     assert_eq!(notice["running"], pool.cap());
     assert_eq!(notice["cap"], pool.cap());
     assert!(pool.is_waiting(first));
-    // A root turn leaves MAX_DEPTH slots in reserve, so freeing two is not always enough on a larger machine.
-    while pool.running() + MAX_DEPTH + 1 > pool.cap() {
-        drop(held.pop());
-    }
+    // All other holders are leaves, so freeing one slot admits the root.
+    drop(held.pop().unwrap());
     tokio::time::timeout(Duration::from_secs(5), first_run)
         .await
         .expect("the queued turn opens once slots free")
@@ -197,8 +195,13 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
         .unwrap();
     wait_status(&api, first, "done").await;
 
-    // Full again (the first CLI may now be one warm holder): a Stop before acquisition settles cleanly.
-    held.extend(fill_cap());
+    // Reclaim the first CLI if it stayed warm. Otherwise the second turn could reclaim it and start before Stop.
+    held.push(
+        tokio::time::timeout(Duration::from_secs(5), pool.acquire_unthreaded())
+            .await
+            .expect("the first turn frees its slot or yields it from the warm pool"),
+    );
+    assert_eq!(held.len(), pool.cap(), "the test holds every slot");
     assert_eq!(pool.running(), pool.cap(), "precondition: full again");
     let second = api
         .store
