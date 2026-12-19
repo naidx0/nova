@@ -1361,3 +1361,72 @@ fn desktop_profile_changes_and_clears_wake_linked_windows() {
     stop(b);
     stop(a);
 }
+
+#[test]
+fn desktop_profile_updates_the_live_peer_and_its_room_card() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
+    link(&a, &b);
+    let peers = b.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    let thread = call(&b, "channel", json!({"name":"Planning"})).unwrap();
+    let card = || {
+        let invite = call(
+            &b,
+            "room.invite.create",
+            json!({"thread":thread,"consent":true}),
+        )
+        .unwrap();
+        let offer = call(
+            &guest,
+            "room.invite.preview",
+            json!({"code":invite["code"],"consent":true}),
+        )
+        .unwrap();
+        call(&b, "room.invite.revoke", json!({"id":invite["id"]})).unwrap();
+        offer["maker"]["name"].clone()
+    };
+    assert_eq!(card(), "Birch");
+    for expected in ["River", "Lake", "Birch"] {
+        if expected == "Birch" {
+            choices(&a, json!({"profile":{}}));
+        } else {
+            save_name(&a, expected);
+        }
+        wait(|| name() == expected);
+        assert_eq!(card(), expected);
+    }
+    let db = b.api.store.lock().unwrap();
+    assert!(!db
+        .mem_ops_since(&db.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .any(|op| op.body.contains("desktop.profile")));
+    drop(db);
+    stop(guest);
+    stop(b);
+    stop(a);
+}
+
+#[test]
+fn desktop_profile_local_name_never_becomes_a_peer_name() {
+    let root = tempfile::tempdir().unwrap();
+    let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    save_name(&a, "A/B");
+    call(&a, "devices_pair", json!({})).unwrap();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    assert_eq!(name(), "Aster");
+    save_name(&a, "River");
+    assert_eq!(name(), "River");
+    save_name(&a, "A/B");
+    assert_eq!(name(), "Aster");
+    assert_eq!(
+        call(&a, "settings", json!({})).unwrap()["profile"]["name"],
+        "A/B"
+    );
+    stop(a);
+}
