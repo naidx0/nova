@@ -1397,6 +1397,22 @@ fn desktop_profile_updates_the_live_peer_and_its_room_card() {
 }
 
 #[test]
+fn desktop_profile_matching_public_name_before_first_link_keeps_the_peer_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
+    save_name(&a, "Aster");
+    save_name(&a, "River");
+    assert!(!started(&a));
+    call(&a, "devices_pair", json!({})).unwrap();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    assert_eq!(name(), "River");
+    choices(&a, json!({"profile":{}}));
+    assert_eq!(name(), "Aster");
+    stop(a);
+}
+
+#[test]
 fn desktop_profile_local_name_never_becomes_a_peer_name() {
     let root = tempfile::tempdir().unwrap();
     let a = start(root.path(), &MemNetwork::new(), Arc::default(), "Aster");
