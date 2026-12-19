@@ -3254,8 +3254,11 @@ mod tests {
         // Once a real localhost app URL and a running child session exist, both project cleanly.
         {
             let s = api.store.lock().unwrap();
-            s.set_kv(&crate::live::app_url_key(tid), "http://localhost:4391/")
-                .unwrap();
+            s.set_kv(
+                &crate::live::app_url_key(&s, tid).unwrap(),
+                "http://localhost:4391/",
+            )
+            .unwrap();
             let sub = s
                 .create_thread_as("Run dev server", "codex", Some(tid), "chat", None)
                 .unwrap();

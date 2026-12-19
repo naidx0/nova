@@ -153,7 +153,9 @@ fn fresh(
     match kept {
         Some((m, snap)) if *m == now => snap.clone(),
         _ => {
-            let snap = Arc::new(build_sidebar_snapshot(store));
+            let mut snap = build_sidebar_snapshot(store);
+            snap.change_mark = Some(now);
+            let snap = Arc::new(snap);
             builds.fetch_add(1, Ordering::Relaxed);
             *kept = Some((now, snap.clone()));
             snap

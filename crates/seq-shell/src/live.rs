@@ -573,13 +573,15 @@ pub(crate) const SWITCH_BINDING_TTL: std::time::Duration = std::time::Duration::
 pub const CHECKPOINT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Where the store keeps the app URL a thread's turn last announced (`app_kv`).
-pub fn app_url_key(thread_id: i64) -> String {
-    format!("thread.app_url.{thread_id}")
+pub fn app_url_key(store: &sequence_core::Store, thread_id: i64) -> Option<String> {
+    // Old numeric keys can belong to deleted threads. Only a fresh room-bound announcement counts.
+    let room = store.room_by_thread_id(thread_id).ok()??;
+    Some(format!("thread.app_url.{}", room.room_uid))
 }
 
 /// The app URL a thread's turn last announced (its reply's `App:` line), after a restart too.
 pub fn thread_app_url(store: &sequence_core::store::Store, thread_id: i64) -> Option<String> {
-    store.kv(&app_url_key(thread_id)).ok().flatten()
+    store.kv(&app_url_key(store, thread_id)?).ok().flatten()
 }
 
 /// Runs in flight per agent: chat turns (both paths of `run_agent`) and delegated threads. `clis_update` and

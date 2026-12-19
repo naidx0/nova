@@ -3632,7 +3632,12 @@ impl Store {
         }
         for (g, _) in gone.iter().rev() {
             tx.execute("DELETE FROM drafts WHERE route=?1", [format!("t{g}")])?;
+            tx.execute(
+                "DELETE FROM app_kv WHERE key IN (SELECT 'thread.app_url.' || room_uid FROM rooms WHERE thread_id=?1)",
+                [g],
+            )?;
             for key in [
+                format!("thread.app_url.{g}"),
                 placed_run_key(*g),
                 crate::teammates::dm_thread_key(*g),
                 crate::resume::key(*g),

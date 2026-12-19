@@ -811,7 +811,7 @@ fn announce(pc: &Pc, port: u16) {
     let id = store.create_thread("app", "pilot", None).unwrap();
     store
         .set_kv(
-            &crate::live::app_url_key(id),
+            &crate::live::app_url_key(&store, id).unwrap(),
             &format!("http://localhost:{port}/"),
         )
         .unwrap();
@@ -883,7 +883,7 @@ fn replacing_a_thread_cannot_inherit_its_preview_port() {
     let announce = |id| {
         let db = b.store.lock().unwrap();
         db.set_kv(
-            &crate::live::app_url_key(id),
+            &crate::live::app_url_key(&db, id).unwrap(),
             &format!("http://localhost:{port}/"),
         )
         .unwrap();
@@ -899,6 +899,16 @@ fn replacing_a_thread_cannot_inherit_its_preview_port() {
         preview(&replacement).is_err(),
         "new thread inherited the deleted thread's preview"
     );
+    // An upgrade can leave a numeric announcement from before the deletion.
+    b.store
+        .lock()
+        .unwrap()
+        .set_kv(
+            &format!("thread.app_url.{new}"),
+            &format!("http://localhost:{port}/"),
+        )
+        .unwrap();
+    assert!(preview(&replacement).is_err());
     announce(new);
     assert_eq!(preview(&replacement).unwrap(), replacement);
 }
@@ -927,7 +937,7 @@ fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
         let db = b.store.lock().unwrap();
         let id = db.thread_with_uid(&host.uid).unwrap().unwrap();
         db.set_kv(
-            &crate::live::app_url_key(id),
+            &crate::live::app_url_key(&db, id).unwrap(),
             &format!("http://localhost:{port}/"),
         )
         .unwrap();
@@ -1771,7 +1781,7 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
         let st = studio.store.lock().unwrap();
         let id = st.thread_with_uid(&uid).unwrap().unwrap();
         st.set_kv(
-            &crate::live::app_url_key(id),
+            &crate::live::app_url_key(&st, id).unwrap(),
             &format!("http://localhost:{port}/"),
         )
         .unwrap();

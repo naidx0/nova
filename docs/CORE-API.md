@@ -5969,7 +5969,7 @@ the registry. Device and access credentials stay out of desktop responses.
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |
-| `connect.port_forward` | `{key,port,thread?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<id>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
+| `connect.port_forward` | `{key,port,thread?}` | `{url}` on 127.0.0.1 for a port the other computer announced as a preview: a loopback port, 1024 or higher, of an `App:` URL one of its threads gave (`thread.app_url.<room_uid>`). Any other port is refused with the reason, and refused again at each stream. Idle listeners expire after five minutes. |
 | `connect.handoff` | `{key,thread}`, local thread id as a string | `{thread}`, destination id as a string |
 | `connect.update` | `{key,version}`, a release version (three whole numbers, an optional leading `v`) | `{queued:true}` once that computer took the ask; it emits `connect://update` `{version}` to its own app, whose updater installs only a release its own signed check found |
 | `connect.ping` | `{key}` of another active computer | `ConnectPing`, within about three seconds; an unreachable computer is a report, not an error |
@@ -5982,7 +5982,9 @@ A localhost link in a synced thread requires `thread` (the local thread id as a 
 `key`. Only explicit machine previews omit `thread`. Before asking, after the reply and at each stream, Nova checks
 the copy's confirmed owner, portable id, link and admission. The host must confirm the portable id and serve the
 port announced by that very thread. A room placement alone cannot authorize forwarding. A missing, dropped or
-stale match fails without trying another computer or a local URL.
+stale match fails without trying another computer or a local URL. The sidebar matches threads and routes from
+the same store revision. The host keeps each announcement under the local room UUID, so a replacement thread
+cannot inherit the old port. A numeric announcement from an older version needs a fresh `App:` line.
 
 On the sealed channel both `connect.preview` and `connect.open` use `{thread,thread_port}` for a thread, where
 `thread` is its portable id. The preview reply echoes that id. Only machine requests use `{port}`. Mixed shapes

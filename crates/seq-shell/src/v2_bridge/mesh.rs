@@ -130,7 +130,18 @@ impl Api {
         mut machines: Vec<MeshMachine>,
         snap: &crate::sidebar::SidebarSnapshot,
     ) -> R<V2MeshThreads> {
-        let routes = self.reads(|s| s.thread_routes().map_err(crate::e))?;
+        // A thread number can be reused. Never join old titles or folders to a new routing table.
+        let (updated, routes) = self.reads(|s| -> R<_> {
+            let before = s.change_mark().map_err(crate::e)?;
+            let updated = (snap.change_mark != Some(before))
+                .then(|| crate::sidebar::build_sidebar_snapshot(s));
+            let routes = s.thread_routes().map_err(crate::e)?;
+            if before != s.change_mark().map_err(crate::e)? {
+                return Err("Threads changed while checking their computers. Try again.".into());
+            }
+            Ok((updated, routes))
+        })?;
+        let snap = updated.as_ref().unwrap_or(snap);
         if !machines.iter().any(|m| m.this) {
             machines.insert(
                 0,
