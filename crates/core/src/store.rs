@@ -243,6 +243,15 @@ CREATE TABLE IF NOT EXISTS bot_outward(proposal_id INTEGER PRIMARY KEY, plan TEX
 "#;
 
 const THREAD_COLS: &str = "id,title,agent,status,parent_id,updated_at,kind,project,topic,archived,pinned,(SELECT substr(m.body,1,200) FROM messages m WHERE m.thread_id=threads.id AND m.role='agent' AND m.kind='text' ORDER BY m.id DESC LIMIT 1),worktree,CASE WHEN worktree<>'' THEN (SELECT p.bot||char(31)||p.id FROM bot_actions a JOIN bot_proposals p ON p.id=a.proposal_id WHERE a.thread_id=threads.id) END";
+pub(crate) fn pending_linked_child(c: &Connection, id: i64) -> rusqlite::Result<bool> {
+    c.prepare_cached(
+        "SELECT 1 FROM sync_threads_dirty d JOIN threads t ON t.id=d.id
+         WHERE d.id=?1 AND t.parent_id IS NOT NULL AND t.imported IS NULL
+         AND NOT EXISTS (SELECT 1 FROM sync_thread_owner WHERE id=d.id)",
+    )?
+    .exists([id])
+}
+
 pub(crate) fn linked_conversations(c: &Connection) -> rusqlite::Result<Vec<i64>> {
     // Keep a copy's edits across replays of the same operation, even after its dirty flag goes.
     c.execute(
