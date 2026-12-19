@@ -5187,3 +5187,42 @@ fn desktop_profile_already_held_by_an_older_build_is_checked_before_relay() {
         .unwrap();
     assert!(s.mem_ops_since(&device, 0).is_err());
 }
+
+#[test]
+fn desktop_profile_local_override_survives_rebuild_and_remote_names() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let send = |from: &Store, to: &Store| {
+        let ops = from.mem_ops_since(&from.mem_device().unwrap(), 0).unwrap();
+        assert!(ops.iter().all(|op| !op.body.contains("A/B")));
+        to.mem_apply(&ops).unwrap();
+    };
+    let profile = |s: &Store| kv_doc(s, "desktop.preferences")["profile"].clone();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"A/B"}}))
+        .unwrap();
+    a.mem_rebuild().unwrap();
+    assert_eq!(profile(&a)["name"], "A/B");
+    send(&a, &b);
+    assert_eq!(profile(&b)["name"], "River");
+    for p in [
+        json!({"name":"Lake","portrait":"black"}),
+        json!({"portrait":"purple"}),
+    ] {
+        b.save_desktop_preferences(&json!({"profile":p})).unwrap();
+        send(&b, &a);
+        let expected = json!({"name":"A/B","portrait":p["portrait"]});
+        assert_eq!(profile(&a), expected);
+        a.mem_rebuild().unwrap();
+        assert_eq!(profile(&a), expected);
+    }
+    for p in [json!({}), json!({"name":"Brook"})] {
+        a.save_desktop_preferences(&json!({"profile":p})).unwrap();
+        send(&a, &b);
+        for s in [&a, &b] {
+            s.mem_rebuild().unwrap();
+            assert_eq!(profile(s), p);
+        }
+    }
+}

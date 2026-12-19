@@ -717,3 +717,50 @@ fn boot_loads_memory_from_the_snapshot_and_folds_only_the_tail() {
         "a snapshot this machine's key did not sign gives a full replay"
     );
 }
+
+#[test]
+fn desktop_profile_upgrade_only_repairs_the_matching_peer_name() {
+    use serde_json::json;
+    for (old, expected) in [("A/B", "Me"), ("Willow", "Willow"), ("C/D", "C/D")] {
+        let mut m = Machine::with_db(
+            crate::peers::store::PeerDb::memory().unwrap(),
+            &MemVault::default(),
+            "Aster",
+            mem(&MemNetwork::new()),
+            1,
+        )
+        .unwrap();
+        m.set_profile(old, "online", Some("Drawing"), None, 2)
+            .unwrap();
+        let peers = Arc::new(PeersApp::on(m));
+        let store = Mutex::new(Store::memory_db().unwrap());
+        store
+            .lock()
+            .unwrap()
+            .set_kv(
+                "desktop.preferences",
+                &json!({"profile":{"name":"A/B"}}).to_string(),
+            )
+            .unwrap();
+        let check = |name: &str| {
+            name_peers(&store, &peers).unwrap();
+            peers
+                .with_quiet(|m| {
+                    assert_eq!(m.me().name, name);
+                    assert_eq!(m.social.profile().name, name);
+                    assert_eq!(m.social.profile().activity.as_deref(), Some("Drawing"));
+                    Ok(())
+                })
+                .unwrap();
+        };
+        check(expected);
+        for (p, name) in [(json!({"name":"River"}), "River"), (json!({}), expected)] {
+            store
+                .lock()
+                .unwrap()
+                .save_desktop_preferences(&json!({"profile":p}))
+                .unwrap();
+            check(name);
+        }
+    }
+}

@@ -1373,22 +1373,7 @@ fn desktop_profile_updates_the_live_peer_and_its_room_card() {
     let peers = b.api.live.get().unwrap().peers.get().unwrap();
     let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
     let thread = call(&b, "channel", json!({"name":"Planning"})).unwrap();
-    let card = || {
-        let invite = call(
-            &b,
-            "room.invite.create",
-            json!({"thread":thread,"consent":true}),
-        )
-        .unwrap();
-        let offer = call(
-            &guest,
-            "room.invite.preview",
-            json!({"code":invite["code"],"consent":true}),
-        )
-        .unwrap();
-        call(&b, "room.invite.revoke", json!({"id":invite["id"]})).unwrap();
-        offer["maker"]["name"].clone()
-    };
+    let card = || room_card_name(&b, &guest, &thread);
     assert_eq!(card(), "Birch");
     for expected in ["River", "Lake", "Birch"] {
         if expected == "Birch" {
@@ -1459,4 +1444,85 @@ fn desktop_profile_clear_restores_the_local_peer_choice_across_restart() {
     choices(&a, json!({"profile":{}}));
     assert_eq!(name(), "Willow");
     stop(a);
+}
+
+fn room_card_name(b: &crate::boot::Booted, guest: &crate::boot::Booted, thread: &Value) -> Value {
+    let invite = call(
+        b,
+        "room.invite.create",
+        json!({"thread":thread,"consent":true}),
+    )
+    .unwrap();
+    let offer = call(
+        guest,
+        "room.invite.preview",
+        json!({"code":invite["code"],"consent":true}),
+    )
+    .unwrap();
+    call(b, "room.invite.revoke", json!({"id":invite["id"]})).unwrap();
+    offer["maker"]["name"].clone()
+}
+
+#[test]
+fn desktop_profile_upgrade_repairs_room_cards_before_the_first_invitation() {
+    upgrade_peer(false);
+}
+
+#[test]
+fn desktop_profile_upgrade_rename_before_peer_start_cannot_capture_a_private_fallback() {
+    upgrade_peer(true);
+}
+
+fn upgrade_peer(rename_first: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
+    let dir = root.path().join("a");
+    let boot = || start(&dir, &net, vault.clone(), "Aster");
+    let prefs = json!({"profile":{"name":"A/B","portrait":"black"},"theme":"dark"});
+    // Main wrote the raw preferences and called set_name without recording a fallback.
+    let old = boot();
+    old.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("desktop.preferences", &prefs.to_string())
+        .unwrap();
+    let path = dir.join("data/peers");
+    let peers = old.peer_start.as_ref().unwrap()(&path);
+    peers.with(|m| m.set_name("A/B", 1)).unwrap();
+    peers.shutdown();
+    drop(old);
+    let persisted = |name: &str| {
+        let db = seq_shell::peers::store::PeerDb::open(&path.join("peers.db")).unwrap();
+        for key in ["me", "profile"] {
+            assert_eq!(db.get::<Value>(key).unwrap().unwrap()["name"], name);
+        }
+        assert_eq!(db.get::<String>("desktop.fallback").unwrap(), None);
+    };
+    persisted("A/B");
+    let a = boot();
+    assert!(!started(&a));
+    if rename_first {
+        save_name(&a, "River");
+    }
+    call(&a, "devices_pair", json!({})).unwrap();
+    let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
+    let thread = call(&a, "channel", json!({"name":"Planning"})).unwrap();
+    let card = || room_card_name(&a, &guest, &thread);
+    if !rename_first {
+        assert_eq!(card(), "Me");
+        persisted("Me");
+        let settings = call(&a, "settings", json!({})).unwrap();
+        assert_eq!(settings["profile"], prefs["profile"]);
+        assert_eq!(settings["theme"], "dark");
+        save_name(&a, "River");
+    }
+    assert_eq!(card(), "River");
+    save_name(&a, "Lake");
+    assert_eq!(card(), "Lake");
+    choices(&a, json!({"profile":{}}));
+    assert_eq!(card(), "Me");
+    stop(a);
+    persisted("Me");
+    stop(guest);
 }
