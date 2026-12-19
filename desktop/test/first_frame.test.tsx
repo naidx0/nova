@@ -1025,12 +1025,13 @@ for (const change of ["account switch", "disconnect"]) {
 test("a late success cannot open the previous account's new thread", async t => {
   const pair = await pendingSend(t, "new");
   const { page, box, finish } = pair;
+  const placeholder = await box.getAttribute("placeholder");
   await deliver(pair, switched);
   await box.fill("new account draft");
   await finish(true);
   await page.locator(".composer .send[aria-busy=false]").waitFor();
   assert.equal(await box.inputValue(), "new account draft");
-  assert.equal(await page.getByPlaceholder("What should we build?").count(), 1);
+  assert.equal(await box.getAttribute("placeholder"), placeholder);
 });
 
 for (const ok of [true, false]) for (const replacement of ["next draft", ""]) {
@@ -1345,7 +1346,7 @@ test("side buttons and Mac swipes walk the same thread history as Back and Forwa
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
   await app.evaluate(() => (globalThis as any).startEngine(["1", "2", "3"].map(id => ({
-    id, thread_uid: "uid-" + id, machine_transport: "local", title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
+    id, title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
   }))));
   const at = (id: string) => page.locator("header").getByText("Thread " + id, { exact: true }).waitFor();
   for (const id of ["1", "2", "3"]) {
