@@ -124,7 +124,11 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
     // Leave malformed data on disk for repair, but never pass it to the profile editor.
     if let Some(profile) = prefs.get_mut("profile") {
         if let Some(fields) = profile.as_object_mut() {
-            fields.retain(|_, value| value.is_string());
+            fields.retain(|field, value| {
+                value
+                    .as_str()
+                    .is_some_and(|s| field != "name" || sequence_core::Store::valid_desktop_name(s))
+            });
         } else {
             prefs.remove("profile");
         }
@@ -179,12 +183,7 @@ fn valid_setting(key: &str, value: &Value) -> bool {
         "profile" => value.as_object().is_some_and(|map| {
             map.iter()
                 .all(|(field, v)| match (field.as_str(), v.as_str()) {
-                    // Stored as sent, so it must already be one trimmed line: `plain_line` alone trims first.
-                    ("name", Some(name)) => {
-                        name.trim() == name
-                            && !name.contains(['\u{2028}', '\u{2029}'])
-                            && seq_shell::peers::views::plain_line(name, 64)
-                    }
+                    ("name", Some(name)) => sequence_core::Store::valid_desktop_name(name),
                     ("photo", Some(photo)) => valid_photo(photo),
                     ("portrait", Some("purple" | "black")) => true,
                     _ => false,

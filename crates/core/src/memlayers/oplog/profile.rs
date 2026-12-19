@@ -15,13 +15,9 @@ fn eligible(field: &str, value: &Value) -> bool {
     match (field, value.as_str()) {
         ("portrait", Some("purple" | "black")) => true,
         ("name", Some(name)) => {
-            !name.is_empty()
-                && name.trim() == name
-                && name.chars().count() <= 64
+            Store::valid_desktop_name(name)
                 && !name.contains(['/', '\\'])
                 && !name.to_ascii_lowercase().starts_with("data:")
-                && !name.chars().any(|c| c.is_control() || matches!(c,
-                    '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
         }
         _ => false,
     }
@@ -131,11 +127,23 @@ fn private_name(profile: &Value) -> Option<&str> {
 }
 
 fn malformed_identity(doc: &Value) -> bool {
-    doc.get("profile")
-        .is_some_and(|p| !p.is_object() || p.get("name").is_some_and(|name| !name.is_string()))
+    doc.get("profile").is_some_and(|p| {
+        !p.is_object()
+            || p.get("name")
+                .is_some_and(|name| !name.as_str().is_some_and(Store::valid_desktop_name))
+    })
 }
 
 impl Store {
+    /// Settings and migration must agree on what counts as a known local name.
+    pub fn valid_desktop_name(name: &str) -> bool {
+        !name.is_empty()
+            && name.trim() == name
+            && name.chars().count() <= 64
+            && !name.chars().any(|c| c.is_control() || matches!(c,
+                '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+    }
+
     /// Return the portable name and whether an older desktop copied a private name into this peer.
     pub fn desktop_peer_name(&self, peer: &str) -> Result<(Option<String>, bool)> {
         let Some(doc) = read(&self.conn)?.filter(|doc| !malformed_identity(doc)) else {
@@ -154,7 +162,11 @@ impl Store {
             Some(old) => old == crate::proof::sha256_hex(peer.as_bytes()),
             None => match private {
                 Some(original) => original == peer,
-                None => profile.is_object() && !eligible("name", &Value::from(peer)),
+                None => {
+                    profile.is_object()
+                        && profile.get("name").is_none()
+                        && !eligible("name", &Value::from(peer))
+                }
             },
         };
         let shared = profile["name"].as_str().filter(|_| private.is_none());
@@ -179,8 +191,9 @@ impl Store {
             self.set_kv(LEGACY_NAME, UNVERIFIED)?;
         } else if old["profile"].is_object() && old["profile"]["name"] != prefs["profile"]["name"] {
             // A new private name cannot vouch for an alias left behind by an earlier clear.
-            let original =
-                private_name(&old["profile"]).map(|name| crate::proof::sha256_hex(name.as_bytes()));
+            let original = old["profile"]["name"]
+                .as_str()
+                .map(|name| crate::proof::sha256_hex(name.as_bytes()));
             tx.execute(
                 "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,?2)",
                 (LEGACY_NAME, original.as_deref().unwrap_or(UNVERIFIED)),
