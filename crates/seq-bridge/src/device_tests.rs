@@ -1526,3 +1526,33 @@ fn upgrade_peer(rename_first: bool) {
     persisted("Me");
     stop(guest);
 }
+
+#[test]
+fn desktop_profile_private_name_survives_first_link_and_boot() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let vault = Arc::new(MemVault::default());
+    let boot = || start(&root.path().join("a"), &net, vault.clone(), "Aster");
+    let a = boot();
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    let profile = |app| call(app, "settings", json!({})).unwrap()["profile"].clone();
+    save_name(&a, "River");
+    save_name(&a, "A/B");
+    assert!(!started(&a));
+    link(&a, &b);
+    wait(|| profile(&b)["name"] == "River");
+    assert_eq!(profile(&a)["name"], "A/B");
+    choices(&b, json!({"profile":{"name":"Lake","portrait":"black"}}));
+    wait(|| profile(&a)["portrait"] == "black");
+    assert_eq!(profile(&a)["name"], "A/B");
+    stop(a);
+    let a = boot();
+    assert!(started(&a));
+    choices(&b, json!({"profile":{"name":"Pond","portrait":"purple"}}));
+    wait(|| profile(&a)["portrait"] == "purple");
+    assert_eq!(profile(&a)["name"], "A/B");
+    save_name(&a, "Brook");
+    wait(|| profile(&b)["name"] == "Brook");
+    stop(b);
+    stop(a);
+}
