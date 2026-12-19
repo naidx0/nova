@@ -521,3 +521,18 @@ test("cleanup keeps every part of the final reply around a preview", () => {
   assert.deepEqual(live.reply, ["Part two."]);
   assert.deepEqual(live.visuals.map((v) => v.at), [0]);
 });
+
+test("a report before a later check stays an answer, while prose about the next step folds", () => {
+  const text = (body: string) => ({ role: "assistant", kind: "text", body });
+  const ran = (id: number) => stepRow(id, { kind: "term", label: "Ran", target: "check " + id });
+  const progress = "I checked the **first** draft. I’ll run the tests next.";
+  for (const report of ["## Result\n\nUpdated the plan.", "| Part | Cost |\n|---|---|\n| Ink | 2 |",
+    "1. Order pencils.\n2. Order ink.", "A complete paragraph. ".repeat(40), "```js\nreturn total;\n```"]) {
+    const turn = [text(progress), ran(2), text(report), ran(4), text("Checks passed.")];
+    for (const active of [true, false]) {
+      const { log, reply } = workLog(turn, "", { active });
+      assert.deepEqual(reply, [report, "Checks passed."]);
+      assert.deepEqual(log.map(row => typeof row === "string" ? row : row.text), [progress, "Ran  check 2", "Ran  check 4"]);
+    }
+  }
+});

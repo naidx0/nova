@@ -753,6 +753,70 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
 
 const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
 
+test("a report keeps its place and selection across commands, a short final reply and another prompt", async () => {
+  let id = 0;
+  const row = event => ({ id: ++id, role: "assistant", kind: event.type, body: JSON.stringify(event), created_at: id * 1000 });
+  const say = delta => row({ type: "text", delta });
+  const command = (target, status = "done") => row({ type: "step", kind: "term", label: "Ran", target, status });
+  const messages = [
+    { id: ++id, role: "user", kind: "text", body: "Compare costs", created_at: 0 },
+    row({ type: "thinking", delta: "Decide what to check" }),
+    command("list"), command("prices"),
+    say(tables + "\n\n1. Order pencils\n2. Order ink"),
+  ];
+  const draw = working => act(async () => root.render(
+    <Transcript messages={[...messages]} working={working} live="" artifacts={[]} open={vi.fn()} />));
+  await draw(true);
+  await act(() => vi.dynamicImportSettled());
+  const report = host.querySelector("article");
+  const cell = report.querySelectorAll("table")[1].querySelector("td").firstChild;
+  const selection = window.getSelection();
+  selection.setBaseAndExtent(cell, 0, cell, 3);
+  const check = () => {
+    expect(host.querySelector("article")).toBe(report);
+    expect(report.closest(".steps")).toBeNull();
+    expect(report.querySelectorAll("li")).toHaveLength(2);
+    expect(selection.toString()).toBe("Ink");
+    expect(selection.anchorNode).toBe(cell);
+    expect(host.querySelectorAll("table")).toHaveLength(2);
+  };
+  messages.push(command("quote"), command("tax"), command("save", "running"));
+  await draw(true);
+  check();
+  expect(host.querySelector(".working")).toBeNull();
+  expect(host.querySelector(".waitingOn").textContent).toContain("save");
+  expect(host.querySelectorAll(".stack")).toHaveLength(2);
+  expect(host.querySelector(".thought button").getAttribute("aria-expanded")).toBe("false");
+  messages.pop();
+  messages.push(command("save"), say("Saved."));
+  await draw(false);
+  check();
+  const head = host.querySelector(".steps .head");
+  expect(head.textContent).toMatch(/^Worked for/);
+  expect(host.querySelectorAll(".steps .head")).toHaveLength(1);
+  expect(head.getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent).not.toContain("Decide what to check");
+  expect(host.textContent).not.toContain("Ran 3 commands");
+  act(() => head.click());
+  check();
+  const [first, second] = host.querySelectorAll(".stack button");
+  expect(first.textContent).toBe("Ran 2 commands");
+  expect(second.textContent).toBe("Ran 3 commands");
+  expect(first.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(report.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(second.getAttribute("aria-expanded")).toBe("false");
+  act(() => second.click());
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  expect([...host.querySelectorAll(".stack .what")].map(el => el.textContent)).toEqual(["quote", "tax", "save"]);
+  expect(host.querySelectorAll("article")).toHaveLength(2);
+  expect(host.querySelectorAll("article")[1].textContent).toBe("Saved.");
+  messages.push({ id: ++id, role: "user", kind: "text", body: "Check again", created_at: id * 1000 }, command("recheck", "running"));
+  await draw(true);
+  check();
+  expect(host.querySelectorAll("section[data-turn]")[1].querySelector(".waitingOn").textContent).toContain("recheck");
+  selection.removeAllRanges();
+});
+
 test.each([false, true])("a table selection survives the transcript folding commentary (file preview: %s)", async (preview) => {
   const row = (id, event) => ({ id, role: "assistant", kind: event.type, body: JSON.stringify(event), created_at: id * 1000 });
   const commentary = "Checking prices.";
