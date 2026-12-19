@@ -6,6 +6,7 @@ import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, readHtmlPage, type Change, type Data, type Panel, type TurnArtifact } from "./api";
 import type { Position } from "./queries";
+import type { Phase } from "./message_base";
 import { Avatar, ChevronDown, ChevronRight } from "./icons";
 import {
   ArtifactChip,
@@ -172,6 +173,7 @@ type TranscriptProps = {
   position?: Position;
   live: string;
   breaks?: number[];
+  phases?: Phase[];
   working: boolean;
   finished?: boolean;
   // When a message to this DM or channel was sent, while its run is still in flight.
@@ -210,7 +212,7 @@ const TurnSection = memo(function TurnSection({
   agents = [], stopAgents, stopAgent, stopTurn,
 }: TurnProps) {
   const channel = !!conversation;
-  const { rows, log, reply, replyKeys, visuals, flow, writing } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const { log, reply, replyKeys, replyRows, visuals, flow, writing } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
   const [expanded, expand] = useState<boolean>();
   const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
@@ -235,11 +237,7 @@ const TurnSection = memo(function TurnSection({
   const independent = !conversation && !waiting.length ? agents.filter(a => a.running) : [];
   const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
   const details = (id: string) => open({ tool: "Side thread", name: id });
-  const authors = conversation ? rows.filter((m, i) =>
-    m.kind === "text" && m.role !== "user" &&
-    (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
-      (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
-  ) : [];
+  const authors = conversation ? replyRows : [];
   const bylines = reply.map((_, i) => byline(conversation, authors[i]?.author || conversation?.speaker));
   const seconds = Math.max(0, Math.round((last.created_at - first.created_at) / 1000));
   const steps = (from: number, to: number, current: boolean) => (
@@ -334,6 +332,7 @@ export const Transcript = memo(function Transcript({
   position,
   live,
   breaks,
+  phases,
   finished,
   working,
   sent,
@@ -483,7 +482,8 @@ export const Transcript = memo(function Transcript({
   }, [groups, shared, windowed, visible, rows]);
   const last = groups.at(-1);
   const channel = !!conversation;
-  const parts = useMemo(() => last && workLog(last, live, { active: working, channel, breaks }), [last, live, working, channel, breaks]);
+  const parts = useMemo(() => last && workLog(last, live, { active: working, channel, breaks, phases }),
+    [last, live, working, channel, breaks, phases]);
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
   const writing = channel ? !!parts?.reply.length : !!parts?.writing;
   // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
@@ -516,7 +516,7 @@ export const Transcript = memo(function Transcript({
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
         )}
-        {!groups.length && live && turnReply([], live, breaks).map((text, i, runs) => (
+        {!groups.length && live && turnReply([], live, breaks, phases).map((text, i, runs) => (
           <Message key={i} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text} user={false}
             inline={!conversation} streaming={working && !finished && i === runs.length - 1} rise={!!conversation} />
         ))}

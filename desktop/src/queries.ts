@@ -1,5 +1,5 @@
 import type { ConnectStatus, Data } from "./api";
-import { endsStream, storedText } from "./message_base";
+import { endsStream, phaseOf, storedText, type Phase } from "./message_base";
 
 type Listener = () => void;
 export type Identity = { workspace?: string; session?: string };
@@ -19,7 +19,29 @@ type Entry = {
   bytes?: number;
   archived?: boolean;
 };
-export type Stream = { text: string; breaks?: number[]; after?: number; finished?: boolean; author?: string };
+// A live reply: its text, where a step or another phase split it (`breaks`), and the phase each part declared, by part.
+export type Stream = { text: string; breaks?: number[]; phases?: Phase[]; after?: number; finished?: boolean; author?: string };
+
+// A text event's words joined to the live reply. A phase other than the part's own starts a part of its own; a mark with
+// no words names the part it ends, and nothing when no words came since the last boundary.
+function said(prior: Stream | undefined, event: Data) {
+  const text = prior?.text ?? "";
+  let { breaks, phases } = prior ?? {};
+  const phase = phaseOf(event.phase);
+  if (phase) {
+    let at = breaks?.length ?? 0;
+    const words = text.length > (breaks?.at(-1) ?? 0);
+    if (event.delta && words && phases?.[at] && phases[at] !== phase) {
+      breaks = [...(breaks ?? []), text.length];
+      at++;
+    }
+    if (!phases?.[at] && (event.delta || words)) {
+      phases = [...(phases ?? [])];
+      phases[at] = phase;
+    }
+  }
+  return { text: text + event.delta, breaks, phases };
+}
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
 const answerKey = (thread: string, id: string) => JSON.stringify([thread, id]);
 const threadState = ["home", "detail", "activity"];
@@ -378,10 +400,7 @@ export class QueryStore {
         const prior = this.pending.get(id) ?? this.streams.get(id);
         if (prior?.finished) this.turns.delete(id);
         const after = prior && !prior.finished ? prior.after : this.lastIdleMessage(id);
-        this.pending.set(id, {
-          after, author: payload.author, text: (prior?.finished ? "" : prior?.text ?? "") + event.delta,
-          breaks: prior?.finished ? undefined : prior?.breaks,
-        });
+        this.pending.set(id, { after, author: payload.author, ...said(prior?.finished ? undefined : prior, event) });
         if (schedule && !this.frame) {
           this.frame = true;
           schedule(() => this.flush());

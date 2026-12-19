@@ -138,7 +138,7 @@ let view: typeof import("./thread") | undefined;
 const loadThread = () => import("./thread").then((m) => (view = m));
 function Transcript({ liveId, ...props }: Omit<React.ComponentProps<typeof import("./thread").Transcript>, "live"> & { liveId: string }) {
   const stream = useLive(liveId, value => value);
-  return view ? <view.Transcript {...props} live={stream?.text || ""} breaks={stream?.breaks} finished={stream?.finished} /> : <div className="scroll transcript"><div className="measure" /></div>;
+  return view ? <view.Transcript {...props} live={stream?.text || ""} breaks={stream?.breaks} phases={stream?.phases} finished={stream?.finished} /> : <div className="scroll transcript"><div className="measure" /></div>;
 }
 const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
   view ? <view.Approval {...props} /> : null;
