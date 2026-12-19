@@ -721,7 +721,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // Enter confirms one revision, including any clipboard reads already started.
   const draftVersion = useRef(0);
-  const queued = useRef<symbol | undefined>(undefined);
+  const attachmentVersion = useRef(0);
+  const archiveVersion = useRef(0);
+  const queued = useRef<AbortSignal | undefined>(undefined);
   function editDraft() {
     draftVersion.current++;
     queued.current = undefined;
@@ -1181,15 +1183,22 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());
+  const session = queries.submissionSession;
   const [photos, setPhotos] = useState(new Map<string, File[]>());
   const draftKey = thread || "new";
   type Chip = ThreadMention & { id: string; title: string };
   const [chips, setChips] = useState(new Map<string, Chip[]>());
+  // A Connect refresh can change the account without a window event.
+  useEffect(() => queries.onSessionReset(() => {
+    setChips(new Map());
+    setPhotos(new Map());
+  }), []);
   const chipKey = current?.thread_uid || draftKey;
   const selected = chips.get(chipKey) || [];
-  function pickThreads(next: Chip[]) {
+  function updateThreads(change: (chips: Chip[]) => Chip[]) {
     setChips(prev => {
       const map = new Map(prev);
+      const next = change(prev.get(chipKey) || []);
       if (next.length) map.set(chipKey, next);
       else map.delete(chipKey);
       return map;
@@ -1206,12 +1215,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     });
   }
   function attach(files: File[]) {
-    if (!files.length) return;
+    if (session.aborted || !files.length) return;
     if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
       queued.current = undefined;
       sayInComposer("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
       return;
     }
+    attachmentVersion.current++;
     updatePictures((prev) => [...prev, ...files]);
   }
   function travel(by: -1 | 0 | 1) {
@@ -1306,7 +1316,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         report("Engine disconnected. Restart Nova.");
       }
       if (topic === "thread://archived" && payload?.archived !== false &&
-        String(payload?.thread_id) === opened.current) queries.cancelSubmissions();
+        String(payload?.thread_id) === opened.current) {
+        // Archive cancels preparation here. A dispatched request still owns its reply.
+        queued.current = undefined;
+        archiveVersion.current++;
+      }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1436,7 +1450,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       } else menu("Plan");
     } else if (t === "/clear") {
       updatePictures(() => []);
-      pickThreads([]);
+      updateThreads(() => []);
       go("New thread");
       drafts.delete(thread || "new");
     } else return false;
@@ -1445,8 +1459,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   function complete({ label, insert, chip }: Suggestion) {
     const start = before.slice(0, -token.length);
     let next = start;
-    if (chip) pickThreads([...selected, chip]);
-    else if (insert) next += "@" + insert + " ";
+    if (chip) {
+      attachmentVersion.current++;
+      updateThreads(items => [...items, chip]);
+    } else if (insert) next += "@" + insert + " ";
     else if (label.startsWith("/")) {
       if (!localSlash(label)) next += label + " ";
     } else command(label);
@@ -1476,8 +1492,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     queued.current = undefined;
   }, [ready, failed, writable]);
   async function send() {
+    if (session.aborted) return;
     if (canQueue) {
-      queued.current = queries.submissionSession;
+      queued.current = session;
       return;
     }
     if (!canSend) return;
@@ -1488,17 +1505,24 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       setCaret(undefined);
       return;
     }
-    const session = queries.submissionSession;
+    const archive = archiveVersion.current;
+    const attachments = attachmentVersion.current;
+    // A reply may never arrive. Retire only this send's attachments when its session ends.
+    const consume = () => {
+      if (selected.length) updateThreads(items => items.filter(item => !selected.includes(item)));
+      if (pictures.length) updatePictures(files => files.filter(file => !pictures.includes(file)));
+    };
+    session.addEventListener("abort", consume);
     const version = draftVersion.current;
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
-    const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
+    const say = (what: string) => void (!session.aborted && place.current.visit === visit && sayInComposer(what));
     working(visit);
     try {
       let path: string | undefined = scope.project;
       if (!thread && !path) {
         path = await window.nova.folder(true);
-        if (!path) return;
+        if (!path || session.aborted) return;
         repo(path);
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
@@ -1513,14 +1537,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
-      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
-      if (session !== queries.submissionSession || place.current.visit !== visit) return;
+      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, bytes => {
+        session.throwIfAborted();
+        return window.nova.saveImage(bytes);
+      });
+      if (session.aborted || archiveVersion.current !== archive || place.current.visit !== visit) return;
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
         // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
         type("");
-        updatePictures(() => []);
         const at = Date.now();
         ask((a) => ({ ...a, [id]: at }));
         try {
@@ -1531,12 +1557,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             text: prompt,
             pilot: detail.data?.pilot,
           });
+          if (!session.aborted) consume();
         } catch (err) {
           settle(id, at);
-          giveBack(said, id, opened.current, drafts, type);
+          if (!session.aborted) giveBack(said, id, opened.current, drafts, type);
           throw err;
         } finally {
-          refreshThread(id);
+          if (!session.aborted) refreshThread(id);
         }
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
@@ -1556,13 +1583,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
         permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
+        if (session.aborted) throw err;
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
         throw err;
       });
-      pickThreads([]);
-      updatePictures(() => []);
-      if (place.current.visit !== visit) return refreshThread(tid);
+      if (session.aborted) return;
+      consume();
+      // The new thread's stable UID may not be known yet. Keep an attached draft together in Compose.
+      if (place.current.visit !== visit || (!thread && attachmentVersion.current !== attachments))
+        return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
       if (!thread) {
@@ -1575,7 +1605,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     } catch (err) {
       say(reason(err));
     } finally {
-      if (draftVersion.current === version) setCaret(undefined);
+      session.removeEventListener("abort", consume);
+      if (!session.aborted && draftVersion.current === version) setCaret(undefined);
       working(undefined);
     }
   }
@@ -1941,6 +1972,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         countPastes(1);
         void Promise.all(launch.pastes.splice(0)).then(results => {
           for (const result of results) {
+            if (session.aborted) break;
             if (result.status === "fulfilled") attach(result.value);
             else {
               queued.current = undefined;
@@ -2651,7 +2683,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <button key={c.thread_uid} disabled={busy} aria-label={"Remove thread " + c.title}
                         title={"Remove thread " + c.title} onClick={() => {
                           editDraft();
-                          pickThreads(selected.filter(item => item !== c));
+                          updateThreads(items => items.filter(item => item !== c));
                           input.current?.focus();
                         }}>
                         <MessageSquare /><span>{c.title}</span><X />
@@ -2691,17 +2723,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   onDrop={(e) => {
                     if (!e.dataTransfer.types.includes("Files")) return;
                     e.preventDefault();
-                    if (!busy) {
-                      editDraft();
-                      attach(imageFiles(e.dataTransfer));
-                    }
+                    if (!busy) editDraft();
+                    if (!busy || newThread) attach(imageFiles(e.dataTransfer));
                     input.current?.focus();
                   }}
                 >
                   <div className="slot" ref={slot}
                     onPaste={(e) => {
                       if (busy) {
-                        if (e.clipboardData.types.includes("Files")) e.preventDefault();
+                        if (e.clipboardData.types.includes("Files")) {
+                          e.preventDefault();
+                          // A follow-up image changes the attachments, not the text being sent.
+                          if (newThread) attach(imageFiles(e.clipboardData));
+                        }
                         return;
                       }
                       editDraft();
@@ -2711,6 +2745,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       else {
                         countPastes(n => n + 1);
                         void result.then(attach).catch(err => {
+                          if (session.aborted) return;
                           queued.current = undefined;
                           sayInComposer(reason(err));
                         }).finally(() => countPastes(n => n - 1));
