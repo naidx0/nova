@@ -223,4 +223,16 @@ test("a failed passkey handoff lets the person retry the original page and ignor
   expect(error()).toBeTruthy();
   await signin("");
   expect(host.querySelector(".previewNote")).toBeNull();
+
+  // A link can fail before it commits. The host sends only preview.failed in that case.
+  await signin();
+  const pending = Promise.withResolvers();
+  openExternal.mockReturnValueOnce(pending.promise);
+  await click();
+  await act(async () => {
+    for (const send of listeners) send({ topic: "preview.failed", url: "https://next.test/", description: "Offline" });
+  });
+  await act(async () => pending.reject(Error("old handoff")));
+  expect(host.querySelector(".previewFailed")?.textContent).toContain("next.test");
+  expect(host.querySelector(".previewNote")).toBeNull();
 });
