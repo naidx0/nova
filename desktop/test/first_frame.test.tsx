@@ -39,6 +39,7 @@ before(async () => {
     const sends = global.sends = [];
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
+      global.setupCalls?.push(op);
       if (op === "first_run") return { done: !!global.skipped };
       if (op === "first_run_set_done") { global.skipped = args.done; return null; }
       if (op === "history.batches") return global.batches || [];
@@ -95,6 +96,7 @@ before(async () => {
         resolve({items: [{key:"codex:abc",file:"rollout-abc",path:"/work",resolved:"/work",at:1000},
           {key:"claude:id",file:"id",path:"/",resolved:"/",sensitive:true,at:1000}], more:false, oversized:3});
       });
+      if (op === "history.list" && global.emptyScan) return { items: [], more: false };
       if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
         ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
@@ -1071,6 +1073,52 @@ test("switching threads while creating a thread leaves the destination open", as
   await page.getByTitle("Compose", { exact: true }).click();
   assert.equal(await box.inputValue(), "next draft");
 });
+
+for (const empty of [true, false]) {
+  test(`first provider setup with ${empty ? "no" : "available"} history waits for a choice`, async t => {
+    const { app, page, commit } = await open(t, "light");
+    await commit();
+    await app.evaluate(noHistory => {
+      const engine = globalThis as any;
+      engine.fresh = true;
+      engine.emptyScan = noHistory;
+      engine.setupCalls = [];
+      engine.catalog = {
+        providers: ["Claude", "Codex"].map(name => ({ id: name.toLowerCase(), name, models: [] })),
+        configured: [], accounts: [], defaults: {},
+      };
+      engine.startEngine();
+    }, empty);
+    const dialog = page.locator(".historySheet");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await dialog.waitFor({ timeout: 3000 });
+    assert.equal(await app.evaluate(() => (globalThis as any).skipped), undefined);
+    assert.equal(await dialog.getByRole("checkbox").count(), empty ? 0 : 1);
+    assert.ok(await button("Add provider").isVisible());
+    await button(empty ? "Skip" : "Add provider").click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(await app.evaluate(() => (globalThis as any).skipped), true);
+    if (empty) {
+      assert.equal(await page.locator(".sheet").count(), 0);
+      await page.getByTitle("Settings", { exact: true }).click();
+      await button("Providers").click();
+      await button("Add provider").click();
+    }
+    await page.getByText("Choose a provider", { exact: true }).waitFor();
+    const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
+    assert.ok(calls.includes("history.list"));
+    assert.deepEqual(calls.filter(op => ["history.import", "provider_status_check_one", "accounts_connect", "models_refresh"].includes(op)), []);
+    await button("Cancel").click();
+    assert.equal(await page.locator(".providerCard").count(), 0);
+    for (const name of ["Claude", "Codex"]) {
+      await button("Add provider").click();
+      await button(name).click();
+      await button("Use CLI account").click();
+      await page.locator(`.providerCard[data-provider="${name.toLowerCase()}"]`).waitFor();
+    }
+    assert.equal(await page.locator(".providerCard").count(), 2);
+  });
+}
 
 test("an empty first frame offers local work once and Skip leaves the composer empty", async t => {
   const { app, page, box, commit } = await open(t, "light");
