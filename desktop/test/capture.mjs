@@ -1599,6 +1599,15 @@ try {
   await cards.last().getByRole("button", { name: "Expand" }).click();
   await page.locator(".bench .td").filter({ hasText: "12800" }).waitFor();
   await click("Close preview");
+  const totalsCard = cards.filter({ hasText: "totals.json" });
+  await totalsCard.getByRole("button", { name: "Expand" }).click();
+  const orders = page.locator(".bench .jsonValue");
+  await orders.filter({ hasText: /^830$/ }).waitFor();
+  writeFileSync(join(project, "totals.json"), '{"orders":1200}');
+  await click("Refresh");
+  await orders.filter({ hasText: /^1200$/ }).waitFor();
+  await totalsCard.locator(".jsonValue").filter({ hasText: /^1200$/ }).waitFor();
+  await click("Close preview");
   await shootMenu(cards.last(), "transcript-menu");
   await shootMenu(cards.last(), "open-with-menu");
   rmSync(join(project, "totals.json"));
