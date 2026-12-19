@@ -331,7 +331,7 @@ test("large replies window history even in a dozen turns and keep the latest tur
       { id: 2 * i + 1, role: "agent", kind: "text", body: "word ".repeat(size), created_at: i },
     ]).flat();
     return renderToStaticMarkup(
-      <thread.Transcript messages={messages} live="" working={false} changes={[]} artifacts={[]} open={() => {}} />,
+      <thread.Transcript messages={messages} live="" working={false} artifacts={[]} open={() => {}} />,
     );
   };
   const short = draw(1), long = draw(500);
@@ -2066,7 +2066,7 @@ test("a command a side thread runs can be stopped from its panel: every transcri
       body: JSON.stringify({ type: "step", kind: "term", label: "Ran", target: "npm test", status: "running", id: "c1" }) },
   ];
   const draw = (stopTurn?: () => void) => renderToStaticMarkup(
-    <thread.Transcript messages={turn} live="" working changes={[]} artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
+    <thread.Transcript messages={turn} live="" working artifacts={[]} open={() => {}} stopTurn={stopTurn} />,
   );
   const live = draw(() => {});
   assert.match(live, /<div class="waitingOn" role="status">/);

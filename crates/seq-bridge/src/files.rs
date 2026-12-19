@@ -838,15 +838,24 @@ pub fn turn_changes(root: Option<&Path>, rows: &[sequence_core::store::Message])
         let Some(target) = step["target"].as_str().filter(|s| !s.is_empty()) else {
             continue;
         };
+        // Keep deleted files too: check the reported name without opening the target.
         let path = Path::new(target);
-        let name = root
+        let relative = root
             .and_then(|dir| path.strip_prefix(dir).ok())
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+            .unwrap_or(path);
+        let name = relative.to_string_lossy().replace('\\', "/");
+        let name = name.trim_start_matches("./");
+        if name.is_empty()
+            || name.as_bytes().get(1) == Some(&b':')
+            || !Path::new(name)
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)))
+        {
+            continue;
+        }
         let key = (
             turn,
-            name,
+            name.to_owned(),
             step["id"]
                 .as_str()
                 .map(str::to_owned)

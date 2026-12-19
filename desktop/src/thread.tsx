@@ -172,7 +172,6 @@ type TranscriptProps = {
   working: boolean;
   // When a message to this DM or channel was sent, while its run is still in flight.
   sent?: number;
-  changes: Change[];
   turns?: { id: number; files: Change[] }[];
   conversation?: { pilot?: Data; members: Data[]; pilots: Data[]; speaker?: string };
   artifacts: TurnArtifact[];
@@ -312,7 +311,6 @@ export const Transcript = memo(function Transcript({
   live,
   working,
   sent,
-  changes,
   turns,
   conversation: room,
   artifacts,
@@ -504,11 +502,6 @@ export const Transcript = memo(function Transcript({
         ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at}
             verb={conversation ? "Working" : writing ? "Writing" : liveVerb(groups.at(-1) ?? [])} />
-        )}
-        {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
-          <Suspense fallback={null}>
-            <Changed changes={changes} open={open} thread={thread} />
-          </Suspense>
         )}
       </div>
     </div>
