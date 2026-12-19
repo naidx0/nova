@@ -149,7 +149,10 @@ before(async () => {
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
-      if (op === "project_checkouts") return { projects: global.localProjects || [{path: "/studio", name: "Studio", remote: global.origin || null}] };
+      if (op === "project_checkouts") {
+        if (global.holdCheckouts) await new Promise(resolve => global.finishCheckouts = resolve);
+        return { projects: global.localProjects || [{path: "/studio", name: "Studio", remote: global.origin || null}] };
+      }
       if (op === "env_call" && args.command === "projects_list") {
         if (args.key !== "birch") return new Promise(() => {});
         return { projects: global.clones || [] };
@@ -1203,13 +1206,14 @@ for (const change of ["computer", "project"]) {
   });
 }
 
-async function localClones(t: TestContext) {
+async function localClones(t: TestContext, hold = false) {
   const view = await open(t, "light");
   const { app, commit } = view;
   await commit();
-  await app.evaluate(() => {
+  await app.evaluate((_, hold) => {
     const engine = globalThis as any;
     engine.skipped = true;
+    engine.holdCheckouts = hold;
     engine.localProjects = [
       { name: "Studio", path: "/studio", remote: "github.com/team/atlas" },
       { name: "Fork", path: "/fork", remote: "github.com/fork/atlas" },
@@ -1217,9 +1221,41 @@ async function localClones(t: TestContext) {
     ];
     engine.startEngine([{ id: "1", title: "Recent", workspace: "atlas", repo: "git:github.com/team/atlas", folder: "/work",
       status: "Idle", machine_name: "Desk", machine_transport: "local", last_at_ms: Date.now() }]);
-  });
+  }, hold);
   return view;
 }
+
+test("Enter during checkout lookup waits for the most recent local clone", async t => {
+  const { app, page, box } = await localClones(t, true);
+  await page.getByTitle("/studio", { exact: true }).waitFor();
+  await box.fill("first");
+  await box.press("Enter");
+  await app.evaluate(() => (globalThis as any).finishCheckouts());
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.project, "/work");
+  assert.equal(payload.project_remote, "github.com/team/atlas");
+});
+
+test("Refresh cannot retarget a picked repository to a same-name fork", async t => {
+  const { app, page, box } = await localClones(t);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByTitle("/work", { exact: true }).click();
+  await page.locator('.menu[aria-label="Repository"] .item').first().click();
+  await box.fill("keep this draft");
+  await app.evaluate(() => {
+    (globalThis as any).localProjects[2].remote = "github.com/fork/atlas";
+  });
+  await page.getByTitle("Refresh", { exact: true }).click();
+  await page.getByText("The checkout changed. Choose the project again.", { exact: true }).waitFor({ timeout: 3000 });
+  await box.press("Enter");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+  assert.equal(await box.inputValue(), "keep this draft");
+  await setup.locator("button").first().click();
+  await page.locator('.menu[aria-label="Repository"] .item').first().click();
+  await setup.getByTitle("/studio", { exact: true }).waitFor();
+  await page.locator(".composer .send:enabled").waitFor();
+});
 
 test("the local checkout displayed before any pick is the one sent with its repository", async t => {
   const { app, page, box } = await localClones(t);
