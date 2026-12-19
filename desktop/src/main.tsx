@@ -1411,13 +1411,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
   const unoffered = model ? offerNote(choices, provider?.id, chosen?.providers, chosen?.name) : undefined;
-  const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
-  const failed = snapshots.error || models.error || detail.error;
+  const ready = !!snapshots.data && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
   const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
-  const canSend = writable && ready && hasDraft && model && !unoffered &&
+  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
     if (failed || !writable) queued.current = undefined;
@@ -1431,7 +1431,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       queued.current = queries.submissionSession;
       return;
     }
-    if (!canSend || !model) return;
+    if (!canSend) return;
     queued.current = undefined;
     sayInComposer("");
     if (!selected.length && !pictures.length && localSlash(text.trim())) {
@@ -1492,6 +1492,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
+      if (!model) return;
       // Clear at dispatch. Navigation can save a replacement under this key before the reply.
       if (draftVersion.current === version) {
         drafts.delete(draftKey);
