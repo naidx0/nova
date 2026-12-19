@@ -196,7 +196,17 @@ def stream_deltas(n):
     n = max(1, min(n, len(t)))
     cut = [len(t) * j // n for j in range(n + 1)]
     return [t[cut[j]:cut[j + 1]] for j in range(n)]
-def _raw(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+# Separate launches can share a session and turn number. Only copies of the same message share its ID.
+launch = os.urandom(8).hex()
+def _raw(o):
+    frame = o.get("event", o)
+    if frame.get("type") in ("assistant", "message_start"):
+        msg = frame["message"]
+        if msg.get("id", "").startswith("msg_"):
+            frame = dict(frame, message=dict(msg, id=f"msg_{launch}-{msg['id'][4:]}"))
+            o = dict(o, event=frame) if "event" in o else frame
+    sys.stdout.write(json.dumps(o) + "\n")
+    sys.stdout.flush()
 # --include-partial-messages: like the real CLI, every text block streams as `stream_event` deltas before its whole
 # `assistant` line (a sub agent's and an error line come whole).
 PARTIAL = "--include-partial-messages" in a
@@ -271,7 +281,7 @@ def log_usage(n):
     d = os.path.join(cfg, "projects", slug)
     os.makedirs(d, exist_ok=True)
     ts = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    uid = f"{os.getpid()}-{n}"  # unique across the sessions of one run (a lead and its helpers share a folder)
+    uid = f"{launch}-{n}"
     line = {"type": "assistant", "sessionId": sid, "timestamp": ts, "requestId": f"req_{uid}", "cwd": os.getcwd(),
             "message": {"id": f"msg_{uid}", "model": MODEL, "role": "assistant",
                         "usage": {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 3, "cache_read_input_tokens": 100}}}
