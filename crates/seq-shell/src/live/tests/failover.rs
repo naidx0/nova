@@ -109,7 +109,19 @@ async fn removing_a_provider_during_another_status_probe_prevents_its_probe() {
             .sign_in
     };
     assert_eq!(state(), SignIn::SignedOut);
-    let _ = live.failover_candidates("gemini", thread_of(live, "gemini"));
+    // Another slow account lookup must not put an unbounded wait between consent and a probe.
+    let tid = thread_of(live, "gemini");
+    std::thread::scope(|scope| {
+        let busy = live.accounts.db.lock().unwrap();
+        let (done, wait) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = live.failover_candidates("gemini", tid);
+            let _ = done.send(());
+        });
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(10));
+        drop(busy);
+        finished.expect("status waited for the shared accounts lock after reading consent");
+    });
     assert!(probed.exists());
     assert_eq!(state(), SignIn::SignedOut, "the withdrawn CLI was probed");
     e.accounts.status(&codex.id, Some(&second)).unwrap();
