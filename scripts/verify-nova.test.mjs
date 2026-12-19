@@ -230,7 +230,8 @@ test("a paired run counts only loopback as this machine", () => {
 
 test("a paired run's helper that listened keeps running past its start timeout", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vn-helper-"));
-  const up = "console.log('listening http://127.0.0.1:9'); setInterval(() => {}, 1000)";
+  // Model a slow process launch independently of the parent timer that should be disarmed.
+  const up = "setTimeout(() => console.log('listening http://127.0.0.1:9'), 250); setInterval(() => {}, 1000)";
   const { child, url } = await vn.helper(process.execPath, ["-e", up], path.join(dir, "h.log"), false, 200);
   try {
     assert.equal(url, "http://127.0.0.1:9");
