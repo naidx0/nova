@@ -872,9 +872,9 @@ export type ConnectChallenge =
   | { provider: "email" }
   | { provider: "google"; client_id: string };
 export type ConnectPoll = { code?: string; credential?: string };
-/** The sign-ins the account server set up (`connect.auth`, its /health); null when it does not say. */
+/** Only a successful legacy health check returns null. A failed check rejects. */
 export type SignInMethod = ConnectStart["provider"];
-export type ConnectAuth = { auth: SignInMethod[] | null };
+export type ConnectAuth = { auth: SignInMethod[] | "unset" | null };
 export type ConnectResult =
   | { pending: true; interval: number }
   | { pending: false; status: ConnectStatus };

@@ -5823,14 +5823,13 @@ export function SetupStep({ check }: { check: () => Promise<unknown> }) {
 
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
-// `auth`: the sign-ins that server set up (`connect.auth`), undefined until read, null when it does not say.
-export function SignIn({ failed = false, server, auth, reload = () => {} }: {
-  failed?: boolean; server?: ConnectServer; auth?: SignInMethod[] | null; reload?: () => void;
+export function SignIn({ failed = false, server, auth, readError, reload = () => {} }: {
+  failed?: boolean; server?: ConnectServer; auth?: ConnectAuth["auth"]; readError?: string; reload?: () => void;
 }) {
   const link = useContext(ConnectContext);
   const [setup, showSetup] = useState(failed);
-  // The sign-in the person asked for before a server was set: it goes on once one is saved.
-  const [waiting, hold] = useState<ConnectStart>();
+  const [checkError, failCheck] = useState("");
+  const unavailable = checkError || readError;
   const [challenge, set] = useState<ConnectChallenge>();
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
@@ -5849,6 +5848,7 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     wait(false);
     enter(false);
     fail("");
+    link?.ask(undefined);
     link?.hold(undefined);
   }
   useEffect(() => {
@@ -5883,21 +5883,20 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     return () => { active = false; clearTimeout(timer); };
   }, [challenge, link?.changed]);
 
-  // The profile menu's "Sign in with GitHub" lands here and starts at once (or waits for an account server, as the
-  // button does).
+  // Keep one profile request through a save, setup or a failed status read. A second click during
+  // the same sign-in belongs to that attempt, never to the next one.
   useEffect(() => {
-    if (link?.asked !== "github" || challenge) return;
+    if (link?.asked !== "github" || busy || failed || unavailable || link.offered || !server?.url ||
+        auth === undefined || auth === "unset") return;
+    if (challenge) return link.ask(undefined);
+    if (auth?.length === 0) return;
     link.ask(undefined);
-    if (failed) return;
+    enter(false);
+    if (!offeredSignIns(auth).includes("github")) return fail("This server does not offer GitHub sign-in.");
     void submit({ provider: "github" });
-  }, [failed, link?.asked]);
-  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server)) {
+  }, [link?.asked, link?.offered, busy, failed, unavailable, server, auth, challenge]);
+  async function submit(start?: ConnectStart, code?: string) {
     if (busy) return;
-    if (start && !ready) {
-      hold(start);
-      fail("");
-      return;
-    }
     const id = ++generation.current;
     wait(true);
     fail("");
@@ -5905,20 +5904,33 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       if (start) {
         // Started for the person (the profile menu, a connect link, a held one): only a sign-in the server set up,
         // never one it would refuse. Otherwise the panel reads the server again and says the step left.
-        const named = await connect.auth().then((r) => r?.auth ?? null, () => null);
+        let named;
+        try {
+          named = (await connect.auth()).auth;
+        } catch (e) {
+          if (id === generation.current) failCheck(reason(e));
+          return;
+        }
         if (id !== generation.current) return;
-        if (!offeredSignIns(named).includes(start.provider)) return reload();
+        if (!offeredSignIns(named).includes(start.provider)) {
+          enter(false);
+          return reload();
+        }
         const next = await connect.signin_start(start);
         if (id === generation.current) set(next);
       } else {
         const result = await connect.signin_poll({ code });
-        if (!result.pending) link?.changed(result.status);
+        if (id === generation.current && !result.pending) link?.changed(result.status);
       }
     } catch (e) {
-      if (id === generation.current) fail(reason(e));
+      if (id !== generation.current) return;
+      fail(reason(e));
       link?.hold(undefined);
     } finally {
-      if (id === generation.current) wait(false);
+      if (id === generation.current) {
+        if (start?.provider === "github") link?.ask(undefined);
+        wait(false);
+      }
     }
   }
   // Yes to an offered Nova Connect, or one typed in ConnectFirst: main.cjs checks its /health and gives the address to
@@ -5936,13 +5948,14 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       if (!current()) return;
       link?.hold(offer.fragment ? offer : undefined);
       link?.offer(undefined);
-      hold(undefined);
+      failCheck("");
       showSetup(false);
       reload();
-      await link?.refreshStatus();
+      link?.ask("github");
+      const ready = await link?.refreshStatus();
       if (!current()) return;
       wait(false);
-      await submit({ provider: "github" }, undefined, true);
+      if (ready !== false) await submit({ provider: "github" });
     } catch (e) {
       if (!current()) return;
       fail(reason(e));
@@ -5959,7 +5972,7 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       note={offered.fragment ? INVITE_NOTE : undefined} use={() => void useOffered(offered)} dismiss={dismiss} />}
     {error && <span className="red" role="status">{error}</span>}
   </section>;
-  const unset = needsServer(server);
+  const unset = needsServer(server) || auth === "unset";
   const found = !failed && !challenge && !email && unset && server?.from === "none" && server.found !== passed
     ? server.found : undefined;
   // ConnectFirst says its own refusals, under its field.
@@ -5969,6 +5982,14 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
     {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
+      : unavailable ? <div className="connectActions">
+        <span role="alert">{unavailable}</span>
+        <button className="sq row" disabled={busy} onClick={() => {
+          failCheck("");
+          enter(false);
+          reload();
+        }}>Retry</button>
+      </div>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
         onSubmit={(e) => {
           e.preventDefault();
@@ -5983,7 +6004,7 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
       : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
-      : auth === undefined ? <p>Checking sign-in…</p>
+      : !server || auth === undefined ? <p>Checking sign-in…</p>
       : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
@@ -5997,8 +6018,10 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup}
-      toggle={showSetup} fail={fail} beginSave={() => {
-        wait(false);
+      toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {
+        wait(true);
+        enter(false);
+        failCheck("");
         return chooseServer();
       }} saved={async (url, current) => {
         // A server saved by hand replaces the one a held invite was for.
@@ -6006,12 +6029,9 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
         reload();
         await link?.refreshStatus();
         if (!current()) return;
+        wait(false);
         fail("");
-        // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
-        if (!url) return;
-        showSetup(false);
-        hold(undefined);
-        if (waiting) await submit(waiting, undefined, true);
+        if (url) showSetup(false);
       }} />}
   </section>;
 }
@@ -6040,9 +6060,10 @@ function ConnectPanel({ machines, active }: {
 }) {
   const link = useContext(ConnectContext)!;
   const [saved, savedServer] = useState(0);
-  const server = useQuery<ConnectServer>("account_url", {}, saved);
-  // Which sign-ins the saved server set up, read while there is one to sign in to.
-  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "", {}, saved);
+  // A new address or retry must not offer the previous check's methods while the new read is pending.
+  const server = useQuery<ConnectServer>("account_url", {}, 0, { session: String(saved) });
+  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "",
+    {}, 0, { workspace: server.data?.url ?? undefined, session: String(saved) });
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [adding, add] = useState(false);
@@ -6066,7 +6087,7 @@ function ConnectPanel({ machines, active }: {
         ? "Access revoked" : "Waiting for admission"}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
     </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
-      auth={signIns.error ? null : signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
+      readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
     {offer && use === "join" && <JoinOffer host={offer.host} dismiss={() => link.offer(undefined)} join={() => {
       link.hold(offer);
