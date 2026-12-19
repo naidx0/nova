@@ -797,6 +797,69 @@ fn turns_with(log: &std::path::Path, text: &str) -> Turns {
     seen
 }
 
+#[test]
+fn removing_a_provider_while_waiting_for_slots_stops_both_the_turn_and_its_namer() {
+    let root = tempfile::tempdir().unwrap();
+    let (cli, log) = logged_codex(&root.path().join("bin"));
+    let app = start_with(
+        root.path(),
+        &MemNetwork::new(),
+        Arc::default(),
+        "Aster",
+        "codex",
+        cli,
+    );
+    let pick = |added: &[&str]| {
+        call(&app, "settings.save", json!({"patch":{"added":added}})).unwrap();
+    };
+    let send = |text: &str| -> i64 {
+        call(
+            &app,
+            "send",
+            json!({"project":root.path(),"model":"gpt-6-sol","effort":"high","text":text}),
+        )
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+    };
+    let status = |id| {
+        app.api
+            .store
+            .lock()
+            .unwrap()
+            .thread(id)
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    pick(&["codex"]);
+    let pool = sequence_core::agent_slots::global();
+    let held: Vec<_> = std::iter::from_fn(|| pool.try_acquire(u32::MAX)).collect();
+    let denied = "Check spacing after removal";
+    let tid = send(denied);
+    // The turn waits under its thread id and the standalone title session under zero.
+    wait(|| pool.is_waiting(tid) && pool.is_waiting(0));
+    pick(&[]);
+    drop(held);
+    let mut events = Vec::new();
+    wait(|| {
+        heard(&app, &mut events);
+        matches!(status(tid).as_str(), "done" | "failed")
+            && events
+                .iter()
+                .any(|(topic, row)| topic == "thread://renamed" && row["thread_id"] == tid)
+    });
+    assert_eq!(turns_with(&log, denied), Turns::default());
+    assert_eq!(status(tid), "failed");
+    pick(&["codex"]);
+    let allowed = "Check spacing after adding again";
+    let next = send(allowed);
+    wait(|| status(next) == "done" && turns_with(&log, allowed).naming == 1);
+    assert_eq!(turns_with(&log, allowed).runs, 1);
+}
+
 /// The composer's `send` with `machine` set (`v2_send_prompt` under it) starts a new thread's turn on that linked
 /// computer and nowhere else. An unknown key, a computer that does not offer the agent and an offline computer are
 /// refused with no thread made on either side and no turn run; a linked, online computer that offers it runs the turn

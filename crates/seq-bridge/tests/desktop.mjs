@@ -165,6 +165,24 @@ test("thread naming stops using a removed provider even with an account", { time
   assert.equal(await name(), 1);
 });
 
+test("automatic service fallback never probes a provider that was not added", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  const model = (await call("models")).providers.find(p => p.id === "codex").models[0];
+  async function check(added) {
+    await call("settings.save", { patch: { added } });
+    writeFileSync(env.FAKE_HOME_CAPTURE, "");
+    const thread = await call("send", {
+      project, provider: "codex", model: model.id, effort: "", text: "Check Gmail",
+    });
+    const status = async () => (await call("thread", { thread })).row.status;
+    for (let i = 0; i < 150 && await status() !== "done"; i++) await delay(100);
+    assert.equal(await status(), "done");
+    return statSync(env.FAKE_HOME_CAPTURE).size > 0;
+  }
+  assert.equal(await check(["codex"]), false);
+  assert.equal(await check(["codex", "claude"]), true);
+});
+
 test("child sessions and thread detail name only the remote computer", async (t) => {
   const { call, env, project } = await session(t);
   const { DatabaseSync } = await import("node:sqlite");
