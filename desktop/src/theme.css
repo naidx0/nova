@@ -5038,11 +5038,8 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
 .overview .ovHead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   height: 40px;
-  padding: 0 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 500;
 }
 .ovHead button {
   color: var(--t3);
