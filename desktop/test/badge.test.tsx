@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -24,7 +27,10 @@ function load(file: string, platform: string, modules: Record<string, unknown>) 
   }, { filename: file });
 }
 
-async function startHost(platform: string, delay: boolean | "fail" | "early" = false) {
+async function startHost(
+  platform: string, delay: boolean | "fail" | "early" = false,
+  modules: Record<string, unknown> = {}, clearStorageData?: () => Promise<void>,
+) {
   let ready!: () => void;
   let shown = false;
   const calls: unknown[] = [];
@@ -77,7 +83,10 @@ async function startHost(platform: string, delay: boolean | "fail" | "early" = f
       BrowserWindow: function () { return win; },
       ipcMain: { on() {}, handle: (name: string, handler: (...args: any[]) => any) => handlers.set(name, handler) },
       Menu: { setApplicationMenu() {} },
-      session: { defaultSession: Object.assign(new EventEmitter(), {
+      session: { fromPartition: () => Object.assign(new EventEmitter(), {
+        setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, clearStorageData, clearCache() {},
+        webRequest: { onBeforeRequest() {} },
+      }), defaultSession: Object.assign(new EventEmitter(), {
         setPermissionRequestHandler() {},
         setPermissionCheckHandler() {},
       }) },
@@ -93,6 +102,7 @@ async function startHost(platform: string, delay: boolean | "fail" | "early" = f
     } },
     ws: Socket,
     "./updater.cjs": { poll() {} },
+    ...modules,
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
   if (delay === "early") {
@@ -104,7 +114,7 @@ async function startHost(platform: string, delay: boolean | "fail" | "early" = f
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   const sender = { sender: contents, senderFrame: frame };
-  return { calls, handlers, rpc: () => handlers.get("rpc")!(sender, "home"), quit: () => quit.emit("before-quit") };
+  return { calls, handlers, sender, win, rpc: () => handlers.get("rpc")!(sender, "home"), quit: () => quit.emit("before-quit") };
 }
 
 // Notifications are popups only. Neither unread Pilot messages nor approvals should badge the app icon.
@@ -154,4 +164,58 @@ test("a failure before preload delivers offline once the window loads", async ()
   const { calls, rpc } = await startHost("darwin", "early");
   assert.deepEqual(calls, ["offline"]);
   await assert.rejects(rpc(), /Engine disconnected/);
+});
+
+test("a delayed Expand write cannot replace the PDF reopened in Files during cleanup", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pdf-order-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const events = new EventEmitter();
+  const host = require("./preview.cjs");
+  const { handlers, sender, win } = await startHost("darwin", false, {
+    "./preview.cjs": {
+      ...host,
+      async writeDocument(bytes: Uint8Array, _: unknown, name: string) {
+        if (name === "expand.pdf") await once(events, "finishExpand");
+        return host.writeDocument(bytes, root, name);
+      },
+    },
+    "node:fs/promises": {
+      async rm(folder: string, options: Parameters<typeof rm>[1]) {
+        if (folder === first) {
+          events.emit("cleaning");
+          await once(events, "finishCleanup");
+        }
+        return rm(folder, options);
+      },
+    },
+  }, async () => {
+    events.emit("clearing");
+    await once(events, "finishClear");
+  });
+  const open = (name: string) => handlers.get("previewDocument")!(sender, Buffer.from("%PDF-1.7"), name);
+  const original = await open("files.pdf");
+  const first = dirname(fileURLToPath(original));
+  // A previously accepted view is still waiting for Chromium to clear its session.
+  const clearing = once(events, "clearing");
+  const loading = handlers.get("preview")!(sender, { doc: original });
+  await clearing;
+  const expanded = open("expand.pdf").catch((error: Error) => error.message);
+  const cleaning = once(events, "cleaning");
+  const reopened = open("files.pdf");
+  await cleaning;
+  events.emit("finishExpand");
+  const result = await expanded;
+  events.emit("finishCleanup");
+  const current = fileURLToPath(await reopened);
+  events.emit("finishClear");
+  const loadError = await loading.catch((error: Error) => error.message);
+  assert.equal(basename(current), "files.pdf");
+  assert.notEqual(dirname(current), first);
+  assert.deepEqual(readdirSync(root), [basename(dirname(current))]);
+  assert.equal(readFileSync(current, "utf8"), "%PDF-1.7");
+  assert.equal(result, "No such document");
+  assert.equal(loadError, "No such document");
+  await assert.rejects(handlers.get("preview")!(sender, { doc: original }), /No such document/);
+  win.emit("close");
+  assert.deepEqual(readdirSync(root), []);
 });
