@@ -671,7 +671,8 @@ Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`)
   model. A model the provider does not offer is `<provider> offers no model called <model>.`. Use a safe effort ID from the
   model's own list, preserving its case. A model without a list accepts the registry's known levels. An invalid
   effort returns `<model> has no effort called <effort>.` and writes nothing. A saved level the model no longer
-  advertises is omitted when reading defaults and starting new prompts.
+  advertises is omitted when reading defaults and starting new prompts. Local Pilot profiles, direct Pilot chats
+  and reviewer launches use the advertised levels for their chosen model too.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
@@ -2265,7 +2266,7 @@ App commands (app shell, not `seqd`). Models are discovered from the installed C
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
 - `models_refresh { force? }` asks each installed CLI (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
-  - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`. Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
+  - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels` and optionally `defaultEffortLevel` (used only when listed). Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
   - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`. Discovery keeps distinct safe effort IDs in provider order, including levels beyond the fifth.
   - Pi: a short-lived `pi --mode rpc --no-session --offline` answers `get_state` and `get_available_models`. Slugs are Pi's `provider/model` ids; `default` means Pi's configured model. `reasoning` gates the effort levels, with `xhigh` and `max` only when the model's `thinkingLevelMap` opts in; the active model's `thinkingLevel` is the recommended one.
   - ACP agents (Gemini CLI `--experimental-acp`): `session/new` result `models.availableModels[]` (`modelId`, `name`, `description`). An agent that advertises none keeps its static list.

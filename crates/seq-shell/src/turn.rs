@@ -1195,11 +1195,15 @@ async fn start_checked_turn(
     };
     // A direct teammate turn runs on the teammate's own agent, model and effort, whatever the composer showed.
     let mate = match teammate.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        Some(id) => Some(teammates::direct_turn_in(
-            &app.store.lock().unwrap(),
-            id,
-            Some(thread_id),
-        )?),
+        Some(id) => {
+            let reg = Api::models_for(app.live.get().map(Arc::as_ref));
+            Some(teammates::direct_turn_with(
+                &app.store.lock().unwrap(),
+                id,
+                Some(thread_id),
+                &reg,
+            )?)
+        }
         None => None,
     };
     let (agent, model, effort, role) = match &mate {
