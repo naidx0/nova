@@ -7,6 +7,7 @@ function checkPin(store, migration) {
   const pin = migration.match(/^\s*assert_eq!\(\s*current_schema_version\(\)\s*,\s*(\d+)\s*,?\s*\);/m);
   assert.ok(version, "Missing SCHEMA_VERSION in store.rs");
   assert.ok(pin, "Missing current_schema_version() pin in store_migrate.rs");
+  assert.equal(pin[1], version[1], "Stale store_migrate.rs pin. Update the pin and migration history with SCHEMA_VERSION.");
 }
 
 test("the migration pin tracks the store schema", () => {
