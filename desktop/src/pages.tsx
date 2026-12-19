@@ -5127,7 +5127,8 @@ export function Settings({
   // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
-  const [tab, set] = useState(start);
+  const [destination, set] = useState(start);
+  const tab = destination === "Add provider" ? "Providers" : destination;
   const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
@@ -5351,6 +5352,7 @@ export function Settings({
           )}
           {tab === "Providers" && (
             <ProviderSettings
+              startAdding={destination === "Add provider"}
               providers={providers}
               accounts={accounts}
               refresh={refresh}

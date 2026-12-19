@@ -857,6 +857,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const models = useQuery<DesktopRpc["models"][1]>("models");
   const catalog = models.data?.providers || [];
   const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
+  const needsProvider = configured && catalog.length > 0 && !providers.length;
   const accounts: Data[] = models.data?.accounts || [];
   const workspace = JSON.stringify([space?.id, project || home.projects[0]?.path]);
   useEffect(() => queries.forget(), [workspace]);
@@ -2333,7 +2334,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             </button>
           )}
           {historySheet === "quiet" && <button className="tb" onClick={() => showHistory("first")}>
-            Import your Claude Code and Codex threads
+            {needsProvider ? "Set up Nova" : "Import your Claude Code and Codex threads"}
           </button>}
           {!!children.length && (
             <Suspense fallback={null}>
@@ -2966,9 +2967,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             thread={thread} close={() => { form(""); refresh(); }} open={(id) => { form(""); refresh(); go("Thread", id); }} />
         </Suspense>
       )}
-      {historySheet && (
+      {historySheet && (historySheet !== "scan" || (configured && (models.data || models.error))) && (
         <Suspense fallback={null}>
           <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
+            addProvider={needsProvider && (historySheet === "scan" || historySheet === "first") ? () => openSettings("Add provider") : undefined}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
             backgroundFailure={message => {
               showHistory(undefined);
