@@ -2482,6 +2482,11 @@ impl Words {
     fn note(&mut self, e: &AgentEvent) {
         match e {
             AgentEvent::Text { delta, phase } => {
+                if delta.is_empty() && phase.is_some() {
+                    self.phase = self.phase.or(*phase);
+                    self.close();
+                    return;
+                }
                 if !TextPhase::continues(self.phase, *phase) {
                     self.close();
                 }

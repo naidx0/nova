@@ -201,8 +201,12 @@ pub fn fit(e: AgentEvent) -> Vec<AgentEvent> {
 /// Whether text `e` joins text `last`: unless the two declare different phases (narration, then the answer).
 fn joins(last: Option<&AgentEvent>, e: &AgentEvent) -> bool {
     match (last, e) {
-        (Some(AgentEvent::Text { phase: a, .. }), AgentEvent::Text { phase: b, .. }) => {
-            TextPhase::continues(*a, *b)
+        (
+            Some(AgentEvent::Text { phase: a, delta: x }),
+            AgentEvent::Text { phase: b, delta: y },
+        ) => {
+            !(x.is_empty() && a.is_some() || y.is_empty() && b.is_some())
+                && TextPhase::continues(*a, *b)
         }
         _ => false,
     }

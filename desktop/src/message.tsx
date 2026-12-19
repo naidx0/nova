@@ -1033,11 +1033,18 @@ function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] =
       return;
     }
     const author = row.author ?? row.role;
-    const phase = phaseOf(parsedBody(row)?.phase);
+    const event = parsedBody(row);
+    const phase = phaseOf(event?.phase);
+    if (event?.delta === "" && (phase || event.phase === "end")) {
+      if (open && author === lastAuthor) open.phase ??= phase;
+      open = undefined;
+      return;
+    }
     if (open && author === lastAuthor && joins(open.phase, phase)) {
       open.text += storedText(row);
       open.phase ??= phase;
     } else runs.push(open = { text: storedText(row), phase, row: i });
+    if (event?.reply_end) open = undefined;
     lastAuthor = author;
   });
   if (live) {
@@ -1046,6 +1053,21 @@ function replyRuns(rows: Record<string, any>[], live: string, breaks: number[] =
     // Where the words the store has not caught up with start: after the whole turn the stream holds, else (a page that
     // joined mid-turn) after the replies the store already holds of it. Nothing stored of it yet starts a reply of its own.
     let start = live.startsWith(snapshot) ? snapshot.length : stored(runs, live);
+    // A reconnect can start inside the still-open reply. Only overlap its first live part,
+    // never across a step, a completed reply, or a change of phase.
+    if (!start && open && joins(open.phase, phases[0])) {
+      const first = live.slice(0, breaks[0]);
+      const offset = open.text.length - first.length;
+      if (offset > 0 && open.text.endsWith(first)) start = first.length;
+      else {
+        for (let i = Math.max(1, offset); i < open.text.length - 1; i++) {
+          if (open.text[i] === first[0] && first.startsWith(open.text.slice(i))) {
+            start = open.text.length - i;
+            break;
+          }
+        }
+      }
+    }
     if (!start) open = undefined;
     // The live reply knows a phase before its mark is stored.
     const at = breaks.filter((b) => b < start).length;

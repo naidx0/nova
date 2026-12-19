@@ -20,7 +20,7 @@ type Entry = {
   archived?: boolean;
 };
 // A live reply: its text, where a step or another phase split it (`breaks`), and the phase each part declared, by part.
-export type Stream = { text: string; breaks?: number[]; phases?: Phase[]; after?: number; finished?: boolean; author?: string };
+export type Stream = { text: string; breaks?: number[]; phases?: Phase[]; ended?: boolean; after?: number; finished?: boolean; author?: string };
 
 // A text event's words joined to the live reply. A phase other than the part's own starts a part of its own; a mark with
 // no words names the part it ends, and nothing when no words came since the last boundary.
@@ -28,7 +28,10 @@ function said(prior: Stream | undefined, event: Data) {
   const text = prior?.text ?? "";
   let { breaks, phases } = prior ?? {};
   const phase = phaseOf(event.phase);
-  if (phase) {
+  const mark = event.delta === "" && (phase !== undefined || event.phase === "end");
+  if (prior?.ended && event.delta && text.length > (breaks?.at(-1) ?? 0))
+    breaks = [...(breaks ?? []), text.length];
+  if (phase && (!prior?.ended || event.delta)) {
     let at = breaks?.length ?? 0;
     const words = text.length > (breaks?.at(-1) ?? 0);
     if (event.delta && words && phases?.[at] && phases[at] !== phase) {
@@ -40,7 +43,7 @@ function said(prior: Stream | undefined, event: Data) {
       phases[at] = phase;
     }
   }
-  return { text: text + event.delta, breaks, phases };
+  return { text: text + event.delta, breaks, phases, ended: mark || (!event.delta && prior?.ended) };
 }
 const metadata = ["changes", "session.changes", "turnChanges", "read", "session.files.read"];
 const answerKey = (thread: string, id: string) => JSON.stringify([thread, id]);

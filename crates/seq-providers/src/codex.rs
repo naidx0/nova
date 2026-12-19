@@ -303,6 +303,8 @@ struct Streamed {
     held: Vec<(String, String)>,
     /// The agent message whose text was shown last in this turn.
     said: Option<String>,
+    /// A completion mark already closed the item whose words were shown last.
+    marked: bool,
     /// Each agent message's declared phase (`agentMessage.phase` on `item/started`), for its deltas, which do not carry it.
     phases: HashMap<String, TextPhase>,
 }
@@ -397,7 +399,10 @@ impl Streamed {
                     let mut shown = self.flush(Some(id));
                     // A message that declares its phase only now marks the words it streamed undeclared.
                     let declared = params.pointer("/item/phase").and_then(TextPhase::of_wire);
-                    if let Some(phase) = declared.filter(|_| !self.phases.contains_key(id)) {
+                    if let Some(phase) = declared.filter(|_| {
+                        self.said.as_deref() == Some(id) && !self.phases.contains_key(id)
+                    }) {
+                        self.marked = true;
                         shown.push(AgentEvent::Text {
                             delta: String::new(),
                             phase: Some(phase),
@@ -761,6 +766,7 @@ impl CodexSession {
                 spec.mcp_servers.iter().map(|m| m.name.clone()).collect();
             tokio::spawn(async move {
                 let mut streamed = Streamed::default();
+                let mut last_phase = None;
                 // The thread and its running total at the last usage shown: Codex sends the same usage again when only
                 // its rate limits changed, and a repeat would count the call twice.
                 let mut counted: Option<(String, u64)> = None;
@@ -1021,10 +1027,30 @@ impl CodexSession {
                             let declared = method.and_then(|m| streamed.phase(m, &v["params"]));
                             let mut ev = AgentEvent::parse_line(&line);
                             if let AgentEvent::Text { delta, phase } = &mut ev {
+                                // A change of declared phase already separates two items. Otherwise close
+                                // the last item explicitly before the next item's unclassified words arrive.
                                 if starts {
+                                    if !streamed.marked
+                                        && phase.or(declared).is_none_or(|p| {
+                                            Some(p) == last_phase || last_phase.is_none()
+                                        })
+                                        && tx
+                                            .send(AgentEvent::Text {
+                                                delta: String::new(),
+                                                phase: Some(TextPhase::End),
+                                            })
+                                            .await
+                                            .is_err()
+                                    {
+                                        return;
+                                    }
                                     delta.insert_str(0, "\n\n");
                                 }
                                 *phase = phase.or(declared);
+                                if !delta.is_empty() {
+                                    last_phase = *phase;
+                                    streamed.marked = false;
+                                }
                             }
                             if !matches!(ev, AgentEvent::Raw { .. }) && tx.send(ev).await.is_err() {
                                 return;

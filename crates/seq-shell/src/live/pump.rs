@@ -626,17 +626,18 @@ pub(super) async fn pump_events_hiding_inner(
                 .shut_until
                 .is_none_or(|at| tokio::time::Instant::now() >= at);
             let mut hold = |piece: String, phase: Option<TextPhase>| -> Result<bool, String> {
-                if piece.is_empty() && phase.is_some() {
-                    // Another writer's row after the words ended their reply: the mark has nothing to declare.
-                    said = said && held.words_last().map_err(|err| unsaved(&emit, err))?;
-                    if !said {
-                        return Ok(false);
-                    }
+                let mark = piece.is_empty() && phase.is_some();
+                if mark && !said {
+                    return Ok(false);
                 }
-                said |= !piece.is_empty();
-                let full = held
+                let Some(full) = held
                     .push(&piece, phase, &agent)
-                    .map_err(|err| unsaved(&emit, err))?;
+                    .map_err(|err| unsaved(&emit, err))?
+                else {
+                    said = false;
+                    return Ok(false);
+                };
+                said = !mark && (said || !piece.is_empty());
                 if viewer
                     && !emit(AgentEvent::Text {
                         delta: piece,
@@ -737,24 +738,6 @@ struct Held<'a> {
 }
 
 impl Held<'_> {
-    /// Whether this run's words are still the thread's newest row, so a mark now declares them: held and not written
-    /// yet, or written with no other writer's row after them.
-    fn words_last(&self) -> Result<bool, String> {
-        let row = match &self.batch {
-            Some(batch) => match batch.parts.guard().row {
-                None => return Ok(true),
-                row => row,
-            },
-            None => self.last,
-        };
-        let newest = self
-            .store
-            .guard()
-            .newest_message_id(self.thread_id)
-            .map_err(|e| e.to_string())?;
-        Ok(row.is_some() && newest == row)
-    }
-
     fn due(&self) -> Option<tokio::time::Instant> {
         self.shut_until.filter(|_| self.batch.is_some())
     }
@@ -762,11 +745,18 @@ impl Held<'_> {
     /// Only the first piece needs the store lock. A competing writer seals the batch under the same
     /// lock as its own write. The next piece then starts a new reply, as does one that declares another phase than the
     /// batch's (stored as a reply of its own).
-    fn push(&mut self, delta: &str, phase: Option<TextPhase>, agent: &str) -> Result<bool, String> {
-        if let Some(batch) = &self.batch {
+    fn push(
+        &mut self,
+        delta: &str,
+        phase: Option<TextPhase>,
+        agent: &str,
+    ) -> Result<Option<bool>, String> {
+        // Keep the mark in a row of its own until the fold, so the next piece starts a reply.
+        let mark = delta.is_empty() && phase.is_some();
+        if let Some(batch) = self.batch.as_ref().filter(|_| !mark) {
             let mut parts = batch.parts.guard();
             if parts.saved.is_none() && TextPhase::continues(parts.phase, phase) {
-                return Ok(parts.push(delta, phase));
+                return Ok(Some(parts.push(delta, phase)));
             }
         }
         self.keep()?;
@@ -778,12 +768,26 @@ impl Held<'_> {
             parts: Mutex::default(),
         });
         let full = batch.parts.guard().push(delta, phase);
-        self.store
-            .guard()
+        let store = self.store.guard();
+        if mark {
+            // Flush competing batches before checking, then register under the same lock.
+            store
+                .flush_text(self.thread_id)
+                .map_err(|e| e.to_string())?;
+            if self.last.is_none()
+                || store
+                    .newest_message_id(self.thread_id)
+                    .map_err(|e| e.to_string())?
+                    != self.last
+            {
+                return Ok(None);
+            }
+        }
+        store
             .defer_text(self.thread_id, &batch)
             .map_err(|e| e.to_string())?;
         self.batch = Some(batch);
-        Ok(full)
+        Ok(Some(mark || full))
     }
 
     /// Only the pump calls watchers, and only after releasing the store lock. A watcher may itself write.

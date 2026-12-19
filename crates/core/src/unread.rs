@@ -263,6 +263,15 @@ impl Store {
         for row in rows {
             let (role, kind, author, body) = row?;
             let agent_text = role == "agent" && kind == "text";
+            if !cut.is_empty()
+                && agent_text
+                && !parts.is_empty()
+                && crate::json_from_str::<Value>(&body).is_ok_and(|v| {
+                    v["reply_end"] == true || (v["delta"] == "" && v["phase"].is_string())
+                })
+            {
+                break;
+            }
             match &who {
                 None if agent_text => {
                     said = phase(&body);

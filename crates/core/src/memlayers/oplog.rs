@@ -503,6 +503,27 @@ macro_rules! piece {
 }
 pub(crate) use piece;
 
+/// A completion mark belongs to the preceding reply but stops both the next piece and its phase lookup.
+macro_rules! ended {
+    ($row:literal) => {
+        concat!(
+            "(json_extract(CASE WHEN json_valid(",
+            $row,
+            ".body) THEN ",
+            $row,
+            ".body END,'$.reply_end') IS 1 OR (json_extract(CASE WHEN json_valid(",
+            $row,
+            ".body) THEN ",
+            $row,
+            ".body END,'$.delta') IS '' AND json_extract(CASE WHEN json_valid(",
+            $row,
+            ".body) THEN ",
+            $row,
+            ".body END,'$.phase') IS NOT NULL))"
+        )
+    };
+}
+
 /// Whether row `$x` continues the reply before it: it is a streamed piece ([`piece`]) and so is the row before it in its
 /// thread, by the same writer, one author and one run, and `$x` declares no phase other than the reply's
 /// (`TextPhase::continues`: Codex's narration and the answer right after it are two replies). The reply's phase is the one
@@ -519,19 +540,23 @@ macro_rules! continues {
             $crate::memlayers::oplog::piece!("x"),
             " AND ",
             $crate::memlayers::oplog::piece!("p"),
+            " AND NOT ", ended!("p"),
             " AND p.author IS x.author
               AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=p.id)
                IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
-              AND CASE WHEN json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') IS NULL THEN 1
+              AND CASE WHEN json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') IS NULL
+                 OR json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.delta') IS '' THEN 1
                 ELSE NOT COALESCE(json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') <> (
                   SELECT CASE WHEN ",
             $crate::memlayers::oplog::piece!("d"),
+            " AND NOT ", ended!("d"),
             " AND d.author IS x.author
                       AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
                        IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
                     THEN json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') END
                   FROM messages d WHERE d.thread_id=x.thread_id AND d.id<x.id AND NOT (",
             $crate::memlayers::oplog::piece!("d"),
+            " AND NOT ", ended!("d"),
             " AND json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') IS NULL
                     AND d.author IS x.author
                     AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
@@ -598,7 +623,10 @@ DROP TRIGGER IF EXISTS messages_author_bind_uid;
 DROP TRIGGER IF EXISTS messages_uid_bind;
 DROP TRIGGER IF EXISTS run_messages_uid_bind;
 DROP TRIGGER IF EXISTS messages_author_uid_bind;
-CREATE TRIGGER IF NOT EXISTS messages_reply_bind AFTER INSERT ON messages
+DROP TRIGGER IF EXISTS messages_reply_bind;
+DROP TRIGGER IF EXISTS run_messages_reply_bind;
+DROP TRIGGER IF EXISTS messages_author_reply_bind;
+CREATE TRIGGER IF NOT EXISTS messages_reply_start AFTER INSERT ON messages
 WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
   AND NOT ",
     continues!("NEW.id"),
@@ -606,7 +634,7 @@ WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id
 BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
 CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
 BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;
-CREATE TRIGGER IF NOT EXISTS run_messages_reply_bind AFTER INSERT ON run_messages
+CREATE TRIGGER IF NOT EXISTS run_messages_reply_start AFTER INSERT ON run_messages
 WHEN COALESCE((SELECT m.uid IS NULL AND m.role='agent' AND m.kind='text' FROM messages m WHERE m.id=NEW.msg_id), 0)
   AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
 BEGIN
@@ -617,7 +645,7 @@ BEGIN
     continues!("NEW.msg_id"),
     ";
 END;
-CREATE TRIGGER IF NOT EXISTS messages_author_reply_bind AFTER UPDATE OF author ON messages
+CREATE TRIGGER IF NOT EXISTS messages_author_reply_start AFTER UPDATE OF author ON messages
 WHEN NEW.uid IS NULL AND NEW.role='agent' AND NEW.kind='text'
   AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
 BEGIN

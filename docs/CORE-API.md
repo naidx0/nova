@@ -241,7 +241,10 @@ unknown phase as undeclared (`sequence_core::TextPhase`). Sources:
   words since the turn began, marks nothing and is neither sent, shown nor stored. A stopped or cut turn leaves its last words undeclared.
 - ACP and other agents: undeclared.
 
-One rule says which words are one reply (`TextPhase::continues`): text joins the reply before it unless both declare a
+A mark ends its reply. Codex sends an empty text event with `phase: "end"` when a new item needs a boundary and
+the preceding item has no completion mark or change of declared phase to separate it. This mark declares nothing.
+A folded text body keeps `reply_end: true` when a mark directly precedes another agent text row, including on sync.
+Within a reply (`TextPhase::continues`), text joins the words before it unless both declare a
 phase and the two differ, so Codex's narration and the answer right after it are two replies with nothing between them.
 A reply's phase is the first one its pieces declare and holds past undeclared pieces: commentary, undeclared words, then
 `final_answer` are two replies (the commentary with the undeclared words, then the answer), never one.

@@ -302,6 +302,14 @@ impl Stream {
     /// The events to send for `ev`, in order (none, while a piece waits).
     pub fn push(&mut self, ev: AgentEvent) -> Vec<AgentEvent> {
         match ev {
+            AgentEvent::Text {
+                ref delta,
+                phase: Some(_),
+            } if delta.is_empty() => {
+                let mut out = self.finish();
+                out.push(ev);
+                out
+            }
             AgentEvent::Text { delta, phase } => self.piece(Piece::Text(phase), delta),
             AgentEvent::Thinking { text } => self.piece(Piece::Thinking, text),
             other => {
@@ -326,11 +334,6 @@ impl Stream {
             }
             None => (kind, String::new()),
         };
-        // A mark with no words names the words before it: with none held (they went already), it goes on alone.
-        if s.is_empty() && raw.is_empty() && matches!(kind, Piece::Text(Some(_))) {
-            out.push(piece_event(kind, s));
-            return out;
-        }
         raw.push_str(&s);
         let (shown, used) = self.hide.scan(&raw, false);
         if used < raw.len() {

@@ -1381,11 +1381,13 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     }
     // A reply's pieces never declare two phases ([`crate::memlayers::oplog::continues`]): the one they declare is its own.
     let (mut delta, mut phase) = (String::new(), None);
+    let mut marked = false;
     for (_, body, _) in rows {
         match crate::json_from_str(body) {
             Ok(AgentEvent::Text { delta: d, phase: p }) => {
+                marked = d.is_empty() && p.is_some();
                 delta.push_str(&d);
-                phase = phase.or(p);
+                phase = phase.or(p.filter(|p| *p != crate::TextPhase::End));
             }
             _ => return Ok(()),
         }
@@ -1402,8 +1404,16 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if indexed >= first {
         crate::search::refold(c, thread_id, (first, last), indexed)?;
     }
-    let body = crate::json_to_string(&AgentEvent::Text { delta, phase })
+    let mut body = crate::json_to_string(&AgentEvent::Text { delta, phase })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    // A mark followed immediately by another text item must survive the fold, even
+    // when one item never declares a phase. A step already separates the replies.
+    if marked && c.query_row(
+        "SELECT kind='text' AND role='agent' FROM messages WHERE thread_id=?1 AND id>?2 ORDER BY id LIMIT 1",
+        params![thread_id, last], |r| r.get::<_, bool>(0),
+    ).optional()?.unwrap_or(false) {
+        body = c.query_row("SELECT json_set(?1,'$.reply_end',json('true'))", [body], |r| r.get(0))?;
+    }
     c.execute(
         "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
         params![last, body, started],
@@ -8695,7 +8705,7 @@ mod tests {
             ),
             (
                 "the binding trigger",
-                trigger_when(&s, "messages_reply_bind"),
+                trigger_when(&s, "messages_reply_start"),
             ),
             ("reply_uid_of", REPLY_UID_OF.to_string()),
         ] {

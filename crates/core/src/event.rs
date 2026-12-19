@@ -209,22 +209,26 @@ pub enum TextPhase {
     PartialAnswer,
     /// The turn's answer.
     FinalAnswer,
+    /// An empty item boundary without a new declaration. Never a phase on words.
+    End,
 }
 
 impl TextPhase {
     /// A phase as the wire names it; anything else (null, a phase a newer agent adds) is undeclared.
     pub fn of_wire(v: &Value) -> Option<Self> {
-        serde_json::from_value(v.clone()).ok()
+        serde_json::from_value(v.clone())
+            .ok()
+            .filter(|p| *p != Self::End)
     }
 
     /// A stored or received phase: one this build cannot read is undeclared, and the words stay.
     fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
-        Ok(Self::of_wire(&Value::deserialize(d)?))
+        Ok(serde_json::from_value(Value::deserialize(d)?).ok())
     }
 
     /// Whether words of this phase are an answer that stands (`partial_answer` or `final_answer`), not narration.
     pub fn answers(self) -> bool {
-        self != Self::Commentary
+        matches!(self, Self::PartialAnswer | Self::FinalAnswer)
     }
 
     /// Whether words declared `next` continue a reply declared `reply`: unless both are declared and differ. A reply's
