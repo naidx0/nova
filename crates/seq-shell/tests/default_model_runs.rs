@@ -233,16 +233,27 @@ async fn a_picked_speed_runs_that_models_turns_and_no_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A Pilot's own turn (a DM, an @-mention, an automation) runs on the Pilot's model, so it takes the speed picked for
-/// that model on this computer: Ada on Opus runs fast, Bo on Sonnet (nothing picked) at the CLI's default.
+/// Pilot caps use Standard pricing. Even an explicit Fast pick for the same model belongs only to local chat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_pilots_own_turn_runs_at_the_speed_picked_for_its_model() {
+async fn pilots_never_inherit_the_composers_paid_speed() {
     let dir = scratch("seq-speed-pilot");
     discovered(&dir, true);
     let (_live, api) = boot(&dir);
     api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into())
         .unwrap();
-    for (id, model, want) in [("ada", "opus", Some(json!(true))), ("bo", "sonnet", None)] {
+    let local = thread(&api, &dir);
+    send(
+        &api,
+        &dir,
+        local,
+        "claude",
+        Some("opus"),
+        "check the local test",
+    )
+    .await
+    .unwrap();
+    assert_eq!(last_fast(&dir), (Some(json!(true)), false));
+    for (id, model) in [("ada", "opus"), ("bo", "sonnet")] {
         let t = {
             let s = api.store.lock().unwrap();
             let mate: sequence_core::teammates::Teammate = serde_json::from_value(
@@ -284,7 +295,7 @@ async fn a_pilots_own_turn_runs_at_the_speed_picked_for_its_model() {
             Some(model),
             "{id} runs its own model"
         );
-        assert_eq!(last_fast(&dir), (want, false), "{id} on {model}");
+        assert_eq!(last_fast(&dir), (None, false), "{id} on {model}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
