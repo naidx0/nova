@@ -1,5 +1,5 @@
 //! Settings > Account: sign in to a `seq-idd` registry by emailed code, then this computer joins the account
-//! by attesting its machine key — the same key peer chats use (`peers`, one key per computer, never a file).
+//! by attesting its machine key â€” the same key peer chats use (`peers`, one key per computer, never a file).
 //! The session token lives in the OS credential store under `account-session`; the registry's URL is
 //! `SEQUENCE_ID_URL` or the `account.id_url` app setting (the environment wins), checked by the connectors'
 //! https-except-loopback rule. An account is a convenience on top of the device-to-device model: with no URL
@@ -481,7 +481,7 @@ fn changed(events: &dyn Events, s: &AccountStatus) {
 /// The account as it stands: the URL, the session and the fleet, binding a freshly-active session on the
 /// way (an approved computer may admit the next without signing in again). With `peers` running, an active
 /// machine carrying a circle takes it here (links the computer that admitted it and joins their chat), and
-/// a revoked one drops its own links — the registry's word made real on the device side.
+/// a revoked one drops its own links â€” the registry's word made real on the device side.
 pub fn status(
     store: &Store,
     secrets: &dyn seq_vault::Store,
@@ -792,7 +792,7 @@ pub fn check_code(key: &KeyId, code: &str) -> R<()> {
 }
 
 /// "Admit" on a trusted computer: a pending machine becomes active, and this computer links it into the
-/// device circle — the signed circle goes with the admit for the new machine to take. With peers off the
+/// device circle â€” the signed circle goes with the admit for the new machine to take. With peers off the
 /// admit still stands (the device side simply has nothing to link into yet). `code` is what the person typed from
 /// the new computer's screen: unless it is that computer's whole fingerprint nothing is asked of the registry, so a
 /// look-alike row a phished session registered is never admitted by a click.
@@ -866,7 +866,7 @@ pub fn admit(
 }
 
 /// "Remove" on a trusted computer (a lost laptop): the machine is un-registered, and this computer ends
-/// its link — the removal enters the device circle and reaches every member. The registry takes it only with this
+/// its link â€” the removal enters the device circle and reaches every member. The registry takes it only with this
 /// computer's fresh signature over the removal, so a session token alone removes nothing.
 pub fn revoke(
     store: &Store,
@@ -1543,7 +1543,7 @@ pub(crate) mod tests {
         mail.0.lock().unwrap().last().unwrap().1.clone()
     }
 
-    /// A peers `Machine` on `kv` (so its machine key is the account's too), offline, consented — what the
+    /// A peers `Machine` on `kv` (so its machine key is the account's too), offline, consented â€” what the
     /// app hands `account_*` calls through `live.peers`.
     pub(crate) fn peer_machine(
         kv: &crate::peers::testing::MemVault,
@@ -1588,7 +1588,7 @@ pub(crate) mod tests {
         assert_eq!(s.machine.unwrap().state, MachineState::Active);
         assert_eq!(s.machines.len(), 1);
 
-        // Second computer: joins pending — nothing admits it yet.
+        // Second computer: joins pending â€” nothing admits it yet.
         let (sec2, kv2) = (
             seq_vault::MemStore::default(),
             crate::peers::testing::MemVault::default(),
@@ -2751,6 +2751,10 @@ pub(crate) mod tests {
             Ok((401, "")),
             Ok((200, "not JSON")),
             Ok((200, r#"{"ok":false}"#)),
+            Ok((200, "{}")),
+            Ok((200, r#"{"service":"nova-connect"}"#)),
+            Ok((200, r#"{"ok":true,"service":"other"}"#)),
+            Ok((200, r#"{"ok":true,"service":"other","auth":["github"]}"#)),
             Ok((200, r#"{"auth":null}"#)),
             Err("the account server did not answer"),
         ] {

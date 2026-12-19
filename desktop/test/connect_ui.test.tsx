@@ -515,7 +515,7 @@ test("with no server, Connect asks whether it is set up on another computer and 
   assert.doesNotMatch(html, /class="red"/, "nothing refused, nothing said");
   // While a check is on its way, Connect waits.
   assert.match(renderToStaticMarkup(pages.ConnectFirst({ busy: true, connect() {}, fail() {} })),
-    /<button class="sq solid" disabled="">Checking…<\/button>/);
+    /<button class="sq solid" disabled="">Checkingâ€¦<\/button>/);
 });
 
 test("signed out with no server and nothing found, SignIn shows ConnectFirst in place of a lone deploy button", () => {
@@ -643,4 +643,21 @@ test("Check again asks the account server once: the panel reads its sign-ins aga
   } finally {
     bridge = was;
   }
+});
+
+test("an incoming invite keeps Retry available if the server address could not be read", () => {
+  const link = { status: status(), offered: offer, offer() {}, hold() {}, ask() {} };
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
+    <pages.SignIn readError="Address unavailable" />
+  </fleet.ConnectContext.Provider>);
+  assert.match(html, /Address unavailable/);
+  assert.match(html, />Retry</);
+  assert.doesNotMatch(html, /Sign in with/);
+});
+
+test("the address controls cannot start a second write while a server change is busy", () => {
+  const html = renderToStaticMarkup(<pages.ServerSetup server={onHost} open busy toggle={() => {}}
+    saved={async () => {}} fail={assert.fail} />);
+  for (const label of ["Save", "Clear"]) assert.match(html, new RegExp("<button[^>]*disabled[^>]*>" + label + "</button>"));
+  assert.match(html, /<input[^>]*disabled/);
 });
