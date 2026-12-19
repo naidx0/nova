@@ -1362,6 +1362,68 @@ async fn a_declared_phase_reaches_the_page_per_piece_and_the_store_per_reply() {
     );
 }
 
+/// A mark declares the words right before it in the thread. When another writer stores a row after the words were
+/// stored and before the mark comes (a reaction, the person's line), the words' reply has ended: the mark marks nothing,
+/// so it is neither shown nor stored as an empty reply of its own, and nothing empty travels to the person's other
+/// computers.
+#[tokio::test(start_paused = true)]
+async fn a_mark_after_another_writers_row_marks_nothing() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |delta: &str, phase: Option<sequence_core::TextPhase>| AgentEvent::Text {
+        delta: delta.into(),
+        phase,
+    };
+    tx.send(text("Looking ", None)).await.unwrap();
+    tx.send(text("around.", None)).await.unwrap();
+    // The window ends and the words are stored.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        stored_text(&store.lock().unwrap(), thread),
+        "Looking around."
+    );
+    store
+        .lock()
+        .unwrap()
+        .add_message(thread, "user", "text", "thanks")
+        .unwrap();
+    tx.send(text("", Some(sequence_core::TextPhase::Commentary)))
+        .await
+        .unwrap();
+    tx.send(AgentEvent::Done {
+        summary: String::new(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let pieces: Vec<AgentEvent> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(e, _)| e.clone())
+        .filter(|e| matches!(e, AgentEvent::Text { .. }))
+        .collect();
+    assert_eq!(pieces, [text("Looking ", None), text("around.", None)]);
+    let s = store.lock().unwrap();
+    let rows: Vec<String> = s
+        .messages(thread, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(rows, [r#"{"type":"text","delta":"Looking around."}"#]);
+    let device = s.mem_device().unwrap();
+    let empty: Vec<String> = s
+        .mem_ops_since(&device, 0)
+        .unwrap()
+        .into_iter()
+        .filter(|o| o.kind == "msg" && o.body.contains(r#"\"delta\":\"\""#))
+        .map(|o| o.body)
+        .collect();
+    assert!(empty.is_empty(), "{empty:?}");
+}
+
 /// A pump that dies mid-reply (the app killed, its task dropped) loses at most the words of the window it held: what
 /// it stored is the reply's start, in order, and no more than one window of pieces is missing.
 #[tokio::test(start_paused = true)]
