@@ -246,7 +246,7 @@ export const Message = memo(function Message({
           <span className="truncate">{author}</span>
         </div>
       )}
-      <article className={streaming ? "streaming" : undefined} data-rise={risen && ""}>
+      <article className={streaming ? "streaming" : undefined} data-rise={risen && ""} onCopy={markdown?.copyWritten}>
         {markdown ? (
           <markdown.default text={text} inline={inline} streaming={streaming} />
         ) : (

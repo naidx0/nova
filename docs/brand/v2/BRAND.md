@@ -403,12 +403,22 @@ Never recolour it with an accent, stretch it or add effects.
 - Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
-### Inline file chips
+### Inline file chips and links
 
 - Inline code that names a file the open project lists draws as a chip that opens the file in Files. At rest it is
-  exactly the inline code chip (`--s1`, 5 px corners, a `--line` edge, 0.86em Geist Mono); on hover it steps to
-  `--s2` with a `--plan` edge.
-- Anything the project does not list, anything outside it, a URI and an ambiguous name stay plain code.
+  the inline code chip (`--s1`, 5 px corners, a `--line` edge, 0.86em Geist Mono) with its file's format mark in `--t3`
+  before the name; on hover it steps to `--s2` with a `--plan` edge.
+- Anything the project does not list, anything outside it, a URI and an ambiguous name stay plain code. Code is never
+  a link: a command or an address inside it stays code.
+- A link in a reply that names something wears a 1em mark of what it opens before its words, in the link's colour: a
+  GitHub page (the GitHub mark), a file by its format (Markdown, code, picture, PDF, table, JSON, notebook, film,
+  sound or a plain file; Phosphor Regular) and a folder. Written as its own address it reads as the short name:
+  `PR #480`, `Issue #12`, a commit's seven characters, `owner/repo`, a file's name with its line. The whole target shows
+  on hover and on keyboard focus, and a copy gives back the address as written.
+- A link whose words name another host than the one it opens, with a name before `@`, or with a host in look-alike
+  letters shows the host it opens beside its words in Geist Mono `--warn`. Only `github.com` itself wears the GitHub
+  mark. A file link that leaves the project is drawn quiet in `--t3` with a dotted underline and opens nothing. A plain
+  web link keeps no mark.
 
 ### Settings and live views
 
@@ -448,6 +458,10 @@ Never recolour it with an accent, stretch it or add effects.
 | Antigravity's colour | `.quotaBar[data-provider="antigravity"]` | `--quota: var(--mark-cyan)` |
 | A file chip at rest | `article .fileRef` | `display: inline`, `border: 0`, `background: none`, `font: inherit` |
 | A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
+| A link's or a chip's mark | `article .linkMark` | `width: 1em`, `height: 1em`, `margin-right: 0.25em`, `vertical-align: -0.125em` |
+| A chip's mark ink | `article .chipMark` | `color: var(--t3)` |
+| The host a link really opens | `article .linkHost` | `margin-left: var(--space-6)`, `font: var(--f12) var(--mono)`, `color: var(--warn)` |
+| A file link out of the project | `article .mdLink[aria-disabled="true"]` | `color: var(--t3)`, `text-decoration-style: dotted` |
 | The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
 | macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)`, `border-right: 0` |
 | macOS: the rail divider | `:root[data-platform="macos"] .rail::after` | `inset: var(--mac-bar) 0 0 auto`, `border-right: 1px solid var(--line)` |

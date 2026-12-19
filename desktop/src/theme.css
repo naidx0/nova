@@ -1943,6 +1943,62 @@ article .fileRef:hover > code {
   background: var(--s2);
   box-shadow: inset 0 0 0 1px var(--plan);
 }
+/* A link that names something wears a small mark of what it opens before its words: a GitHub page, a file by its
+   format, a folder. The mark takes the link's colour and keeps the first letter on its line; a chip's mark is quieter,
+   in the code's own ink. Keyboard focus shows the whole target, as hover's title does. */
+article .mdLink {
+  position: relative;
+}
+article .mdHead {
+  white-space: nowrap;
+}
+article .linkMark,
+article .chipMark {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.25em;
+  vertical-align: -0.125em;
+}
+article .chipMark {
+  color: var(--t3);
+}
+/* The host a link really opens, beside words that name another: it reads as the warning it is. */
+article .linkHost {
+  margin-left: var(--space-6);
+  font: var(--f12) var(--mono);
+  color: var(--warn);
+}
+/* A file the project cannot open: quiet, and nothing to press. */
+article .mdLink[aria-disabled="true"] {
+  color: var(--t3);
+  text-decoration-style: dotted;
+  cursor: default;
+}
+article .mdLink:focus-visible::after {
+  content: attr(title);
+  position: absolute;
+  left: 0;
+  top: calc(100% + var(--space-4));
+  z-index: 5;
+  width: max-content;
+  max-width: 420px;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-sm);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  color: var(--t1);
+  font: var(--f12) / 1.4 var(--mono);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+/* What copyWritten lays out off screen to read a selection's text with its line breaks. */
+.copyText {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+}
 .code {
   margin: 14px 0;
   padding: 14px 16px;

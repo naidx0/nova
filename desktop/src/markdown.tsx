@@ -5,6 +5,8 @@ import { Check, Copy } from "./icons";
 import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
 import { linkedFile, resolveFileRef } from "./file_ref";
+import { formatOf, linkFace } from "./link_face";
+import { marks } from "./file_marks";
 // Loaded with the renderer after the first paint, so a remote thread's pictures and artifact opener need no chunk of
 // their own in the launch chunk's list.
 export { default as HostPicture, openArtifact, PastedPicture } from "./turn_files";
@@ -39,29 +41,85 @@ export function openLink(href: string, follow: (url: string) => void, files: Pro
   const hit = files && linkedFile(href, files.list, files.root);
   if (hit) files.open(hit.path, hit.line);
 }
+// A link's words, when they are plain text.
+const textOf = (children: React.ReactNode) =>
+  typeof children === "string" ? children
+    : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : undefined;
+// A link that names something wears its mark before its words: a GitHub page, a file by its format, a folder. Written
+// as its own address it reads as the short name (a pull request's number, `notes.md:12`) and copies as the address
+// (copyWritten). Words that hide the host it opens get that host beside them; a file the project cannot open is marked
+// unavailable.
 function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }>) {
   const follow = useContext(Follow),
     files = useContext(ProjectFiles);
+  const text = textOf(children);
+  const face = linkFace(href, text, files);
+  const words = face?.label ?? text;
+  const Mark = face?.mark && marks[face.mark];
+  const mark = Mark && <Mark className="linkMark" />;
+  // The mark keeps the first letter on its line, so it never ends one alone.
+  const first = words && Array.from(words)[0];
   return (
     <a
       href={href}
-      title={href}
+      title={face?.missing ? "Not in this project: " + face.title : face?.title ?? href}
+      className={face ? "mdLink" : undefined}
+      data-mark={face?.mark}
+      aria-disabled={face?.missing}
+      data-copy={face?.label === undefined ? undefined : text}
       onClick={(e) => {
         e.preventDefault();
         openLink(href, follow, files);
       }}
     >
-      <PlainCode.Provider value>{children}</PlainCode.Provider>
+      {mark && first ? (
+        <>
+          <span className="mdHead">{mark}{first}</span>
+          {words!.slice(first.length)}
+        </>
+      ) : (
+        <>
+          {mark}
+          <PlainCode.Provider value>{children}</PlainCode.Provider>
+        </>
+      )}
+      {face?.host && <span className="linkHost">{face.host}</span>}
     </a>
   );
 }
-// Inline code that names one of the project's files opens it in Files; anything else stays plain code.
+// A link drawn by a short label copies as the reply wrote it: plain text gets the address back, and rich text keeps
+// the label on its link. Any other selection copies as the browser would.
+export function copyWritten(e: Pick<React.ClipboardEvent<HTMLElement>, "currentTarget" | "clipboardData" | "preventDefault">) {
+  const doc = e.currentTarget.ownerDocument,
+    picked = doc.getSelection();
+  if (!picked || picked.isCollapsed || !picked.rangeCount) return;
+  const part = picked.getRangeAt(0).cloneContents();
+  const short = part.querySelectorAll<HTMLElement>("[data-copy]");
+  if (!short.length) return;
+  const rich = doc.createElement("div");
+  rich.append(part.cloneNode(true));
+  for (const svg of rich.querySelectorAll("svg")) svg.remove();
+  for (const link of short) link.replaceWith(link.dataset.copy!);
+  // Laid out off screen, so its text keeps the line breaks between paragraphs.
+  const plain = doc.createElement("div");
+  plain.className = "copyText";
+  plain.append(part);
+  doc.body.append(plain);
+  const said = plain.innerText ?? plain.textContent;
+  plain.remove();
+  e.clipboardData.setData("text/plain", said);
+  e.clipboardData.setData("text/html", rich.innerHTML);
+  e.preventDefault();
+}
+// Inline code that names one of the project's files opens it in Files, with its format's mark inside the chip; anything
+// else stays plain code.
 export function FileCode({ text, files }: { text: string; files: ProjectFileList }) {
   const hit = resolveFileRef(text, files.list);
   if (!hit) return <code>{text}</code>;
+  const Mark = marks[formatOf(hit.path)];
   return (
     <button type="button" className="fileRef" title={"Open " + hit.path} onClick={() => files.open(hit.path, hit.line)}>
-      <code>{text}</code>
+      <code><Mark className="chipMark" />{text}</code>
     </button>
   );
 }
