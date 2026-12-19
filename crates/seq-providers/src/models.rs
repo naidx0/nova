@@ -1362,15 +1362,13 @@ mod tests {
     }
 
     #[test]
-    fn levels_cap_at_five_and_keep_the_default() {
+    fn levels_follow_the_model_instead_of_a_five_stop_limit() {
+        // Preserve provider order even when the model offers more than five levels.
         let six = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from);
-        assert_eq!(
-            cap_levels(six.to_vec(), Some("low")),
-            ["low", "medium", "high", "xhigh", "max"]
-        );
+        assert_eq!(cap_levels(six.to_vec(), Some("low")), six);
         let seven = ["minimal", "low", "medium", "high", "xhigh", "max", "x"].map(String::from);
         let c = cap_levels(seven.to_vec(), Some("minimal"));
-        assert_eq!(c.len(), 5);
+        assert_eq!(c, seven);
         assert!(c.contains(&"minimal".to_string()));
     }
 
