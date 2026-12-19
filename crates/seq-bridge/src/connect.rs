@@ -20,6 +20,16 @@ use std::{
 pub struct Client {
     login: Arc<Mutex<Login>>,
     invites: Arc<Invites>,
+    pub(crate) mode: boot::PeerMode,
+}
+
+impl Client {
+    pub(crate) fn headless() -> Self {
+        Self {
+            mode: boot::PeerMode::Headless,
+            ..Self::default()
+        }
+    }
 }
 
 fn row(s: &AccountStatus, m: &Machine) -> Value {
@@ -58,11 +68,11 @@ fn status(s: &AccountStatus) -> Value {
     json!({"person":s.person,"signed_in":s.signed_in,"bound":s.bound,"machine":s.machine.as_ref().map(|m|row(s,m)),"pending":pending,"online_count":online})
 }
 
-fn ready(api: &Api, s: AccountStatus) -> R<AccountStatus> {
+fn ready(api: &Api, s: AccountStatus, mode: boot::PeerMode) -> R<AccountStatus> {
     if s.bound {
         let live = api.live.get().ok_or("No peer runtime")?;
         if live.peers.get().is_none() {
-            boot::start_peers(live, boot::app_peers(), true)?;
+            boot::start_peers(live, boot::app_peers(), mode)?;
             return refresh(api);
         }
     }
@@ -96,7 +106,7 @@ fn machines(api: &Api, s: &AccountStatus) -> R<Value> {
 
 /// Another of the account's computers, as the registry lists it now.
 fn other(api: &Api, id: KeyId) -> R<Machine> {
-    let s = ready(api, refresh(api)?)?;
+    let s = ready(api, refresh(api)?, boot::PeerMode::Account)?;
     if !s.bound || s.machine.as_ref().is_some_and(|m| m.key == id) {
         return Err("Sign in on another active computer".into());
     }
@@ -153,11 +163,13 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
             .signin_poll(api, p["code"].as_str().or_else(|| p["credential"].as_str()))?
         {
             Signin::Pending(v) => Ok(v),
-            Signin::Complete(s) => Ok(json!({"pending":false,"status":status(&ready(api,*s)?)})),
+            Signin::Complete(s) => {
+                Ok(json!({"pending":false,"status":status(&ready(api,*s,client.mode)?)}))
+            }
         },
         "connect.auth" => Ok(json!({ "auth": api.account_auth()? })),
-        "connect.status" => Ok(status(&ready(api, refresh(api)?)?)),
-        "connect.machines" => machines(api, &ready(api, refresh(api)?)?),
+        "connect.status" => Ok(status(&ready(api, refresh(api)?, client.mode)?)),
+        "connect.machines" => machines(api, &ready(api, refresh(api)?, client.mode)?),
         _ => {
             let key = arg("key")?;
             let id = KeyId::from_hex(key).ok_or("Invalid machine key")?;
@@ -192,7 +204,7 @@ pub fn invite(api: &Arc<Api>, client: &Client, method: &str, p: &Value) -> R<Val
         "connect.invite_cancel" => Ok(api.connect_invite_cancel(&client.invites)),
         "connect.invite_allow" => {
             let s = api.connect_invite_allow(&client.invites, arg("key")?)?;
-            Ok(status(&ready(api, s)?))
+            Ok(status(&ready(api, s, client.mode)?))
         }
         "connect.invite_join" => api.connect_invite_join(arg("link")?),
         _ => Err("Invalid Connect request".into()),
@@ -274,7 +286,7 @@ pub fn headless() -> R<()> {
         false,
     )
     .map_err(e)?;
-    let client = Client::default();
+    let client = Client::headless();
     let rx = app.events.clone();
     seq_shell::rt::spawn(async move { while rx.recv().await.is_ok() {} });
     enroll(

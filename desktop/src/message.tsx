@@ -1038,7 +1038,8 @@ export function turnReply(rows: Record<string, any>[], live: string): string[] {
 // A visual fence as an agent writes one: the opener alone on its line, at the start of the line.
 export const visualFence = /^(`{3,}|~{3,})(nova-ui|html-live)[ \t]*\r?$/m;
 // An inline visual in a turn: drawn before reply run `at` (after the last run when `at` is the run count).
-export type PreviewRef = ({ path: string; title?: string } & ({ message_id: number } | { artifact_id: number })) | { artifact_id: number; title: string; language: string };
+export type PreviewRef = ({ path: string; title?: string } & ({ message_id: number } | { artifact_id: number }))
+  | { artifact_id: number; title: string; language: string; pagePath?: string };
 export type TurnVisual = { at: number; key: string; data: InlineV1 | PreviewRef };
 
 // Read only the reference. Scope always comes from the open thread, never from a stored widget.

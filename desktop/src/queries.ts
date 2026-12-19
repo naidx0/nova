@@ -74,7 +74,8 @@ export class QueryStore {
   private authors = new Map<string, string>();
   private offline = false;
   private account?: string | false;
-  private session = Symbol();
+  private session = new AbortController();
+  private sessionListeners = new Set<Listener>();
 
   private answers = new Map<string, { busy: boolean; error: string }>();
   private answerListeners = new Set<Listener>();
@@ -108,11 +109,17 @@ export class QueryStore {
   }
 
   get submissionSession() {
-    return this.session;
+    return this.session.signal;
+  }
+
+  onSessionReset(fn: Listener) {
+    this.sessionListeners.add(fn);
+    return () => { this.sessionListeners.delete(fn); };
   }
 
   cancelSubmissions() {
-    this.session = Symbol();
+    this.session.abort();
+    this.session = new AbortController();
   }
 
   get speakers() {
@@ -415,6 +422,7 @@ export class QueryStore {
       // A late read must not restore permissions from a previous session.
       if (reset) {
         this.cancelSubmissions();
+        this.sessionListeners.forEach(fn => fn());
         this.answers = new Map();
         this.answerListeners.forEach((fn) => fn());
         for (const entry of this.entries.values()) {

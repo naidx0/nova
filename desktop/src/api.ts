@@ -1790,6 +1790,11 @@ export const memory = () => rpc("memory");
 export const skills = (project?: string) => rpc("skills", { project });
 export const artifacts = (thread?: string, before?: number) =>
   rpc("artifacts", { thread, before });
+export async function readHtmlPage(thread: string, path: string) {
+  const file = await rpc("thread_file", { thread, path });
+  if (file.mime !== "text/html") throw Error("This file is not an HTML page.");
+  return new TextDecoder().decode(Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0)));
+}
 export const plugins = () => rpc("plugins");
 export const turnChanges = (thread: string) => rpc("turnChanges", { thread });
 export const search = (

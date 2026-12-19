@@ -26,6 +26,7 @@ use std::time::Duration;
 pub struct PeersApp {
     pub(crate) connect: super::connect::Connect,
     m: Mutex<Option<Machine>>,
+    offer_generation: Mutex<u64>,
     pump: Mutex<Option<std::thread::JoinHandle<()>>>,
     why: String,
     wake: Wake,
@@ -50,6 +51,7 @@ impl PeersApp {
     pub fn off(why: &str) -> PeersApp {
         PeersApp {
             m: Mutex::new(None),
+            offer_generation: Mutex::new(0),
             pump: Mutex::new(None),
             why: why.into(),
             wake: Wake::new(),
@@ -63,6 +65,7 @@ impl PeersApp {
     pub fn on(m: Machine) -> PeersApp {
         PeersApp {
             m: Mutex::new(Some(m)),
+            offer_generation: Mutex::new(0),
             pump: Mutex::new(None),
             why: String::new(),
             wake: Wake::new(),
@@ -220,15 +223,45 @@ pub fn start_with(
 /// given its CLIs (a test's fakes) offers those, never whatever else is on PATH.
 pub fn offer_detected_agents(live: &crate::live::Live, peers: &PeersApp) {
     let kinds = live.cli_kinds();
-    let agents = ["claude", "codex", "gemini", "opencode", "cursor"]
-        .into_iter()
-        .filter(|a| kinds.iter().any(|k| k == a))
-        .map(|a| (a.to_string(), a.to_string(), a.to_string()))
-        .collect();
     let _ = peers.with(|m| {
-        m.set_device_agents(agents);
+        m.update_device_offers(Some(&kinds), None);
         Ok(())
     });
+}
+
+/// Withdraw immediately. Detection can wait on an installer, so newer choices must be able to supersede it.
+pub fn offer_allowed_agents(
+    live: &crate::live::Live,
+    peers: &PeersApp,
+    choices: impl Fn() -> Vec<String>,
+) {
+    let generation = || {
+        peers
+            .offer_generation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    };
+    let apply = |detected: Option<&[String]>| {
+        let allowed = choices();
+        let _ = peers.with(|m| {
+            m.update_device_offers(detected, Some(&allowed));
+            Ok(())
+        });
+        !allowed.is_empty()
+    };
+    let scan = {
+        let mut current = generation();
+        *current += 1;
+        if !apply(None) {
+            return;
+        }
+        *current
+    };
+    let kinds = live.cli_kinds();
+    let current = generation();
+    if *current == scan {
+        apply(Some(&kinds));
+    }
 }
 
 /// Time as the peer pump waits on it: real wall time in the app, a fake clock in tests.
@@ -1413,6 +1446,8 @@ pub(crate) fn run_thread(
     folder: &Path,
 ) -> Result<i64, String> {
     let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
+    // Queued and restored requests can outlive the offer the sender saw.
+    peers.with_quiet(|m| m.check_device_offer(chat, &req.prompt.from_key, provider))?;
     let asked = req.place.thread.as_deref();
     if let Some(env) = req
         .envelope

@@ -573,7 +573,7 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         let db = api.store.lock().map_err(e)?;
         remote::local_folder(&db, tid)?
     };
-    let path = if let Some(id) = p["artifact_id"].as_i64() {
+    let (path, artifact) = if let Some(id) = p["artifact_id"].as_i64() {
         let a = api
             .reads(move |db| db.artifact(id).map_err(e))?
             .filter(|a| a.thread_id == tid)
@@ -581,7 +581,7 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         if a.path.is_empty() {
             return stored_output(api, &a);
         }
-        a.path
+        (a.path.clone(), Some(a))
     } else {
         let id = p["message_id"].as_i64().ok_or(missing)?;
         let rows = api.reads(move |db| {
@@ -596,11 +596,34 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
         if event["type"] != "widget" || event["kind"] != "file" {
             return Err(missing.into());
         }
-        event["data"]["path"].as_str().ok_or(missing)?.to_owned()
+        (
+            event["data"]["path"].as_str().ok_or(missing)?.to_owned(),
+            None,
+        )
     };
     // Windows can authenticate to a remote share during canonicalization, before containment is checked.
+    // Published files can carry Rust's canonical drive prefix. Do not unwrap UNC or device paths.
+    #[cfg(windows)]
+    let path = match path.strip_prefix(r"\\?\") {
+        Some(local)
+            if matches!(
+                local.as_bytes(),
+                [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
+            ) =>
+        {
+            local.to_owned()
+        }
+        _ => path,
+    };
+    let drive = cfg!(windows)
+        && matches!(
+            path.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
+        );
+    let tail = if drive { &path[2..] } else { &path };
     if path.trim() != path
-        || path.contains(':')
+        || tail.contains(':')
+        || (cfg!(windows) && path.starts_with('/'))
         || path.starts_with('\\')
         || path.starts_with("//")
         || path.starts_with("/\\")
@@ -608,22 +631,40 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
     {
         return Err(missing.into());
     }
-    let root = PathBuf::from(folder.ok_or(missing)?)
-        .canonicalize()
-        .map_err(e)?;
+    let folder = PathBuf::from(folder.ok_or(missing)?);
+    #[cfg(windows)]
+    if !matches!(folder.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+    {
+        return Err(missing.into());
+    }
+    let root = sequence_core::envapi::real(&folder).ok_or(missing)?;
+    let named = root.join(&path);
+    let (_, own) = sequence_core::runfolder::own_folders()?;
+    if sequence_core::envapi::thread::output_missing(&root, &named, &own).map_err(|e| e.message)? {
+        let a = artifact.ok_or("File not found")?;
+        let ext = named
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !matches!(
+            (ext.as_str(), a.language.as_str()),
+            ("html" | "htm", "html")
+                | ("md" | "markdown", "md" | "markdown")
+                | ("txt", "text")
+                | ("json", "json")
+                | ("csv", "csv")
+                | ("tsv", "tsv")
+                | ("svg", "svg")
+        ) {
+            return Err("File not found".into());
+        }
+        return stored_output(api, &a);
+    }
     // Finder treats an application bundle as a single item. Only a real bundle directory may be revealed.
     #[cfg(target_os = "macos")]
     if path.to_ascii_lowercase().ends_with(".app") {
-        let named = root.join(&path);
-        let (_, mut own) = sequence_core::runfolder::own_folders()?;
-        own.retain(|dir| {
-            !dir.canonicalize()
-                .is_ok_and(|parent| root.starts_with(parent))
-        });
-        let roots = sequence_core::envapi::Roots::new(None, std::slice::from_ref(&root), &own);
-        let real = roots
-            .allows(named.to_str().ok_or(missing)?)
-            .map_err(|e| e.message)?;
+        let real = named.canonicalize().map_err(e)?;
         let meta = real.symlink_metadata().map_err(e)?;
         if real != named {
             return Err(missing.into());
@@ -634,14 +675,7 @@ pub fn output(api: &Api, p: &Value) -> R<Value> {
             );
         }
     }
-    located_output(&root, &path)
-}
-
-fn located_output(root: &Path, path: &str) -> R<Value> {
-    let root = root.to_str().ok_or("Invalid folder")?;
-    #[cfg(windows)]
-    let root = root.strip_prefix(r"\\?\").unwrap_or(root);
-    let mut found = located(Path::new(root), path)?;
+    let mut found = located(&root, &path)?;
     found["root"] = json!(root);
     Ok(found)
 }
@@ -651,17 +685,21 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
     use std::fs;
     use std::io::Write;
     let changed = "Stored output is unavailable";
-    if a.truncated {
-        return Err(changed.into());
+    let digest = sequence_core::proof::sha256_hex(a.content.as_bytes());
+    // Only pathless legacy publications predate full-content fingerprints.
+    let legacy = a.path.is_empty() && a.sha256.is_empty() && a.size == 0;
+    if a.truncated
+        || a.content.is_empty()
+        || (!legacy && (a.size != a.content.len() as i64 || digest != a.sha256))
+    {
+        return Err("Stored output is incomplete".into());
     }
     let store = api
         .trace_db_path
         .as_deref()
         .and_then(Path::parent)
-        .ok_or(changed)?
-        .canonicalize()
-        .map_err(e)?;
-    let digest = sequence_core::proof::sha256_hex(a.content.as_bytes());
+        .and_then(sequence_core::envapi::real)
+        .ok_or(changed)?;
     let ext = match a.language.as_str() {
         "markdown" | "md" => "md",
         "html" | "svg" | "json" | "csv" | "tsv" => &a.language,
@@ -680,7 +718,7 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
     let name = format!("{}.{ext}", if stem.is_empty() { "Document" } else { stem });
     let base = format!("output-{}-{}", a.id, digest);
     let mut index = 0u64;
-    let root = loop {
+    loop {
         let root = store.join(if index == 0 {
             base.clone()
         } else {
@@ -691,7 +729,7 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
             Err(err) => return Err(e(err)),
         }
-        if root.canonicalize().map_err(e)? != root {
+        if sequence_core::envapi::real(&root).as_ref() != Some(&root) {
             return Err(changed.into());
         }
         let path = root.join(&name);
@@ -712,34 +750,35 @@ fn stored_output(api: &Api, a: &sequence_core::artifacts::Artifact) -> R<Value> 
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
             Err(err) => return Err(e(err)),
         }
-        if path.canonicalize().map_err(e)? != path || !path.is_file() {
+        if sequence_core::envapi::real(&path).as_ref() != Some(&path) || !path.is_file() {
             return Err(changed.into());
         }
-        let meta = fs::metadata(&path).map_err(e)?;
-        if meta.permissions().readonly()
-            && meta.len() == a.content.len() as u64
-            && fs::read(&path).map_err(e)? == a.content.as_bytes()
+        if let Some((meta, probe)) =
+            sequence_core::envapi::thread::verified_export(&path, a.content.as_bytes())
+                .map_err(e)?
         {
-            break root;
+            let mut found = file_info(&path, meta, probe);
+            found["root"] = json!(path.parent().ok_or(changed)?);
+            found["stored"] = json!(true);
+            return Ok(found);
         }
         index += 1;
-    };
-    let mut found = located_output(&root, &name)?;
-    found["stored"] = json!(true);
-    Ok(found)
+    }
 }
 
 fn located(root: &Path, path: &str) -> R<Value> {
     use sequence_core::envapi::thread as at;
     let (_, own) = sequence_core::runfolder::own_folders()?;
     let (real, meta, probe) = at::thread_path(root, path, &own).map_err(|e| e.message)?;
+    Ok(file_info(&real, meta, probe))
+}
+
+fn file_info(real: &Path, meta: std::fs::Metadata, probe: Option<String>) -> Value {
     let opens = probe.is_some();
     let modified = (meta.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
-    Ok(
-        json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified, "probe": probe}),
-    )
+    json!({"path": real.to_string_lossy(), "size": meta.len(), "opens": opens, "modified": modified, "probe": probe})
 }
 
 /// A picture pasted into thread `p.thread` (`p.path`, as its prompt names it): from the computer that runs it, read

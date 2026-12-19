@@ -122,12 +122,17 @@ before(async () => {
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
       if (op === "chat_members" || op === "chat_invites") return [];
-      if (op === "post") { global.post = args; return null; }
+      if (op === "post") {
+        global.post = args;
+        if (global.holdPost) return new Promise((_, reject) => global.refusePost = () => reject(Error("Test refusal")));
+        return null;
+      }
       if (op === "send") {
         global.payload = args;
         sends.push(args.text);
-        if (args.text === "first") return new Promise((resolve, reject) => {
+        if (global.holdSend || args.text === "first") return new Promise((resolve, reject) => {
           global.finish = (ok = true) => ok ? resolve(args.thread_id || "7") : reject(Error("Test refusal"));
+          global.sendStarted?.();
         });
         throw Error("Test refusal");
       }
@@ -155,6 +160,8 @@ before(async () => {
     ipcMain.handle("connectLink", () => {});
     ipcMain.handle("saveImage", async () => {
       global.savingImage = true;
+      global.imageStarted?.();
+      global.saves = (global.saves || 0) + 1;
       await global.imageGate;
       return "/studio/image.png";
     });
@@ -692,7 +699,7 @@ async function threadPair(t: TestContext, delayDetail = false, working = false) 
       });
     }
     engine.startEngine(["1", "2"].map(id => ({
-      id, title: "Thread " + id, workspace: "Studio", branch: "main", status: working ? "Working" : "Idle",
+      id, thread_uid: "uid-" + id, machine_transport: "local", title: "Thread " + id, workspace: "Studio", branch: "main", status: working ? "Working" : "Idle",
     })));
   }, { delay: delayDetail, working });
   const visit = async (id: string) => {
@@ -895,6 +902,10 @@ test("a loading thread sends once on its own model and accepts an intentional re
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
   await page.locator(".composer .send[aria-busy=true]").waitFor();
   assert.equal(await box.inputValue(), "");
+  await box.fill("first");
+  await box.press("Enter");
+  await box.press("Enter");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.thread_id, "1");
   assert.equal(payload.model, "two");
@@ -1021,8 +1032,317 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
   await box.fill("first");
   await page.getByTitle("Send", { exact: true }).click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
-  return { page, box, visit, finish, alerts };
+  return { app, page, box, visit, finish, alerts };
 }
+
+async function attachPicture({ page, box }: Pick<Awaited<ReturnType<typeof open>>, "page" | "box">, name = "image.png") {
+  await box.evaluate((el, filename) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["image"], filename, { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  }, name);
+  await page.getByRole("button", { name: "Remove " + name }).waitFor();
+}
+
+async function sendingAttachments(t: TestContext, uploading = false) {
+  const pair = await threadPair(t);
+  const { app, page, box } = pair;
+  await app.evaluate((_, hold) => {
+    const engine = globalThis as any;
+    engine.holdSend = true;
+    if (hold) {
+      engine.upload = new Promise(resolve => engine.imageStarted = resolve);
+      engine.imageGate = new Promise(resolve => engine.releaseImage = resolve);
+    }
+  }, uploading);
+  await box.fill("first @thr");
+  await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+  await attachPicture(pair);
+  if (uploading) await attachPicture(pair, "second.png");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  if (uploading) {
+    await app.evaluate(() => (globalThis as any).upload);
+    assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
+  } else {
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
+    assert.match(await app.evaluate(() => (globalThis as any).payload.text), /@thread:2 .*\n@\/studio\/image.png$/);
+  }
+  return pair;
+}
+
+for (const boundary of ["account switch", "disconnect"]) for (const stage of ["success", "rejection", "upload"]) {
+  test(`Compose isolates attachments after ${boundary} during ${stage}`, async t => {
+    const uploading = stage === "upload";
+    const pair = await sendingAttachments(t, uploading);
+    const { app, page, box } = pair;
+    if (boundary === "account switch") await deliver(pair, switched);
+    else {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
+      await page.getByText(disconnected).waitFor();
+      await deliver(pair, [{ topic: "online" }]);
+    }
+    if (uploading) assert.equal(await box.inputValue(), "first ");
+    await box.fill("unrelated");
+    if (uploading) await app.evaluate(() => (globalThis as any).releaseImage());
+    else await app.evaluate((_, ok) => (globalThis as any).finish(ok), stage === "success");
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "unrelated");
+    assert.equal(await page.locator(".composerAlert").count(), 0);
+    assert.equal(await app.evaluate(() => (globalThis as any).sends.length), uploading ? 0 : 1);
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor();
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+    assert.deepEqual(await app.evaluate(() => {
+      const { payload, saves, sends } = globalThis as any;
+      return [payload.text, payload.mentions, saves, sends.length];
+    }), ["unrelated", [], 1, uploading ? 1 : 2]);
+    await app.evaluate(() => (globalThis as any).finish());
+  });
+}
+
+for (const topic of ["account://changed", "connect://status"]) {
+  test("Compose keeps follow-up attachments out of the next account during " + topic, async t => {
+    const pair = await pendingSend(t, "new");
+    const { app, box, page } = pair;
+    await box.fill("next @thr");
+    await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+    await page.getByRole("button", { name: "Remove thread Thread 2" }).waitFor();
+    await attachPicture(pair, "next.png");
+    await deliver(pair, switched.map(event => ({ ...event, topic })));
+    await box.fill("unrelated");
+    await pair.finish(true);
+    await page.locator(".composer .send:enabled").waitFor();
+    await box.press("Enter");
+    await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+    assert.deepEqual(await app.evaluate(() => {
+      const { payload, saves } = globalThis as any;
+      return [payload.text, payload.mentions, saves || 0];
+    }), ["unrelated", [], 0]);
+  });
+}
+
+test("Compose drops a queued image when the account changes before readiness", async t => {
+  const pair = await open(t, "light");
+  const { app, box, page } = pair;
+  await pair.commit();
+  await box.fill("first");
+  await attachPicture(pair);
+  await box.press("Enter");
+  await deliver(pair, switched);
+  await app.evaluate(() => (globalThis as any).startEngine());
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("unrelated");
+  await box.press("Enter");
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["unrelated"]);
+});
+
+test("Compose does not resend submitted words with an image pasted during upload", async t => {
+  const pair = await sendingAttachments(t, true);
+  const { app, box, page } = pair;
+  await attachPicture(pair, "follow-up.png");
+  await app.evaluate(async () => {
+    const engine = globalThis as any;
+    const dispatched = new Promise(resolve => engine.sendStarted = resolve);
+    engine.releaseImage();
+    await dispatched;
+    engine.finish();
+    // The busy indicator starts before saveImage returns. Wait for the next RPC before reading its payload.
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
+  await page.locator(".composer .send:enabled").waitFor();
+  await page.getByRole("button", { name: "Remove follow-up.png" }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  await app.evaluate(() => (globalThis as any).nextSend);
+  assert.equal(await app.evaluate(() => (globalThis as any).payload.text), "@/studio/image.png");
+  await app.evaluate(() => (globalThis as any).finish());
+});
+
+test("Compose releases submitted attachments at account switch before the reply", async t => {
+  const pair = await sendingAttachments(t);
+  const { app, page, box } = pair;
+  await deliver(pair, switched);
+  await box.fill("other draft");
+  assert.equal(await page.locator(".threadChips button, .draftImages button").count(), 0);
+  await attachPicture(pair, "other.png");
+  await app.evaluate(() => (globalThis as any).finish(false));
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await box.inputValue(), "other draft");
+  assert.equal(await page.getByRole("button", { name: "Remove other.png" }).count(), 1);
+});
+
+test("Compose retries refused attachments and consumes only the submitted files", async t => {
+  const pair = await sendingAttachments(t);
+  const { app, page, box } = pair;
+  await app.evaluate(() => (globalThis as any).finish(false));
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.equal(await box.inputValue(), "first ");
+  assert.equal(await page.locator(".threadChips button").count(), 1);
+  assert.equal(await page.locator(".draftImages button").count(), 1);
+  await box.press("Enter");
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
+  await box.fill("next");
+  await attachPicture(pair, "follow-up.png");
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await box.inputValue(), "next");
+  assert.equal(await page.locator(".threadChips button").count(), 0);
+  assert.equal(await page.locator(".draftImages button").count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Remove follow-up.png" }).count(), 1);
+  await box.press("Enter");
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+  const sends = await app.evaluate(() => (globalThis as any).sends);
+  assert.deepEqual(sends, [sends[0], sends[0], "next\n@/studio/image.png"]);
+  await app.evaluate(() => (globalThis as any).finish());
+});
+
+for (const ok of [true, false]) {
+  test("archiving another open thread preserves the pending " + (ok ? "success" : "rejection"), async t => {
+    const pair = await threadPair(t);
+    const { app, page, box, visit } = pair;
+    await visit("1");
+    await app.evaluate(() => { (globalThis as any).holdSend = true; });
+    await box.fill("first @thr");
+    await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+    await attachPicture(pair);
+    await box.press("Enter");
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+    await visit("2");
+    await deliver(pair, [{ topic: "thread://archived", payload: { thread_id: 2, archived: true } }]);
+    await page.getByTitle("Compose", { exact: true }).click();
+    await box.fill("other draft");
+    await app.evaluate((_, success) => (globalThis as any).finish(success), ok);
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "other draft");
+    await visit("1");
+    assert.equal(await box.inputValue(), ok ? "" : "first ");
+    assert.equal(await page.locator(".threadChips button").count(), ok ? 0 : 1);
+    assert.equal(await page.locator(".draftImages button").count(), ok ? 0 : 1);
+  });
+
+  test("a follow-up with a chip stays together after first send " + (ok ? "success" : "rejection"), async t => {
+    const { app, page, box, finish } = await pendingSend(t, "new");
+    await box.fill("next draft @thr");
+    await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+    const chip = page.getByRole("button", { name: "Remove thread Thread 2" });
+    await chip.waitFor();
+    await finish(ok);
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "next draft ");
+    assert.equal(await chip.count(), 1);
+    await app.evaluate(() => { (globalThis as any).holdSend = true; });
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
+    await app.evaluate(() => (globalThis as any).finish());
+    await page.getByPlaceholder("Send a follow-up…").waitFor();
+    await page.getByTitle("Compose", { exact: true }).click();
+    assert.equal(await chip.count(), 0);
+    assert.equal(await box.inputValue(), "");
+    await box.fill("unrelated");
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), []);
+    await app.evaluate(() => (globalThis as any).finish());
+  });
+}
+
+test("a picture pasted during the first send stays with the follow-up", async t => {
+  const pair = await pendingSend(t, "new");
+  await pair.box.fill("next draft");
+  await attachPicture(pair);
+  await pair.finish(true);
+  await pair.page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await pair.box.inputValue(), "next draft");
+  assert.equal(await pair.page.locator(".draftImages button").count(), 1);
+});
+
+async function pendingPost(t: TestContext) {
+  const pair = await open(t, "light");
+  const { app, page, box, commit } = pair;
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.channels = [{ id: "n4", title: "Design" }];
+    engine.holdPost = true;
+    engine.startEngine([]);
+  });
+  await page.getByTitle("Workspace", { exact: true }).click();
+  await page.getByText("Design", { exact: true }).first().click();
+  await page.locator("header").getByText("Design", { exact: true }).waitFor();
+  await box.fill("first");
+  await attachPicture(pair);
+  await box.press("Enter");
+  await page.getByTitle("Stop", { exact: true }).waitFor();
+  return pair;
+}
+
+test("a refused channel post keeps its draft and image in the same session", async t => {
+  const { app, page, box } = await pendingPost(t);
+  await app.evaluate(() => (globalThis as any).refusePost());
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.equal(await box.inputValue(), "first");
+  assert.equal(await page.locator(".draftImages button").count(), 1);
+});
+
+test("a late channel rejection cannot restore text in another account", async t => {
+  const pair = await pendingPost(t);
+  const { app, page, box } = pair;
+  await deliver(pair, switched);
+  await app.evaluate(() => (globalThis as any).refusePost());
+  await page.getByTitle("Send", { exact: true }).waitFor();
+  assert.equal(await page.locator(".draftImages button").count(), 0);
+  assert.equal(await box.inputValue(), "");
+  assert.equal(await page.locator(".composerAlert").count(), 0);
+});
+
+test("a late success keeps the thread selected on a return visit", async t => {
+  const { page, box, visit, finish } = await pendingSend(t, "1");
+  await visit("2");
+  await visit("1");
+  await box.fill("next draft @thr");
+  await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+  const chip = page.getByRole("button", { name: "Remove thread Thread 2" });
+  await chip.waitFor();
+  await finish(true);
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await box.inputValue(), "next draft ");
+  assert.equal(await chip.count(), 1);
+});
+
+for (const change of ["account switch", "disconnect", "ancestor deletion"]) {
+  test("a late rejection cannot restore a sent draft after " + change, async t => {
+    const pair = await pendingSend(t, "1");
+    const { app, page, box, finish, alerts } = pair;
+    if (change === "account switch") await deliver(pair, switched);
+    else if (change === "ancestor deletion") await deliver(pair, [{ topic: "thread://deleted", payload: { thread_id: 2 } }]);
+    else {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
+      await page.getByText(disconnected).waitFor();
+    }
+    await finish(false, false);
+    await page.locator(".composer .send[aria-busy=false]").waitFor();
+    assert.equal(await box.inputValue(), "");
+    assert.equal(await alerts(), 0);
+  });
+}
+
+test("a late success cannot open the previous account's new thread", async t => {
+  const pair = await pendingSend(t, "new");
+  const { page, box, finish } = pair;
+  const placeholder = await box.getAttribute("placeholder");
+  await deliver(pair, switched);
+  await box.fill("new account draft");
+  await finish(true);
+  await page.locator(".composer .send[aria-busy=false]").waitFor();
+  assert.equal(await box.inputValue(), "new account draft");
+  assert.equal(await box.getAttribute("placeholder"), placeholder);
+});
 
 for (const ok of [true, false]) for (const replacement of ["next draft", ""]) {
   const outcome = ok ? "successful" : "failed";
