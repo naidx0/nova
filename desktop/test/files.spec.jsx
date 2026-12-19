@@ -343,4 +343,12 @@ test("Run again is available only in the folder that owns the selected action", 
   await act(async () => rerun.resolve({ ...project("/b").runs[0], id: 33 }));
   expect(runs.get(33).folder).toBe("/b");
   expect(open).not.toHaveBeenCalled();
+
+  // A new run in the same Terminal retries a lookup that previously failed.
+  const recovered = { ...project("/a").runs[0], id: 34 };
+  onTestFinished(() => runs.delete(34));
+  runs.set(34, recovered);
+  first = true;
+  await act(async () => root.render(<TerminalTool scope={{ project: "/a" }} run={34} theme="light" open={open} />));
+  expect(host.querySelector(".runHead")?.textContent).toContain("build /a");
 });
