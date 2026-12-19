@@ -79,15 +79,19 @@ export function RunPane({ run, again, theme }: { run: ActionRun; again: () => vo
 
 // The Terminal tool: the person's shell, and beside it a tab for the latest run of each action in this folder. The
 // shell stays open behind a run's output.
-export function TerminalTool({ scope, theme, run, open }: {
+type TerminalProps = {
   scope: ProjectScope & { session?: boolean };
   theme: string;
   run?: number;
   open: (p: Panel) => void;
-}) {
-  const [resolved, resolve] = useState<{ key: string; folder: string }>();
+};
+export function TerminalTool(props: TerminalProps) {
+  return <ProjectTerminal key={JSON.stringify(props.scope)} {...props} />;
+}
+
+function ProjectTerminal({ scope, theme, run, open }: TerminalProps) {
+  const [folder, setFolder] = useState<string>();
   const [pick, choose] = useState<number | "shell">(run ?? "shell");
-  const key = JSON.stringify(scope);
   useEffect(() => {
     if (scope.session) return;
     let live = true;
@@ -95,22 +99,21 @@ export function TerminalTool({ scope, theme, run, open }: {
       (l) => {
         if (!live) return;
         seen(l.runs);
-        resolve({ key, folder: l.folder });
+        setFolder(l.folder);
       },
-      () => live && resolve(undefined),
+      () => live && setFolder(undefined),
     );
     return () => {
       live = false;
     };
-  }, [key]);
+  }, []);
   useEffect(() => {
     if (run !== undefined) choose(run);
   }, [run]);
   // The project picker can change while Terminal stays open. Never rerun a name in another folder.
-  const folder = resolved?.key === key ? resolved.folder : undefined;
   const all = useRuns(folder);
   const selected = pick === "shell" ? undefined : runs.get(pick);
-  const shown = selected?.folder === folder ? selected : undefined;
+  const shown = folder && selected?.folder === folder ? selected : undefined;
   // A run started again takes its action's tab.
   const tabs = shown && !all.some((r) => r.id === shown.id) ? [shown, ...all.filter((r) => r.name !== shown.name)] : all;
   if (scope.session) return <Console scope={scope} theme={theme} />;
