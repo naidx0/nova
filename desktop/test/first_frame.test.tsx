@@ -1093,7 +1093,8 @@ test("a repository only on a linked computer is offered once and starts in that 
   assert.equal(await setup.locator("button").nth(1).innerText(), "Birch");
   await setup.locator("button").nth(1).click();
   const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
-  assert.equal(await here.innerText(), "This computerOpen this repo there first");
+  // textContent, as the other menu rows here: innerText puts the hint on its own line.
+  assert.equal(await here.textContent(), "This computerOpen this repo there first");
   assert.equal(await here.isDisabled(), true);
   await page.keyboard.press("Escape");
   await app.evaluate(() => {
