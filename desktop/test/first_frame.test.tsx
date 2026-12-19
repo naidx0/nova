@@ -433,6 +433,7 @@ test("broken appearance storage falls back to the system before paint and at com
 test("new thread setup keeps the destination and toggles readable in a split chat", async t => {
   const { app, page, commit } = await open(t, "light");
   await commit();
+  await page.setViewportSize({ width: 1440, height: 780 });
   await app.evaluate(() => (globalThis as any).startEngine([]));
   const setup = page.getByRole("group", { name: "Where it runs" });
   await setup.getByText("Studio", { exact: true }).waitFor();
@@ -441,17 +442,19 @@ test("new thread setup keeps the destination and toggles readable in a split cha
   for (const width of [620, 316, 280, 240]) {
     await page.locator(".chat.new").evaluate((chat, w) => {
       chat.style.boxSizing = "content-box";
-      chat.style.width = w + "px";
+      chat.style.maxWidth = w + "px";
     }, width);
     const layout = await setup.evaluate(group => {
       const buttons = [...group.querySelectorAll("button")];
       const labels = [...group.querySelectorAll(".truncate")];
       return {
+        width: group.clientWidth,
         rows: new Set(buttons.map(b => b.offsetTop)).size,
         fits: [group, ...buttons, ...labels].every(el =>
           el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
       };
     });
+    assert.ok(layout.width <= width, `expected at most ${width}px, got ${layout.width}px`);
     assert.ok(layout.fits, `setup overflow at ${width}px`);
     if (width === 620) assert.equal(layout.rows, 1);
     if (width === 316) await setup.getByRole("button", { name: "Private" }).click();
