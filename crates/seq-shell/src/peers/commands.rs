@@ -2246,15 +2246,15 @@ pub fn parse_code(raw: &str) -> R<seq_peer::code::Code> {
     seq_peer::code::Code::parse(raw).map_err(|_| "Check the invitation link or code.".into())
 }
 
+const RELAY_LIMIT: Duration = Duration::from_secs(8);
+
 /// `make` again while this computer is still reaching its relay, for up to 8 seconds: a code made before then would
 /// carry no relay to meet at.
 pub fn wait_for_relay<T>(mut make: impl FnMut() -> R<T>) -> R<T> {
     let start = std::time::Instant::now();
     loop {
         let result = make();
-        if !matches!(&result, Err(e) if e == super::RELAY_WAIT)
-            || start.elapsed() >= Duration::from_secs(8)
-        {
+        if !matches!(&result, Err(e) if e == super::RELAY_WAIT) || start.elapsed() >= RELAY_LIMIT {
             return result;
         }
         std::thread::sleep(Duration::from_millis(150));
@@ -2270,21 +2270,36 @@ pub const NOT_DEVICE: &str =
 /// device code this computer previewed, and is then the yes to the peer notice (`peer_acknowledge`).
 pub async fn link_device(p: P<'_>, raw: String, submit: bool) -> R<Value> {
     let code = parse_code(&raw)?;
-    if submit {
-        let device = p.with(|m| {
-            Ok(matches!(
-                m.offer_of(&code),
-                Some(Some(seq_peer::codes::Target::Device { .. }))
-            ))
-        })?;
-        if !device {
-            return Err("Check the pairing code first.".into());
-        }
-        if !p.with(|m| Ok(m.consented()))? {
+    let step = if submit {
+        let preview = |m: &Machine| match m.offer_of(&code) {
+            Some(Some(t @ seq_peer::codes::Target::Device { .. })) => {
+                m.offered_by(&code).map(|maker| (maker, t.clone()))
+            }
+            _ => None,
+        };
+        let (device, consented) = p.with_quiet(|m| Ok((preview(m), m.consented())))?;
+        let device = device.ok_or("Check the pairing code first.")?;
+        if !consented {
             peer_acknowledge(p)?;
         }
-    }
-    let step = p.with(|m| m.redeem_start(&raw, submit, now_ms()))?;
+        // The join card fixes the return address for the maker's yes. Give the relay time to
+        // appear, then let a direct connection work even if the relay stayed down.
+        let deadline = tokio::time::Instant::now() + RELAY_LIMIT;
+        while tokio::time::Instant::now() < deadline
+            && p.with_quiet(|m| Ok(m.net.relays_on() && m.net.relay_hint() == 0))?
+        {
+            let next = tokio::time::Instant::now() + Duration::from_millis(150);
+            tokio::time::sleep_until(next.min(deadline)).await;
+        }
+        p.with(|m| {
+            if preview(m) != Some(device) {
+                return Err("Check the pairing code first.".into());
+            }
+            m.redeem_start(&raw, true, now_ms())
+        })?
+    } else {
+        p.with(|m| m.redeem_start(&raw, false, now_ms()))?
+    };
     let v = finish_redeem(p.clone(), step).await?;
     if !submit && v.get("offer").is_some() && v["offer"]["target"]["into"] != "device" {
         p.with(|m| {

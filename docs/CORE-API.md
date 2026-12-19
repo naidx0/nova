@@ -5892,7 +5892,10 @@ not parse (or is over 256 bytes) is refused "Check the invitation link or code."
 `devices_link_over_ssh` host as that row says, before anything starts or is recorded. `devices_answer`, `devices_confirm` and `devices_link_again` start them without
 it. None of them answers "not connected yet: peer chats are not started". `devices_pair` and `devices_link_over_ssh`
 made while this computer is still reaching its relay try again for up to 8 seconds, as `room.invite.create` does,
-before answering "Still reaching the relay. Try again in a moment."
+before answering "Still reaching the relay. Try again in a moment." With relays on, `devices_link` on submit waits
+up to 8 seconds for the joining computer's relay address so the first computer can send its answer back. If the
+relay remains unavailable, the request goes ahead with the available direct addresses. Checking a code never waits
+for the joining computer's relay.
 
 **On the computer the person is at.** `devices_pair`, `devices_link_over_ssh`, `peer_device_code` and `create_invite`
 (a friend code, or an invitation into `device`) make the code on the host while this computer is not the host, and show
