@@ -555,6 +555,7 @@ impl Api {
                 provider,
                 thread_id: Some(thread.to_string()),
                 project: None,
+                project_remote: None,
                 machine: None,
                 model,
                 effort,

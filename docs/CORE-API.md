@@ -609,7 +609,8 @@ blocking pool).
   `room_summary.host_device_id` or this computer if none is named. A computer missing from Devices appears as
   `Another computer`, offline.
 - A thread's project is its repository: `project_repo` of its folder's `project_key` here, or of the copy's synced
-  `project`. One git repository is one project on every computer, whatever its remote's spelling or the folder's
+  `project`. A thread started here on a linked computer's folder takes the repository that computer reported
+  (`project_remote`), else the folder's path hash. One git repository is one project on every computer, whatever its remote's spelling or the folder's
   path, so `projects` holds one `nova` with this computer's and the linked computers' threads, each naming its
   computer. `id` is `git:host/owner/repo`, `path:<hash>` (a folder with no remote: one per folder) or empty (no
   folder). `name` is the repository's last path part, a folder's name here, `Folder on <computer>` for another
@@ -675,6 +676,11 @@ or ambiguous ID cancels the request.
   @ picker supplies an entry. Removing a chip drops its entry. Missing mentions mean an empty list.
 - `V2PromptRequest.provider` is an optional provider ID. The workbench sends it with the selected model.
   A pair missing from the live registry is rejected before starting a run. Older callers can omit the provider.
+- `V2PromptRequest.project_remote: string | null` (default `null`): for a new thread on a linked computer, the
+  repository `project` is a checkout of there, `host/owner/repo` as that computer's `projects_list` reported it. It is
+  normalized like a remote URL and kept with the thread (`run_on_repo:<id>`), which is filed under `git:<it>`; text
+  that names no repository refuses the send and makes no thread. Without it the thread is filed under the folder's
+  path hash. This computer never reads another computer's folder. Ignored for this computer.
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
   run starts, checked as above. A refused mode makes no thread. Linked computers accept only the provider's default
   permission mode. A non-default pick, including one saved for a pinned thread, refuses the send before dispatch.

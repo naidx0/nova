@@ -6360,6 +6360,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(folder.clone()),
+            project_remote: None,
             machine: Some(key),
             // A model the built-in catalog names: an unknown id falls back to whichever CLI this host has installed.
             model: "claude-sonnet-4-6[1m]".into(),
@@ -13204,6 +13205,7 @@ mod tests {
             provider: None,
             thread_id: Some(copy.to_string()),
             project: None,
+            project_remote: None,
             machine: None,
             model: "claude-sonnet-4-6".into(),
             effort: "high".into(),
@@ -13718,6 +13720,7 @@ mod tests {
             provider: None,
             thread_id: None,
             project: Some(dir.path().to_string_lossy().into_owned()),
+            project_remote: None,
             machine: Some(key),
             // V2 resolves the provider from a listed model id.
             model: "gpt-6-sol".into(),
@@ -13778,6 +13781,88 @@ mod tests {
             .unwrap_err()
             .contains("permission mode"));
         assert_eq!(logs.requests("turn/start"), 1);
+    }
+
+    /// A thread started here on a linked computer's checkout is filed under the repository that computer reported.
+    /// The folder is a path there: this computer never reads it, even when the same path holds another repository here.
+    #[test]
+    fn a_thread_started_on_a_linked_checkout_carries_that_computers_repository() {
+        let net = MemNetwork::new();
+        let Pair {
+            mut home,
+            laptop,
+            mut now,
+            dir,
+            ..
+        } = paired_on_the_real_clock(&net, Some(Mode::Auto));
+        let key = home.key().to_hex();
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let (api, _) = session_app(laptop, dir.path(), vec![]);
+        for _ in 0..1500 {
+            if api
+                .devices_list()
+                .unwrap()
+                .devices
+                .iter()
+                .any(|d| d.key == key && d.online && d.agents.iter().any(|a| a.provider == "codex"))
+            {
+                break;
+            }
+            pump_pair(&api, &mut home, &mut now);
+        }
+        // The host's checkout path is, on this computer, a clone of an unrelated repository.
+        let here = tempfile::tempdir().unwrap();
+        let folder = here.path().join("nova");
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        std::fs::write(
+            folder.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:else/other.git\n",
+        )
+        .unwrap();
+        let folder = folder.to_string_lossy().into_owned();
+        let req = |text: &str, remote: Option<&str>| crate::v2_bridge::V2PromptRequest {
+            mentions: vec![],
+            provider: None,
+            thread_id: None,
+            project: Some(folder.clone()),
+            project_remote: remote.map(str::to_string),
+            machine: Some(key.clone()),
+            model: "gpt-6-sol".into(),
+            effort: "high".into(),
+            text: text.into(),
+            worktree: false,
+            permission_mode: None,
+        };
+        let refused = api.v2_send_prompt(req("not a repository", Some("nova")));
+        assert!(
+            refused.is_err(),
+            "a malformed repository was kept: {refused:?}"
+        );
+        assert!(
+            api.list_threads().unwrap().is_empty(),
+            "a refused send made a thread"
+        );
+
+        let reported = api
+            .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Nova")))
+            .unwrap();
+        let unreported = api
+            .v2_send_prompt(req("no repository reported", None))
+            .unwrap();
+        let snap = api.v2_workbench_snapshot().unwrap();
+        let row = |id: &str| snap.threads.iter().find(|t| t.id == id).unwrap().clone();
+        let (reported, unreported) = (row(&reported), row(&unreported));
+        assert_eq!(
+            (reported.repo.as_str(), reported.workspace.as_str()),
+            ("git:github.com/acme/nova", "nova"),
+            "the host's repository, not this computer's reading of the host's path"
+        );
+        assert_eq!(reported.machine_key.as_deref(), Some(key.as_str()));
+        assert!(
+            unreported.repo.starts_with("path:"),
+            "a host path is never read here: {}",
+            unreported.repo
+        );
     }
 
     #[test]
