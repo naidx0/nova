@@ -2065,15 +2065,25 @@ fn lean_tool(mut t: rmcp::model::Tool) -> rmcp::model::Tool {
     t
 }
 
-/// The two cards a run lists in place of its browser and research tools. `find_tools` is answered
+/// The two cards a run lists in place of its deferred tools. `find_tools` is answered
 /// from the hidden cards and `use_tool` is rewritten to the real call, both in `call_tool`; the deferred tools stay
 /// callable by name. The cards are leaner than [`sequence_core::toolsearch::cards`]'s (no name preview: finding
 /// them is what `find_tools` is for).
-fn defer_pair() -> Vec<rmcp::model::Tool> {
+fn defer_pair(caps: Caps) -> Vec<rmcp::model::Tool> {
+    let categories = [
+        (caps.browser, "browser"),
+        (caps.preview, "build preview"),
+        (caps.actions, "project actions"),
+        (caps.research, "research via Parallax and Witness"),
+    ]
+    .into_iter()
+    .filter_map(|(enabled, label)| enabled.then_some(label))
+    .collect::<Vec<_>>()
+    .join(", ");
     let text = |d: &str| json!({"type": "string", "description": d});
     [
         json!({"name": sequence_core::toolsearch::FIND,
-            "description": "Find available browser, build preview, project action or research tools (Parallax, Witness) by task. Call a match with use_tool.",
+            "description": format!("Find tools by task ({categories}). Call a match with use_tool."),
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "required": ["query"],
                 "properties": {"query": text("What you want to do, in a few words")}}}),
@@ -2236,7 +2246,7 @@ impl HarnessServer {
             caps,
         ) {
             own.retain(|t| !deferred(&t.name));
-            own.extend(defer_pair());
+            own.extend(defer_pair(caps));
         }
         own.into_iter()
             .chain(
