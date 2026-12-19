@@ -687,6 +687,7 @@ test("unreported offers and a missing host never borrow local or namesake provid
   await page.locator(".threadLink").getByText("Unlisted", { exact: true }).click();
   await page.locator("header").getByText("Unlisted", { exact: true }).waitFor();
   await box.fill("Still here");
+  await page.getByText("Birch is unavailable.", { exact: true }).waitFor({ timeout: 3000 });
   await box.press("Enter");
   assert.ok(await page.locator(".composer .send").isDisabled());
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
