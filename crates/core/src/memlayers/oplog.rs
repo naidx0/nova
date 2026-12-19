@@ -625,6 +625,29 @@ fn dm_pilot(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String
         .filter(|v| !v.is_empty()))
 }
 
+/// Resolve Git once per folder assignment. Memory's stable uid may predate the checkout.
+fn thread_project_key(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    let cached: Option<String> = c
+        .prepare_cached("SELECT project FROM sync_thread_project WHERE id=?1")?
+        .query_row([id], |r| r.get(0))
+        .optional()?;
+    if cached.is_some() {
+        return Ok(cached);
+    }
+    let folder: Option<String> = c
+        .prepare_cached("SELECT project FROM threads WHERE id=?1")?
+        .query_row([id], |r| r.get(0))?;
+    let Some(folder) = folder.filter(|f| !f.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let key = project_key(&folder);
+    c.execute(
+        "INSERT INTO sync_thread_project(id,project) VALUES(?1,?2)",
+        params![id, key],
+    )?;
+    Ok(Some(key))
+}
+
 /// Thread `id` as its `thread` op carries it; `None` for a thread that is gone or imported (read-only, never synced).
 fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<ThreadBody>> {
     type Row = (
@@ -710,18 +733,7 @@ fn thread_body(c: &rusqlite::Connection, id: i64) -> rusqlite::Result<Option<Thr
     let (origin, project) = match (&dm, owner) {
         (Some(_), _) | (None, Some((_, _, true))) => (None, None),
         (None, Some((device, project, false))) => (Some(device), project),
-        (None, None) => {
-            let folder: Option<String> =
-                c.query_row("SELECT project FROM threads WHERE id=?1", [id], |r| {
-                    r.get(0)
-                })?;
-            let scope = crate::matememory::project_scope(folder.as_deref());
-            let project = match scope {
-                Some(s) => Some(uid_of(c, "project", &s)?),
-                None => None,
-            };
-            (Some(device(c)?), project)
-        }
+        (None, None) => (Some(device(c)?), thread_project_key(c, id)?),
     };
     Ok(Some(ThreadBody {
         title,
