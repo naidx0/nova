@@ -256,7 +256,7 @@ try {
         await page.locator('.overview[data-drawer="open"]').waitFor();
         await page.waitForTimeout(550);
       }
-      if ((name === "picker" || name === "models") && !(await page.locator(".picker").isVisible())) {
+      if ((name === "picker" || name === "picker-speed" || name === "models") && !(await page.locator(".picker").isVisible())) {
         await page.locator(".model").click();
         await page.locator(".effortTrack").waitFor();
         if (name === "models") {
@@ -436,6 +436,40 @@ try {
   assert.match(resting, /^Permissions: /);
   assert.equal(await page.locator(".composeBar [aria-label^=Permissions], .composeBar .modePick").count(), 0);
   await snap("picker");
+  // Speeds come from the CLI: until its models are refreshed the picker offers none. After Settings, Providers,
+  // Refresh models, the model's CLI advertises fast mode, so Speed lists Default (its own) and Fast under the slider;
+  // a pick is kept for that model on this computer, and Default takes it back.
+  assert.equal(await page.getByRole("radiogroup", { name: "Speed" }).count(), 0, "no speeds before discovery");
+  await page.keyboard.press("Escape");
+  await page.locator(".picker").waitFor({ state: "detached" });
+  await click("Settings");
+  await page.locator(".sheet nav").getByRole("button", { name: "Providers", exact: true }).click();
+  await page.getByRole("button", { name: "Refresh models" }).click();
+  await page.getByText(/models from \d+ CLIs?/).waitFor();
+  await click("Close settings");
+  await page.locator(".model").click();
+  await page.locator(".effortTrack").waitFor();
+  const speedGroup = page.getByRole("radiogroup", { name: "Speed" });
+  const speeds = speedGroup.getByRole("radio");
+  assert.deepEqual(
+    await speeds.evaluateAll((radios) => radios.map((r) => r.querySelector(".truncate").textContent)),
+    ["Default", "Fast"],
+  );
+  assert.equal(await speeds.first().getAttribute("aria-checked"), "true");
+  const pick = (await call("models")).defaults.default;
+  await speeds.last().click();
+  await page.waitForFunction(
+    async (key) => (await window.nova.call("models")).defaults.speeds?.[key] === "fast",
+    pick.provider + "/" + pick.model,
+  );
+  await page.locator('.speedSlots [aria-checked="true"]', { hasText: "Fast" }).waitFor();
+  await snap("picker-speed");
+  if (!(await page.locator(".picker").isVisible())) await page.locator(".model").click();
+  await speeds.first().click();
+  await page.waitForFunction(
+    async (key) => !(await window.nova.call("models")).defaults.speeds?.[key],
+    pick.provider + "/" + pick.model,
+  );
   await page.keyboard.press("Escape");
   await page.locator(".picker").waitFor({ state: "detached" });
   // Shift+Tab in the chat box opens the picker on the provider's own modes, one slot each; there it steps.
