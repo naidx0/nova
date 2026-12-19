@@ -204,9 +204,10 @@ test("one name per colour: no Good Company leftovers, and done and failed have o
     assert.ok(!(t in light) && !(t in dark), `theme.css still declares ${t}`);
     assert.ok(!new RegExp(`var\\(${t}\\)`).test(CSS), `theme.css still reads ${t}`);
   }
-  // Generated pages (genui.tsx) read --ok and --bad, so they stay, as the status tokens themselves.
+  // Generated pages (genui.tsx) read --ok and --bad, so they stay, with the status text colours' values. They are
+  // literal, not var() aliases, because scripts/v2-checks.mjs compares theme.css with the contract by value.
   for (const set of [light, dark]) {
-    assert.equal(set["--ok"], "var(--add-text)");
-    assert.equal(set["--bad"], "var(--del-text)");
+    assert.equal(set["--ok"], set["--add-text"]);
+    assert.equal(set["--bad"], set["--del-text"]);
   }
 });
