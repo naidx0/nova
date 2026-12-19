@@ -4718,7 +4718,7 @@ export function ProviderSettings({
   const [notice, show] = useState("");
   const [error, fail] = useState("");
   const [name, rename] = useState("");
-  const login = useRef("");
+  const login = useRef<{ request: string; id: string; adding: boolean } | undefined>(undefined);
   // The name the person gave the account being added, applied once it is connected.
   const naming = useRef("");
   naming.current = name.trim();
@@ -4735,7 +4735,7 @@ export function ProviderSettings({
     rename("");
     update(undefined);
     checked(undefined);
-    login.current = "";
+    login.current = undefined;
     fail("");
   };
   async function run(label: string, action: () => Promise<void>) {
@@ -4770,14 +4770,21 @@ export function ProviderSettings({
         if (
           topic !== "accounts://connect" ||
           !login.current ||
-          payload.id !== login.current
+          payload.id !== login.current.id ||
+          payload.request !== login.current.request
         )
           return;
         const step = payload.progress;
-        if (step.step === "connected") void connected(step.account_id);
-        else if (step.step === "failed") {
+        if (step.step === "connected") {
+          const { request, adding } = login.current;
+          login.current = undefined;
+          void run("Connecting", async () => {
+            if (adding) await rpc("accounts_confirm_login", { account_id: step.account_id, request });
+            await connected(step.account_id);
+          });
+        } else if (step.step === "failed") {
           fail(step.reason || "Sign-in failed.");
-          login.current = "";
+          login.current = undefined;
           update(undefined);
         } else update(step);
       }),
@@ -4787,12 +4794,13 @@ export function ProviderSettings({
     pick(provider);
     openProvider(provider);
     add(true);
-    login.current = account_id || provider;
+    const request = crypto.randomUUID();
+    login.current = { request, id: account_id || provider, adding: !account_id };
     run("Starting sign-in", async () => {
       update(undefined);
-      if (account_id) await rpc("accounts_sign_in_again", { account_id });
-      else if (own) await rpc("accounts_connect_own", { provider });
-      else await rpc("accounts_connect", { provider });
+      if (account_id) await rpc("accounts_sign_in_again", { account_id, request });
+      else if (own) await rpc("accounts_connect_own", { provider, request });
+      else await rpc("accounts_connect", { provider, request });
     });
   }
   function check(kind: string) {

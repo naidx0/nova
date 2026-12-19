@@ -1120,9 +1120,10 @@ export interface DesktopRpc {
     ),
     Account,
   ];
-  accounts_connect: [{ provider: string }, null];
-  accounts_connect_own: [{ provider: string }, null];
-  accounts_sign_in_again: [{ account_id: string }, null];
+  accounts_connect: [{ provider: string; request: string }, null];
+  accounts_connect_own: [{ provider: string; request: string }, null];
+  accounts_confirm_login: [{ account_id: string; request: string }, null];
+  accounts_sign_in_again: [{ account_id: string; request: string }, null];
   accounts_read_plans: [NoArgs, number];
   accounts_pin: [{ thread: string; account_id: string }, Pin];
   accounts_pinned: [{ thread: string }, Pin | null];
