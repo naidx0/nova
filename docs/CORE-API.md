@@ -5782,9 +5782,11 @@ gets nothing more from the next pass on, and its watches end then, not at its ne
 
 In the app, boot attaches the run engine to the channel (`EnvHandle::attach(Side::of(&live))`): its taps feed the runs
 the person's other computers watch, and the window's events take what this computer watches. Every computer watches
-each other's shell. A window holds `EnvHandle::watch_thread(copy)` (a `ThreadWatch`, dropped to stop) while it shows a
-copy of a thread another computer runs, and lets it go when the route leaves that thread or the window closes
-(`EnvHandle::watching()` counts the holds; the holds on one copy share one watch). The run's events reach the window as
+each other's shell. `EnvHandle::watch_thread(copy)` returns a window's hold on a copy (`ThreadWatch`, dropped to stop).
+`EnvHandle::watching()` counts holds on all copies. Holds on one copy share one watch. The channel sends the thread
+uid and message cursor only once a thread operation confirms the owner and its key is known. A message writer's key
+alone is insufficient. On `EnvHandle::synced`, the channel retries pending holds and stops watching a former owner
+before starting a watch with the new owner. The run's events reach the window as
 `thread://event { thread_id: copy, event }`, as a run here does; the run's end is held until the device sync brings the
 run's messages (at most `HOLD_MS`, 10 s; the channel looks again when the sync brings rows, `EnvHandle::synced`), so the
 thread read again at the end shows them. A thread opened mid-turn, or
