@@ -4,7 +4,7 @@ import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
 import { Follow, Pending, ProjectFiles, Visual, visualFence, type ProjectFileList } from "./message";
 import { reasons, titleOf } from "./inline_ui";
-import { linkedFile, resolveFileRef } from "./file_ref";
+import { fileUrlOrDrive, linkedFile, resolveFileRef } from "./file_ref";
 import { formatOf, linkFace } from "./link_face";
 import { marks } from "./file_marks";
 // Loaded with the renderer after the first paint, so a remote thread's pictures and artifact opener need no chunk of
@@ -194,7 +194,7 @@ function InlineCode({ className, children }: React.PropsWithChildren<{ className
 }
 // A `file:` URL or a drive-letter path names a file for Link to open (the window itself never navigates); every other
 // scheme keeps react-markdown's own allow list.
-const keepUrl = (url: string) => (/^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url));
+const keepUrl = (url: string) => (fileUrlOrDrive.test(url) ? url : defaultUrlTransform(url));
 const plugins = [gfm],
   components = {
     pre: Code,

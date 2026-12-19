@@ -165,3 +165,21 @@ test("a file link keeps its target through Markdown, and any other scheme is sti
   assert.match(html("[sweep](<results/sweep results.md>)"), /<a href="results\/sweep%20results.md"/);
   assert.match(html("[x](javascript:alert(1))"), /<a href=""/);
 });
+
+test("a Windows path with backslashes keeps its destination and line through Markdown", () => {
+  const path = "C:\\dev\\proj\\src\\app.ts";
+  const target = path + "#L7";
+  const html = renderToStaticMarkup(
+    <ProjectFiles.Provider value={{ list: files, root, open() {} }}>
+      <Reply text={"[" + target + "](" + target + ")"} />
+    </ProjectFiles.Provider>,
+  );
+  const href = html.match(/<a href="([^"]+)"/)?.[1];
+  assert.ok(href, html);
+  assert.equal(decodeURIComponent(href), target);
+  assert.ok(html.includes('title="' + path + ':7"'), html);
+  assert.match(html, /data-mark="code"/);
+  assert.equal(html.replace(/<[^>]+>/g, ""), "app.ts:7");
+  assert.deepEqual(clicked(href), { followed: [], opened: [["src/app.ts", 7]] });
+  assert.match(renderToStaticMarkup(<Reply text={"[x](custom:\\dev\\app.ts#L7)"} />), /<a href=""/);
+});

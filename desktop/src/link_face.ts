@@ -2,7 +2,7 @@
 // its format, a file outside the project as unavailable, and a web link whose words name another host with the host it
 // really opens. Drawing only: where a click goes stays `openLink`'s (markdown.tsx).
 import { fileKind, type FileKind } from "./file_kind";
-import { linkedFile } from "./file_ref";
+import { fileUrlOrDrive, linkedFile } from "./file_ref";
 import type { ProjectFileList } from "./message_base";
 
 export type Format = "markdown" | "code" | "image" | "pdf" | "table" | "json" | "notebook" | "video" | "audio" | "file" | "folder";
@@ -28,7 +28,7 @@ export function formatOf(path: string): Format {
 
 export function linkFace(href: string, text: string | undefined, files: ProjectFileList | null): Face | null {
   if (/^https?:\/\//i.test(href)) return webFace(href, text);
-  if (!href || /^[#?]/.test(href) || (/^[a-z][a-z\d+.-]*:/i.test(href) && !/^(?:file:|[a-z]:[\\/])/i.test(href))) return null;
+  if (!href || /^[#?]/.test(href) || (/^[a-z][a-z\d+.-]*:/i.test(href) && !fileUrlOrDrive.test(href))) return null;
   return fileFace(href, text, files);
 }
 
