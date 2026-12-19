@@ -226,7 +226,10 @@ const TurnSection = memo(function TurnSection({
   });
   const selected = launchers?.find(({ artifact }) => artifact.id === preview?.id);
   const waiting = active && !conversation ? waitingOn(turn, agents) : [];
+  // A steer ends the lead's turn, but its side threads can outlive it.
+  const independent = !conversation && !waiting.length ? agents.filter(a => a.running) : [];
   const command = active && !conversation && !waiting.length ? runningCommand(turn) : undefined;
+  const details = (id: string) => open({ tool: "Side thread", name: id });
   const authors = conversation ? rows.filter((m, i) =>
     m.kind === "text" && m.role !== "user" &&
     (rows[i - 1]?.kind !== "text" || rows[i - 1]?.role === "user" ||
@@ -245,7 +248,7 @@ const TurnSection = memo(function TurnSection({
         active={active}
         writing={!!reply.length}
         waiting={waiting.length || command ? (
-          <WaitingOn agents={waiting} command={command} details={(id) => open({ tool: "Side thread", name: id })}
+          <WaitingOn agents={waiting} command={command} details={details}
             stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
         ) : undefined}
         seconds={Math.max(
@@ -306,6 +309,9 @@ const TurnSection = memo(function TurnSection({
         data={preview?.path && selected.page ? { ...selected.saved, pagePath: preview.path }
           : preview?.stored ? selected.saved : selected.data} />}
       {switches && <Switches turn={turn} all={shown} late />}
+      {!!independent.length && (
+        <WaitingOn agents={independent} independent details={details} stop={stopAgents} stopThread={stopAgent} />
+      )}
     </>
   );
 });
