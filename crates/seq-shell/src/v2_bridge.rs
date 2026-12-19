@@ -1211,7 +1211,8 @@ impl Api {
                 .filter(|k| !k.is_empty());
             let owner = owners.get(&t.id);
             let target = match owner {
-                Some(o) => o.key.as_deref(),
+                Some(o) if o.confirmed => o.key.as_deref(),
+                Some(_) => None,
                 None => host.or(pin),
             };
             let (machine_name, machine_transport) =
