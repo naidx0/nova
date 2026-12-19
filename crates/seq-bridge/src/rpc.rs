@@ -440,7 +440,19 @@ pub fn dispatch(
         "action" => {
             json!(api.v2_thread_action(s("thread")?, from_value(p["action"].clone()).map_err(e)?)?)
         }
-        "access" => json!(api.v2_permission_modes(thread, s("model")?, s("provider").ok())?),
+        "access" => {
+            let app = Arc::clone(api);
+            json!(api.v2_permission_modes(
+                thread,
+                s("model")?,
+                s("provider").ok(),
+                move |agent| {
+                    Ok(views::refresh_providers(&app, None)?
+                        .iter()
+                        .any(|id| id == agent))
+                }
+            )?)
+        }
         "mode" => json!(api.v2_set_permission_mode(
             s("thread")?,
             s("model")?,
@@ -1064,6 +1076,88 @@ mod tests {
         };
         assert_eq!(read(own).unwrap(), "draft");
         assert!(read(other).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn access_probes_a_detected_acp_cli_only_after_add() {
+        use crate::{
+            boot,
+            room_tests::{call, fake_bin},
+        };
+        use std::{
+            fs,
+            os::unix::fs::{symlink, PermissionsExt},
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let cli = dir.join("agy");
+        let log = dir.join("agy.log");
+        fs::write(&log, "").unwrap();
+        // Count every launch, including the version check before the ACP handshake.
+        symlink(fake_bin("fake-acp"), dir.join("agy.fake")).unwrap();
+        fs::write(
+            &cli,
+            r#"#!/bin/sh
+echo "$*" >> "$0.log"
+export FAKE_ACP_MODES=1 FAKE_ACP_CALLS="$0.log"
+exec "$0.fake" "$@"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = dir.to_str().unwrap().to_owned();
+        let mut registry = sequence_core::providers::builtin_registry();
+        registry.providers.retain(|p| p.id == "antigravity");
+        let app = boot::boot_with_seqd(
+            boot::open_store(boot::Paths {
+                store: dir.join("app"),
+                data: dir.join("data"),
+                home: dir.to_owned(),
+                guard_id: None,
+            })
+            .unwrap(),
+            Some(Box::new(move || {
+                sequence_core::detect::detect_in(&registry, &path)
+            })),
+            None,
+            dir.join("seqd"),
+            false,
+        )
+        .unwrap();
+        let access = |args| call(&app, "access", args).unwrap();
+        let save = |hidden| {
+            call(
+                &app,
+                "settings.save",
+                json!({"patch":{"added":["antigravity"],"hidden":[hidden]}}),
+            )
+            .unwrap()
+        };
+        let launches = || fs::read_to_string(&log).unwrap();
+        let fresh = access(json!({"model":"antigravity"}));
+        assert_eq!(launches(), "");
+        assert!(fresh.is_null());
+        save("removed:antigravity");
+        let args = json!({"model":"auto","provider":"antigravity"});
+        let removed = access(args.clone());
+        assert_eq!(launches(), "");
+        assert!(removed.is_null());
+        // Unreadable choices fail closed without affecting static modes.
+        app.api
+            .store
+            .lock()
+            .unwrap()
+            .set_kv("desktop.preferences", r#"{"added":true}"#)
+            .unwrap();
+        assert!(call(&app, "access", args.clone()).is_err());
+        assert_eq!(access(json!({"model":"codex"}))["selected"], "full-access");
+        assert_eq!(launches(), "");
+        // Hiding just the picker row still permits discovery.
+        save("antigravity");
+        assert_eq!(access(args)["selected"], "code");
+        assert_eq!(launches(), "--version\nacp\ninitialize\nsession/new\n");
     }
 
     /// `access` and `mode` take the composer's provider: a model id another agent also lists (`auto`) reads and keeps

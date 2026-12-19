@@ -1687,13 +1687,14 @@ impl Api {
 
     /// The permission modes the composer offers for `thread_id` (none: a new thread) on `provider` and `model`: the
     /// modes of `provider`, else of the agent that model runs on, or the thread's own agent when `model` names none, and
-    /// the thread's pick when it is that agent's. Read off the UI thread. `None`: the agent offers none (Pi, an ACP agent
-    /// that has not started here yet).
+    /// the thread's pick when it is that agent's. Read off the UI thread. `None` when no modes are available.
+    /// Only unknown ACP modes need the caller's permission to start discovery.
     pub fn v2_permission_modes(
         &self,
         thread_id: Option<String>,
         model: String,
         provider: Option<String>,
+        can_probe: impl FnOnce(&str) -> R<bool> + Send + 'static,
     ) -> R<Option<V2PermissionModes>> {
         let tid = thread_id
             .as_deref()
@@ -1723,8 +1724,12 @@ impl Api {
                 }
                 None => (picked_agent(&reg, provider.as_deref(), &model, None), None),
             };
-            let modes = seq_providers::modes::provider_modes(&agent)
-                .or_else(|| crate::provider_status::acp_modes_before_first_run(live, &agent));
+            let modes = match seq_providers::modes::provider_modes(&agent) {
+                None if seq_providers::acp_args(&agent).is_some() && can_probe(&agent)? => {
+                    crate::provider_status::acp_modes_before_first_run(live, &agent)
+                }
+                known => known,
+            };
             Ok(modes.map(|m| {
                 let selected = picked
                     .filter(|(p, mode)| *p == agent && m.has(mode))
@@ -2782,7 +2787,7 @@ mod tests {
             .create_thread("Fix the rail", "codex", None)
             .unwrap();
         let read = |model: &str| {
-            api.v2_permission_modes(Some(tid.to_string()), model.into(), None)
+            api.v2_permission_modes(Some(tid.to_string()), model.into(), None, |_| Ok(true))
                 .unwrap()
                 .expect("Codex and Claude offer modes")
         };
@@ -2819,7 +2824,7 @@ mod tests {
             "a refused pick changes nothing"
         );
         let fresh = api
-            .v2_permission_modes(None, "claude".into(), None)
+            .v2_permission_modes(None, "claude".into(), None, |_| Ok(true))
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2827,7 +2832,7 @@ mod tests {
             "a new thread starts full auto"
         );
         assert!(api
-            .v2_permission_modes(Some("999".into()), "claude".into(), None)
+            .v2_permission_modes(Some("999".into()), "claude".into(), None, |_| Ok(true))
             .is_err());
         assert!(api
             .v2_set_permission_mode("999".into(), "claude".into(), "plan".into(), None)
@@ -2842,7 +2847,7 @@ mod tests {
     fn the_composers_provider_picks_the_agent_when_its_model_names_another() {
         let api = test_api();
         let fresh = api
-            .v2_permission_modes(None, "auto".into(), Some("codex".into()))
+            .v2_permission_modes(None, "auto".into(), Some("codex".into()), |_| Ok(true))
             .unwrap()
             .expect("Codex offers modes");
         assert_eq!(
@@ -2881,7 +2886,12 @@ mod tests {
             Some(("codex".into(), "read-only".into()))
         );
         let picked = api
-            .v2_permission_modes(Some(tid.to_string()), "auto".into(), Some("codex".into()))
+            .v2_permission_modes(
+                Some(tid.to_string()),
+                "auto".into(),
+                Some("codex".into()),
+                |_| Ok(true),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2889,10 +2899,12 @@ mod tests {
             ("codex", "read-only")
         );
         let by_model = |provider: Option<&str>| {
-            api.v2_permission_modes(None, "claude".into(), provider.map(Into::into))
-                .unwrap()
-                .unwrap()
-                .provider
+            api.v2_permission_modes(None, "claude".into(), provider.map(Into::into), |_| {
+                Ok(true)
+            })
+            .unwrap()
+            .unwrap()
+            .provider
         };
         assert_eq!(by_model(None), "claude", "no provider: the model picks");
         assert_eq!(by_model(Some(" ")), "claude", "a blank provider is none");

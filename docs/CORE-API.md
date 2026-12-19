@@ -636,7 +636,11 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
   names (a provider id or one of its models), else the thread's own; `null` when it offers none. A model id can name
   another agent's model (Grok's and Cursor's `auto`), so the composer passes its provider, as `V2PromptRequest` does
   (the desktop bridge's `access` and `mode` take an optional `provider`; a blank one is none). Read off the UI thread.
-  An unknown thread is `thread {id} not found`.
+  The Rust caller supplies `can_probe` for the resolved agent. This decision is separate from the JSON request.
+  Desktop `access` returns static and already advertised modes without starting a CLI. For an ACP agent whose modes
+  are unknown, it checks the same providers as `models_refresh` before even reading the CLI version. Adding the
+  provider or explicitly configuring an account allows discovery. A removed or merely detected provider returns
+  `null` without a launch, leaving the first probe available after Add. An unknown thread is `thread {id} not found`.
 - `v2_set_permission_mode(thread_id, model, mode, provider) -> ()`: keeps `mode` for the thread with that agent
   (`Store::set_thread_permission_mode`, the `thread.permission_mode.<id>` key); its next run starts in it. A mode the
   agent does not offer is `<agent> has no permission mode called <mode>.` and changes nothing.
