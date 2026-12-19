@@ -1035,10 +1035,16 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         let api = crate::tests::file_api(&root);
         let bin = root.join("bin");
-        let package = root.join(if mode == "local" {
-            "project/node_modules/@openai/codex"
-        } else {
-            "lib/node_modules/@openai/codex"
+        let package = root.join(match mode {
+            "local" => "project/node_modules/@openai/codex",
+            "pnpm" => "project/node_modules/.pnpm/codex/node_modules/@openai/codex",
+            "bun" => "project/.bun/node_modules/@openai/codex",
+            "volta" => "project/.volta/bin",
+            "brew" => "project/Caskroom/codex",
+            "scoop" => "project/scoop/apps/codex",
+            "winget" => "project/WinGet/Packages/codex",
+            "other-prefix" => "project/lib/node_modules/@openai/codex",
+            _ => "lib/node_modules/@openai/codex",
         });
         fs::create_dir_all(&package).unwrap();
         fs::create_dir(&bin).unwrap();
@@ -1050,7 +1056,15 @@ mod tests {
             .unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         };
-        fs::write(root.join("version"), "0.190.0").unwrap();
+        let old = match mode {
+            "prerelease" => "0.201.0-beta.1",
+            "current" => "0.200.0",
+            _ => "0.190.0",
+        };
+        fs::write(root.join("version"), old).unwrap();
+        for manager in ["pnpm", "bun", "volta", "brew", "scoop", "winget"] {
+            script(bin.join(manager), r#"echo "$*" >> calls"#);
+        }
         script(bin.join("seq-test-runtime"), "cat version");
         script(
             package.join("cli"),
@@ -1069,6 +1083,7 @@ mod tests {
 echo "$*" >> calls
 [ "$NPM_CONFIG_PREFIX" = "$PWD" ] || exit 2
 case "$*" in
+  *@latest) echo 0.200.0 > version ;;
   *@0.190.0) [ "{mode}" != "unrestorable" ] || exit 1; echo 0.190.0 > version ;;
   *) echo {mode} > version ;;
 esac"#
@@ -1092,20 +1107,31 @@ esac"#
             }),
         );
         assert!(api.live.set(live).is_ok());
-        api.clis()
-            .unwrap()
-            .latest_cached(
-                &seq_clis::Sources {
-                    http: &FoundHttp,
-                    registry: "http://npm",
-                    github: "http://gh",
-                },
-                "codex",
-                1,
-            )
-            .unwrap();
-        assert!(api.cli_updates().await.unwrap()[0].available);
+        if mode != "uncached" {
+            api.clis()
+                .unwrap()
+                .latest_cached(
+                    &seq_clis::Sources {
+                        http: &FoundHttp,
+                        registry: "http://npm",
+                        github: "http://gh",
+                    },
+                    "codex",
+                    1,
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            api.cli_updates().await.unwrap()[0].available,
+            old == "0.190.0" && mode != "uncached"
+        );
         let result = api.cli_update("codex".into()).await;
+        if !matches!(mode, "broken" | "unrestorable") {
+            assert!(
+                api.clis().unwrap().pinned("codex").unwrap().is_none(),
+                "{mode}: {result:?}"
+            );
+        }
         let row = api.cli_updates().await.unwrap().remove(0);
         (
             result,
@@ -1167,6 +1193,82 @@ esac"#
         assert!(calls.is_empty(), "{calls}");
         assert!(result.unwrap_err().contains("installer"));
         assert_eq!(row.version.as_deref(), Some("0.190.0"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_rejects_local_pnpm_before_install_or_rollback() {
+        let (result, row, calls) = settings_update("pnpm").await;
+        assert!(calls.is_empty(), "{calls}");
+        assert!(result.unwrap_err().contains("installer"));
+        assert_eq!(row.version.as_deref(), Some("0.190.0"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_rejects_ambiguous_manager_paths() {
+        for mode in ["other-prefix", "bun", "volta", "brew", "scoop", "winget"] {
+            let (result, row, calls) = settings_update(mode).await;
+            assert!(calls.is_empty(), "{mode}: {calls}");
+            assert!(result.unwrap_err().contains("installer"), "{mode}");
+            assert_eq!(row.version.as_deref(), Some("0.190.0"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn settings_update_never_falls_back_to_latest() {
+        for (mode, old) in [
+            ("prerelease", "0.201.0-beta.1"),
+            ("uncached", "0.190.0"),
+            ("current", "0.200.0"),
+        ] {
+            let (result, row, calls) = settings_update(mode).await;
+            assert!(calls.is_empty(), "{mode}: {calls}");
+            assert!(result.is_err());
+            assert_eq!(row.version.as_deref(), Some(old));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_update_stops_when_the_first_version_probe_times_out() {
+        let (program, marker) = versioned_cli("timeout");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nif [ ! -e '{}' ]; then exec sleep 10; fi\necho 1.0.0\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        let clis = seq_clis::Clis::memory().unwrap();
+        clis.latest_cached(
+            &seq_clis::Sources {
+                http: &FoundHttp,
+                registry: "http://npm",
+                github: "http://gh",
+            },
+            "claude",
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            clis.latest_known("claude").unwrap().as_deref(),
+            Some("2.1.9")
+        );
+        let mut events = vec![];
+        let result = cli_update_run(
+            "claude",
+            &program,
+            &["touch".into(), marker.to_string_lossy().into_owned()],
+            &clis,
+            std::time::Duration::from_millis(500),
+            &mut |event| events.push(event),
+        );
+        assert!(result.is_err(), "{result:?}");
+        assert!(!marker.exists());
+        assert_eq!(events[1]["state"], "failed");
     }
 
     #[test]
