@@ -102,19 +102,21 @@ impl Live {
         if let Some(slot) = slots.try_acquire(depth) {
             return Ok(slot);
         }
-        let prior = self
-            .store
-            .guard()
-            .thread(thread_id)
-            .ok()
-            .flatten()
-            .map(|t| t.status);
+        let (prior, uid) = {
+            let s = self.store.guard();
+            let prior = s.thread(thread_id).ok().flatten().map(|t| t.status);
+            let uid = s.thread_uid(thread_id)?;
+            let _ = s.set_status(thread_id, "queued");
+            (prior, uid)
+        };
         let restore = |live: &Live| {
             if let Some(status) = prior.as_deref() {
-                let _ = live.store.guard().set_status(thread_id, status);
+                let s = live.store.guard();
+                if s.thread_uid(thread_id).is_ok_and(|current| current == uid) {
+                    let _ = s.set_status(thread_id, status);
+                }
             }
         };
-        let _ = self.store.guard().set_status(thread_id, "queued");
         let notify = || {
             let _ = self.events.send(
                 "thread://agent_slot",

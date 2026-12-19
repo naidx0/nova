@@ -1630,18 +1630,21 @@ pub(crate) fn vet_placed_open(
     store: &Mutex<sequence_core::Store>,
     thread: i64,
     cwd: &Path,
+    expected_reply: Option<&str>,
 ) -> Result<(), String> {
-    let s = store.lock().unwrap();
+    let s = store.lock().map_err(crate::e)?;
     match s.placed_run(thread) {
+        Ok(false) if expected_reply.is_some() => Err("The original thread is unavailable.".into()),
         Ok(false) => Ok(()),
         Ok(true) => {
             // A slot or a usage limit may have kept this reply waiting while the checkout changed.
-            if let Some(mark) = s
+            let actual = s
                 .kv(&sequence_core::store::placed_run_key(thread))
-                .map_err(crate::e)?
-                .as_deref()
-                .and_then(|v| v.strip_prefix(REPLY_MARK))
-            {
+                .map_err(crate::e)?;
+            if expected_reply.is_some() && expected_reply != actual.as_deref() {
+                return Err("The original thread is unavailable.".into());
+            }
+            if let Some(mark) = actual.as_deref().and_then(|v| v.strip_prefix(REPLY_MARK)) {
                 let (local, uid) = mark
                     .split_once('/')
                     .ok_or("The original thread is unavailable.")?;
@@ -1671,22 +1674,26 @@ pub(crate) fn vet_placed_open(
 
 const REPLY_MARK: &str = "reply:";
 
+pub(crate) fn reply_mark(env: &seq_peer::PilotEnvelope) -> R<String> {
+    let uid = env
+        .origin_thread_uid
+        .as_deref()
+        .ok_or("The original thread is unavailable.")?;
+    Ok(format!("{REPLY_MARK}{}/{uid}", env.target_key.to_hex()))
+}
+
 /// Marks `thread`'s current run as placed or not (`Store::set_placed_run`): `start_run` sets it for a placed run and
 /// removes it for one that is not, and it outlasts a restart, so the resume after a usage limit is covered too
 /// ([`vet_placed_open`]).
 fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, req: &RunRequest) -> R<()> {
     let s = store.lock().map_err(crate::e)?;
     if let Some(env) = req.continuation() {
-        let uid = env
-            .origin_thread_uid
-            .as_deref()
-            .ok_or("The original thread is unavailable.")?;
-        let local = env.target_key.to_hex();
+        let mark = reply_mark(env)?;
+        if s.thread_uid(thread)? != env.origin_thread_uid {
+            return Err("The original thread is unavailable.".into());
+        }
         return s
-            .set_kv(
-                &sequence_core::store::placed_run_key(thread),
-                &format!("{REPLY_MARK}{local}/{uid}"),
-            )
+            .set_kv(&sequence_core::store::placed_run_key(thread), &mark)
             .map_err(crate::e);
     }
     s.set_placed_run(thread, req.place.folder.is_some())

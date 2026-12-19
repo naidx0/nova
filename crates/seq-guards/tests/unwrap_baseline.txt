@@ -29,7 +29,7 @@
 1 crates/seq-shell/src/node.rs
 4 crates/seq-shell/src/oauth.rs
 4 crates/seq-shell/src/peers/blob_store.rs
-18 crates/seq-shell/src/peers/commands.rs
+16 crates/seq-shell/src/peers/commands.rs
 6 crates/seq-shell/src/peers/devices.rs
 2 crates/seq-shell/src/provider_status.rs
 4 crates/seq-shell/src/providers.rs

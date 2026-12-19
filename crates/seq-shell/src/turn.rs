@@ -1348,6 +1348,7 @@ pub(crate) async fn start_checked_turn(
         .map(|c| c.run_id.clone())
         .or(supplied_run_id)
         .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let reply = remote.and_then(|req| req.continuation());
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1522,8 +1523,26 @@ pub(crate) async fn start_checked_turn(
     let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
     let chat = app.live.get().cloned().zip(path_of(&agent));
     let mut starting = None;
+    let reply_mark;
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
+        reply_mark = if let Some(env) = reply {
+            let mark = crate::peers::commands::reply_mark(env)?;
+            if s.thread_uid(thread_id)? != env.origin_thread_uid
+                || s.kv(&sequence_core::store::placed_run_key(thread_id))
+                    .map_err(e)?
+                    .as_ref()
+                    != Some(&mark)
+            {
+                return Err("The original thread is unavailable.".into());
+            }
+            Some(mark)
+        } else if resume.is_some() {
+            s.kv(&sequence_core::store::placed_run_key(thread_id))
+                .map_err(e)?
+        } else {
+            None
+        };
         if let Some(c) = resume {
             app.check_continuation(&s, thread_id, &c.run, &agent)?;
             if seat.is_none()
@@ -1823,6 +1842,9 @@ pub(crate) async fn start_checked_turn(
             // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
             bind_stop(&run_id);
+            if let Some(mark) = reply_mark {
+                lv.bind_reply(&run_id, mark);
+            }
             let opened = match lv
                 .open_chat_stoppable(
                     &agent,
@@ -1839,6 +1861,19 @@ pub(crate) async fn start_checked_turn(
                 .await
             {
                 Ok(opened) => opened,
+                Err(error)
+                    if reply.is_some_and(|env| {
+                        app.store
+                            .lock()
+                            .ok()
+                            .and_then(|s| s.thread_uid(thread_id).ok().flatten())
+                            != env.origin_thread_uid
+                    }) =>
+                {
+                    // Do not settle the deleted turn into a new thread with the same number.
+                    app.runs.finish(&run_id);
+                    return Err(error);
+                }
                 Err(error) if error == live::OPEN_STOPPED => {
                     if handing.is_some() {
                         context_handoff::unsent(

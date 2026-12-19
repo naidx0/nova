@@ -13281,8 +13281,8 @@ mod tests {
             assert_eq!(starts, &projects[..(i + 1).min(projects.len())]);
             if i < projects.len() {
                 use super::super::commands::vet_placed_open;
-                assert!(vet_placed_open(&desktop.store, id, &projects[i]).is_ok());
-                assert!(vet_placed_open(&desktop.store, id, &projects[1 - i]).is_err());
+                assert!(vet_placed_open(&desktop.store, id, &projects[i], None).is_ok());
+                assert!(vet_placed_open(&desktop.store, id, &projects[1 - i], None).is_err());
                 // Keep the same UID and folder. A pin or archive while waiting for a slot must still stop the run.
                 let pin = |value: &str| {
                     desktop
@@ -13301,16 +13301,16 @@ mod tests {
                         .unwrap()
                 };
                 pin(&key);
-                let pinned = vet_placed_open(&desktop.store, id, &projects[i]);
+                let pinned = vet_placed_open(&desktop.store, id, &projects[i], None);
                 pin("");
                 archive(true);
-                let archived = vet_placed_open(&desktop.store, id, &projects[i]);
+                let archived = vet_placed_open(&desktop.store, id, &projects[i], None);
                 archive(false);
                 assert!(
                     pinned.is_err() && archived.is_err(),
                     "pin {pinned:?}, archive {archived:?}"
                 );
-                assert!(vet_placed_open(&desktop.store, id, &projects[i]).is_ok());
+                assert!(vet_placed_open(&desktop.store, id, &projects[i], None).is_ok());
             }
         }
         // The owner's next ordinary turn clears the remote placement. A limit resume keeps it.
@@ -13472,6 +13472,9 @@ mod tests {
                 !laptop_spawns(desktop_data.path()).exists(),
                 "an old reply launched in replacement thread {replacement}"
             );
+            let s = store.lock().unwrap();
+            assert_eq!(s.thread(replacement).unwrap().unwrap().status, "idle");
+            assert!(s.text_messages(replacement, 1).unwrap().is_empty());
             assert!(heard
                 .lock()
                 .unwrap()
