@@ -173,7 +173,13 @@ pub(crate) fn is_edit_tool(tool: &str) -> bool {
 
 struct AskCleanup<'a> {
     hub: &'a ApprovalHub,
-    id: String,
+    id: &'a str,
+    rx: oneshot::Receiver<Answer>,
+    held: bool,
+    once: bool,
+    sinks: Vec<mpsc::Sender<AgentEvent>>,
+    resolved: Option<Decision>,
+    delivered: usize,
 }
 
 enum QuestionPhase {
@@ -210,7 +216,7 @@ impl Answer {
 
 impl Drop for AskCleanup<'_> {
     fn drop(&mut self) {
-        self.hub.withdraw(&self.id);
+        self.hub.withdraw(self);
     }
 }
 
@@ -1512,10 +1518,6 @@ impl ApprovalHub {
                 once,
             },
         );
-        let _clean = AskCleanup {
-            hub: self,
-            id: id.clone(),
-        };
         self.ask_wait(req, once.is_some(), hold, deadline, deadline_ms, rx)
             .await
     }
@@ -1528,7 +1530,7 @@ impl ApprovalHub {
         hold: Option<u64>,
         deadline: Option<tokio::time::Instant>,
         deadline_ms: Option<i64>,
-        mut rx: oneshot::Receiver<Answer>,
+        rx: oneshot::Receiver<Answer>,
     ) -> Answer {
         let id = req.id.clone();
         let run_id = &req.run_id;
@@ -1538,9 +1540,22 @@ impl ApprovalHub {
                 deadline_ms,
             });
         }
-        let sink = self.sink(run_id);
         // A sub-agent's question shows in its own thread and in its lead's chat (where the person is); either answers it.
-        let above = self.ancestor_sinks(run_id);
+        let mut cleanup = AskCleanup {
+            hub: self,
+            id: &id,
+            rx,
+            held: hold.is_some(),
+            once,
+            sinks: self
+                .sink(run_id)
+                .into_iter()
+                .chain(self.ancestor_sinks(run_id))
+                .collect(),
+            resolved: None,
+            delivered: 0,
+        };
+        let rx = &mut cleanup.rx;
         let asked = AgentEvent::Approval {
             id: id.clone(),
             label: req.label.clone(),
@@ -1549,7 +1564,7 @@ impl ApprovalHub {
         };
         let already_expired = deadline.is_some_and(|at| tokio::time::Instant::now() >= at);
         let mut answer = if already_expired {
-            self.expire_pending(&id, &mut rx)
+            self.expire_pending(&id, rx)
         } else {
             let awaiting_answer = async {
                 // The run's chats hear the question before the person can answer it: once the answer is in, the wait
@@ -1557,7 +1572,7 @@ impl ApprovalHub {
                 // is full waits, and then races the answer (a held question must not stall on a stalled chat).
                 let mut sink_delivered = false;
                 let mut full = Vec::new();
-                for s in sink.iter().chain(above.iter()) {
+                for s in &cleanup.sinks {
                     match s.try_send(asked.clone()) {
                         Ok(()) => sink_delivered = true,
                         Err(mpsc::error::TrySendError::Full(_)) => full.push(s),
@@ -1565,7 +1580,7 @@ impl ApprovalHub {
                     }
                 }
                 let mut delivered = self.asks.send(req).is_ok();
-                if !delivered && sink.is_none() && above.is_empty() && hold.is_none() {
+                if !delivered && cleanup.sinks.is_empty() && hold.is_none() {
                     self.questions
                         .lock()
                         .unwrap()
@@ -1584,7 +1599,7 @@ impl ApprovalHub {
                 tokio::pin!(delivery);
                 let sink_delivered = tokio::select! {
                     biased;
-                    answer = &mut rx => {
+                    answer = &mut *rx => {
                         return answer.unwrap_or_else(|_| Answer::denied(false));
                     }
                     ok = &mut delivery => ok,
@@ -1592,9 +1607,9 @@ impl ApprovalHub {
                 delivered |= sink_delivered;
                 if !delivered && hold.is_none() {
                     // Every attached sink was closed too: fail closed instead of waiting forever.
-                    return self.expire_pending(&id, &mut rx);
+                    return self.expire_pending(&id, rx);
                 }
-                (&mut rx).await.unwrap_or_else(|_| Answer::denied(false))
+                (&mut *rx).await.unwrap_or_else(|_| Answer::denied(false))
             };
             match deadline {
                 Some(deadline) => match tokio::time::timeout_at(deadline, awaiting_answer).await {
@@ -1602,7 +1617,7 @@ impl ApprovalHub {
                     Err(_) => {
                         // Remove it before returning: respond() can no longer accept an answer that
                         // arrived after the deadline, even if output delivery was what stalled.
-                        self.expire_pending(&id, &mut rx)
+                        self.expire_pending(&id, rx)
                     }
                 },
                 None => awaiting_answer.await,
@@ -1625,41 +1640,49 @@ impl ApprovalHub {
                 .unwrap()
                 .remove(&id[2..].parse::<u64>().unwrap());
         }
-        for s in sink.iter().chain(above.iter()) {
+        cleanup.resolved = Some(d);
+        for s in &cleanup.sinks {
             let _ = s
                 .send(AgentEvent::ApprovalResolved {
                     id: id.clone(),
                     decision: d,
                 })
                 .await;
+            cleanup.delivered += 1;
         }
         answer
     }
 
-    /// Dropping a form future (including socket EOF) must retire the id before waking the desktop.
-    /// An answer or expiry that already claimed it owns the resolution instead.
-    fn withdraw(&self, id: &str) {
-        let removed = self
-            .questions
+    /// Stop can win just after respond sent its answer or while a chat is full.
+    fn withdraw(&self, cleanup: &mut AskCleanup<'_>) {
+        let id = cleanup.id;
+        self.questions
             .lock()
             .unwrap()
             .remove(&id[2..].parse::<u64>().unwrap());
-        let Some(q) = removed else { return };
-        if q.request.tool != "elicitation" || !matches!(q.phase, QuestionPhase::Waiting(_)) {
-            return;
-        }
-        if q.deadline.is_some() {
-            self.held_event(HeldEvent::Resolved {
-                id: id.into(),
-                decision: Decision::Deny,
-                timed_out: false,
-            });
-        }
-        let run = &q.request.run_id;
-        for sink in self.sink(run).into_iter().chain(self.ancestor_sinks(run)) {
+        let decision = cleanup.resolved.unwrap_or_else(|| {
+            // respond sends under the same lock, so no answer can arrive after this read.
+            let answer = cleanup
+                .rx
+                .try_recv()
+                .unwrap_or_else(|_| Answer::denied(false));
+            let decision = match answer.decision {
+                Decision::AllowAlways if cleanup.once || cleanup.held => Decision::Allow,
+                d => d,
+            };
+            if cleanup.held {
+                self.held_event(HeldEvent::Resolved {
+                    id: id.into(),
+                    decision,
+                    timed_out: answer.timed_out,
+                });
+            }
+            decision
+        });
+        for sink in cleanup.sinks.drain(cleanup.delivered..) {
             let event = AgentEvent::ApprovalResolved {
                 id: id.into(),
-                decision: Decision::Deny,
+                decision,
             };
             if let Err(mpsc::error::TrySendError::Full(event)) = sink.try_send(event) {
                 // Drop cannot await a busy chat.
@@ -3477,6 +3500,40 @@ mod tests {
         assert!(
             matches!(log.lock().unwrap().last(),Some(HeldEvent::Resolved{id:gone,decision:Decision::Deny,..}) if *gone == id)
         );
+    }
+
+    #[tokio::test]
+    async fn dropping_after_an_answer_still_resolves_the_card_once() {
+        for blocked in [false, true] {
+            let (hub, mut asks) = ApprovalHub::new(Mode::Auto);
+            hub.set_run_held("r", 60_000);
+            let log = held_log(&hub);
+            let (tx, mut rx) = mpsc::channel(1);
+            hub.attach("r", tx);
+            let mut ask = Box::pin(hub.request("r", "elicitation", json!({})));
+            let id = tokio::select! {
+                _ = &mut ask => panic!("answered before the request"),
+                q = asks.recv() => q.unwrap().id,
+            };
+            assert!(hub.respond(&id, Decision::AllowAlways));
+            if blocked {
+                tokio::select! {
+                    biased;
+                    _ = &mut ask => panic!("chat is still full"),
+                    _ = std::future::ready(()) => {}
+                }
+            }
+            drop(ask);
+            assert!(!hub.respond(&id, Decision::Allow));
+            assert!(matches!(&log.lock().unwrap()[..], [HeldEvent::Asked { .. },
+                HeldEvent::Resolved { id: gone, decision: Decision::Allow, timed_out: false }] if gone == &id));
+            assert!(matches!(rx.recv().await, Some(AgentEvent::Approval { .. })));
+            assert!(
+                matches!(tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await,
+                Ok(Some(AgentEvent::ApprovalResolved { id: gone, decision: Decision::Allow })) if gone == id)
+            );
+            assert!(rx.try_recv().is_err());
+        }
     }
 
     fn held_log(hub: &ApprovalHub) -> Arc<Mutex<Vec<HeldEvent>>> {
