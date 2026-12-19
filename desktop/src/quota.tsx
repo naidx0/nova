@@ -82,8 +82,8 @@ export function pace(w: Data, now = Date.now()): Pace {
   return { k: "on", tick, line: "On pace" };
 }
 
-// What is left of a plan window, to a tenth of a point: the figure every plan meter shows.
-export const leftOf = (w: Data) => Math.round(10 * (100 - Math.min(100, Math.max(0, Number(w.used_pct) || 0)))) / 10;
+const remaining = (w: Data) => 100 - Math.min(100, Math.max(0, Number(w.used_pct) || 0));
+export const leftOf = (w: Data) => Math.round(10 * remaining(w)) / 10;
 
 export const windowLabel = (w: Data) =>
   String(w.label || "").split(String.fromCharCode(183)).join("/");
@@ -139,6 +139,8 @@ function railAccount(a: Data) {
   );
   return { ...a, windows };
 }
+// Reserve zero for exhausted plans, even when less than one percent remains.
+const railPercent = (left: number) => left > 0 && left < 1 ? "<1" : Math.round(left);
 function describe(accounts: Data[]) {
   return (
     accounts
@@ -148,7 +150,7 @@ function describe(accounts: Data[]) {
           (w) =>
             windowLabel(w) +
             " " +
-            Math.round(leftOf(w)) +
+            railPercent(remaining(w)) +
             "% left",
         );
         const stamp = a.state?.observed_at;
@@ -179,14 +181,15 @@ function RailBar({ left }: { left: number }) {
 export function Quota({ limits, open }: Props) {
   const accounts = limits.map(railAccount);
   const plans = accounts.flatMap(({ windows }) =>
-    windows.length ? [Math.round(Math.min(...windows.map(leftOf)))] : [],
+    windows.length ? [Math.min(...windows.map(remaining))] : [],
   );
   // Keep the rail short even with many accounts. The popup still lists every plan.
   const bars = plans.length > 3 ? plans.sort((a, b) => a - b).slice(0, 3) : plans;
   const left = bars.length ? Math.min(...bars) : undefined;
   const count = plans.length > 1 ? plans.length + " plans" : "";
   const description = describe(accounts);
-  const summary = count ? "Lowest: " + left + "% left across " + count + ". " : "";
+  const percent = left === undefined ? undefined : railPercent(left);
+  const summary = count ? "Lowest: " + percent + "% left across " + count + ". " : "";
   return (
     <button
       className="usageMeter h-auto! shrink-0"
@@ -194,12 +197,12 @@ export function Quota({ limits, open }: Props) {
       onClick={open}
       aria-label={"Usage " + summary + description}
     >
-      {left === undefined ? "No data" : (
+      {percent === undefined ? "No data" : (
         <>
           {bars.map((value, i) => <RailBar key={i} left={value} />)}
-          <Figure value={left} suffix="%" />
+          {typeof percent === "number" ? <Figure value={percent} suffix="%" /> : <span className="fig">{percent}%</span>}
           <small className="railLeft">{count ? "min left" : "left"}</small>
-          {count && <span>{count}</span>}
+          {count && <span className="max-w-full whitespace-normal">{count}</span>}
         </>
       )}
       <span className="tooltip max-h-80 overflow-auto" role="tooltip">
