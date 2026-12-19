@@ -829,3 +829,32 @@ test("a steered turn does not show the stopped turn's finished reply as its own"
   await tick();
   assert.equal(live.getSnapshot(), undefined);
 });
+
+test("an online computer whose first project read races pairing gets one more read while open", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reads: string[] = [];
+  const store = new QueryStore(async (_, { key }) => {
+    reads.push(key);
+    if (key === "ready" || (key === "joining" && reads.filter(k => k === key).length > 1))
+      return { projects: [{ name: key }] };
+    throw Error("That computer did not answer. It may be off or offline.");
+  });
+  const watch = (key: string, command = "projects_list") => {
+    const q = store.query("env_call", { key, command, args: {} });
+    return { q, close: q.subscribe(listen) };
+  };
+  const { q } = watch("joining");
+  watch("ready");
+  watch("offline");
+  const leaving = watch("leaving");
+  watch("other", "thread_messages");
+  await tick();
+  leaving.close();
+  assert.deepEqual(reads, ["joining", "ready", "offline", "leaving", "other"]);
+  t.mock.timers.tick(1000);
+  await tick();
+  assert.deepEqual(q.getSnapshot()?.data, { projects: [{ name: "joining" }] });
+  t.mock.timers.tick(60_000);
+  await tick();
+  assert.deepEqual(reads.slice(5), ["joining", "offline"]);
+});
