@@ -1052,6 +1052,7 @@ export interface DesktopRpc {
   post: [{ thread: string; text: string; project?: string }, unknown];
   processes: [{ thread: string }, Data[]];
   project: [{ name: string; path: string }, Home["projects"]];
+  project_checkouts: [NoArgs, { projects: { name: string; path: string; remote: string | null }[] }];
   provider_code_login: [{ provider: string }, null];
   provider_code_cancel: [{ provider: string }, null];
   provider_code_submit: [{ provider: string; code: string }, null];

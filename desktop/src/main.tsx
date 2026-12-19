@@ -492,15 +492,23 @@ function sidebarKey(t: MarkThread) {
   return t.repo || "folder:" + (t.folder || t.workspace);
 }
 
-function spansComputers(rows: Thread[]) {
-  const owners = new Map<string, string>();
-  for (const t of rows) {
-    if (!t.repo?.startsWith("git:") || (t.copy && !t.machine_key)) continue;
-    const owner = t.machine_key || "local";
-    if (owners.has(t.repo) && owners.get(t.repo) !== owner) return true;
-    owners.set(t.repo, owner);
-  }
-  return false;
+type Checkouts = DesktopRpc["project_checkouts"][1];
+const projectList = (key: string) => ({ key, command: "projects_list", args: {} });
+
+// Each computer answers independently. A slow peer must not hold up the rest of the menu.
+function ProjectComputer({ host, origin, selected, choose }: {
+  host: Data; origin: string; selected?: string; choose: (path: string) => void;
+}) {
+  const { data, error } = useQuery<Checkouts>(host.online ? "env_call" : "", projectList(host.key));
+  const matches = data?.projects?.filter(p => p.remote === origin && p.path.trim());
+  const icon = machineIcon(host.form);
+  if (error || !host.online || !matches?.length) return (
+    <Item icon={icon} label={host.name} disabled hint={!host.online ? "Offline" : error ? "Unavailable"
+      : !data ? "Checking…" : "Open this repo there first"} />
+  );
+  return matches.map(p => <Item key={p.path} icon={icon} label={host.name}
+    hint={matches.length > 1 ? p.path : undefined} title={p.path}
+    current={selected === p.path} onClick={() => choose(p.path)} />);
 }
 
 function groupLabel(t: Thread) {
@@ -680,7 +688,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (side.isCollapsed()) side.expand();
     else side.collapse();
   }
-  const [grouping, group] = useState(() => localStorage.getItem("groupByProject"));
+  const [groupByProject, group] = useState(() => localStorage.getItem("groupByProject") === "on");
   // When the person last saw each thread: a watermark, never a state flag. Opening a thread moves it to now, and so
   // does any change to the open thread while the window is in front.
   const [visits, visit] = useState<Record<string, number>>(() =>
@@ -890,7 +898,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const shared = thread && home.workbench.sessions?.[thread];
   const channels = new Map(home.channels.map((c) => [c.id, c]));
   const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
-  const groupByProject = grouping === null ? spansComputers(rows) : grouping === "on";
   const models = useQuery<DesktopRpc["models"][1]>("models");
   const catalog = models.data?.providers || [];
   const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
@@ -941,13 +948,25 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const remote = !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
   const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
   const remoteStart = newThread && remote;
+  const localPath = project || home.projects[0]?.path;
+  const checkouts = useQuery<Checkouts>(newThread && localPath ? "project_checkouts" : "", {}, rev,
+    { workspace: JSON.stringify(home.projects.map(p => p.path)) });
+  const localCheckout = checkouts.data?.projects?.find(p => p.path === localPath);
+  const origin = localCheckout?.remote;
+  const projectTitle = origin && projectName(origin);
+  const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
+  const MachineIcon = machineIcon(machine === "local" ? localForm || "monitor" : chosen?.form);
   // Host paths are opaque here. Only the send RPC gets one, never local project tools.
-  const devices = useQuery<DesktopRpc["devices_list"][1]>(newThread && (remote || popup === "Machine") ? "devices_list" : "");
+  const devices = useQuery<DesktopRpc["devices_list"][1]>(newThread && !origin && (remote || popup === "Machine") ? "devices_list" : "");
   function workFolder(key: string): string | undefined {
     const folder = devices.data?.devices.find(d => !d.this && d.key === key && d.pair_number == null && d.online)?.folder;
     return folder?.trim() ? folder : undefined;
   }
-  const hostFolder = remoteStart && chosen ? workFolder(chosen.key) : undefined;
+  const hostFolder = !remoteStart || !chosen ? undefined : destination
+    ? destination.key === chosen.key && destination.origin === origin ? destination.path : undefined
+    : origin ? undefined : workFolder(chosen.key);
+  const placement = useRef("");
+  placement.current = JSON.stringify([machine, localPath, origin, hostFolder, chosen?.online]);
   const pick = remote ? remotePick?.machine === machine ? remotePick.pick : undefined : localPick;
   const defaults =
     (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
@@ -1540,8 +1559,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const unoffered = !remote ? undefined : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
-    : remoteStart && devices.error ? "Could not read the work folder on " + hostName + "."
-    : remoteStart && !devices.data ? "Checking the work folder on " + hostName + "…"
+    : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
+    : remoteStart && (origin || destination) && !hostFolder ? "Choose the computer again for this project."
+    : remoteStart && !origin && devices.error ? "Could not read the work folder on " + hostName + "."
+    : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
     : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
   const ready = !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
@@ -1588,6 +1609,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     working(visit);
     try {
       let path = remoteStart ? hostFolder : scope.project;
+      if (remoteStart && destination) {
+        const selection = placement.current;
+        const [local, host] = await Promise.all([
+          call<Checkouts>("project_checkouts"),
+          call<Checkouts>("env_call", projectList(machine)),
+        ]);
+        if (session.aborted || place.current.visit !== visit || selection !== placement.current) return;
+        if (!local.projects.some(p => p.path === localPath && p.remote === destination.origin) ||
+            !host.projects.some(p => p.path === path && p.remote === destination.origin)) {
+          queries.refresh(["project_checkouts"]);
+          return say("The checkout changed. Choose the computer again.");
+        }
+      }
       if (!thread && !remoteStart && !path) {
         path = await window.nova.folder(true);
         if (!path || session.aborted) return;
@@ -1776,9 +1810,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           >
             <span className="rowMeta">
               {t.copy && <FolderOpen />}
-              <span className={"truncate grow" + (folder ? " font-(family-name:--mono)" : "")} title={folder}>
-                {t.copy && thread === t.id ? folder || "Folder unavailable" : t.workspace.split(/[\/]/).at(-1)}
-              </span>
+              <span className="truncate grow" title={folder}>{projectName(t.workspace)}</span>
               {state !== "Idle" && <span className={"status " + state}>
                 <Status status={state} />
                 {live ? <Shimmer text={state} /> : state === "NeedsYou" ? "Needs you" : state}
@@ -2387,7 +2419,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     <>
                       <Item icon={FolderOpen} label="Group by project" current={groupByProject}
                         aria-pressed={groupByProject} onClick={() => {
-                          group(groupByProject ? "off" : "on");
+                          group(!groupByProject);
                           localStorage.setItem("groupByProject", groupByProject ? "off" : "on");
                           menu("");
                         }} />
@@ -2565,14 +2597,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     className="mark"
                     dangerouslySetInnerHTML={{ __html: mark }}
                   />
-                  <h1>{allHidden && remote ? "No models available" : allHidden ? providers.length ? "All models are hidden" : "Add a provider to start" : "What should we build?"}</h1>
+                  <h1>{allHidden && remote ? "No models available" : allHidden ? providers.length ? "All models are hidden" : "Add a provider to start" : projectTitle ? <>What should we build in {projectTitle}?</> : "What should we build?"}</h1>
                   {allHidden && remote ? <p>{unoffered}</p> : allHidden ? (
                     <p>{catalog.some((p) => prefs.hidden.includes(removedProvider(p.id)))
                       ? "Go to Settings > Providers > Add provider and choose Restore."
                       : providers.length ? "Turn on a provider or model in Settings > Providers."
                       : "Go to Settings > Providers > Add provider."}</p>
                   ) : (
-                    <p>{remote ? "This thread runs in the work folder on " + hostName + "." : "Pick a repo and computer, or just describe the change."}</p>
+                    <p>{projectTitle ? "Run on " + (remote ? hostName : "this computer") + "." : remote ? "This thread runs in the work folder on " + hostName + "." : "Pick a repo and computer, or just describe the change."}</p>
                   )}
                 </div>
               ) : (
@@ -2606,23 +2638,23 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <div className="measure composerArea">
                 {newThread && (
                   <div className="setup" role="group" aria-label="Where it runs">
-                    {remoteStart ? (
+                    {remoteStart && !origin ? (
                       <button disabled title={hostFolder}>
                         <FolderOpen />
-                        <span className="truncate font-(family-name:--mono)">{hostFolder || "Work folder"}</span>
+                        <span className="truncate">{hostFolder ? projectName(hostFolder) : "Work folder"}</span>
                       </button>
                     ) : (
-                      <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
-                        {scope.project ? <ProjectMark {...markOf(scope.project).mark} /> : <Repo />}
+                      <button data-trigger title={remoteStart ? hostFolder : localPath} aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
+                        {localPath ? <ProjectMark {...markOf(localPath).mark} /> : <Repo />}
                         <span className="truncate">
-                          {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
+                          {projectTitle || home.projects.find((p) => p.path === localPath)?.name || "Choose repo"}
                         </span>
                         <ChevronDown />
                       </button>
                     )}
                     <i aria-hidden />
                     <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
-                      <Monitor />
+                      <MachineIcon />
                       <span className="truncate">
                         {machines.find((m) => m.key === machine)?.name || (machine === "local" ? "This computer" : "Another computer")}
                       </span>
@@ -2650,9 +2682,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <Item
                         key={p.path}
                         icon={Repo}
-                        label={p.name}
-                        current={p.path === scope.project}
+                        label={checkouts.data?.projects?.find(c => c.path === p.path)?.remote?.split("/").at(-1) || p.name}
+                        title={p.path}
+                        current={p.path === localPath}
                         onClick={() => {
+                          computer("local");
+                          locate(undefined);
                           repo(p.path);
                           menu("");
                         }}
@@ -2666,26 +2701,38 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   <Menu label="Computer" close={() => menu("")}>
                     <div className="menu-h">Run on</div>
                     <Item
-                      icon={Monitor}
+                      icon={machineIcon(localForm || "monitor")}
                       label="This computer"
                       current={machine === "local"}
                       onClick={() => {
                         computer("local");
+                        locate(undefined);
+                        sayInComposer("");
                         menu("");
                       }}
                     />
                     {machines
                       .filter((m) => !m.this && (!m.connection || m.state === "Active"))
-                      .map((m) => (
+                      .map((m) => origin ? (
+                        <ProjectComputer key={m.key} host={m} origin={origin}
+                          selected={machine === m.key ? hostFolder : undefined} choose={path => {
+                            locate({ key: m.key, origin, path });
+                            branch(false);
+                            computer(m.key);
+                            sayInComposer("");
+                            menu("");
+                          }} />
+                      ) : (
                         <Item
                           key={m.key}
-                          icon={Monitor}
+                          icon={machineIcon(m.form)}
                           label={m.name}
-                          hint={m.online ? workFolder(m.key) : "Offline"}
+                          hint={!m.online ? "Offline" : localPath && !localCheckout ? "Checking project…" : "Work folder"}
                           title={m.online ? workFolder(m.key) : undefined}
-                          disabled={!m.online}
+                          disabled={!m.online || (!!localPath && (!localCheckout || !!checkouts.error))}
                           current={machine === m.key}
                           onClick={() => {
+                            locate(undefined);
                             branch(false);
                             computer(m.key);
                             menu("");
