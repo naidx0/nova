@@ -112,3 +112,30 @@ test("a copy shows only the owner's folder as text and drops it offline", async 
   expect(host.textContent).toContain("Folder unavailable");
   expect(window.nova.call).not.toHaveBeenCalled();
 });
+
+test("only the open copy asks and a late answer cannot cross an unlink or a switch", async () => {
+  const { useOwnerFolder } = await import("../src/connect");
+  const replies = [];
+  window.nova.call.mockImplementation(() => new Promise(resolve => replies.push(resolve)));
+  const studio = { key: "studio" };
+  function Label({ thread, owner }) {
+    return useOwnerFolder(thread, owner, true) || "unavailable";
+  }
+  const open = (thread, owner) => act(async () => root.render(<Label {...{ thread, owner }} />));
+  await open("7", undefined);
+  expect(replies).toHaveLength(0);
+  await open("7", studio);
+  await open("7", studio);
+  expect(window.nova.call.mock.calls).toEqual([["owner_folder", { thread: "7", machine_key: "studio" }]]);
+  await open("8", studio);
+  await act(async () => replies[0]("/wrong"));
+  expect(host.textContent).toBe("unavailable");
+  await act(async () => replies[1]("/work/app"));
+  expect(host.textContent).toBe("/work/app");
+  await open("8", undefined);
+  expect(host.textContent).toBe("unavailable");
+  await open("8", { ...studio });
+  expect(host.textContent).toBe("unavailable");
+  await act(async () => replies[2]("/work/new"));
+  expect(host.textContent).toBe("/work/new");
+});

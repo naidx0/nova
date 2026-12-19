@@ -63,6 +63,15 @@ pub fn thread_folder(store: &Store, uid: &str) -> Result<PathBuf, ApiError> {
         .ok_or_else(|| ApiError::not_found(NO_FOLDER))
 }
 
+/// Keep the owner's spelling for display. Check both names without exposing a link's target.
+pub fn display_folder(folder: &Path) -> Option<&str> {
+    if !folder.is_absolute() || crate::secret_paths::secret_path(folder) {
+        return None;
+    }
+    let real = folder.canonicalize().ok()?;
+    (real.is_dir() && !crate::secret_paths::secret_path(&real)).then_some(folder.to_str()?)
+}
+
 /// The brands of an ISO media file's `ftyp` box (MP4, QuickTime, M4A, AVIF), major first; none when `head` has none.
 fn brands(head: &[u8]) -> Vec<&[u8]> {
     if head.len() < 16 || &head[4..8] != b"ftyp" {

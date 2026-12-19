@@ -3,6 +3,25 @@ import { connect, queries, reason, rpc, subscribe, type ConnectAuth, type Connec
 import { Monitor } from "./icons";
 import { Item } from "./menu";
 
+// Follow the existing Connect machine refresh, even for a quiet thread. Never ask from a row or on streamed edits.
+export function useOwnerFolder(thread: string | undefined, owner: ConnectMachine | undefined, online: boolean) {
+  const [reply, set] = useState<{ thread: string; owner: ConnectMachine; path: string }>();
+  useEffect(() => {
+    set(undefined);
+    if (!thread || !owner) return;
+    if (!online) {
+      queries.refresh(["detail"], thread);
+      return;
+    }
+    let live = true;
+    void rpc("owner_folder", { thread, machine_key: owner.key }).then(path => {
+      if (live) set(path ? { thread, owner, path } : undefined);
+    }, () => { if (live) set(undefined); });
+    return () => { live = false; };
+  }, [thread, owner, online]);
+  return online && reply && reply.thread === thread && reply.owner === owner ? reply.path : undefined;
+}
+
 export function useConnect() {
   const [status, setStatus] = useState<ConnectStatus>();
   const [rows, setRows] = useState<ConnectMachine[]>([]);
