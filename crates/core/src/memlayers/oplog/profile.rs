@@ -156,19 +156,16 @@ impl Store {
         let legacy = self.kv(LEGACY_NAME)?;
         // Older versions left the peer name in place on clear. Without a name to compare,
         // don't publish a path-like alias or capture it as the fallback on the first rename.
-        let copied = match legacy.as_deref() {
-            Some(CHECKED) => false,
-            Some(UNVERIFIED) => !eligible("name", &Value::from(peer)),
-            Some(old) => old == crate::proof::sha256_hex(peer.as_bytes()),
-            None => match private {
-                Some(original) => original == peer,
-                None => {
-                    profile.is_object()
-                        && profile.get("name").is_none()
-                        && !eligible("name", &Value::from(peer))
-                }
-            },
-        };
+        let copied = !eligible("name", &Value::from(peer))
+            && match legacy.as_deref() {
+                Some(CHECKED) => false,
+                Some(UNVERIFIED) => true,
+                Some(old) => old == crate::proof::sha256_hex(peer.as_bytes()),
+                None => match profile["name"].as_str() {
+                    Some(original) => original == peer,
+                    None => profile.is_object(),
+                },
+            };
         let shared = profile["name"].as_str().filter(|_| private.is_none());
         Ok((shared.map(str::to_owned), copied))
     }
