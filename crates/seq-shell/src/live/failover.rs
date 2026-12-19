@@ -300,21 +300,13 @@ impl Live {
         };
         // A turn never carries on with an agent the thread's workspace bars (rules map, Nov 20 2026).
         let ws_policy = workspace_policy_of(&self.store.guard(), thread_id);
-        // The cached accounts handle (audit 2026-11-18 item 3): no second open of accounts.db per failover.
-        let mut found = self
-            .accounts
-            .with(|accounts| {
-                checked_candidates(
-                    accounts,
-                    &spent,
-                    &detected,
-                    current,
-                    &lineage,
-                    &scopes,
-                    order.as_deref(),
-                )
-            })
-            .unwrap_or_default();
+        let mut found = checked_candidates(&detected, current, order.as_deref(), |d, listed| {
+            // A previous status command can take seconds. Recheck before probing each CLI,
+            // outside the accounts lock since the desktop policy also reads accounts.
+            self.require_provider(&d.kind).ok()?;
+            self.accounts
+                .with(|accounts| checked_account(accounts, &spent, d, &lineage, &scopes, listed))?
+        });
         if let Some(p) = &ws_policy {
             found.retain(|(c, _)| p.agent_denial(&c.agent).is_none());
         }
@@ -667,44 +659,53 @@ pub fn failover_candidates_scoped(
     scopes: &[String],
     order: Option<&[String]>,
 ) -> Vec<Candidate> {
-    checked_candidates(accounts, spent, found, current, lineage, scopes, order)
-        .into_iter()
-        .map(|(c, _)| c)
-        .collect()
+    checked_candidates(found, current, order, |d, listed| {
+        checked_account(accounts, spent, d, lineage, scopes, listed)
+    })
+    .into_iter()
+    .map(|(c, _)| c)
+    .collect()
 }
 
-/// [`failover_candidates_scoped`], each candidate with the account it was checked on. Every check is positive: an
-/// account that cannot be read, whose plan cannot be told, or whose usage cannot be read is no candidate.
-fn checked_candidates(
+fn checked_account(
     accounts: &seq_accounts::Accounts,
     spent: &dyn Fn(&str) -> bool,
-    found: &[DetectedCli],
-    current: &str,
+    d: &DetectedCli,
     lineage: &[i64],
     scopes: &[String],
+    listed: bool,
+) -> Option<String> {
+    // Only an added provider may run. A saved CLI login Nova has no account for stays off.
+    let env = lineage_account(accounts, lineage, scopes, &d.kind).ok()??;
+    if accounts.get(&env.account_id).ok()?.is_paid() && !listed {
+        return None;
+    }
+    let signed_in = accounts
+        .status(&env.account_id, Some(&d.path))
+        .is_ok_and(|st| st.state == seq_accounts::SignInState::SignedIn);
+    (signed_in && !spent(&env.account_id)).then_some(env.account_id)
+}
+
+/// Each candidate with the account it was checked on.
+fn checked_candidates(
+    found: &[DetectedCli],
+    current: &str,
     order: Option<&[String]>,
+    check: impl Fn(&DetectedCli, bool) -> Option<String>,
 ) -> Vec<(Candidate, String)> {
-    let listed = |kind: &str| order.is_some_and(|o| o.iter().any(|k| k == kind));
     let mut out: Vec<(Candidate, String)> = found
         .iter()
         .filter(|d| d.kind != current && seq_providers::chat_runnable(&d.kind))
         .filter_map(|d| {
-            // Only an added provider may run. A saved CLI login Nova has no account for stays off.
-            let env = lineage_account(accounts, lineage, scopes, &d.kind).ok()??;
-            let paid = accounts.get(&env.account_id).ok()?.is_paid();
-            if paid && !listed(&d.kind) {
-                return None;
-            }
-            let signed_in = accounts
-                .status(&env.account_id, Some(&d.path))
-                .is_ok_and(|st| st.state == seq_accounts::SignInState::SignedIn);
-            (signed_in && !spent(&env.account_id)).then(|| {
-                let c = Candidate {
+            let listed = order.is_some_and(|o| o.contains(&d.kind));
+            let id = check(d, listed)?;
+            Some((
+                Candidate {
                     agent: d.kind.clone(),
                     program: d.path.clone(),
-                };
-                (c, env.account_id)
-            })
+                },
+                id,
+            ))
         })
         .collect();
     if let Some(order) = order {
