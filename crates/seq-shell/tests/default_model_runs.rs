@@ -185,10 +185,10 @@ async fn a_picked_speed_runs_that_models_turns_and_no_other() {
     discovered(&dir, true);
     let (_live, api) = boot(&dir);
     assert!(
-        (api.v2_set_model_speed("claude".into(), "sonnet".into(), "fast".into())).is_err(),
+        (api.v2_set_model_speed("claude".into(), "sonnet".into(), "fast".into(), None)).is_err(),
         "Sonnet advertises no fast mode"
     );
-    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into())
+    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into(), None)
         .unwrap();
     let t = thread(&api, &dir);
     send(&api, &dir, t, "claude", Some("opus"), "fix the alpha test")
@@ -249,7 +249,7 @@ async fn background_turns_never_inherit_a_local_speed() {
     let dir = scratch("seq-speed-background");
     discovered(&dir, true);
     let (_live, api) = boot(&dir);
-    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into())
+    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into(), None)
         .unwrap();
     for (class, peer, device) in [
         (RunClass::Automation, false, false),
@@ -295,7 +295,7 @@ async fn pilots_never_inherit_the_composers_paid_speed() {
     let dir = scratch("seq-speed-pilot");
     discovered(&dir, true);
     let (_live, api) = boot(&dir);
-    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into())
+    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into(), None)
         .unwrap();
     let local = thread(&api, &dir);
     send(

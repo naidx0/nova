@@ -802,7 +802,7 @@ pub fn dispatch(api: &Arc<Api>, method: &str, p: &Value) -> R<Value> {
             if get::<Option<String>>(p, "machine")?.is_some_and(|m| m != "local") {
                 return Err("Choose a speed in a local chat.".into());
             }
-            api.v2_set_model_speed_for(
+            api.v2_set_model_speed(
                 get(p, "provider")?,
                 get(p, "model")?,
                 get(p, "speed")?,

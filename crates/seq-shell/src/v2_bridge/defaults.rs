@@ -243,11 +243,7 @@ impl Api {
 
     /// Keep `speed` for `provider`'s `model` on this computer, off the UI thread; blank goes back to the CLI's own
     /// default. A speed the model does not advertise is refused and nothing is written.
-    pub fn v2_set_model_speed(&self, provider: String, model: String, speed: String) -> R<()> {
-        self.v2_set_model_speed_for(provider, model, speed, None)
-    }
-
-    pub fn v2_set_model_speed_for(
+    pub fn v2_set_model_speed(
         &self,
         provider: String,
         model: String,
