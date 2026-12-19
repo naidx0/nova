@@ -454,6 +454,16 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
   assert.deepEqual([...slots.matchAll(/<span class="truncate">([^<]+)<\/span>/g)].map((m) => m[1]), ["Ask", "Plan", "Bypass"]);
 });
 
+test("effort stops name the actual request even when a provider adds a level", () => {
+  for (const names of [["Low", "Medium", "High", "X-high", "Max"], ["Minimal", "Low", "Medium", "High", "X-high", "Max", "Ultra"]]) {
+    const levels = names.map((name) => name.toLowerCase().replace("-", ""));
+    const slider = renderToStaticMarkup(<picker.Effort levels={levels} value="xhigh" pick={none} />);
+    assert.deepEqual([...slider.matchAll(/role="radio" aria-checked="\w+" aria-label="([^"]+)"/g)].map((m) => m[1]), names);
+    assert.match(slider, /aria-checked="true" aria-label="X-high"/);
+    assert.equal(picker.effortKey("End", 0, levels.length), levels.length - 1);
+  }
+});
+
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
   const slider = renderToStaticMarkup(<picker.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
   assert.match(slider, /role="radiogroup" aria-label="Effort"/);
