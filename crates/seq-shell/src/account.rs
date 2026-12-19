@@ -698,7 +698,8 @@ fn status_with<'a>(
                     .iter()
                     .map(|row| {
                         let hex = row.key.to_hex();
-                        let r = (list.devices.iter()).find(|d| !d.this && d.key == hex);
+                        let r =
+                            (list.devices.iter()).find(|d| !d.this && !d.remote && d.key == hex);
                         DeviceState {
                             key: hex,
                             linked: r.is_some(),
@@ -1003,7 +1004,10 @@ pub fn allow_linked(
 ) -> R<AccountStatus> {
     let k = KeyId::from_hex(key).ok_or("Invalid machine key")?;
     let linked = (peers.filter(|p| p.running()))
-        .and_then(|p| p.with_quiet(|m| Ok(m.is_linked(key))).ok())
+        .and_then(|p| {
+            p.with_quiet(|m| Ok(m.social.is_device(&k) && !m.social.is_remote(&k)))
+                .ok()
+        })
         .unwrap_or(false);
     if !linked {
         return Err(
@@ -2668,6 +2672,44 @@ pub(crate) mod tests {
         assert_eq!(counted.1.load(std::sync::atomic::Ordering::SeqCst), 0);
         // Without peers this computer cannot tell what it links: refused too.
         assert!(allow_linked(&store, &sec1, &kv1, &counted, &ev, None, &k2.to_hex()).is_err());
+
+        // Temporary SSH access proves neither ownership nor membership in the device circle.
+        peers1
+            .with(|m| {
+                assert!(m.social.admit_device(
+                    seq_peer::social::DeviceLink {
+                        key: k3,
+                        name: "Studio".into(),
+                        since: now_ms(),
+                        host: false,
+                        kind: seq_peer::social::DeviceKind::Remote,
+                        expires_at: None,
+                    },
+                    "Air",
+                    now_ms(),
+                ));
+                assert!(m.is_linked(&k3.to_hex()));
+                Ok(())
+            })
+            .unwrap();
+        let before = status(&store, &sec1, &kv1, &http, Some(&peers1)).unwrap();
+        let remote = before
+            .devices
+            .iter()
+            .find(|d| d.key == k3.to_hex())
+            .unwrap();
+        assert!(!remote.linked, "no one-click Allow on the pending SSH row");
+        assert!(allow_linked(
+            &store,
+            &sec1,
+            &kv1,
+            &counted,
+            &ev,
+            Some(&peers1),
+            &k3.to_hex()
+        )
+        .is_err());
+        assert_eq!(counted.1.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         // Linked here first (as the GitHub account links the person's computers), then one Allow admits it.
         peers1
