@@ -16,7 +16,7 @@ test("two short tables under sibling headings share one adaptive row, each with 
     const html = draw("Here is what changed.\n\n" + decisions + "\n" + measurements + "\nBoth hold at every width.", false, inline);
     assert.equal(groups(html).length, 1, html);
     // The row knows the width each table reads well at, so the stylesheet can stack them when the reply is narrower.
-    assert.match(groups(html)[0], /style="--tables-min:\d+ch"/);
+    assert.match(groups(html)[0] ?? "", /style="--tables-min:\d+ch"/);
     const row = /<div class="mdTables"[^>]*>(.*?)<\/div>/s.exec(html)![1];
     const sections = row.match(/<section>.*?<\/section>/gs)!;
     assert.equal(sections.length, 2);

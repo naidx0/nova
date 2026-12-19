@@ -338,11 +338,71 @@ const InlineBlock = memo(function InlineBlock({ text, streaming }: { text: strin
     )
   );
 });
+// Short tables under sibling headings are parts of one answer, and read best side by side while the reply has room
+// for each at the width it reads well at; narrower, they stack as written (the stylesheet decides, from that width).
+// A unit is a heading with its table right under it, in one block or two. Only a run of two or more units at one
+// heading level, with nothing between them, shares a row: prose, lone tables and tables of 5 or more columns, more
+// than 12 rows or long text keep the column.
+const headingLine = /^ {0,3}(#{1,6})[ \t]+\S/;
+const ruleRow = /^ {0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const cells = (row: string) => row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
+const shown = (cell: string) => cell.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`~]/g, "").trim();
+// A cell past this many characters wraps in its column. A table's character is about 0.72ch of the reply's text and
+// the space between its columns 2.5ch; a row holds tables of up to 36ch each, two of them in the widest reply column.
+const wrapAt = 22, glyph = 0.72, between = 2.5, roomFor = 36;
+function shortTable(rows: string[]) {
+  if (rows.length < 2 || rows.length > 14 || !ruleRow.test(rows[1]) || !rows.every((r) => r.includes("|"))) return null;
+  const width = cells(rows[1]).map(() => 0);
+  if (width.length > 4) return null;
+  for (const row of [rows[0], ...rows.slice(2)])
+    cells(row).forEach((c, i) => {
+      if (i < width.length) width[i] = Math.max(width[i], Math.min(wrapAt, shown(c).length));
+    });
+  const ch = Math.ceil(width.reduce((a, b) => a + b, 0) * glyph + (width.length - 1) * between);
+  return ch <= roomFor ? ch : null;
+}
+const filled = (block: string) => block.split("\n").filter((l) => l.trim());
+function unitAt(list: string[], i: number) {
+  // Most blocks open with no heading, and a streaming reply asks again every frame.
+  if (!headingLine.test(list[i].trimStart())) return null;
+  const first = filled(list[i]);
+  const level = headingLine.exec(first[0] ?? "")?.[1].length;
+  if (!level) return null;
+  const size = first.length > 1 ? 1 : 2;
+  const ch = size === 1 ? shortTable(first.slice(1)) : i + 1 < list.length ? shortTable(filled(list[i + 1])) : null;
+  return ch === null ? null : { size, level, ch };
+}
+// The reply's blocks in reading order, a run of units as one row. Blocks from `settled` on may still grow, so none
+// of them joins a row.
+type Part = { at: number; blocks: string[]; ch?: number };
+function layout(list: string[], settled: number): Part[] {
+  const out: Part[] = [];
+  for (let i = 0; i < list.length; ) {
+    const run: string[][] = [];
+    let j = i, level = 0, ch = 0;
+    for (let unit; j < settled && (unit = unitAt(list, j)) && j + unit.size <= settled && (!run.length || unit.level === level); j += unit.size) {
+      run.push(list.slice(j, j + unit.size));
+      level = unit.level;
+      ch = Math.max(ch, unit.ch);
+    }
+    if (run.length > 1) {
+      out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch });
+      i = j;
+    } else out.push({ at: i, blocks: [list[i++]] });
+  }
+  return out;
+}
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
   const parse = useMemo(createBlockParser, []);
   const list = streaming ? parse(text) : blocks(text);
-  return list.map((b, i) => inline
-    ? <InlineBlock key={i} text={b} streaming={streaming && i === list.length - 1} />
-    : <Block key={i} text={b} />
-  );
+  const draw = (b: string, key: number, live: boolean) => inline
+    ? <InlineBlock key={key} text={b} streaming={live} />
+    : <Block key={key} text={b} />;
+  return layout(list, streaming ? list.length - 1 : list.length).map((p) => p.ch === undefined
+    ? draw(p.blocks[0], p.at, streaming && p.at === list.length - 1)
+    : (
+      <div key={"tables" + p.at} className="mdTables" style={{ "--tables-min": p.ch + "ch" } as React.CSSProperties}>
+        {p.blocks.map((b, k) => <section key={k}>{draw(b, 0, false)}</section>)}
+      </div>
+    ));
 });

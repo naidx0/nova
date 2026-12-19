@@ -1890,18 +1890,61 @@ article ol {
 article ol {
   list-style: decimal;
 }
+/* A table reads as rows, not a grid: a hairline between rows, a stronger one under the header, the text starting at
+   the column's own edge. Cells wrap between words (code anywhere), and a table still wider than the reply scrolls
+   inside it. */
 article table {
   display: block;
   overflow: auto;
-  margin: 16px 0;
+  margin: var(--space-16) 0;
   width: max-content;
   max-width: 100%;
   border-collapse: collapse;
+  font-size: var(--f14);
+  line-height: 1.5;
 }
 article th,
 article td {
-  border: 1px solid var(--line2);
-  padding: 6px 12px;
+  padding: var(--space-8) var(--space-12);
+  border-bottom: var(--hairline) solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+article :is(th, td):first-child {
+  padding-left: 0;
+}
+article :is(th, td):last-child {
+  padding-right: 0;
+}
+article th {
+  font-weight: 500;
+  color: var(--t2);
+  border-bottom-color: var(--line2);
+}
+article tr:last-child > td {
+  border-bottom: 0;
+}
+article td code {
+  overflow-wrap: anywhere;
+}
+/* Short tables under sibling headings (markdown.tsx) share a row while the reply gives each the width it reads well
+   at, --tables-min, and stack once it is narrower: a narrow pane or a larger zoom. */
+article .mdTables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--tables-min)), 1fr));
+  gap: var(--space-16) calc(2 * var(--space-16));
+  margin: var(--space-16) 0;
+}
+article .mdTables > section {
+  min-width: 0;
+}
+article .mdTables > section > :first-child {
+  margin-top: 0;
+}
+article .mdTables > section > :last-child {
+  margin-bottom: 0;
 }
 article h1,
 article h2,
