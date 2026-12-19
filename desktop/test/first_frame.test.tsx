@@ -147,6 +147,11 @@ before(async () => {
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
+      if (op === "project_checkouts") return { projects: [{path: "/studio", name: "Studio", remote: global.origin || null}] };
+      if (op === "env_call" && args.command === "projects_list") {
+        if (args.key !== "birch") return new Promise(() => {});
+        return { projects: global.clones || [] };
+      }
       if (op === "devices_list") return { devices: [
         { this: false, key: "elsewhere", online: true, folder: "/wrong/studio" },
         { this: false, key: "birch", online: true, folder: global.remoteFolder ?? "/other-project" }, { this: true, key: "local", folder: global.folder },
@@ -926,7 +931,7 @@ async function loadingThread(t: TestContext, steer = false) {
   return { ...pair, release };
 }
 
-test("one Git project spans computers by default while each thread keeps its own computer", async t => {
+test("one Git project spans computers in a flat list while each thread keeps its own computer", async t => {
   const { app, page, commit } = await open(t, "light");
   await commit();
   await app.evaluate(() => {
@@ -935,20 +940,28 @@ test("one Git project spans computers by default while each thread keeps its own
     engine.catalog = { providers: [], configured: [], defaults: {} };
     engine.localForm = "laptop";
     engine.hosts = [{ key: "pc", name: "Desk", form: "desktop", online: true }];
-    const mac = { workspace: "nova", repo: "git:github.com/team/nova", status: "Idle",
+    const mac = { workspace: "atlas", repo: "git:github.com/team/atlas", status: "Idle",
       machine_name: "Studio Mac", machine_transport: "local", folder: "/Users/test/code/checkout" };
     const pc = { ...mac, folder: "", copy: true, machine_key: "pc", machine_name: "Desk", machine_transport: "direct" };
     engine.startEngine([
       { ...pc, id: "1", title: "Windows build" },
       { ...mac, id: "2", title: "Mac review" },
-      { ...mac, id: "3", title: "Fork work", folder: "/work/fork", repo: "git:github.com/other/nova" },
+      { ...mac, id: "3", title: "Fork work", folder: "/work/fork", repo: "git:github.com/other/atlas" },
     ]);
   });
   const titles = page.locator(".threadLink .rowTitle");
   await titles.last().waitFor();
   const headers = page.locator(".projectGroup");
-  assert.deepEqual(await headers.allTextContents(), ["team/nova", "other/nova"]);
-  const group = page.locator("details").filter({ has: page.getByText("team/nova", { exact: true }) });
+  // Sharing a repository does not opt the person into visual grouping.
+  assert.equal(await headers.count(), 0);
+  assert.deepEqual(await page.locator(".threadLink .rowMeta:first-child .grow").allTextContents(), ["atlas", "atlas", "atlas"]);
+  await titles.first().click();
+  await page.locator("header").getByText("Windows build", { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await page.locator(".threadLink .rowMeta:first-child .grow").first().innerText(), "atlas");
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  assert.deepEqual(await headers.allTextContents(), ["team/atlas", "other/atlas"]);
+  const group = page.locator("details").filter({ has: page.getByText("team/atlas", { exact: true }) });
   assert.deepEqual(await group.locator(".rowTitle").allTextContents(), ["Windows build", "Mac review"]);
   const hosts = group.locator(".threadLink .rowMeta:last-child");
   assert.deepEqual(await hosts.allTextContents(), ["Desk", "Studio Mac"]);
@@ -998,14 +1011,21 @@ test("linked sidebar rows use the owner's reported form by key, even offline", a
   assert.match(await row("Build").locator(".rowMeta").first().locator("svg path").first().getAttribute("d") || "", /^M216,72H130/, "folder");
 });
 
-async function remoteComposer(t: TestContext, fresh = false) {
+async function remoteComposer(t: TestContext, fresh = false, git = false) {
   const view = await open(t, "light");
   const { app, page, commit } = view;
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
-  await app.evaluate((_, fresh) => {
+  await app.evaluate((_, { fresh, git }) => {
     const engine = globalThis as any;
     engine.fresh = fresh;
+    if (git) {
+      engine.origin = "github.com/team/atlas";
+      engine.clones = [
+        { name: "atlas", remote: "github.com/fork/atlas", path: "/wrong/atlas" },
+        { name: "checkout", remote: engine.origin, path: "D:/Work/checkout" },
+      ];
+    }
     engine.hosts = [
       { key: "pine", name: "Pine", online: false, providers: [{ id: "claude" }] },
       { key: "unreported", name: "Studio", online: true },
@@ -1022,7 +1042,7 @@ async function remoteComposer(t: TestContext, fresh = false) {
       { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
       { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
     ]);
-  }, fresh);
+  }, { fresh, git });
   const model = page.locator(".composeBar .model");
   await model.filter({ hasText: "Other" }).waitFor();
   const target = async (name: string) => {
@@ -1031,6 +1051,34 @@ async function remoteComposer(t: TestContext, fresh = false) {
   };
   return { ...view, model, target };
 }
+
+test("one project uses the selected computer's matching checkout even with a slow peer and a fork", async t => {
+  const { app, page, box, target } = await remoteComposer(t, false, true);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await page.getByText("What should we build in atlas?", { exact: true }).waitFor({ timeout: 3000 });
+  await target("Birch");
+  await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
+  assert.doesNotMatch(await setup.innerText(), /studio|checkout|other-project/i);
+  await box.fill("build on the desk");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  const sent = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(sent.machine, "birch");
+  assert.equal(sent.project, "D:/Work/checkout");
+});
+
+test("one project refuses a stale checkout when only a fork remains and keeps the draft", async t => {
+  const { app, page, box, target } = await remoteComposer(t, false, true);
+  await page.getByText("What should we build in atlas?", { exact: true }).waitFor({ timeout: 3000 });
+  await target("Birch");
+  await box.fill("keep this draft");
+  await page.locator(".composer .send:enabled").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).clones.pop());
+  await box.press("Enter");
+  await page.getByText(/choose.*computer again/i).waitFor({ timeout: 3000 });
+  assert.equal(await app.evaluate(() => (globalThis as any).payload), undefined);
+  assert.equal(await box.inputValue(), "keep this draft");
+});
 
 test("only a local picker can write a speed, including when a remote thread is offline", async t => {
   const { app, page, model, target } = await remoteComposer(t);
@@ -1103,7 +1151,9 @@ test("a new remote thread waits for the selected host's work folder without a lo
   await app.evaluate((_, path) => { (globalThis as any).remoteFolder = path; }, folder);
   await deliver(view, [{ topic: "devices://changed", payload: {} }]);
   const setup = page.getByRole("group", { name: "Where it runs" });
-  await setup.getByText(folder, { exact: true }).waitFor({ timeout: 3000 });
+  // Keep the exact destination inspectable without putting a full path on the button.
+  await setup.getByTitle(folder, { exact: true }).waitFor({ timeout: 3000 });
+  assert.equal(await setup.locator("button").first().innerText(), "studio");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
   assert.deepEqual(await app.evaluate(() => {
