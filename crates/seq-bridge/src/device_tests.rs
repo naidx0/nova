@@ -308,6 +308,48 @@ fn a_room_or_friend_code_under_computers_is_refused_and_never_joins() {
     stop(a);
 }
 
+/// The agent kinds `app` lists for itself (`this`) or for the computer linked to it.
+fn agents(app: &crate::boot::Booted, this: bool) -> Vec<String> {
+    devices(app)["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["this"] == this)
+        .map_or(vec![], |d| {
+            d["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|g| g["provider"].as_str().unwrap().to_string())
+                .collect()
+        })
+}
+
+/// A linked computer offers the agent CLIs its app detected (fakes here), never what the machine running it has on
+/// PATH: each side lists only its own fake, on a computer with every CLI installed or with none (CI).
+#[test]
+fn a_linked_computer_offers_the_agents_its_app_detected() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let (a, b) = (
+        start_with(
+            &root.path().join("a"),
+            &net,
+            Arc::default(),
+            "Aster",
+            "gemini",
+            "fake-acp",
+        ),
+        start(&root.path().join("b"), &net, Arc::default(), "Birch"),
+    );
+    link(&a, &b);
+    assert_eq!(agents(&a, true), ["gemini"]);
+    assert_eq!(agents(&b, true), ["codex"]);
+    wait(|| agents(&a, false) == ["codex"] && agents(&b, false) == ["gemini"]);
+    stop(b);
+    stop(a);
+}
+
 /// The other computer's key as `a` lists it.
 fn other_key(a: &crate::boot::Booted) -> String {
     devices(a)["devices"]
