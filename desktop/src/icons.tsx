@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { loop } from "./motion";
-import { initialOf, isPhoto, type Profile } from "./profile";
+import { initialOf, isPhoto, isPortrait, type Profile } from "./profile";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
 export function glyph(path: string) {
@@ -303,12 +303,12 @@ export const Worktree = glyph(
   "M224,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H80a8,8,0,0,1-8-8V95a32,32,0,1,0-16,0v17a24,24,0,0,0,24,24h40v25a32,32,0,1,0,16,0V136h40a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,224,64ZM48,64A16,16,0,1,1,64,80,16,16,0,0,1,48,64Zm96,128a16,16,0,1,1-16-16A16,16,0,0,1,144,192ZM192,80a16,16,0,1,1,16-16A16,16,0,0,1,192,80Z",
 );
 
-// The person's face: their photo, else their name's initial, else the pixel portrait (Round 18 davSvg orb at its
-// native 28px grid). A stored value that is not a photo is never drawn.
+// A photo wins. Keep the name's initial until the person chooses a pixel portrait.
 export function Avatar({ profile }: { profile?: Profile }) {
   const photo = profile?.photo;
   if (isPhoto(photo)) return <img className="avatar" src={photo} alt="" draggable={false} />;
-  const initial = initialOf(profile?.name || "");
+  const portrait = profile?.portrait;
+  const initial = !isPortrait(portrait) && initialOf(profile?.name || "");
   if (initial)
     return (
       <span className="avatar initial" aria-hidden="true">
@@ -318,6 +318,7 @@ export function Avatar({ profile }: { profile?: Profile }) {
   return (
     <svg
       className="avatar"
+      data-portrait={portrait === "black" ? "black" : "purple"}
       viewBox="0 0 28 28"
       width="28"
       height="28"

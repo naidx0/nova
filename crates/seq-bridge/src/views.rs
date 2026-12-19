@@ -194,6 +194,7 @@ fn valid_setting(key: &str, value: &Value) -> bool {
                             && seq_shell::peers::views::plain_line(name, 64)
                     }
                     ("photo", Some(photo)) => valid_photo(photo),
+                    ("portrait", Some("purple" | "black")) => true,
                     _ => false,
                 })
         }),

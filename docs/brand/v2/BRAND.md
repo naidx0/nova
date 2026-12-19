@@ -225,8 +225,8 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
   or from a step this page names. Change a token in `:root` and its dark twin together, then `tokens.json`.
 - **No fixed layout inline.** A `style` prop carries only what is computed at render: a width, an offset, a custom
   property the CSS reads. A fixed grid, alignment or overflow is a class in `theme.css`.
-- **Light and dark parity.** Every colour token has a dark value. The one exception is the avatar tile's three
-  tokens, a fixed dark tile in both themes. `scripts/brand-v2.test.mjs` checks it.
+- **Light and dark parity.** Every colour token has a dark value. The avatar tile keeps its fixed Purple
+  or Black palette in both themes. `scripts/brand-v2.test.mjs` checks it.
 
 ### Neutral surfaces
 

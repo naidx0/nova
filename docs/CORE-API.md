@@ -6348,7 +6348,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
   and Pilot model controls. **Add provider > Restore** clears only the matching removal entry. Accounts, CLI
   configuration and existing thread assignments stay intact. Model defaults and per-thread permissions use the
   engine's own validated setters.
-  `profile` is `{name?, photo?}`, the person's own face on this computer (Settings > General > Profile; shown in the
+  `profile` is `{name?, photo?, portrait?}`, the person's own face on this computer (Settings > General > Profile; shown in the
   rail and the profile menu). `name` is also the name friends, rooms and the person's other computers see: saved
   while peer chats run, it is the peer profile's name at once (`Machine::set_name`, which keeps the status, activity
   and picture); saved before, it is the name each start of peer chats takes. A signed card (a code's, or a joiner's)
@@ -6357,6 +6357,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a
   `data:image/png`, `image/jpeg` or `image/webp` URL of whole base64 quanta, at most 32 KB (the app crops and shrinks a
   chosen file of up to 16 MB to 128 px first). SVG, any other URL and any other field are refused.
+  `portrait` accepts only `"purple"` or `"black"` on this computer. A photo takes precedence over a chosen pixel
+  portrait. Without a choice, the app shows the name's initial or, without a name, the purple portrait.
   A field left out is unset: the app sends the whole object, so Remove photo drops `photo`.
   Continuity rides the same calls but is kept by the engine, never in `desktop.preferences`: `auto_resume_on_reset`
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
