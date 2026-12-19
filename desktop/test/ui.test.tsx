@@ -1447,15 +1447,16 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.equal(px(rule(".sideComposer textarea"), "min-height"), px(rule(".chat:not(.new) .composer textarea"), "min-height"));
 });
 
-test("Overview docks beside the full column at a usual window width, and floats over a veiled chat below it", () => {
-  // Changed expectation: this used to ask for a 264px Overview on each side of the centred column (1328px of workspace,
-  // about a 1640px window: a full screen on a 14 inch laptop), so people could hardly ever dock it. Overview is one
-  // panel, on the right: it docks where the 744px column, its 28px gutters and one Overview fit, and the column moves
-  // left of it, never narrower.
-  assert.equal(app.overviewFits(1063), false);
-  assert.equal(app.overviewFits(1064), true);
-  assert.ok(app.overviewFits(1440 - 304 - 2), "the default 1440px window with the default sidebar docks it");
-  assert.match(rule(".chat[data-beside]"), /\n\s*padding-right: calc\(28px \+ var\(--ow\)\);/, "the column clears it");
+test("Overview docks only where the chat stays centred beside it, and floats over a veiled chat below it", () => {
+  // Changed expectation: Overview used to dock from 1064px of workspace and move the column left of it, so opening it
+  // pulled the thread and the composer off the pane's centre. The chat stays centred on its pane: Overview docks only
+  // where the 744px column, its 28px gutters and a 264px Overview fit on each side of the centred column (1328px), and
+  // is a drawer over the chat below that. The column still never narrows.
+  assert.equal(app.overviewFits(1327), false);
+  assert.equal(app.overviewFits(1328), true);
+  assert.equal(app.overviewFits(1440 - 304 - 2), false, "the default 1440px window with the default sidebar draws it");
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-inline: calc\(28px \+ var\(--ow\)\);/,
+    "the column clears it and keeps the pane's centre");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
