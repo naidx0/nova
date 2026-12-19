@@ -295,7 +295,7 @@ try {
       await target.click({ button: theme === "light" ? "left" : "right" });
       await menu.waitFor();
       const header = menu.locator(".menu-h");
-      await header.filter({ hasText: "Checking fileâ€¦" }).waitFor({ state: "hidden" });
+      await header.filter({ hasText: "Checking file…" }).waitFor({ state: "hidden" });
       assert.ok(await menu.isVisible(), `${scene} (${theme}): menu closed before the file check finished`);
       const status = await header.allTextContents();
       if (scene === "missing-file-menu") {
@@ -912,7 +912,7 @@ try {
       b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
       (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
         Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--fill")) / 100) < 1
-        : b.innerText.includes("â€”"));
+        : b.innerText.includes("—"));
   })));
   await foot.evaluate((el) => { el.style.width = "280px"; });
   assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
@@ -920,7 +920,7 @@ try {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
     // The plan shows what is left, "N% left". Context still has a label.
-    if (!/^(\d+% left|â€”)$/.test(reading.textContent)) return false;
+    if (!/^(\d+% left|—)$/.test(reading.textContent)) return false;
     reading.textContent = "100% left";
     const context = sample.querySelector(".context .gaugeReading");
     context.lastChild.textContent = "100%";
