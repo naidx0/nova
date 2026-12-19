@@ -132,7 +132,7 @@ before(async () => {
         await global.detailGate;
         return { detail: { thread_id: "1", seat: {agent:"claude", model:"two"} }, messages: [] };
       }
-      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: [] };
+      if (op === "detail" && threads) return { detail: { thread_id: args.thread }, messages: global.messages || [] };
       if (op === "detail") return new Promise(() => {});
       if (op === "changes") return [];
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
@@ -1185,6 +1185,43 @@ test("an import that adds nothing and fails on some says so in a notice", async 
   await dialog.getByText("Import 1 project").click();
   await dialog.waitFor({state:"detached"});
   await page.locator("[data-sonner-toast]").filter({hasText:"Couldn’t import 1"}).waitFor();
+});
+
+test("an inline comparison follows the width of its frame and keeps the active control", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    const html = '<section class="grid2"><div><h4>Direct lookup</h4><p class="metric">276/276</p>' +
+      '<label>Examples <input type="range" name="n" min="1" max="10" step="1" value="4"/></label></div>' +
+      '<div><h4>Ranked lookup</h4><p class="metric">272/276</p><p>Four places needed a second choice.</p></div>' +
+      '<div><h4>Manual review</h4><p>All examples checked.</p></div></section>';
+    engine.messages = [
+      { id: 1, role: "user", kind: "text", body: "Compare the two runs" },
+      { id: 2, role: "agent", kind: "widget", body: JSON.stringify({ type: "widget", kind: "inline",
+        data: { v: 1, title: "First-choice accuracy", html } }) },
+    ];
+    engine.startEngine([{ id: "1", title: "Lookup", workspace: "Studio", folder: "/studio", status: "Idle" }]);
+  });
+  await page.locator(".threadLink").getByText("Lookup", { exact: true }).click();
+  const host = page.locator(".genui");
+  const frame = host.frameLocator("iframe");
+  const slider = frame.getByRole("slider");
+  await slider.press("ArrowRight");
+  const inner = await (await host.locator("iframe").elementHandle())?.contentFrame();
+  assert.ok(inner);
+  for (const width of [680, 330, 680, 1200]) {
+    await host.evaluate((el, w) => { el.style.width = w + "px"; }, width);
+    // On macOS the sandbox can still have the previous viewport after its host resizes.
+    await inner.waitForFunction(w => window.innerWidth === w, width, { polling: 25 });
+    const layout = await frame.locator(".grid2").evaluate(el => {
+      const [a, b, third] = Array.from(el.children, c => c.getBoundingClientRect());
+      return { across: a.top === b.top && a.right < b.left, stacked: a.bottom < b.top && a.left === b.left,
+        fits: el.scrollWidth <= el.clientWidth, nextRow: third.top > b.bottom && third.left === a.left };
+    });
+    assert.deepEqual(layout, { across: width !== 330, stacked: width === 330, fits: true, nextRow: true });
+    assert.equal(await slider.inputValue(), "5");
+  }
 });
 
 test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {
