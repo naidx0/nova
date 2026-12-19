@@ -803,6 +803,8 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   // spans the composer's width.
   const transcript = rule(".transcript");
   // One responsive inset keeps the scrollbar visible when the window crosses either breakpoint.
+  // Side threads render directly in Workbench, outside .chat. Keep their original 12px plus the gutter.
+  assert.equal(px(rule(".bench"), "--chat-inset"), 18);
   assert.equal(px(rule(".chat"), "--chat-inset"), 28);
   assert.match(rule(".chat"), /\n\s*padding: 0 var\(--chat-inset\) 10px;/);
   assert.match(transcript, /scrollbar-gutter: stable both-edges/);
