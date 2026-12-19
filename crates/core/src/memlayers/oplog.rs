@@ -2369,6 +2369,9 @@ const DEVICES: &str = "WITH RECURSIVE devices(d) AS (SELECT min(device) FROM mem
 pub struct ThreadOwner {
     /// Its device id in the log (the id the device circle maps to its machine key).
     pub device: String,
+    /// A thread op names this owner. A message writer alone cannot receive a continuation.
+    #[serde(skip)]
+    pub confirmed: bool,
     /// The thread's project by its portable key ([`project_key`]), when it has one.
     pub project: Option<String>,
     /// Its machine key (hex), as the device circle named `device` when the sync first saw it; kept after.
@@ -2415,13 +2418,14 @@ impl Store {
     pub fn thread_owner(&self, id: i64) -> Result<Option<ThreadOwner>, String> {
         self.conn
             .query_row(
-                "SELECT device, project, key FROM sync_thread_owner WHERE id=?1",
+                "SELECT device, project, key, guess IS NULL FROM sync_thread_owner WHERE id=?1",
                 [id],
                 |r| {
                     Ok(ThreadOwner {
                         device: r.get(0)?,
                         project: r.get(1)?,
                         key: r.get(2)?,
+                        confirmed: r.get(3)?,
                     })
                 },
             )
@@ -2435,7 +2439,7 @@ impl Store {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT id, device, project, key FROM sync_thread_owner WHERE dropped IS NULL",
+                "SELECT id, device, project, key, guess IS NULL FROM sync_thread_owner WHERE dropped IS NULL",
             )
             .map_err(db)?;
         let rows = st
@@ -2446,6 +2450,7 @@ impl Store {
                         device: r.get(1)?,
                         project: r.get(2)?,
                         key: r.get(3)?,
+                        confirmed: r.get(4)?,
                     },
                 ))
             })

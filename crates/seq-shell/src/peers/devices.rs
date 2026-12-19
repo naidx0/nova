@@ -1634,8 +1634,14 @@ impl Api {
 }
 
 impl Api {
-    pub(crate) fn online_thread_owner(&self, device: &str) -> R<ThreadComputer> {
-        self.owner_computer(device, &self.devices_list()?.devices)
+    pub(crate) fn online_thread_owner(
+        &self,
+        owner: &sequence_core::memlayers::ThreadOwner,
+    ) -> R<ThreadComputer> {
+        if !owner.confirmed {
+            return Err("Waiting for the thread's computer to sync.".into());
+        }
+        self.owner_computer(&owner.device, &self.devices_list()?.devices)
             .filter(|c| c.online && c.linked)
             .ok_or_else(|| "This thread's computer is offline.".into())
     }

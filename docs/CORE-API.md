@@ -5369,7 +5369,9 @@ The same chain carries the person's other state, each kind folded by its own rul
   device circle named `device` when the device sync first saw the copy (`Store::key_thread_owners`, after each round),
   kept while the owner stays that device; null until the circle names it. seq-shell's `run_route` reads it as
   `RunRoute::Elsewhere(name)`: the thread list names that computer (`thread_computers`, by the device circle's id) and a
-  local run is refused, "This thread runs on <name>. Continue it there." The desktop's `send` continues the original
+  local run is refused, "This thread runs on <name>. Continue it there." While the owner is a guess, history stays
+  readable and desktop `send` and `stop` refuse with "Waiting for the thread's computer to sync." Once a thread
+  op names the owner, the desktop's `send` continues the original
   on its owner and `stop` targets only a continuation bound to that owner's key. A pending run on a previous
   owner receives no stop request. With the owner offline, the synced history stays readable
   and both commands are refused without starting or stopping anything here.
