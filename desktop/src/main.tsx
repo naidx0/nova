@@ -3002,7 +3002,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             thread={thread} close={() => { form(""); refresh(); }} open={(id) => { form(""); refresh(); go("Thread", id); }} />
         </Suspense>
       )}
-      {historySheet && (historySheet !== "scan" || (configured && (models.data || models.error))) && (
+      {historySheet && (historySheet !== "scan" || (configured && models.data)) && (
         <Suspense fallback={null}>
           <HistorySheet first={historySheet === "scan" || historySheet === "first"} visible={historySheet === "visible" || historySheet === "first"}
             addProvider={needsProvider && (historySheet === "scan" || historySheet === "first") ? () => openSettings("Add provider") : undefined}
