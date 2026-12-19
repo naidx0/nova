@@ -854,6 +854,56 @@ fn room_placement_without_a_copy_cannot_authorize_a_preview() {
 }
 
 #[test]
+fn replacing_a_thread_cannot_inherit_its_preview_port() {
+    let net = MemNetwork::new();
+    let (a, b) = (pc("Air", &net), pc("Studio", &net));
+    circle(&[&a, &b]);
+    let here = start(&a);
+    let _there = start(&b);
+    a.peers.connect.update(&[b.key]);
+    b.peers.connect.update(&[a.key]);
+    here.call(b.key, "env_describe", json!({}), WAIT).unwrap();
+    let service = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = service.local_addr().unwrap().port();
+    let preview = |uid: &str| {
+        here.call(
+            b.key,
+            "connect.preview",
+            json!({"thread":uid,"thread_port":port}),
+            WAIT,
+        )
+    };
+    let make = |title| {
+        let db = b.store.lock().unwrap();
+        let id = db.create_thread(title, "codex", None).unwrap();
+        db.add_message(id, "user", "text", "go").unwrap();
+        (id, db.thread_uid(id).unwrap().unwrap())
+    };
+    let (old, uid) = make("Old");
+    let announce = |id| {
+        let db = b.store.lock().unwrap();
+        db.set_kv(
+            &crate::live::app_url_key(id),
+            &format!("http://localhost:{port}/"),
+        )
+        .unwrap();
+    };
+    announce(old);
+    assert_eq!(preview(&uid).unwrap(), uid);
+    assert!(b.store.lock().unwrap().discard_thread(old).unwrap());
+    let (new, replacement) = make("New");
+    assert_eq!(old, new);
+    assert_ne!(uid, replacement);
+    assert!(preview(&uid).is_err());
+    assert!(
+        preview(&replacement).is_err(),
+        "new thread inherited the deleted thread's preview"
+    );
+    announce(new);
+    assert_eq!(preview(&replacement).unwrap(), replacement);
+}
+
+#[test]
 fn cached_thread_preview_cannot_dial_a_legacy_host_after_reconnect() {
     use crate::peers::{connect, thread_files};
     use std::io::{ErrorKind, Read, Write};

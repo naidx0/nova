@@ -613,6 +613,22 @@ mod tests {
         let after = rows();
         assert!(after.iter().any(|t| t.title == "Here" && t.this_machine));
         assert!(after.iter().all(|t| t.title != "Far"));
+
+        // SQLite can give the deleted copy's number to a new local thread.
+        let far = snap.threads.iter().find(|t| t.title == "Far").unwrap().id;
+        {
+            let db = api.store.lock().unwrap();
+            assert!(db.discard_thread(far).unwrap());
+            assert_eq!(db.create_thread("Replacement", "codex", None).unwrap(), far);
+        }
+        assert!(rows().iter().all(|t| t.title != "Far"));
+        assert!(api
+            .mesh_threads_with(vec![])
+            .unwrap()
+            .projects
+            .iter()
+            .flat_map(|p| &p.threads)
+            .any(|t| t.title == "Replacement" && t.this_machine));
     }
 
     /// A copy whose computer Devices does not list is still shown, under a computer of its own that is offline; this
