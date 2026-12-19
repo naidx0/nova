@@ -1214,6 +1214,11 @@ async fn removing_the_namer_during_codex_startup_keeps_the_request_local() {
 async fn removing_the_reviewer_during_codex_startup_keeps_the_diff_local() {
     let bin = tempfile::tempdir().unwrap();
     let (a, logs) = withdraw_on_start("review-start", bin.path());
+    // The fake emits a review reply only with an isolated CODEX_HOME.
+    seq_accounts::Accounts::open(&a.live.data, &a.live.home)
+        .unwrap()
+        .add("codex", "Reviewer", None, false)
+        .unwrap();
     let t = a.thread();
     std::fs::write(a.folder.join("src/lib.rs"), NEW).unwrap();
     let review = || {
