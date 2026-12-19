@@ -139,7 +139,7 @@ impl Api {
         preview: Option<i64>,
     ) -> R<V2MeshThreads> {
         // A thread number can be reused. Never join old titles or folders to a new routing table.
-        let (updated, routes) = self.reads(|s| -> R<_> {
+        let (updated, routes, elsewhere) = self.reads(|s| -> R<_> {
             let before = s.change_mark().map_err(crate::e)?;
             let updated = (snap.change_mark != Some(before))
                 .then(|| crate::sidebar::build_sidebar_snapshot(s));
@@ -171,10 +171,17 @@ impl Api {
             } else {
                 s.thread_routes().map_err(crate::e)?
             };
+            // Threads started on another computer's folder: that computer's repository, never this disk's.
+            let elsewhere: HashMap<i64, (String, String)> = (routes.keys())
+                .filter_map(|&id| {
+                    let there = s.run_on_project(id).ok()??;
+                    Some((id, (there.folder, there.project)))
+                })
+                .collect();
             if before != s.change_mark().map_err(crate::e)? {
                 return Err("Threads changed while checking their computers. Try again.".into());
             }
-            Ok((updated, routes))
+            Ok((updated, routes, elsewhere))
         })?;
         let snap = updated.as_ref().unwrap_or(snap);
         if !machines.iter().any(|m| m.this) {
@@ -206,10 +213,14 @@ impl Api {
                 eligible && routes.contains_key(&t.id)
             })
             .collect();
+        let started_elsewhere = |t: &sequence_core::store::Thread| {
+            (elsewhere.get(&t.id))
+                .filter(|(folder, _)| t.project.as_deref() == Some(folder.as_str()))
+        };
         // This computer's folders by their repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = rows
             .iter()
-            .filter(|t| routes[&t.id].owner.is_none())
+            .filter(|t| routes[&t.id].owner.is_none() && started_elsewhere(t).is_none())
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -257,8 +268,8 @@ impl Api {
                 },
             };
             let machine = &machines[at];
-            let (id, folder) = match owner {
-                Some(o) => (
+            let (id, folder) = match (owner, started_elsewhere(t)) {
+                (Some(o), _) => (
                     o.project
                         .as_deref()
                         .map(project_repo)
@@ -266,7 +277,10 @@ impl Api {
                         .to_string(),
                     None,
                 ),
-                None => match t
+                (None, Some((folder, key))) => {
+                    (project_repo(key).to_string(), Some(folder.as_str()))
+                }
+                (None, None) => match t
                     .project
                     .as_deref()
                     .and_then(|f| repos.get(f).map(|r| (r, f)))
