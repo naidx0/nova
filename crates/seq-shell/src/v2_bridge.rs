@@ -1522,8 +1522,7 @@ impl Api {
             req.project_remote.as_deref(),
         ) {
             (Some(_), Some(_), Some(r)) if !r.trim().is_empty() => Some(
-                sequence_core::memlayers::git_remote_identity(r)
-                    .filter(|r| r.split('/').count() >= 3)
+                sequence_core::memlayers::repo_identity(r)
                     .map(|r| format!("git:{r}"))
                     .ok_or("That computer's repository is unknown. Choose the computer again.")?,
             ),

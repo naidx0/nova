@@ -227,6 +227,16 @@ pub fn git_remote_identity(url: &str) -> Option<String> {
     remote(url.trim())
 }
 
+/// A repository as one computer reports it to another (`host/owner/repo`, the part of a `git:` [`project_key`] before
+/// `#`), in canonical form; `None` for anything else, a remote URL or a path included.
+pub fn repo_identity(id: &str) -> Option<String> {
+    let id = id.trim();
+    if id.is_empty() || id.contains([':', '@', '\\']) || id.starts_with('/') {
+        return None;
+    }
+    remote(&format!("https://{id}")).filter(|r| r.split('/').count() >= 3)
+}
+
 /// The repository of a [`project_key`]: a `git:` key without the folder inside it (after `#`); a `path:` key as it is.
 pub fn project_repo(key: &str) -> &str {
     match key.strip_prefix("git:") {
