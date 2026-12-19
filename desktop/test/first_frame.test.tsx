@@ -1145,12 +1145,15 @@ test("Compose does not resend submitted words with an image pasted during upload
     engine.releaseImage();
     await dispatched;
     engine.finish();
+    // The busy indicator starts before saveImage returns. Wait for the next RPC before reading its payload.
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
   });
   await page.locator(".composer .send:enabled").waitFor();
   await page.getByRole("button", { name: "Remove follow-up.png" }).waitFor();
   assert.equal(await box.inputValue(), "");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor();
+  await app.evaluate(() => (globalThis as any).nextSend);
   assert.equal(await app.evaluate(() => (globalThis as any).payload.text), "@/studio/image.png");
   await app.evaluate(() => (globalThis as any).finish());
 });
