@@ -478,6 +478,47 @@ test("running subagents stay accessible across steers while the lead thinks or r
   expect(lines()).toHaveLength(0);
 });
 
+test("cleanup and changed files stay above the final answer, even when the only step follows it", async () => {
+  const messages = [
+    { id: 1, role: "user", kind: "text", body: "Fix it", created_at: 0 },
+    { id: 2, role: "assistant", kind: "text", body: "Fixed.", created_at: 1000 },
+    { id: 3, role: "assistant", kind: "step", body: "Ran  cleanup", created_at: 2000 },
+  ];
+  const turns = [{ id: 1, files: [{ name: "app.ts", add: 2, del: 1 }] }];
+  await act(async () => root.render(<Transcript thread="17" messages={messages} turns={turns}
+    working={false} live="" artifacts={[]} open={vi.fn()} />));
+  await act(() => vi.dynamicImportSettled());
+  expect(host.querySelector(".steps .head").textContent).toMatch(/^Worked for/);
+  const order = () => [...host.querySelectorAll(".steps, .changed, article")].map(el => el.className || el.tagName);
+  expect(order()).toEqual(["steps", "changed", "ARTICLE"]);
+  act(() => host.querySelector(".steps .head").click());
+  expect(host.querySelector(".steps").textContent).toContain("cleanup");
+  expect(order()).toEqual(["steps", "changed", "ARTICLE"]);
+  expect(host.querySelector("article").textContent).toBe("Fixed.");
+});
+
+test("streaming commentary keeps one live subagent status while the store catches up", async () => {
+  const agents = [{ id: "7", running: true, title: "Run checks" }];
+  const messages = [
+    { id: 1, role: "user", kind: "text", body: "Review it", created_at: 0 },
+    { id: 2, role: "assistant", kind: "step", body: "Waited for a thread", created_at: 1000 },
+  ];
+  const stop = vi.fn();
+  const draw = () => act(async () => root.render(<Transcript messages={[...messages]} working
+    live="Checking progress." artifacts={[]} open={vi.fn()} agents={agents} stopAgents={stop} />));
+  await draw();
+  expect(host.querySelector("article.streaming").textContent).toBe("Checking progress.");
+  expect(host.querySelectorAll(".waitingOn")).toHaveLength(1);
+  expect(host.querySelector(".waitingOn").textContent).toContain("Run checks");
+  expect(host.textContent).not.toContain("Waited for a thread");
+  act(() => action("Stop").click());
+  expect(stop).toHaveBeenCalledOnce();
+  messages.push({ id: 3, role: "assistant", kind: "text", body: "Checking progress.", created_at: 2000 });
+  await draw();
+  expect(host.querySelectorAll(".waitingOn")).toHaveLength(1);
+  expect(host.querySelector(".waitingOn").textContent).toContain("Run checks");
+});
+
 test("a turn without edits never inherits the working diff", async () => {
   const messages = ["Edit config", "Explain it"].map((body, id) => ({ id: id + 1, role: "user", body, created_at: id }));
   const turns = [{ id: 1, files: [{ name: ".editorconfig", add: 1, del: 0 }] }];
