@@ -2125,3 +2125,77 @@ fn reconciliation_fully_logged_partial_turn_keeps_reasoning_inside_output() {
     assert_eq!((rows[0].reasoning, rows[0].task_class), (32, RunClass::Bot));
     assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 150);
 }
+
+#[test]
+fn reconciliation_codex_no_total_calls_survive_reopen() {
+    use sources::{codex_line, CodexOut, CodexState};
+    let mut state = CodexState {
+        session: "s".into(),
+        model: "gpt-5".into(),
+        ..Default::default()
+    };
+    let mut logs = |account| {
+        [(100, 50), (60, 90)].map(|(input, output)| {
+            let line = serde_json::json!({"type":"event_msg","timestamp":"2026-10-21T12:00:00Z",
+            "payload":{"type":"token_count","info":{"last_token_usage":{
+                "input_tokens":input,"output_tokens":output}}}});
+            let CodexOut::Usage(log) = codex_line(&line.to_string(), &mut state, account).remove(0)
+            else {
+                panic!()
+            };
+            log
+        })
+    };
+    let pair = logs("a");
+    let other = logs("b");
+    let calls = [
+        ("codex:s:150".into(), [100, 50, 0, 0, 0]),
+        ("codex:s:300".into(), [60, 90, 0, 0, 0]),
+    ]
+    .into();
+    let run = RunUsage {
+        provider: "codex".into(),
+        account_id: "a".into(),
+        model: "gpt-5".into(),
+        input: 160,
+        output: 140,
+        ..run_usage("s", pair[0].ts, None)
+    };
+    for legacy in [false, true] {
+        for log_first in [true, false] {
+            let path = tmp("codex-no-total").join("usage.db");
+            if legacy {
+                let mut old = pair[0].clone();
+                old.dedupe_key = "codex:s:0".into();
+                Usage::open(&path, UTC()).unwrap().insert(&old).unwrap();
+            }
+            for _ in 0..2 {
+                let u = Usage::open(&path, UTC()).unwrap();
+                for log_pass in [log_first, !log_first] {
+                    if log_pass {
+                        for log in &pair {
+                            u.insert(log).unwrap();
+                        }
+                    } else {
+                        u.insert_turn(run.clone(), &calls).unwrap();
+                    }
+                }
+                let rows = u.events(0, Some("a")).unwrap();
+                assert_eq!(
+                    rows.iter().map(|e| e.tokens()).sum::<u64>(),
+                    300,
+                    "legacy {legacy}, log first {log_first}"
+                );
+                assert_eq!(rows.len(), 2);
+                for row in rows {
+                    assert_eq!(calls[&row.request_id], [row.input, row.output, 0, 0, 0]);
+                }
+                for log in &other {
+                    u.insert(log).unwrap();
+                }
+                assert_eq!(u.events(0, Some("b")).unwrap().len(), 2);
+                assert_eq!(u.series(1, run.ts, None).unwrap()[0].tokens, 600);
+            }
+        }
+    }
+}

@@ -1486,3 +1486,88 @@ fn reconciliation_partial_claude_fixture_in_both_orders() {
             .all(|e| e.task_class == seq_usage::RunClass::ChatTurn));
     }
 }
+
+#[test]
+fn reconciliation_claude_id_without_usage_matches_transcript() {
+    use seq_providers::claude::map_line;
+    let store = Arc::new(Mutex::new(Store::memory_db().unwrap()));
+    let thread = store
+        .lock()
+        .unwrap()
+        .create_thread("test", "claude", None)
+        .unwrap();
+    let model = "claude-sonnet-4-5";
+    let line = |id, input, output| {
+        json!({
+            "type":"assistant", "timestamp":"2026-10-21T10:00:00Z", "sessionId":"s",
+            "message":{"id":id, "model":model, "usage":{"input_tokens":input,"output_tokens":output}}
+        }).to_string()
+    };
+    let b = line("b", 60, 90);
+    let log = seq_usage::sources::claude_line(&b, "a", "p").unwrap();
+    for later_usage in [false, true] {
+        let pending = Mutex::default();
+        map_line(&line("a", 100, 50), &pending);
+        map_line(r#"{"type":"assistant","message":{"id":"a"}}"#, &pending);
+        map_line(r#"{"type":"assistant","message":{"id":"b"}}"#, &pending);
+        map_line(
+            r#"{"type":"assistant","parent_tool_use_id":"tool","message":{"id":"child"}}"#,
+            &pending,
+        );
+        if later_usage {
+            map_line(&b, &pending);
+        }
+        let events = map_line(
+            r#"{"type":"result","usage":{"input_tokens":160,"output_tokens":140}}"#,
+            &pending,
+        );
+        for log_first in [true, false] {
+            let db = Arc::new(Mutex::new(
+                seq_usage::Usage::memory(jiff::tz::TimeZone::UTC).unwrap(),
+            ));
+            if log_first {
+                db.lock().unwrap().insert(&log).unwrap();
+            }
+            for event in &events {
+                store_run_usage(
+                    &store,
+                    &db,
+                    None,
+                    thread,
+                    "claude",
+                    "a",
+                    "s",
+                    model,
+                    seq_usage::RunClass::ChatTurn,
+                    event,
+                );
+            }
+            let db = db.lock().unwrap();
+            db.insert(&log).unwrap();
+            let rows = db.events(0, None).unwrap();
+            assert_eq!(
+                rows.iter().map(|e| e.tokens()).sum::<u64>(),
+                300,
+                "later usage {later_usage}, log first {log_first}"
+            );
+            assert_eq!(rows.len(), if later_usage || log_first { 2 } else { 1 });
+            assert!(rows
+                .iter()
+                .all(|e| e.task_class == seq_usage::RunClass::ChatTurn));
+            assert_eq!(rows.iter().any(|e| e.request_id == "a"), later_usage);
+        }
+        assert!(events.iter().any(|event| matches!(event,
+            AgentEvent::Usage { calls, .. } if !calls.contains_key("child")
+                && calls["a"] == [100, 50, 0, 0, 0]
+                && calls.contains_key("") != later_usage
+        )));
+        // Unknown counters must force a partial turn even if known counts alone balance.
+        map_line(&line("a", 100, 50), &pending);
+        map_line(r#"{"type":"assistant","message":{"id":"b"}}"#, &pending);
+        let equal = map_line(
+            r#"{"type":"result","usage":{"input_tokens":100,"output_tokens":50}}"#,
+            &pending,
+        );
+        assert!(equal.iter().any(|e| matches!(e, AgentEvent::Usage {calls,..} if calls.contains_key("") && calls.contains_key("b"))));
+    }
+}
