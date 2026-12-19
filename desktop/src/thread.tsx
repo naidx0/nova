@@ -26,7 +26,6 @@ import {
   VisualBoundary,
   WaitingOn,
   waitingOn,
-  turnReply,
   workLog,
   Working,
 } from "./message";
@@ -484,6 +483,9 @@ export const Transcript = memo(function Transcript({
   const channel = !!conversation;
   const parts = useMemo(() => last && workLog(last, live, { active: working, channel, breaks, phases }),
     [last, live, working, channel, breaks, phases]);
+  // Before the first read the stream alone is the turn: its replies stand or fold by their phase as they will once read.
+  const early = useMemo(() => !last && live ? workLog([], live, { active: working, channel, breaks, phases }) : undefined,
+    [last, live, working, channel, breaks, phases]);
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
   const writing = channel ? !!parts?.reply.length : !!parts?.writing;
   // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
@@ -516,9 +518,10 @@ export const Transcript = memo(function Transcript({
               agents={agents} stopAgents={stopAgents} stopAgent={stopAgent} stopTurn={stopTurn} />
           </section>
         )}
-        {!groups.length && live && turnReply([], live, breaks, phases).map((text, i, runs) => (
-          <Message key={i} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text} user={false}
-            inline={!conversation} streaming={working && !finished && i === runs.length - 1} rise={!!conversation} />
+        {early?.reply.map((text, i, shown) => (
+          <Message key={early.replyKeys[i]} {...(i ? {} : byline(conversation, conversation?.speaker))} text={text}
+            user={false} inline={!conversation} streaming={working && !finished && i === shown.length - 1}
+            rise={!!conversation} />
         ))}
         {(working || leaving) && conversation?.pilot ? (
           <PilotLive

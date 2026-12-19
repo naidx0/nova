@@ -1192,7 +1192,8 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   };
   const sort = (at: number) => {
     const text = words[at];
-    if (visualFence.test(text)) {
+    // A visual is how the reply shows its answer, unless its agent declared the reply narration.
+    if (visualFence.test(text) && runs[at].phase !== "commentary") {
       afterVisual = true;
       return show(at);
     }
