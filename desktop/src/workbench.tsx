@@ -849,6 +849,8 @@ export function Workbench({
   scope,
   working,
   teachProject,
+  folder,
+  turns,
   panel,
   open,
   changes,
@@ -863,6 +865,8 @@ export function Workbench({
   scope: Data;
   working: boolean;
   teachProject?: string;
+  folder?: string;
+  turns?: { id: number; files: Change[] }[];
   panel: Panel;
   open: (p?: Panel) => void;
   changes: Change[];
@@ -894,27 +898,31 @@ export function Workbench({
     keep(rest);
     if (t === tool) open(rest.at(-1) ?? { tool: "Tools" });
   }
-  const sum = (key: "add" | "del") =>
-    changes.reduce((s, c) => s + (c[key] ?? 0), 0);
   const [limit, expand] = useState(12);
   const [folded, fold] = useState<Record<string, boolean>>({});
-  const rows = name
-    ? [...changes].sort(
-        (a, b) => Number(b.name === name) - Number(a.name === name),
-      )
-    : changes;
   function body(p: Panel) {
     const front = p.tool === tool;
     switch (p.tool) {
-      case "Changes":
+      case "Changes": {
+        const { turn, name } = p;
+        let rows = changes;
+        if (turn) {
+          // A retained tab can outlive its turn. Only open current Git paths in the same thread and folder.
+          const files = !error && turn.thread && turn.thread === scope.thread && turn.folder === folder
+            ? turns?.find((t) => t.id === turn.id)?.files : undefined;
+          const names = new Set(files?.map((c) => c.name));
+          rows = changes.filter((c) => names.has(c.name));
+        }
+        if (name) rows = [...rows].sort((a, b) => Number(b.name === name) - Number(a.name === name));
+        const sum = (key: "add" | "del") => rows.reduce((s, c) => s + (c[key] ?? 0), 0);
         return (
           <>
             <div className="line">
               <span>
-                Working tree <Stats add={sum("add")} del={sum("del")} />
+                {turn ? "This turn" : "Working tree"} <Stats add={sum("add")} del={sum("del")} />
               </span>
               <span className="flex items-center gap-2">
-                {reviewable && (
+                {reviewable && !turn && (
                   <button className="sq row" title="Review these changes before you merge" onClick={() => open({ tool: "Review" })}>
                     <ScanSearch />
                     Code review
@@ -980,6 +988,7 @@ export function Workbench({
             </div>
           </>
         );
+      }
       case "Review":
         return reviewable ? (
           <Suspense fallback={<small>Opening review...</small>}>
@@ -1044,7 +1053,7 @@ export function Workbench({
           <Suspense>
             <ArtifactActions label="Artifact actions" target={pane}
               copy={panel.source ?? panel.markdown ?? panel.html ?? panel.path ?? ""}
-              source={panel.file ? () => open({ tool: "Changes", name: panel.file }) : undefined}
+              source={panel.file ? () => open({ tool: "Changes", name: panel.file, turn: panel.turn }) : undefined}
               external={panel.html == null ? undefined : () => void window.nova.openHtml(panel.html!).catch((e) =>
                 notice.background("fail", "Could not open the page: " + reason(e)))} />
           </Suspense>
@@ -1059,7 +1068,7 @@ export function Workbench({
               <Item key={t} icon={toolIcons[t]} label={t} current={tabs.some((x) => x.tool === t)}
                 onClick={() => {
                   add(false);
-                  open(tabs.find((x) => x.tool === t) ?? { tool: t });
+                  open(tabs.find((x) => x.tool === t && !x.turn) ?? { tool: t });
                 }} />
             ))}
           </Menu>
@@ -1083,7 +1092,7 @@ export function Workbench({
       )}
       {tabs.map((t) => (
         <div key={t.tool} className="benchPane" data-tool={t.tool} hidden={!kit || t.tool !== tool}>
-          {body(t)}
+          {body(tool === "Changes" && t.tool === tool ? panel : t)}
         </div>
       ))}
       {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}

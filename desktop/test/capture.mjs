@@ -99,9 +99,24 @@ env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
 env.NO_PROXY = "localhost,127.0.0.1";
 const git = (...a) => execFileSync("git", a, { env, cwd: project });
 git("init", "-q");
-const filename = join(project, "navigation.ts");
+// The fake reports Edit and Write before streaming its reply, so both files belong to this turn.
+const edits = join(world, "edits.txt");
+env.FAKE_SCRIPT_FILE = edits;
+writeFileSync(edits, [
+  "CODER WRITE navigation.ts",
+  "CODER export function pageTitle(section: string) {",
+  "CODER   const name = section.trim()",
+  "CODER   return name ? name + ' / Studio' : 'Studio'",
+  "CODER }",
+  "CODER END",
+  "CODER WRITE navigation.test.ts",
+  "CODER import { pageTitle } from './navigation'",
+  "CODER",
+  "CODER console.assert(pageTitle('') === 'Studio')",
+  "CODER END",
+].join("\n"));
 writeFileSync(
-  filename,
+  join(project, "navigation.ts"),
   "export function pageTitle(section: string) {\n  return section\n}\n",
 );
 git("add", "--", "navigation.ts");
@@ -525,6 +540,7 @@ try {
     () => document.querySelectorAll("article li").length >= 2,
   );
   await page.locator(".streaming").waitFor();
+  writeFileSync(edits, ""); // Follow-ups must leave the files alone.
   await page.screenshot({ path: join(evidence, "shots", "live.png") });
   // The shimmer sweeps: its one band runs.
   assert.equal(await page.locator(".working .shimmer").evaluate((el) =>
@@ -561,14 +577,6 @@ try {
   assert.match(selectionDuringStream.start, /Updated page titles[\s\S]+Kept/);
   assert.equal(selectionDuringStream.end, selectionDuringStream.start);
   assert.ok(selectionDuringStream.grew);
-  writeFileSync(
-    filename,
-    "export function pageTitle(section: string) {\n  const name = section.trim()\n  return name ? name + ' / Studio' : 'Studio'\n}\n",
-  );
-  writeFileSync(
-    join(project, "navigation.test.ts"),
-    "import { pageTitle } from './navigation'\n\nconsole.assert(pageTitle('') === 'Studio')\n",
-  );
   await click("Refresh");
   // The turn above made this an active thread, so its Context meter shows (only New Thread hides it).
   await page.locator(".footMeters.context").waitFor();
@@ -607,6 +615,7 @@ try {
   // The open thread never says Done: a turn that ends while it is open is already seen. (Done is a check in a ring,
   // on a thread that finished while another was open; checked below.)
   assert.equal(await page.locator(".threadRow[data-current=true] .Done").count(), 0);
+  assert.equal(await page.getByTitle("Review these changes before you merge").count(), 0);
   await snap("coding");
   // Settle slides the row out and says so in one quiet line in place of the thread's title in the top bar, the update
   // sheet's glass, covering no control and nothing in the sidebar; Undo puts it back. The person clicked: the window is theirs, whatever the

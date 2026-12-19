@@ -536,7 +536,7 @@ test("each artifact and its own preview toggle stay together in one row", async 
   const artifacts = ["Notes", "Summary"].map((title, id) => ({ id: id + 1, title, path: "", kind: "markdown", turn_id: 1 }));
   const messages = [{ id: 1, role: "user", body: "Draft both", created_at: 0 }];
   const html = renderToStaticMarkup(
-    <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread="7" />,
+    <Transcript messages={messages} artifacts={artifacts} open={() => {}} live="" working thread="7" />,
   );
   const row = html.match(/<div class="artifactChipRow">((?:<div class="artifactChipGroup"[^>]*>.*?<\/div>)+)<\/div>/)?.[1];
   assert.ok(row, html);
@@ -560,7 +560,7 @@ test("a reference only replaces its chip when this transcript can show it", asyn
     }) },
   ];
   const render = (thread?: string) => renderToStaticMarkup(
-    <Transcript messages={messages} artifacts={artifacts} changes={[]} open={() => {}} live="" working thread={thread} />,
+    <Transcript messages={messages} artifacts={artifacts} open={() => {}} live="" working thread={thread} />,
   );
   assert.match(render(), /class="artifactChip"[^>]*>.*Notes\.md/);
   assert.doesNotMatch(render(), /class="artAct"/);

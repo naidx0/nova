@@ -6410,7 +6410,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
   Pilot member or null for a missing Pilot. `chats://members` and `chats://invites` identify the changed chat by
   `chat_id`. These calls take the full chat id including the leading `n` for thread-backed channels.
 - `branch` reads the selected worktree or project and returns null for detached or missing HEAD.
-  `turnChanges` groups edit targets by prompt message id. Counts come from steps. Missing counts for the latest
+  `turnChanges` groups edit targets by prompt message id. Names are relative to the thread's working folder.
+  Absolute targets outside it and paths with parent components are excluded. Chat shows only these edits, even
+  when the working tree has other changes. Counts come from steps. Missing counts for the latest
   turn can use the matching current Git diffstat, marked `source: "worktree"`. Unrelated dirty paths are excluded.
   `artifacts` lists the latest outputs across threads or one thread's page. Across threads it leaves out a source
   file a turn wrote or edited (kind `code` with a path, not a picture): Files changed lists it, and the thread's

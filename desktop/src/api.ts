@@ -214,6 +214,8 @@ export type TurnArtifact = {
   thread?: string;
 };
 export type Panel = {
+  // A diff reached from a turn, including View source from its preview.
+  turn?: { id: number; thread?: string; folder?: string };
   tool: string;
   name?: string;
   // The line Files opens its file at.

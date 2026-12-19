@@ -1,6 +1,6 @@
 // Run after cargo build -p seq-bridge -p sequence-daemon and npm ci --prefix desktop.
 import { makeWorld } from "../../../.claude/skills/verify-nova/verify-nova.mjs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve, toNamespacedPath } from "node:path";
+import { delimiter, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "", traceClaude = false, profile = "") {
+async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false } = {}) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
@@ -25,6 +25,13 @@ async function session(t, registry = "", traceClaude = false, profile = "") {
     { env: [] },
     fileURLToPath(import.meta.url),
   );
+  if (withGit) {
+    const win = process.platform === "win32";
+    const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0];
+    env.PATH += delimiter + dirname(git);
+    env.GIT_CONFIG_GLOBAL = win ? "NUL" : "/dev/null";
+    env.GIT_CONFIG_NOSYSTEM = "1";
+  }
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
   if (traceClaude) env.FAKE_HOME_CAPTURE = join(world, "claude-started.json");
@@ -497,6 +504,42 @@ test(
     assert.ok(rows.some((r) => r.files.some((f) => f.name === "footer.ts")));
   },
 );
+
+test("turn changes stay inside the active worktree folder", async (t) => {
+  const { call, project, env } = await session(t, "", false, { withGit: true });
+  const tree = join(env.SEQUENCE_DEBUG_PROFILE, "linked");
+  const folder = join(tree, "app");
+  const outside = join(tree, ".config", "gh", "state.yml");
+  const git = (...args) => execFileSync("git", args, { cwd: project, env });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Start");
+  git("worktree", "add", "-q", "--detach", tree);
+  mkdirSync(folder);
+  mkdirSync(dirname(outside), { recursive: true });
+  writeFileSync(outside, "fixture\n");
+  writeFileSync(join(project, "original.txt"), "original checkout\n");
+  writeFileSync(join(folder, ".editorconfig"), "root = true\n");
+  writeFileSync(join(folder, "unrelated.txt"), "already dirty\n");
+  await call("project", { path: folder, name: "App" });
+  await call("settings.save", { patch: { added: ["claude"] } });
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const paths = [
+    outside, "../.config/gh/state.yml", "..\\.config\\gh\\state.yml", join(project, "original.txt"),
+    "./.gitignore", join(folder, ".editorconfig"),
+  ];
+  const thread = await call("send", {
+    project: folder, provider: "claude", model: model.id, effort: model.recommended || "", worktree: false,
+    text: ["Apply edits", ...paths.map(file_path => "TOOL Edit " + JSON.stringify({ file_path, old_string: "a", new_string: "b" }))].join("\n"),
+  });
+  assert.deepEqual((await call("changes", { thread, project })).map(f => f.name).sort(), [".editorconfig", "unrelated.txt"]);
+  let files;
+  for (let i = 0; i < 100; i++) {
+    files = (await call("turnChanges", { thread })).flatMap(r => r.files.map(f => f.name));
+    if (files.includes(".editorconfig")) break;
+    await delay(100);
+  }
+  assert.deepEqual(files.sort(), [".editorconfig", ".gitignore"]);
+});
 
 test("a Pilot can keep an internal provider without adding it to the model picker", async (t) => {
   const { call } = await session(t);
@@ -1367,7 +1410,7 @@ async function databaseSession(t, profile = "") {
   // Node runs after hooks in registration order. Windows cannot remove the world with SQLite still open.
   let db;
   t.after(() => db?.close());
-  const world = await session(t, "", false, profile);
+  const world = await session(t, "", false, { profile });
   const { DatabaseSync } = await import("node:sqlite");
   db = new DatabaseSync(join(world.env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
   return { ...world, db };

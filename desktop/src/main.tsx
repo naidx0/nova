@@ -1883,6 +1883,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 prefs: { ...prefs, theme },
                 rev,
                 changes: changes.data || [],
+                folder: rootOf(current),
+                turns: coding && !edits.error ? edits.data : undefined,
                 error: changes.error,
                 hidden: !!popup,
                 traces: messages,
@@ -1908,7 +1910,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     liveId={child.id}
                     position={sideData.position}
                     working={child.running && !sideQuestions.length}
-                    changes={[]}
                     artifacts={sideData.data?.artifacts || []}
                     open={open}
                     stopTurn={() => void call("stopChild", { thread, id: child.id }).then(() => refreshThread(thread), (e) => report(reason(e)))}
@@ -2512,7 +2513,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     position={detail.position}
                     working={running && !questions.length}
                     sent={asking[thread!]}
-                    changes={coding ? changes.data || [] : []}
                     turns={coding ? edits.data : undefined}
                     artifacts={detail.data?.artifacts || []}
                     open={open}

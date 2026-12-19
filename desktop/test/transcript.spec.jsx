@@ -434,6 +434,65 @@ for (const surface of ["details", "DM", "editor"]) {
     });
 }
 
+test("a turn without edits never inherits the working diff", async () => {
+  const messages = ["Edit config", "Explain it"].map((body, id) => ({ id: id + 1, role: "user", body, created_at: id }));
+  const turns = [{ id: 1, files: [{ name: ".editorconfig", add: 1, del: 0 }] }];
+  await act(async () => root.render(<Transcript messages={messages} turns={turns} working={false} live=""
+    changes={[{ name: "unrelated.txt", add: 1, del: 0 }]} artifacts={[]} open={vi.fn()} />));
+  await act(() => vi.dynamicImportSettled());
+  expect(host.querySelector('[data-turn="1"] .changed')?.textContent).toContain(".editorconfig");
+  expect(host.querySelectorAll(".changed")).toHaveLength(1);
+  expect(host.textContent).not.toContain("unrelated.txt");
+});
+
+test("turn Review scopes the live diff, even across tabs, and fails closed on stale turns", async () => {
+  const { Workbench } = await import("../src/workbench");
+  const changes = [
+    { name: "unrelated.txt", add: 50, del: 9 },
+    { name: ".editorconfig", add: 2, del: 1 },
+    { name: "nested/.editorconfig", add: 7, del: 3 },
+  ];
+  const turns = [{ id: 1, files: [changes[1]] }, { id: 2, files: [changes[0]] }];
+  const messages = ["Edit config", "Edit notes"].map((body, id) => ({ id: id + 1, role: "user", body, created_at: id }));
+  const open = vi.fn();
+  await act(async () => root.render(<Transcript thread="17" root="/app" messages={messages} turns={turns}
+    working={false} live="" artifacts={[]} open={open} />));
+  await act(() => vi.dynamicImportSettled());
+  const card = host.querySelector('[data-turn="1"] .changed');
+  await act(async () => card.querySelector(".line button").click());
+  const review = open.mock.lastCall[0];
+  await act(async () => card.querySelector(".wide").click());
+  const file = open.mock.lastCall[0];
+  window.nova.call.mockResolvedValue(null);
+  const render = async (panel, props = {}) => {
+    await act(async () => root.render(<Workbench scope={{ thread: "17" }} folder="/app" panel={panel}
+      changes={changes} turns={turns} open={open} prefs={{}} traces={[]} {...props} />));
+    await act(() => vi.dynamicImportSettled());
+  };
+  const files = () => Array.from(host.querySelectorAll(".filehead"), b => b.closest("section").id);
+  const codeReview = () => host.querySelector('[title="Review these changes before you merge"]');
+  await render(review);
+  expect(files()).toEqual(["diff-.editorconfig"]);
+  expect(host.querySelector(".line .stats").textContent).toBe("+2 −1");
+  expect(codeReview()).toBeNull();
+  expect(window.nova.call.mock.calls.filter(([m]) => m === "read").map(([, p]) => p.name)).toEqual([".editorconfig"]);
+  await render({ tool: "Traces" });
+  await act(async () => action("Changes").click());
+  await render(open.mock.lastCall[0]);
+  expect(files()).toEqual(["diff-.editorconfig"]);
+  for (const props of [{ turns: [] }, { changes: [changes[0]] }, { scope: { thread: "18" } }, { folder: "/other" }]) {
+    await render(review, props);
+    expect(files()).toEqual([]);
+    expect(host.textContent).toContain("No changes");
+    expect(codeReview()).toBeNull();
+  }
+  await render({ tool: "Changes" });
+  expect(files()).toEqual(changes.map(c => "diff-" + c.name));
+  expect(codeReview()).toBeTruthy();
+  await render(file);
+  expect(files()).toEqual(["diff-.editorconfig"]);
+});
+
 function thread(count) {
   const messages = Array.from({ length: count }, (_, id) => ({
     id, role: "user", body: "Prompt " + id, created_at: id,
