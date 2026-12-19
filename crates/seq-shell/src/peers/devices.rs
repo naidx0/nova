@@ -12895,6 +12895,42 @@ mod tests {
             matches!(api.run_route(mine), RunRoute::Local),
             "and runs here"
         );
+
+        // Lose the owner after sync. The desktop can still read the copy, but cannot act on it here.
+        assert!(on[&copy].online);
+        home.shutdown();
+        for _ in 0..1500 {
+            pump_pair(&api, &mut home, &mut now);
+            if !api.thread_computers().unwrap()[&copy].online {
+                break;
+            }
+        }
+        assert!(!api.thread_computers().unwrap()[&copy].online);
+        let request = serde_json::from_value(json!({
+            "thread_id": copy.to_string(), "model": "claude-sonnet-4-6", "effort": "high", "text": "continue"
+        })).unwrap();
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request).unwrap_err(),
+            "This thread's computer is offline."
+        );
+
+        // A local stop signal on the copy's id catches even a transient local fallback.
+        let (tx, mut local) = tokio::sync::oneshot::channel();
+        api.runs.register("sentinel", copy, tx);
+        let result = api.v2_stop_thread(copy.to_string());
+        assert!(matches!(
+            local.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert_eq!(result.unwrap_err(), "This thread's computer is offline.");
+        let history = api.thread_messages(copy, None, None).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].body, "fix it");
+
+        let (tx, mut stopped) = tokio::sync::oneshot::channel();
+        api.runs.register("mine", mine, tx);
+        api.v2_stop_thread(mine.to_string()).unwrap();
+        assert!(stopped.try_recv().is_ok());
     }
 
     #[test]
