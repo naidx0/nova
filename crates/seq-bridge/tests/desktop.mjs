@@ -142,6 +142,23 @@ test("desktop sends require a provider chosen here, including a warm follow-up",
   assert.doesNotMatch(readFileSync(env.FAKE_PROMPT_LOG, "utf8"), /after removal/);
 });
 
+test("thread naming stops using a removed provider even with an account", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await session(t, "", true);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id, effort: "", text: "Fix the login redirect",
+  });
+  const name = async () => {
+    const prompt = "Review the toolbar spacing";
+    await call("name_thread", { thread_id: Number(thread), prompt, reply: "Reviewed" });
+    return readFileSync(env.FAKE_PROMPT_LOG, "utf8").split("\n").filter(line => line.includes(prompt)).length;
+  };
+  assert.equal(await name(), 1);
+  await call("settings.save", { patch: { hidden: ["removed:claude"] } });
+  assert.equal(await name(), 1);
+});
+
 test("child sessions and thread detail name only the remote computer", async (t) => {
   const { call, env, project } = await session(t);
   const { DatabaseSync } = await import("node:sqlite");
