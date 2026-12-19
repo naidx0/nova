@@ -1038,7 +1038,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // thread's mode from its next run.
   async function setMode(id: string) {
     if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
-    if (thread) {
+    if (thread && model) {
       await call("mode", { thread, model: model.id, provider: provider.id, mode: id });
       queries.refresh(["access"], thread);
     }
@@ -1111,7 +1111,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     machines,
     jobs: jobs.data,
     provider: provider?.id,
-    model: model?.id,
+    model: model?.id || "",
     pilot,
     channel,
     // The Pilot in front is in a turn: its details say so before the activity read catches up.
@@ -1410,7 +1410,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     requestAnimationFrame(() => input.current?.setSelectionRange(next.length, next.length));
   }
   const chosen = lands === "default" ? machines.find((m) => !m.this && m.key === machine) : undefined;
-  const unoffered = !allHidden && offerNote(choices, provider?.id, chosen?.providers, chosen?.name);
+  const unoffered = model ? offerNote(choices, provider?.id, chosen?.providers, chosen?.name) : undefined;
   const ready = !!snapshots.data && !!models.data && configured && !pendingPastes && (!thread || !!detail.data);
   const failed = snapshots.error || models.error || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
