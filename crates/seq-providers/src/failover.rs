@@ -2443,10 +2443,19 @@ mod keep_tests {
     struct Withdrawing {
         other: OneOther,
         removed: Mutex<Option<String>>,
+        stop: Mutex<Option<oneshot::Sender<()>>>,
     }
 
     #[async_trait]
     impl Host for Withdrawing {
+        async fn service_start(&self, _agent: &str) -> Option<(String, Vec<Candidate>)> {
+            let stop = self.stop.lock().unwrap().take();
+            if let Some(stop) = stop {
+                stop.send(()).unwrap();
+                return std::future::pending().await;
+            }
+            None
+        }
         fn require_provider(&self, agent: &str) -> Result<(), String> {
             if self.removed.lock().unwrap().as_deref() == Some(agent) {
                 return Err(format!("removed {agent}"));
@@ -2483,6 +2492,22 @@ mod keep_tests {
     }
 
     #[tokio::test]
+    async fn stop_during_service_lookup_ends_without_a_prompt() {
+        let (s, probe) = scripted(vec![vec![done()]]);
+        let (tx, stop) = oneshot::channel();
+        let host = Withdrawing {
+            other: plain(),
+            removed: Mutex::new(None),
+            stop: Mutex::new(Some(tx)),
+        };
+        let (_, outcome, kept, _) = keep_turn(&host, s, "first", None, stop).await;
+        assert_eq!(outcome, Outcome::Stopped);
+        assert!(probe.prompts.lock().unwrap().is_empty());
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+    }
+
+    #[tokio::test]
     async fn withdrawn_successor_never_receives_the_handoff() {
         let (s, _) = scripted(vec![vec![AgentEvent::Error {
             message: "Claude AI usage limit reached|1893456000".into(),
@@ -2493,6 +2518,7 @@ mod keep_tests {
                 next: Mutex::new(Some(next)),
             },
             removed: Mutex::new(None),
+            stop: Mutex::new(None),
         };
         let (_tx, limits) = broadcast::channel(1);
         let failover = Failover {
@@ -2517,6 +2543,7 @@ mod keep_tests {
         let host = Withdrawing {
             other: plain(),
             removed: Mutex::new(None),
+            stop: Mutex::new(None),
         };
         let (_, outcome, kept, events) = keep_turn(&host, s, "first", None, no_stop()).await;
         assert_eq!(*probe.prompts.lock().unwrap(), ["first"]);
@@ -2839,6 +2866,32 @@ mod pause_tests {
         assert!(ran.waited < Duration::from_secs(60), "{:?}", ran.waited);
         assert_eq!(errors(&ran.events), 0, "{:?}", ran.events);
         assert_eq!(ran.outcome, Outcome::Finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paused_turn_cannot_park_its_successor_under_the_original_provider() {
+        let host = PauseHost::new(
+            &["claude", "gemini"],
+            true,
+            vec![("gemini", vec![None, Some(finished("on gemini"))])],
+        );
+        host.press.store(true, Ordering::SeqCst);
+        let (fo, _limits) = failover();
+        let (tx, _rx) = mpsc::channel(64);
+        let (_stop_tx, mut stop) = oneshot::channel();
+        let (reply, outcome, kept) = drive_keep(
+            &host,
+            session(limit(4600)),
+            "claude",
+            "go",
+            Some(fo),
+            &tx,
+            &mut stop,
+        )
+        .await;
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(reply, "on gemini");
+        assert!(kept.is_none(), "Gemini would be reused as Claude");
     }
 
     /// No fallback, no action: the notice carries no switch target when every other agent already hit its limit or there
