@@ -1577,18 +1577,26 @@ try {
     await page.locator(".working").waitFor({ state: "detached" });
     const run = turn.locator(".steps");
     assert.equal(await run.getAttribute("class"), "steps");
-    assert.match(await run.locator(".head").innerText(), /^Worked for/);
+    assert.equal(await run.locator(".head").getAttribute("aria-expanded"), "false");
     const notes = ["Let me look at the folder first.", "Found it: the folder is empty.", "Confirmed. One more search",
       "The research brief is ready"];
-    const shown = await turn.innerText();
+    // Everything the turn shows outside its run.
+    const shown = await turn.evaluate((el) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text = "";
+      for (let n; (n = walk.nextNode());) if (!n.parentElement.closest(".steps")) text += n.data + "\n";
+      return text;
+    });
     for (const words of notes) assert.ok(!shown.includes(words), "folded away: " + words);
     assert.equal(shown.split("June has the highest projected revenue.").length - 1, 1, "the answer shows once");
+    assert.ok(!(await run.innerText()).includes("June has the highest"), "the answer is not repeated in the run");
     assert.equal(await turn.locator(".inlineFile").count(), 4);
     const answer = await turn.getByText("June has the highest projected revenue.").boundingBox();
     assert.ok((await turn.locator(".inlineFile").last().boundingBox()).y < answer.y, "the previews sit before the answer");
     await run.locator(".head").scrollIntoViewIfNeeded();
     await snap("worked-for-previews");
     await run.locator(".head").click();
+    await run.locator('.fold[data-open="true"]').waitFor();
     const opened = await run.innerText();
     const order = notes.map((words) => opened.indexOf(words));
     assert.ok(order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), "every note in order in the fold: " + order);
