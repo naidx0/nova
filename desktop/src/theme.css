@@ -1232,7 +1232,7 @@ header .tb[aria-pressed="true"] {
   font-size: 13.5px;
   color: var(--t3);
 }
-/* Where a new thread runs, on one centred line: repo, computer, worktree, split by hairlines. */
+/* Where a new thread runs. Keep the destination pickers together above the switches in a split pane. */
 .setup {
   align-items: center;
   justify-content: center;
@@ -1248,6 +1248,7 @@ header .tb[aria-pressed="true"] {
 .setup button {
   min-width: 0;
   max-width: 34%;
+  white-space: nowrap;
   height: 30px;
   min-height: 30px;
   gap: 7px;
@@ -1255,6 +1256,36 @@ header .tb[aria-pressed="true"] {
   border-radius: var(--pill);
   font: 450 12.5px/1.5 var(--sans);
   color: var(--t2);
+}
+.setup button[aria-pressed] {
+  flex: none;
+  max-width: none;
+}
+@container (max-width: 560px) {
+  .setup {
+    flex-wrap: wrap;
+    gap: var(--space-4);
+  }
+  .setup > i:nth-of-type(2) {
+    flex-basis: 100%;
+    height: 0;
+  }
+  .setup button {
+    max-width: calc(50% - var(--space-6));
+    gap: var(--space-4);
+    padding-inline: var(--space-6);
+  }
+}
+@container (max-width: 270px) {
+  .setup {
+    flex-direction: column;
+  }
+  .setup > i {
+    display: none;
+  }
+  .setup button {
+    max-width: 100%;
+  }
 }
 .setup button:not(:disabled):hover,
 .setup button[aria-expanded="true"] {
@@ -6073,9 +6104,6 @@ header .tb.actionsButton[data-state="failed"] > svg {
 @media (max-width: 1150px) {
   .chat {
     --chat-inset: 16px;
-  }
-  .setup {
-    gap: 0;
   }
 }
 @media (max-width: 1000px) {
