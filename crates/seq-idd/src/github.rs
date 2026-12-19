@@ -11,7 +11,7 @@ pub trait GitHubHttp: Send + Sync {
         path: &str,
         body: Option<Value>,
         bearer: Option<&str>,
-    ) -> Result<Value, String>;
+    ) -> Result<(u16, Value), String>;
 }
 
 pub struct CurlGitHub;
@@ -21,7 +21,7 @@ impl GitHubHttp for CurlGitHub {
         path: &str,
         body: Option<Value>,
         bearer: Option<&str>,
-    ) -> Result<Value, String> {
+    ) -> Result<(u16, Value), String> {
         #[cfg(windows)]
         let program = std::env::var_os("SystemRoot")
             .map(std::path::PathBuf::from)
@@ -40,7 +40,9 @@ impl GitHubHttp for CurlGitHub {
         }
         cmd.args([
             "-q",
-            "-fsS",
+            "-sS",
+            "-w",
+            "\n%{http_code}",
             "--connect-timeout",
             "3",
             "--max-time",
@@ -86,7 +88,12 @@ impl GitHubHttp for CurlGitHub {
         if sent.is_err() || !out.status.success() {
             return Err(failed.into());
         }
-        crate::json_from_slice(&out.stdout).map_err(|_| failed.into())
+        let output = std::str::from_utf8(&out.stdout).map_err(|_| failed)?;
+        let (body, status) = output.rsplit_once('\n').ok_or(failed)?;
+        Ok((
+            status.parse().map_err(|_| failed)?,
+            crate::json_from_str(body).map_err(|_| failed)?,
+        ))
     }
 }
 
@@ -108,8 +115,26 @@ impl GitHubClaims {
         }
     }
 
+    fn request(
+        &self,
+        path: &str,
+        body: Option<Value>,
+        bearer: Option<&str>,
+    ) -> Result<Value, String> {
+        let (status, v) = self.http.request(path, body, bearer)?;
+        if matches!(path, "/login/device/code" | "/login/oauth/access_token")
+            && v["error"] == "device_flow_disabled"
+        {
+            return Err("Ask the server owner to enable Device Flow for the GitHub app.".into());
+        }
+        if !(200..300).contains(&status) {
+            return Err("GitHub sign-in failed".into());
+        }
+        Ok(v)
+    }
+
     pub fn start(&self) -> Result<Value, String> {
-        let v = self.http.request(
+        let v = self.request(
             "/login/device/code",
             Some(json!({"client_id":self.client,"scope":"user:email"})),
             None,
@@ -134,9 +159,7 @@ impl GitHubClaims {
 
     pub fn poll(&self, code: &str) -> Result<Poll, String> {
         let body = json!({"client_id":self.client,"device_code":code,"grant_type":"urn:ietf:params:oauth:grant-type:device_code"});
-        let v = self
-            .http
-            .request("/login/oauth/access_token", Some(body), None)?;
+        let v = self.request("/login/oauth/access_token", Some(body), None)?;
         match v["error"].as_str() {
             Some("authorization_pending") => Ok(Poll::Waiting(None)),
             Some("slow_down") => Ok(Poll::Waiting(Some(
@@ -160,7 +183,7 @@ impl GitHubClaims {
 
 impl Claims for GitHubClaims {
     fn email_of(&self, credential: &str) -> Result<String, String> {
-        let v = self.http.request("/user/emails", None, Some(credential))?;
+        let v = self.request("/user/emails", None, Some(credential))?;
         v.as_array()
             .and_then(|rows| {
                 rows.iter()
