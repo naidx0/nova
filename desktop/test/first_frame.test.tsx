@@ -157,6 +157,7 @@ before(async () => {
     ipcMain.handle("connectLink", () => {});
     ipcMain.handle("saveImage", async () => {
       global.savingImage = true;
+      global.saves = (global.saves || 0) + 1;
       await global.imageGate;
       return "/studio/image.png";
     });
@@ -1004,6 +1005,84 @@ async function attachPicture({ page, box }: Awaited<ReturnType<typeof threadPair
   });
   await page.getByRole("button", { name: "Remove image.png" }).waitFor();
 }
+
+async function sendingAttachments(t: TestContext, uploading = false) {
+  const pair = await threadPair(t);
+  const { app, page, box } = pair;
+  await app.evaluate((_, hold) => {
+    const engine = globalThis as any;
+    engine.holdSend = true;
+    if (hold) engine.imageGate = new Promise(resolve => engine.releaseImage = resolve);
+  }, uploading);
+  await box.fill("first @thr");
+  await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+  await attachPicture(pair);
+  if (uploading) await attachPicture(pair);
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  if (uploading) assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
+  else {
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
+    assert.match(await app.evaluate(() => (globalThis as any).payload.text), /@thread:2 .*\n@\/studio\/image.png$/);
+  }
+  return pair;
+}
+
+for (const boundary of ["account switch", "disconnect"]) for (const stage of ["success", "rejection", "upload"]) {
+  test(`Compose isolates attachments after ${boundary} during ${stage}`, async t => {
+    const uploading = stage === "upload";
+    const pair = await sendingAttachments(t, uploading);
+    const { app, page, box } = pair;
+    if (boundary === "account switch") await deliver(pair, switched);
+    else {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
+      await page.getByText(disconnected).waitFor();
+      await deliver(pair, [{ topic: "online" }]);
+    }
+    if (uploading) assert.equal(await box.inputValue(), "first ");
+    await box.fill("unrelated");
+    if (uploading) await app.evaluate(() => (globalThis as any).releaseImage());
+    else await app.evaluate((_, ok) => (globalThis as any).finish(ok), stage === "success");
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "unrelated");
+    assert.equal(await page.locator(".composerAlert").count(), 0);
+    assert.equal(await app.evaluate(() => (globalThis as any).sends.length), uploading ? 0 : 1);
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor();
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+    assert.deepEqual(await app.evaluate(() => {
+      const { payload, saves, sends } = globalThis as any;
+      return [payload.text, payload.mentions, saves, sends.length];
+    }), ["unrelated", [], 1, uploading ? 1 : 2]);
+    await app.evaluate(() => (globalThis as any).finish());
+  });
+}
+
+test("Compose retries refused attachments and consumes only the submitted files", async t => {
+  const pair = await sendingAttachments(t);
+  const { app, page, box } = pair;
+  await app.evaluate(() => (globalThis as any).finish(false));
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.equal(await box.inputValue(), "first ");
+  assert.equal(await page.locator(".threadChips button").count(), 1);
+  assert.equal(await page.locator(".draftImages button").count(), 1);
+  await box.press("Enter");
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
+  await box.fill("next");
+  await attachPicture(pair);
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await box.inputValue(), "next");
+  assert.equal(await page.locator(".threadChips button").count(), 0);
+  assert.equal(await page.locator(".draftImages button").count(), 1);
+  await box.press("Enter");
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+  const sends = await app.evaluate(() => (globalThis as any).sends);
+  assert.deepEqual(sends, [sends[0], sends[0], "next\n@/studio/image.png"]);
+  await app.evaluate(() => (globalThis as any).finish());
+});
 
 for (const ok of [true, false]) {
   test("archiving another open thread preserves the pending " + (ok ? "success" : "rejection"), async t => {
