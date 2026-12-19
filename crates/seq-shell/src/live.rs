@@ -162,6 +162,9 @@ enum Opening<'a> {
     Chat(Option<&'a str>),
     Continuation(&'a str),
     Member(&'a str),
+    /// Another agent, or the same one after its reset, taking a turn over ([`Live::take_over`]): opened as a run, in
+    /// the thread's permission pick when the turn it takes over ran in it.
+    TakeOver(bool),
 }
 
 /// The thread's kept pick as `agent` runs it. A restrictive provider mode has no implicit equivalent on another CLI,
@@ -545,6 +548,8 @@ struct TurnStart {
     depth: u32,
     /// The account each failover candidate was checked on (agent to account id): a take-over opens on it or not at all.
     checked: std::collections::HashMap<String, String>,
+    /// The turn ran in the thread's permission pick ([`thread_mode`]), so a take-over does too or is refused.
+    picks_mode: bool,
 }
 
 /// The limit card's "Switch now" for one thread ([`Live::bind_switch`]).
@@ -1002,13 +1007,22 @@ impl Live {
             Opening::Chat(pilot) => (true, None, pilot),
             Opening::Continuation(_) => (true, None, None),
             Opening::Member(mate) => (false, Some(mate), Some(mate)),
-            Opening::Run => (false, None, None),
+            Opening::Run | Opening::TakeOver(_) => (false, None, None),
         };
         // Establish cleanup ownership before any fallible project, resume, connector or private
         // config work. If setup fails, a fresh run is synchronously revoked by Drop; failover
         // opens reuse the existing fence and stay owned by their parent turn.
         let fresh_run = self.activate_run(run_id, thread_id);
         let open_guard = fresh_run.then(|| self.run_guard(run_id));
+        // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
+        // thread's own chat runs and their take-overs; a Pilot's member run keeps its own, and a friend's run its
+        // asking mode. Refused before anything is kept for the turn.
+        let picks_mode = (chat && mate.is_none()) || matches!(how, Opening::TakeOver(true));
+        let mode = if picks_mode {
+            thread_mode(&self.store.guard(), thread_id, agent)?
+        } else {
+            None
+        };
         let account = self.try_account_for(thread_id, agent)?;
         let account_id = account.account_id.clone();
         // A take-over runs on the account its candidate was checked on (signed in, plan and usage): one changed since
@@ -1054,6 +1068,7 @@ impl Live {
                 effort,
                 depth,
                 checked: Default::default(),
+                picks_mode,
             },
         );
         spec.args = agent_args(agent, extra);
@@ -1103,12 +1118,8 @@ impl Live {
         // Full auto, but a friend's run: its agent starts in its own asking mode and each ask reaches the person. A run
         // from the person's own paired computer is theirs.
         spec.asks = self.hub.is_friend(run_id);
-        // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
-        // thread's own chat runs; a Pilot's member run keeps its own, and a friend's run its asking mode.
-        if chat && mate.is_none() {
-            if let Some(mode) = thread_mode(&self.store.guard(), thread_id, agent)? {
-                seq_providers::modes::apply(&mut spec, &mode);
-            }
+        if let Some(mode) = &mode {
+            seq_providers::modes::apply(&mut spec, mode);
         }
         let vault = self.provider_vault.guard().clone();
         provider_env_into(&mut spec, &self.store.guard(), vault.as_ref(), agent);

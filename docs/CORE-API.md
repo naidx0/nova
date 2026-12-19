@@ -655,7 +655,9 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
   every chat run and a continuation): another agent's full-auto mode carries as the new agent's own default, and
   another agent's narrower mode, or a mode its own agent no longer offers, is `Choose a permission mode for <agent>
   before continuing.` before anything is kept or queued, never that agent's full auto. A send that names a mode keeps
-  it for the agent it runs on.
+  it for the agent it runs on. A chat run taken over (a limit, Switch now, a connector's fallback, the same agent after
+  its reset) follows the same rule on the agent that takes it, and a refused take-over starts nothing; a background run
+  or a Pilot's member run never took the pick, so neither does its take-over.
 
 ### Default model for new threads (`v2_bridge::defaults`)
 
