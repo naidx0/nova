@@ -219,10 +219,17 @@ pub fn project_key(folder: &str) -> String {
             false => format!("git:{remote}#{inner}"),
         };
     }
-    format!(
-        "path:{}",
-        &crate::proof::sha256_hex(norm(folder).as_bytes())[..32]
-    )
+    path_key(folder)
+}
+
+/// A folder's key from its path alone, `path:<hash>`, without looking at the folder: for another computer's folder.
+pub fn path_key(folder: &str) -> String {
+    let norm = folder
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
+    format!("path:{}", &crate::proof::sha256_hex(norm.as_bytes())[..32])
 }
 
 /// A git remote URL as the repository it names, `host/owner/repo` in lower case, the same for its ssh, https,

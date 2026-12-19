@@ -1144,7 +1144,7 @@ impl Api {
             .filter(|t| coding_row(t))
             .map(|t| t.id)
             .collect();
-        let (started, side_devices, agents, pins, owners) = self.reads(move |s| {
+        let (started, side_devices, agents, pins, elsewhere, owners) = self.reads(move |s| {
             let agents: HashMap<i64, String> = top_ids
                 .iter()
                 .filter_map(|&id| Some((id, s.thread_side(id).ok()??.agent)))
@@ -1161,13 +1161,28 @@ impl Api {
                 .into_iter()
                 .filter_map(|id| Some((id, sequence_core::sessions::runs_on(s, id)?)))
                 .collect();
-            Ok::<_, String>((started, devices, agents, pins, s.thread_owners()?))
+            let elsewhere: HashMap<i64, (String, String)> = pins
+                .keys()
+                .filter_map(|&id| Some((id, crate::peers::devices::run_on_project(s, id)?)))
+                .collect();
+            Ok::<_, String>((
+                started,
+                devices,
+                agents,
+                pins,
+                elsewhere,
+                s.thread_owners()?,
+            ))
         })?;
+        // Another computer's folder is filed by what that computer reported, never by this computer's disk.
+        let started_elsewhere = |t: &Thread| {
+            (elsewhere.get(&t.id)).is_some_and(|(folder, _)| t.project.as_deref() == Some(folder))
+        };
         // Each folder here by its repository, read on the blocking pool (each looks for its `.git`).
         let mut folders: Vec<String> = snap
             .threads
             .iter()
-            .filter(|t| !owners.contains_key(&t.id))
+            .filter(|t| !owners.contains_key(&t.id) && !started_elsewhere(t))
             .filter_map(|t| t.project.clone())
             .filter(|f| !f.trim().is_empty())
             .collect();
@@ -1255,6 +1270,10 @@ impl Api {
             };
             let (repo, folder) = match owner {
                 Some(o) => (o.project.as_deref().map(project_repo), None),
+                None if started_elsewhere(t) => (
+                    elsewhere.get(&t.id).map(|(_, repo)| project_repo(repo)),
+                    t.project.clone(),
+                ),
                 None => (
                     t.project
                         .as_deref()
@@ -1496,6 +1515,20 @@ impl Api {
                     .into(),
             );
         }
+        // The linked computer named the repository of its own folder. This computer never reads that folder.
+        let host_repo = match (
+            remote_device,
+            project.as_ref(),
+            req.project_remote.as_deref(),
+        ) {
+            (Some(_), Some(_), Some(r)) if !r.trim().is_empty() => Some(
+                sequence_core::memlayers::git_remote_identity(r)
+                    .filter(|r| r.split('/').count() >= 3)
+                    .map(|r| format!("git:{r}"))
+                    .ok_or("That computer's repository is unknown. Choose the computer again.")?,
+            ),
+            _ => None,
+        };
 
         let mut target = None;
         let (tid, agent, resolved_project, is_working) = if let Some(raw_id) =
@@ -1666,14 +1699,19 @@ impl Api {
                 if live_app.is_none() {
                     return Err("The run engine is not ready.".into());
                 }
-                self.create_thread_on(
+                let tid = self.create_thread_on(
                     title,
                     agent.clone(),
                     Some("chat".to_string()),
                     project.clone(),
                     req.worktree.then_some(true),
                     Some(device_key.to_owned()),
-                )?
+                )?;
+                if let Some(repo) = &host_repo {
+                    let s = self.store.lock().map_err(crate::e)?;
+                    crate::peers::devices::set_run_on_repo(&s, tid, repo)?;
+                }
+                tid
             } else {
                 if let Some(live) = self.live.get() {
                     live.require_provider(&agent)?;

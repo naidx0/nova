@@ -1721,6 +1721,40 @@ fn run_on_folder_key(thread_id: i64) -> String {
     format!("run_on_folder:{thread_id}")
 }
 
+/// The repository a thread started on a linked computer's folder is a checkout of, as that computer reported it
+/// (`git:host/owner/repo`). This computer cannot read that folder.
+fn run_on_repo_key(thread_id: i64) -> String {
+    format!("run_on_repo:{thread_id}")
+}
+
+/// Keep the repository the linked computer reported for the folder thread `thread_id` was started in there.
+pub(crate) fn set_run_on_repo(
+    s: &sequence_core::store::Store,
+    thread_id: i64,
+    repo: &str,
+) -> Result<(), String> {
+    s.set_kv(&run_on_repo_key(thread_id), repo)
+        .map_err(|e| e.to_string())
+}
+
+/// The folder thread `thread_id` was started in on a linked computer, if it was, and that folder's repository key:
+/// the repository that computer reported, else the folder's path hash. Never read from this computer's disk.
+pub(crate) fn run_on_project(
+    s: &sequence_core::store::Store,
+    thread_id: i64,
+) -> Option<(String, String)> {
+    let (_, folder) = s
+        .kv(&run_on_folder_key(thread_id))
+        .ok()
+        .flatten()?
+        .split_once('\t')
+        .map(|(k, f)| (k.to_string(), f.to_string()))?;
+    let repo = (s.kv(&run_on_repo_key(thread_id)).ok().flatten())
+        .filter(|r| r.starts_with("git:"))
+        .unwrap_or_else(|| sequence_core::memlayers::path_key(&folder));
+    Some((folder, repo))
+}
+
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
 /// named as it is here, and the folder it was started in there, when it was started there.
 pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
