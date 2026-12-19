@@ -121,7 +121,7 @@ async fn a_refused_or_dead_cli_is_an_error_not_an_empty_list() {
 }
 
 #[tokio::test]
-async fn codex_models_skip_hidden_and_cap_levels_and_follow_pages() {
+async fn codex_models_skip_hidden_and_keep_all_levels_and_follow_pages() {
     for pages in [false, true] {
         let env: Vec<(&str, &str)> = if pages {
             vec![("FAKE_MODELS_PAGES", "1")]
@@ -145,8 +145,9 @@ async fn codex_models_skip_hidden_and_cap_levels_and_follow_pages() {
         assert_eq!(sol.name, "GPT 6.1 Sol");
         assert_eq!(
             sol.efforts,
-            ["low", "medium", "high", "xhigh", "max"],
-            "ultra dropped, default kept"
+            // The slider follows the provider, including a sixth stop.
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "all advertised levels in provider order"
         );
         assert_eq!(
             sol.recommended.as_deref(),

@@ -2792,7 +2792,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         }}
                       >
                         {modelName}{" "}
-                        {effort && model && <span>{effortLabel(effort, model.efforts)}</span>}
+                        {effort && model && <span>{effortLabel(effort)}</span>}
                       </button>
                     )}
                     {running && !text && !selected.length ? (

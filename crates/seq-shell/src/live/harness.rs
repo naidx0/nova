@@ -1353,6 +1353,8 @@ impl Harness for AppHarness {
             .map_err(HarnessError::Failed);
         }
         let asked_agent = !task.agent.trim().is_empty();
+        // The models this computer's CLIs reported, read before any store lock.
+        let reg = crate::Api::run_models_for(Some(&live));
         // No agent named (a Pilot on Codex got Claude Code): the caller's own agent, model and effort as
         // its turn was opened; a model named alone picks its own CLI.
         let own;
@@ -1407,14 +1409,11 @@ impl Harness for AppHarness {
                     added: &[],
                     shown: false,
                 };
-                let found = sequence_core::groupchat::default_model(
-                    &ask,
-                    sequence_core::providers::registry(),
-                );
+                let found = sequence_core::groupchat::default_model(&ask, &reg);
                 let m = match found.map(|(_, m)| m) {
                     Some(m) => m,
                     None => {
-                        let names: Vec<String> = sequence_core::providers::registry()
+                        let names: Vec<String> = reg
                             .provider(&agent)
                             .map(|p| p.models.iter().map(|m| m.name.clone()).collect())
                             .unwrap_or_default();
@@ -1460,7 +1459,8 @@ impl Harness for AppHarness {
             true => {
                 let (model, effort) = {
                     let s = live.store.guard();
-                    sequence_core::groupchat::delegate_default(
+                    sequence_core::groupchat::delegate_default_in(
+                        &reg,
                         &s,
                         Some(ask_in),
                         &task.agent,
@@ -1481,7 +1481,7 @@ impl Harness for AppHarness {
         let (agent, run) = match &mate {
             Some(t) => (t.agent.clone(), {
                 let s = live.store.guard();
-                sequence_core::groupchat::spawn_run(&s, ask_in, &t.agent, Some(t))
+                sequence_core::groupchat::spawn_run_in(&reg, &s, ask_in, &t.agent, Some(t))
                     .map_err(HarnessError::Failed)?
             }),
             // The model and effort the lead asked for, or the reason they cannot be honoured (before anything is made).
@@ -1812,6 +1812,7 @@ impl Harness for AppHarness {
             Ok(ask)
         })
         .await?;
+        let reg = crate::Api::run_models_for(Some(&live));
         let (t, packed, resume_prompt, run, folder) = {
             let s = live.store.guard();
             let t =
@@ -1854,10 +1855,12 @@ impl Harness for AppHarness {
                     .map_err(HarnessError::Failed)?;
             }
             let (model, effort) = sequence_core::team::asked_of(&s, thread_id);
-            let run = sequence_core::providers::delegate_args(
+            let run = sequence_core::providers::delegate_args_in_registry(
+                &reg,
                 &t.agent,
                 model.as_deref(),
                 effort.as_deref(),
+                false,
             )
             .map_err(HarnessError::Failed)?;
             let mem: Vec<_> = s

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Hash, ChevronDown } from "./icons";
-import { label, removedProvider, rpc, visibleProviders, type Data, type Model, type Pilot, type Provider } from "./api";
+import { effortLabel, label, removedProvider, rpc, visibleProviders, type Data, type Model, type Pilot, type Provider } from "./api";
 import { loop } from "./motion";
 import bots from "./bots.json";
 // What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
@@ -313,14 +313,8 @@ export function modelChoice(model: Model, effort?: string) {
 export const modelLabel = (m?: Model) =>
   (m?.label || m?.name || m?.id || "").replace(/ \(default\)$/i, "");
 
-// Effort labels matching the composer's top tiers.
-export function effortName(levels: string[], effort: string) {
-  if (levels.join() === "low,medium,high,xhigh,max") {
-    if (effort === "xhigh") return "Max";
-    if (effort === "max") return "Ultracode";
-  }
-  return effort === "xhigh" ? "X-high" : label(effort);
-}
+export const effortName = (levels: string[], effort: string) =>
+  levels.includes(effort) ? effortLabel(effort) : "Default";
 
 // cmdk's command score. cmdk loads the first time a list offers search, never
 // with the launch chunk; useScore re-renders the list once it is in.

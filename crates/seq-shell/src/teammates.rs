@@ -294,6 +294,15 @@ pub fn direct_turn_in(
     id: &str,
     thread_id: Option<i64>,
 ) -> Result<(Teammate, sequence_core::providers::DelegateRun), String> {
+    direct_turn_with(s, id, thread_id, sequence_core::providers::registry())
+}
+
+pub(crate) fn direct_turn_with(
+    s: &Store,
+    id: &str,
+    thread_id: Option<i64>,
+    reg: &sequence_core::providers::Registry,
+) -> Result<(Teammate, sequence_core::providers::DelegateRun), String> {
     let t = s
         .teammate(&id.to_lowercase())
         .map_err(e)?
@@ -336,12 +345,17 @@ pub fn direct_turn_in(
         added: &[],
         shown: true,
     };
-    let picked = default_model(&ask, sequence_core::providers::registry()).map(|(_, m)| m);
+    let picked = default_model(&ask, reg).map(|(_, m)| m);
     let (model, effort) = picked.map_or((None, None), |m| (Some(m.model), m.effort));
     // The model decides the CLI (T50): a Claude model on a profile still saved as Codex runs Claude Code.
     t.agent = sequence_core::providers::agent_for(&agent, model.as_deref());
-    let run =
-        sequence_core::providers::delegate_args(&t.agent, model.as_deref(), effort.as_deref())?;
+    let run = sequence_core::providers::delegate_args_in_registry(
+        reg,
+        &t.agent,
+        model.as_deref(),
+        effort.as_deref(),
+        false,
+    )?;
     Ok((t, run))
 }
 
@@ -516,6 +530,7 @@ impl Api {
             let path = crate::control::project_dir(folder)?;
             sequence_core::runfolder::check(&path)?;
         }
+        let reg = Self::run_models_for(self.live.get().map(std::sync::Arc::as_ref));
         let t = {
             let s = self.store.lock().unwrap();
             let all = s.teammates().map_err(e)?;
@@ -532,7 +547,7 @@ impl Api {
             if d.routing.is_none() {
                 d.routing = editing.as_ref().and_then(|t| t.routing.clone());
             }
-            let mut t = tm::validate(&d, editing.as_ref(), &all)?;
+            let mut t = tm::validate_in(&reg, &d, editing.as_ref(), &all)?;
             if let Some(mark) = mark {
                 t.pilot.mark = Some(mark);
                 sequence_core::pilots::check(&t.pilot).map_err(|e| e.message)?;
@@ -835,6 +850,7 @@ impl Api {
         };
         // Auto asks the router outside the store's lock (item 4); none qualifies refuses before anything is made.
         let placed = crate::peers::commands::resolve_place(&lv, &t, placed, project.as_deref())?;
+        let reg = Self::run_models_for(Some(&lv));
         let (t, on_device, run) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let on_device = placed
@@ -845,7 +861,8 @@ impl Api {
                 .transpose()?;
             let run = match on_device.is_some() {
                 true => None,
-                false => Some(sequence_core::groupchat::spawn_run(
+                false => Some(sequence_core::groupchat::spawn_run_in(
+                    &reg,
                     &s,
                     thread_id,
                     &t.agent,

@@ -37,15 +37,18 @@ fn effort_key(provider: &str, model: &str) -> String {
     format!("{provider}/{model}")
 }
 
-/// `effort` is a level `model` takes: one the registry names, and one of the model's own when it lists any.
+/// Prefer the model's advertised IDs. Older entries without a list use the registry's levels.
 fn check_effort(reg: &Registry, provider: &str, model: &str, effort: &str) -> R<()> {
     let m = reg
         .provider(provider)
         .and_then(|p| p.model(model))
         .ok_or_else(|| format!("{provider} offers no model called {model}."))?;
-    if !reg.effort_labels.contains_key(effort)
-        || !(m.efforts.is_empty() || m.efforts.iter().any(|e| e == effort))
-    {
+    let offered = if m.efforts.is_empty() {
+        reg.effort_labels.contains_key(effort)
+    } else {
+        m.efforts.iter().any(|e| e == effort)
+    };
+    if !offered || !sequence_core::providers::safe_model_id(effort) {
         return Err(format!("{model} has no effort called {effort}."));
     }
     Ok(())
@@ -111,9 +114,14 @@ fn live_speeds(reg: &Registry, mut kept: BTreeMap<String, String>) -> BTreeMap<S
 
 /// Read what `s` keeps against `reg`.
 pub fn read_defaults(s: &Store, reg: &Registry) -> V2ModelDefaults {
+    let mut efforts = kept_efforts(s);
+    efforts.retain(|key, effort| {
+        key.split_once('/')
+            .is_some_and(|(provider, model)| check_effort(reg, provider, model, effort).is_ok())
+    });
     V2ModelDefaults {
         default: kept_default(s).and_then(|k| resolve_default(reg, &k)),
-        efforts: kept_efforts(s),
+        efforts,
         speeds: live_speeds(reg, kept_speeds(s)),
     }
 }
@@ -294,6 +302,33 @@ mod tests {
             model: m.into(),
             effort: e.map(String::from),
         }
+    }
+
+    #[test]
+    fn discovered_efforts_are_scoped_to_the_model_that_advertised_them() {
+        let mut reg = builtin_registry();
+        let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+        let m = &mut p.models[0];
+        m.efforts.push("Deep-v2".into());
+        let id = m.id.clone();
+        let other = p.models[1].id.clone();
+        assert!(check_effort(&reg, "claude", &id, "Deep-v2").is_ok());
+        assert!(check_effort(&reg, "claude", &other, "Deep-v2").is_err());
+        let kept = pick("claude", &id, Some("Deep-v2"));
+        assert_eq!(resolve_default(&reg, &kept), Some(kept));
+        let api = super::super::tests::test_api();
+        let store = api.store.lock().unwrap();
+        remember_effort(&store, "claude", &id, "Deep-v2").unwrap();
+        assert_eq!(
+            prompt_pick(&store, &reg, Some("claude"), Some(&id), None)
+                .1
+                .as_deref(),
+            Some("Deep-v2")
+        );
+        assert_eq!(
+            prompt_pick(&store, &builtin_registry(), Some("claude"), Some(&id), None).1,
+            None
+        );
     }
 
     /// A default naming a model its provider no longer offers reads as that provider's first model, at that model's

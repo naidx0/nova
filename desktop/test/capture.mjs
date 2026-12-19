@@ -403,12 +403,13 @@ try {
   const tiers = effortGroup.getByRole("radio");
   assert.deepEqual(
     await tiers.evaluateAll((radios) => radios.map((r) => r.getAttribute("aria-label"))),
-    ["Low", "Medium", "High", "Max", "Ultracode"],
+    // Ultracode is a workflow toggle. Each stop must name the effort it sends.
+    ["Low", "Medium", "High", "X-high", "Max"],
   );
   await tiers.last().click();
   assert.equal(await tiers.last().getAttribute("aria-checked"), "true");
   await page.keyboard.press("ArrowLeft");
-  assert.equal(await effortGroup.locator(":focus").getAttribute("aria-label"), "Max");
+  assert.equal(await effortGroup.locator(":focus").getAttribute("aria-label"), "X-high");
   assert.equal(await tiers.nth(3).getAttribute("aria-checked"), "true");
   assert.equal((await call("models")).defaults.default.effort, "xhigh");
   // The knob drags: from the first stop across to the last.

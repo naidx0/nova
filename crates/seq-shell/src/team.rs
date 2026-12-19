@@ -377,7 +377,9 @@ impl gc::MemberRunner for SessionRunner<'_> {
             crate::live::set_run_scratch_for(hub, &run_id, agent, std::path::Path::new(dir));
         }
         let chosen = turn_model(&self.api.store.lock().unwrap(), &self.chat, t);
-        let extra = chosen.map(|m| m.args(agent)).unwrap_or_default();
+        let extra = chosen
+            .map(|m| m.args_in(&Api::run_models_for(Some(&lv)), agent))
+            .unwrap_or_default();
         let mate = crate::teammates::MateRun {
             teammate: t.id.clone(),
             project: self.folder.clone(),

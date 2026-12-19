@@ -448,6 +448,16 @@ pub fn validate(
     editing: Option<&Teammate>,
     others: &[Teammate],
 ) -> Result<Teammate, String> {
+    validate_in(crate::providers::registry(), d, editing, others)
+}
+
+/// Validate the profile against the model list shown by this computer.
+pub fn validate_in(
+    reg: &crate::providers::Registry,
+    d: &Draft,
+    editing: Option<&Teammate>,
+    others: &[Teammate],
+) -> Result<Teammate, String> {
     let taken: Vec<String> = others
         .iter()
         .filter(|t| editing.is_none_or(|e| e.id != t.id))
@@ -477,7 +487,13 @@ pub fn validate(
         return Err(format!("{} cannot run {agent} yet.", crate::brand::PRODUCT));
     }
     // The model and effort the profile names must start its agent; the reason is the delegate tool's own.
-    crate::providers::delegate_args(&agent, d.model.as_deref(), d.effort.as_deref())?;
+    let run = crate::providers::delegate_args_in_registry(
+        reg,
+        &agent,
+        d.model.as_deref(),
+        d.effort.as_deref(),
+        false,
+    )?;
     let routing = d
         .routing
         .as_deref()
@@ -504,7 +520,7 @@ pub fn validate(
         head: d.head,
         agent,
         model: trim(&d.model),
-        effort: trim(&d.effort).map(|e| e.to_lowercase()),
+        effort: run.effort,
         routing,
         routine: editing.and_then(|t| t.routine.clone()),
         routines: editing.map(|t| t.routines.clone()).unwrap_or_default(),

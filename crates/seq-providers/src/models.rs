@@ -19,7 +19,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 pub const DISCOVER_TIMEOUT: Duration = Duration::from_secs(25);
 /// A cached list is reused for this long while the CLI version is unchanged.
 pub const CACHE_TTL_MS: i64 = 6 * 60 * 60 * 1000;
-const MAX_LEVELS: usize = 5;
 
 /// The UI separates parts with " | " (a dot is drawn in CSS, never typed). Vendor copy uses a
 /// middle dot between the parts, so it is split and rejoined, and stray control characters go.
@@ -35,24 +34,13 @@ pub fn clean_text(s: &str) -> String {
         .replace('\u{d7}', "x")
 }
 
-/// At most five levels. A list of six drops "ultra" (it delegates on its own, which Sequence does
-/// itself) and then the top, but never the model's own default.
-pub fn cap_levels(levels: Vec<String>, default: Option<&str>) -> Vec<String> {
-    let mut v: Vec<String> = Vec::new();
-    for l in levels {
-        if !l.is_empty() && !v.contains(&l) {
-            v.push(l);
-        }
-    }
-    while v.len() > MAX_LEVELS {
-        let at = v
-            .iter()
-            .rposition(|l| l == "ultra")
-            .or_else(|| v.iter().rposition(|l| Some(l.as_str()) != default))
-            .unwrap_or(v.len() - 1);
-        v.remove(at);
-    }
-    v
+/// Keep the order the provider advertises. A level can become a CLI flag value.
+fn effort_levels(levels: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    levels
+        .into_iter()
+        .filter(|level| safe_model_id(level) && seen.insert(level.clone()))
+        .collect()
 }
 
 /// Context window of a Claude model by its resolved id, from the model docs: Fable, Sonnet 5 and
@@ -127,7 +115,7 @@ fn claude_model(v: &Value) -> Option<Model> {
     };
     let supports = v["supportsEffort"].as_bool().unwrap_or(false);
     let efforts = if supports {
-        cap_levels(
+        effort_levels(
             v["supportedEffortLevels"]
                 .as_array()
                 .map(|a| {
@@ -136,13 +124,17 @@ fn claude_model(v: &Value) -> Option<Model> {
                         .collect()
                 })
                 .unwrap_or_default(),
-            None,
         )
     } else {
         vec![]
     };
     // Documented defaults: medium on the 5.5 line, xhigh on Opus 4.7, high elsewhere.
-    let want = if resolved.contains("-5-5") || resolved.contains("opus-5") {
+    let want = if let Some(level) = v["defaultEffortLevel"]
+        .as_str()
+        .filter(|level| efforts.iter().any(|e| e == level))
+    {
+        level
+    } else if resolved.contains("-5-5") || resolved.contains("opus-5") {
         "medium"
     } else if resolved.contains("opus-4-7") {
         "xhigh"
@@ -273,7 +265,7 @@ pub fn parse_codex_models(data: &Value) -> Vec<Model> {
                         return None;
                     }
                     let default = m["defaultReasoningEffort"].as_str();
-                    let efforts = cap_levels(
+                    let efforts = effort_levels(
                         m["supportedReasoningEfforts"]
                             .as_array()
                             .map(|a| {
@@ -282,7 +274,6 @@ pub fn parse_codex_models(data: &Value) -> Vec<Model> {
                                     .collect()
                             })
                             .unwrap_or_default(),
-                        default,
                     );
                     let recommended = default
                         .filter(|d| efforts.iter().any(|e| e == d))
@@ -380,11 +371,16 @@ pub fn parse_acp_session(result: &Value) -> Vec<Model> {
         }
         match kind(o) {
             Some("effort") if efforts.is_empty() => {
-                efforts = flat(o)
-                    .iter()
-                    .filter_map(|x| x["value"].as_str().map(String::from))
-                    .collect();
-                recommended = o["currentValue"].as_str().map(String::from);
+                efforts = effort_levels(
+                    flat(o)
+                        .iter()
+                        .filter_map(|x| x["value"].as_str().map(String::from))
+                        .collect(),
+                );
+                recommended = o["currentValue"]
+                    .as_str()
+                    .filter(|id| efforts.iter().any(|e| e == id))
+                    .map(String::from);
             }
             Some("model") => {
                 for x in flat(o) {
@@ -619,7 +615,7 @@ pub async fn discover_codex(
 
 /// Pi's thinking levels as Sequence's effort names. `off` is a session state, not an effort the picker offers;
 /// `xhigh` and `max` count only when the model's `thinkingLevelMap` opts in (Pi rejects them otherwise).
-fn pi_efforts(model: &Value, default: Option<&str>) -> Vec<String> {
+fn pi_efforts(model: &Value) -> Vec<String> {
     if model["reasoning"].as_bool() != Some(true) {
         return vec![];
     }
@@ -635,7 +631,7 @@ fn pi_efforts(model: &Value, default: Option<&str>) -> Vec<String> {
             levels.push(level.to_string());
         }
     }
-    cap_levels(levels, default)
+    levels
 }
 
 fn pi_context(model: &Value) -> u64 {
@@ -657,9 +653,7 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
     let active_record = arr.iter().find(|m| {
         m["provider"].as_str() == Some(active_provider) && m["id"].as_str() == Some(active_id)
     });
-    let active_efforts = active_record
-        .map(|m| pi_efforts(m, active_thinking))
-        .unwrap_or_default();
+    let active_efforts = active_record.map(pi_efforts).unwrap_or_default();
     let mut out = vec![Model {
         id: "default".into(),
         name: "Pi default".into(),
@@ -685,7 +679,7 @@ pub fn parse_pi_models(inventory: &Value, state: &Value) -> Vec<Model> {
             continue;
         }
         let is_active = provider == active_provider && id == active_id;
-        let efforts = pi_efforts(m, is_active.then_some(active_thinking).flatten());
+        let efforts = pi_efforts(m);
         out.push(Model {
             speeds: vec![],
             name: m["name"].as_str().unwrap_or(&slug).to_string(),
@@ -1286,6 +1280,11 @@ pub fn merged(base: &Registry, cache: &Cache, versions: &BTreeMap<String, String
             p.version = versions.get(&p.id).cloned();
             if let Some(e) = cache.providers.get(&p.id).filter(|e| !e.models.is_empty()) {
                 p.models = e.models.clone();
+                // Caches written before effort validation may contain internal driver markers.
+                for m in &mut p.models {
+                    m.efforts = effort_levels(std::mem::take(&mut m.efforts));
+                    m.recommended = m.recommended.take().filter(|id| m.efforts.contains(id));
+                }
                 p.source = "cli".into();
             }
             p
@@ -1492,16 +1491,31 @@ mod tests {
     }
 
     #[test]
-    fn levels_cap_at_five_and_keep_the_default() {
+    fn levels_follow_the_model_instead_of_a_five_stop_limit() {
+        // Preserve provider order even when the model offers more than five levels.
         let six = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from);
-        assert_eq!(
-            cap_levels(six.to_vec(), Some("low")),
-            ["low", "medium", "high", "xhigh", "max"]
-        );
+        assert_eq!(effort_levels(six.to_vec()), six);
         let seven = ["minimal", "low", "medium", "high", "xhigh", "max", "x"].map(String::from);
-        let c = cap_levels(seven.to_vec(), Some("minimal"));
-        assert_eq!(c.len(), 5);
+        let c = effort_levels(seven.to_vec());
+        assert_eq!(c, seven);
         assert!(c.contains(&"minimal".to_string()));
+    }
+
+    #[test]
+    fn provider_levels_keep_their_order_and_only_a_valid_default() {
+        let models = parse_claude_models(&json!([{
+            "value":"example", "supportsEffort":true, "defaultEffortLevel":"deep",
+            "supportedEffortLevels":["brief","deep","brief","","--bad","not a flag","high"]
+        }]));
+        assert_eq!(models[0].efforts, ["brief", "deep", "high"]);
+        assert_eq!(models[0].recommended.as_deref(), Some("deep"));
+        let models = parse_acp_session(&json!({"configOptions":[
+            {"type":"select","category":"model","options":[{"value":"example"}]},
+            {"type":"select","category":"thought_level","currentValue":"retired",
+             "options":[{"value":"normal"},{"value":"deep"},{"value":"normal"}]}
+        ]}));
+        assert_eq!(models[0].efforts, ["normal", "deep"]);
+        assert_eq!(models[0].recommended, None);
     }
 
     #[test]

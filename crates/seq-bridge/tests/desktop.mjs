@@ -430,6 +430,106 @@ test(
   },
 );
 
+test("a Pilot can keep an internal provider without adding it to the model picker", async (t) => {
+  const { call } = await session(t);
+  const draft = { name: "Reed", agent: "gemini", model: "gemini-3-pro" };
+  const { id } = await call("pilot", { draft });
+  const saved = await call("pilot", { id, draft: { ...draft, role: "Reviewer" } });
+  assert.equal(saved.model, draft.model);
+  const { providers } = await call("models");
+  assert.ok(providers.some(p => p.id === "claude"));
+  assert.ok(!providers.some(p => p.id === draft.agent));
+});
+
+test("a stale cached effort cannot request paid speed", async (t) => {
+  const { call, env } = await session(t);
+  const claude = async () => (await call("models")).providers.find(p => p.id === "claude");
+  const first = (await claude()).models[0];
+  const effort = "seq-speed=fast";
+  const model = { ...first, efforts: ["Deep-v2", effort], recommended: effort };
+  writeFileSync(join(env.SEQUENCE_DATA, "models-cache.json"), JSON.stringify({
+    providers: { claude: { at_ms: Date.now(), version: null, models: [model] } },
+  }));
+  const [cached] = (await claude()).models;
+  assert.deepEqual(cached.efforts, ["Deep-v2"]);
+  assert.ok(!cached.recommended);
+  await assert.rejects(call("v2_set_model_effort", { provider: "claude", model: first.id, effort }), /has no effort/);
+});
+
+test("a discovered effort reaches both the model preference and the launched CLI", async (t) => {
+  const { call, project, env, events } = await session(t);
+  const models = async () => (await call("models")).providers.find(p => p.id === "claude").models;
+  const [first, other] = await models();
+  const pick = { provider: "claude", model: first.id, effort: "Deep-v2" };
+  assert.ok(!first.efforts.includes(pick.effort));
+  const cache = join(env.SEQUENCE_DATA, "models-cache.json");
+  mkdirSync(env.SEQUENCE_DATA, { recursive: true });
+  writeFileSync(cache, JSON.stringify({ providers: { claude: {
+    at_ms: Date.now(), version: null, models: [{ ...first, efforts: [...first.efforts, pick.effort] }, other,
+      { ...first, id: "claude-flow-v2", efforts: [pick.effort], recommended: pick.effort }],
+  } } }));
+  assert.ok((await models())[0].efforts.includes(pick.effort));
+  await assert.rejects(call("v2_set_model_effort", { ...pick, model: other.id }), /has no effort/);
+  const thread = await call("send", { ...pick, project, text: "Check this effort" });
+  for (let i = 0; i < 150; i++) {
+    if ((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text")) break;
+    await delay(100);
+  }
+  const launched = () => readFileSync(env.FAKE_SPAWN_LOG, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(({ argv }) => argv.some((arg, i) => arg === "--effort" && argv[i + 1] === pick.effort));
+  assert.ok(launched().length, "the CLI must receive the exact effort offered by this model");
+  assert.ok((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text"),
+    "the CLI must answer the thread");
+  await call("v2_set_model_effort", pick);
+  assert.equal((await call("models")).defaults.efforts["claude/" + first.id], pick.effort);
+
+  const draft = { name: "Finch", agent: pick.provider, model: pick.model, effort: pick.effort };
+  await assert.rejects(call("pilot", { draft: { ...draft, model: other.id } }), /effort/);
+  const { id } = await call("pilot", { draft });
+  const dm = String((await call("dm", { id })).thread_id);
+  const before = launched().length;
+  await call("message", { thread: dm, pilot: id, text: "Check the Pilot effort" });
+  await waitForPilotReply(call, dm);
+  assert.equal(launched().length, before + 1, "the saved Pilot launches with the same effort");
+  await call("pilot_defaults_set", { defaults: { sandbox: "auto" } });
+  assert.equal((await call("pilot_defaults_get")).sandbox, "auto");
+  const { id: second } = await call("pilot", { draft: { ...draft, name: "Birch", model: "claude-flow-v2" } });
+  const next = String((await call("dm", { id: second })).thread_id);
+  await call("message", { thread: next, pilot: second, text: "Check auto placement" });
+  await waitForPilotReply(call, next);
+  assert.equal(launched().length, before + 2, "auto on this computer preserves the advertised effort");
+  // A group ask, by the Pilot's own process that received its prompt (a cheap helper may read it too): the built-in
+  // model's Pilot and the discovered model's.
+  const room = Number(await call("channel", { name: "Room", pilot: id }));
+  const lines = path => readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const flag = (argv, name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
+  for (const [teammate, model] of [[id, pick.model], [second, "claude-flow-v2"]]) {
+    const prompt = "Check the group ask " + teammate;
+    const asked = await call("teammate_ask", { thread_id: room, teammate, prompt, mode: "auto" });
+    const side = String(asked.thread_id);
+    const answered = async () =>
+      (await call("detail", { thread: side })).messages.some(m => m.role === "agent" && m.kind === "text");
+    for (let i = 0; i < 150 && !(await answered()); i++) await delay(100);
+    assert.ok(await answered(), "the asked Pilot answers in the room");
+    const pids = new Set(lines(env.FAKE_PROMPT_LOG).filter(p => p.text.includes(prompt)).map(p => p.pid));
+    const run = lines(env.FAKE_SPAWN_LOG).find(s => pids.has(s.pid) && flag(s.argv, "--model") === model);
+    assert.ok(run, `the ${model} Pilot received the group ask`);
+    assert.equal(flag(run.argv, "--effort"), pick.effort, "a group ask launches the Pilot at its saved effort");
+  }
+  const text = "@Finch I prefer short reports.";
+  const replies = await call("post", { thread: String(room), text });
+  assert.equal(replies.length, 1, JSON.stringify(replies));
+  assert.notEqual(replies[0].kind, "error", replies[0].body);
+  const recipients = new Set(lines(env.FAKE_PROMPT_LOG).filter(p => p.text.includes(text)).map(p => p.pid));
+  const member = lines(env.FAKE_SPAWN_LOG).find(s => recipients.has(s.pid) && flag(s.argv, "--model") === pick.model);
+  assert.ok(member, "the channel post reached Finch");
+  assert.equal(flag(member.argv, "--effort"), pick.effort, "the channel post uses Finch's exact effort");
+  // Closing the bridge while the post's memory reader starts can leave its Windows pipe open.
+  const learned = () => events.some(e => e.topic === "memory://changed" && e.payload?.facts === room);
+  for (let i = 0; i < 150 && !learned(); i++) await delay(100);
+  assert.ok(learned(), "the fake memory reader finished the channel post");
+});
+
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
   const { call, project } = await session(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];

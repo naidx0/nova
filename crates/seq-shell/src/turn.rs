@@ -1198,11 +1198,15 @@ pub(crate) async fn start_checked_turn(
     };
     // A direct teammate turn runs on the teammate's own agent, model and effort, whatever the composer showed.
     let mate = match teammate.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-        Some(id) => Some(teammates::direct_turn_in(
-            &app.store.lock().unwrap(),
-            id,
-            Some(thread_id),
-        )?),
+        Some(id) => {
+            let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
+            Some(teammates::direct_turn_with(
+                &app.store.lock().unwrap(),
+                id,
+                Some(thread_id),
+                &reg,
+            )?)
+        }
         None => None,
     };
     let (agent, model, effort, role) = match &mate {
@@ -1745,16 +1749,17 @@ pub(crate) async fn start_checked_turn(
     }
     let settlement_project = if peer { None } else { work.clone() };
     let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
+    // Use the same advertised effort IDs as the picker.
+    let extra = model.as_deref().map_or_else(Vec::new, |m| {
+        let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
+        reg.provider(&agent)
+            .map(|p| p.args(m, effort.as_deref()))
+            .unwrap_or_default()
+    });
     // Real CLIs (Claude, Codex, and the ACP agents Sequence can start): provider sessions + harness MCP.
     if let (Some(lv), Some(prog)) = (app.live.get().cloned(), path_of(&agent)) {
         if seq_providers::chat_runnable(&agent) {
-            let mut extra = match (
-                sequence_core::providers::registry().provider(&agent),
-                &model,
-            ) {
-                (Some(p), Some(m)) => p.args(m, effort.as_deref()),
-                _ => vec![],
-            };
+            let mut extra = extra;
             // A DM can resolve to a Pilot even when the sender supplied no teammate.
             if let Some(m) = model
                 .as_deref()
@@ -2241,16 +2246,10 @@ pub(crate) async fn start_checked_turn(
         }
     };
     let mut spec = spec;
-    if let (Some(p), Some(m)) = (
-        sequence_core::providers::registry().provider(&agent),
-        &model,
-    ) {
-        // Model and effort flags go before the prompt-specific args the builders added.
-        let extra = p.args(m, effort.as_deref());
-        if !extra.is_empty() && path_of(&agent).is_some() {
-            let insert_at = usize::from(agent == "codex"); // after `app-server` for codex
-            spec.args.splice(insert_at..insert_at, extra);
-        }
+    // Model and effort flags go before the prompt-specific args the builders added.
+    if !extra.is_empty() && path_of(&agent).is_some() {
+        let insert_at = usize::from(agent == "codex"); // after `app-server` for codex
+        spec.args.splice(insert_at..insert_at, extra);
     }
     let cwd = spec
         .cwd
