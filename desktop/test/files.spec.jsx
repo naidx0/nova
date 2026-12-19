@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: false }); });
 vi.mock("../src/editor", () => ({ default: () => null }));
 vi.mock("../src/file_preview", async (original) => ({ ...(await original()), default: () => null }));
-const { ActionsButton } = await import("../src/actions");
+const { ActionsButton, runs } = await import("../src/actions");
 const { Browser, Files } = await import("../src/workbench");
 
 let files, host, root, scrolled;
@@ -265,7 +265,11 @@ test.each(["resolve", "reject"])("a late Actions list cannot replace or erase th
   expect(host.querySelector(".actionApprove")).toBeNull();
 });
 
-test.each(["approval", "run"])("an old action's late %s cannot open over a different thread", async (reply) => {
+test.each(["approval", "run"])("an old action's late %s cannot open over a different thread", async (reply, context) => {
+  context.onTestFinished(() => {
+    runs.delete(17);
+    localStorage.removeItem("actions.last:/Test");
+  });
   const pending = Promise.withResolvers();
   const open = vi.fn();
   window.nova.call.mockImplementation((method) => method === "actions.run" ? pending.promise : Promise.resolve(projectActions("Test")));
@@ -275,7 +279,7 @@ test.each(["approval", "run"])("an old action's late %s cannot open over a diffe
   await showActions("2", open);
   await act(async () => pending.resolve(reply === "approval"
     ? { approve: projectActions("Test").actions[0] }
-    : { id: 17, folder: "/Test", name: "Test", state: "running" }));
+    : { id: 17, folder: "/Test", name: "Test", state: "succeeded" }));
   expect(host.querySelector(".actionApprove")).toBeNull();
   expect(open).not.toHaveBeenCalled();
 });
