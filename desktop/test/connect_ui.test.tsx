@@ -759,6 +759,22 @@ test("signed out with a found Connect server, one click adopts it, signs in and 
   assert.deepEqual(calls, ["check " + HOST, "save https://" + HOST, "sign in", "signed in"]);
 });
 
+// FirstComputer owns its error state, so click its mounted button rather than walking unrendered JSX.
+test("ConnectFirst opens setup once and keeps browser and address failures separate", async (t) => {
+  const opened: string[] = [];
+  g.nova.openExternal = async (url: string) => { opened.push(url); };
+  t.after(() => { delete g.nova.openExternal; });
+  const { host, button } = await mount(t, () => <pages.ConnectFirst busy={false} connect={() => {}}
+    fail={() => assert.fail("unexpected address failure")} error="Invalid address" />);
+  const setup = button(/^Set up \w+ Connect$/)!;
+  await React.act(async () => setup.click());
+  assert.deepEqual(opened, [pages.DEPLOY_CONNECT]);
+  g.nova.openExternal = async () => { throw Error("Browser unavailable"); };
+  await React.act(async () => setup.click());
+  assert.equal(host.querySelector("form + [role=status]")?.textContent, "Invalid address");
+  assert.equal(setup.closest(".connectFirst")?.querySelector("[role=status]")?.textContent, "Browser unavailable");
+});
+
 test("first computer keeps browser failures under setup and discards stale attempts", async (t) => {
   const was = bridge;
   t.after(() => { bridge = was; delete g.nova.connectCheck; delete g.nova.openExternal; });
