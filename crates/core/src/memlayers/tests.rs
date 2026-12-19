@@ -5051,3 +5051,36 @@ fn an_import_is_one_row_with_its_source_and_its_notes() {
     assert_eq!(notes.len(), REQUEST_NOTES_MAX);
     assert_eq!(notes[0].text, "Imported mail 0");
 }
+
+#[test]
+fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    let device = a.mem_device().unwrap();
+    a.app_settings_set(None, &json!({"theme":"dark"})).unwrap();
+    let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
+    let local = json!({"profile":{"name":"Ada","photo":"local"},"added":["mine"]});
+    b.set_kv("desktop.preferences", &local.to_string()).unwrap();
+    for patch in [
+        json!({"name":"Other","photo":"data:image/png;base64,AAAA"}),
+        json!({"portrait":"black","hidden":[],"added":[],"modes":{},"account":true,"devices_enabled":true}),
+        json!({"name":{"photo":"nested"}}),
+        json!({"portrait":"red"}),
+        json!({"name":" Ada"}),
+        json!({"name":"A\u{202e}B"}),
+        json!({"name":"A\nB"}),
+        json!({"name":"a".repeat(65)}),
+        json!({"name":"/local/path"}),
+        json!({"name":"data:image/png;base64,AAAA"}),
+        json!(null),
+    ] {
+        for key in ["desktop.profile", "desktop.preferences"] {
+            op.body = json!({"key":key,"patch":patch}).to_string();
+            op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+            op.hash = super::oplog::op_hash(&op);
+            assert!(b.mem_apply(&[op.clone()]).is_err(), "{key} {patch}");
+            assert_eq!(kv_doc(&b, "desktop.preferences"), local);
+            assert!(b.mem_ops_since(&device, 0).unwrap().is_empty());
+        }
+    }
+}

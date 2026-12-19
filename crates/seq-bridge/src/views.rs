@@ -523,6 +523,78 @@ mod tests {
     }
 
     #[test]
+    fn linked_desktop_profile_carries_only_name_and_portrait() {
+        let left = tempfile::tempdir().unwrap();
+        let right = tempfile::tempdir().unwrap();
+        let a = api(left.path());
+        let b = api(right.path());
+        let photo = "data:image/png;base64,AAAA";
+        let private = json!({"added":["local"],"hidden":["removed:local"],"modes":{"local":"ask"},
+            "path":"/local","accounts":true,"devices_enabled":true,"theme":"light","private":true});
+        let mut existing = private.clone();
+        existing["profile"] = json!({"name":"Ada","portrait":"black","photo":photo,"extra":true});
+        let device = {
+            let db = a.store.lock().unwrap();
+            db.set_kv(KEY, &existing.to_string()).unwrap();
+            let id = db.mem_device().unwrap();
+            assert!(
+                db.mem_vector().unwrap().contains_key(&id),
+                "first offer includes old values"
+            );
+            id
+        };
+        let offer = || a.store.lock().unwrap().mem_ops_since(&device, 0).unwrap();
+        let bodies = || {
+            offer()
+                .iter()
+                .map(|op| {
+                    assert_eq!(op.kind, "pref");
+                    serde_json::from_str::<Value>(&op.body).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bodies(),
+            [json!({"key":"desktop.profile","patch":{"name":"Ada","portrait":"black"}})]
+        );
+        let mut local =
+            json!({"hidden":["mine"],"profile":{"photo":"data:image/webp;base64,BBBB"}});
+        let apply = || b.store.lock().unwrap().mem_apply(&offer()).unwrap();
+        settings(&b, Some(&local)).unwrap();
+        assert_eq!(apply(), 1);
+        local["profile"]["name"] = json!("Ada");
+        local["profile"]["portrait"] = json!("black");
+        let read = || {
+            serde_json::from_str::<Value>(&b.store.lock().unwrap().kv(KEY).unwrap().unwrap())
+                .unwrap()
+        };
+        assert_eq!(read(), local);
+        settings(
+            &a,
+            Some(&json!({"profile":{"name":"Ada","portrait":"black"}})),
+        )
+        .unwrap();
+        assert_eq!(bodies().len(), 1, "removing a photo is local");
+        settings(&a, Some(&json!({"profile":{"portrait":"black"}}))).unwrap();
+        assert_eq!(
+            bodies()[1],
+            json!({"key":"desktop.profile","patch":{"name":null}})
+        );
+        assert_eq!(apply(), 1);
+        local["profile"].as_object_mut().unwrap().remove("name");
+        assert_eq!(read(), local);
+        settings(&a, Some(&json!({"profile":{"portrait":"purple"}}))).unwrap();
+        assert_eq!(
+            bodies()[2],
+            json!({"key":"desktop.profile","patch":{"portrait":"purple"}})
+        );
+        assert_eq!(apply(), 1);
+        local["profile"]["portrait"] = json!("purple");
+        assert_eq!(read(), local);
+        assert_eq!(apply(), 0);
+    }
+
+    #[test]
     fn profile_portrait_accepts_only_purple_and_black() {
         let dir = tempfile::tempdir().unwrap();
         let api = api(dir.path());
