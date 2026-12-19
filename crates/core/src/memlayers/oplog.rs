@@ -504,8 +504,11 @@ macro_rules! piece {
 pub(crate) use piece;
 
 /// Whether row `$x` continues the reply before it: it is a streamed piece ([`piece`]) and so is the row before it in its
-/// thread, by the same writer, one author and one run, and the two declare no different phases (`TextPhase::continues`:
-/// Codex's narration and the answer right after it are two replies). The one statement of what a reply is. The binding
+/// thread, by the same writer, one author and one run, and `$x` declares no phase other than the reply's
+/// (`TextPhase::continues`: Codex's narration and the answer right after it are two replies). The reply's phase is the one
+/// its nearest declared piece says, past the undeclared ones by the same writer, so undeclared words never join two
+/// phases. That piece is looked for only when `$x` declares one: once per reply for Claude, whose mark comes after its
+/// words, and at the row before for Codex, which declares every piece. The one statement of what a reply is. The binding
 /// triggers below bind a row that does not continue one (a piece that starts a reply, and every other row), and every
 /// reader takes a reply as a bound piece and the unbound pieces right after it: `Store::reply_uid_of`, the fold at a
 /// reply's end, the sweep's fold of a reply another row ended and the sweep's hold on a reply still streaming.
@@ -519,8 +522,21 @@ macro_rules! continues {
             " AND p.author IS x.author
               AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=p.id)
                IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
-              AND NOT COALESCE(json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase')
-                <> json_extract(CASE WHEN json_valid(p.body) THEN p.body END,'$.phase'), 0)
+              AND CASE WHEN json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') IS NULL THEN 1
+                ELSE NOT COALESCE(json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase') <> (
+                  SELECT CASE WHEN ",
+            $crate::memlayers::oplog::piece!("d"),
+            " AND d.author IS x.author
+                      AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
+                       IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
+                    THEN json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') END
+                  FROM messages d WHERE d.thread_id=x.thread_id AND d.id<x.id AND NOT (",
+            $crate::memlayers::oplog::piece!("d"),
+            " AND json_extract(CASE WHEN json_valid(d.body) THEN d.body END,'$.phase') IS NULL
+                    AND d.author IS x.author
+                    AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=d.id)
+                     IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id))
+                  ORDER BY d.id DESC LIMIT 1), 0) END
              FROM messages x JOIN messages p ON p.thread_id=x.thread_id AND p.id<x.id
              WHERE x.id=",
             $x,

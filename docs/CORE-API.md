@@ -242,6 +242,8 @@ unknown phase as undeclared (`sequence_core::TextPhase`). Sources:
 
 One rule says which words are one reply (`TextPhase::continues`): text joins the reply before it unless both declare a
 phase and the two differ, so Codex's narration and the answer right after it are two replies with nothing between them.
+A reply's phase is the first one its pieces declare and holds past undeclared pieces: commentary, undeclared words, then
+`final_answer` are two replies (the commentary with the undeclared words, then the answer), never one.
 The run's pump stores each reply's pieces as rows that carry the phase, `{"type":"text","delta":"\n\nAll done.","phase":"final_answer"}`;
 the reply's fold keeps it, the binding triggers start a reply at a new phase (`memlayers::oplog::continues`), and each
 reply travels to the person's other computers as one `msg` with its phase, so a reloaded or synced thread splits as the

@@ -223,7 +223,8 @@ impl TextPhase {
     }
 
     /// Whether words declared `next` continue a reply declared `reply`: unless both are declared and differ. A reply's
-    /// phase is the one its pieces declare (the store, the live run and the page join pieces by this one rule).
+    /// phase is the first one its pieces declare, kept past undeclared pieces, so undeclared words never join two phases
+    /// (the store, the live run and the page join pieces by this one rule).
     pub fn continues(reply: Option<Self>, next: Option<Self>) -> bool {
         reply.is_none() || next.is_none() || reply == next
     }
