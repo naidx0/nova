@@ -1054,11 +1054,13 @@ function previewRef(message_id: number, kind: string, data?: Data): PreviewRef |
 export function workLog(turn: Data[], live: string, { active = false, channel = false } = {}) {
   const rows = mergeSteps(turn);
   const runs = turnReply(rows, live);
-  // A turn that shows a visual keeps all its words in the open, in order around its visuals; its steps stay in the log.
+  // Each visual keeps its place among the runs. The call that drew one is how the reply shows it, not later work, so
+  // the words around it stay in the open.
   const visuals: TurnVisual[] = [];
+  const drawn = new Set<number>();
   let runsSoFar = 0,
     lastAuthor: string | undefined;
-  for (const m of rows) {
+  for (const [i, m] of rows.entries()) {
     if (m.kind === "text" && m.role !== "user") {
       const author = m.author ?? m.role;
       if (!(runsSoFar && author === lastAuthor)) runsSoFar++;
@@ -1070,28 +1072,38 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     const event = parsedBody(m);
     if (event?.type !== "widget") continue;
     const data = event.kind === "inline" ? inlineData(event.data) : previewRef(m.id, event.kind, event.data);
-    if (data) visuals.push({ at: runsSoFar, key: "w" + m.id, data });
+    if (!data) continue;
+    visuals.push({ at: runsSoFar, key: "w" + m.id, data });
+    drawn.add(i);
   }
-  const shown = visuals.length > 0 || runs.some((r) => visualFence.test(r));
   let end = -1;
-  if (!channel && !shown) rows.forEach((m, i) => work(m) && (end = i));
+  if (!channel) rows.forEach((m, i) => work(m) && !drawn.has(i + 1) && (end = i));
   const log: StepInput[] = [];
-  let run = 0;
+  // Runs read in the log; a run that draws a visual in its own words stays in the open.
+  const folded = new Set<number>();
+  let run = -1,
+    lastSaid: [number, number] | undefined;
   rows.forEach((m, i) => {
     const prior = rows[i - 1];
     if (m.kind === "text" && m.role !== "user") {
       if (prior?.kind === "text" && prior.role !== "user" && (prior.author ?? prior.role) === (m.author ?? m.role)) return;
+      run++;
+      if (i > end || visualFence.test(runs[run] ?? "")) return;
+      folded.add(run);
       const said = withoutDirectives(runs[run] ?? "");
-      if (i < end && said.trim()) log.push({ text: said, said: true });
-      if (i < end) run++;
+      if (said.trim()) lastSaid = [log.push({ text: said, said: true }) - 1, run];
     } else if (work(m)) {
       const text = storedText(m);
       if (text) log.push(stepInput(m, text));
     }
   });
-  let reply = runs.slice(run).map(withoutDirectives);
-  const last = log.findLastIndex((r) => typeof r !== "string" && r.said);
-  if (!active && !reply.length && last >= 0) reply = [(log.splice(last, 1)[0] as { text: string }).text];
+  if (!active && lastSaid && folded.size === runs.length) {
+    log.splice(lastSaid[0], 1);
+    folded.delete(lastSaid[1]);
+  }
+  const reply = runs.flatMap((r, i) => (folded.has(i) ? [] : [withoutDirectives(r)]));
+  // A visual drawn among folded runs sits before the first run still in the open.
+  for (const v of visuals) v.at = runs.slice(0, v.at).filter((_, i) => !folded.has(i)).length;
   return { rows, log, reply, visuals };
 }
 

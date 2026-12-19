@@ -334,7 +334,8 @@ Never recolour it with an accent, stretch it or add effects.
 - **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
   in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
   step stand as the reply under the run, and the line under them keeps the clock. When the turn ends the run folds to
-  one "Worked for" line that opens to all of it, and the last words show once, as the reply.
+  one "Worked for" line that opens to all of it, and the last words show once, as the reply. Previews and cards the
+  turn shows stay out of the fold, in their place before or among the reply's words.
 - **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.
