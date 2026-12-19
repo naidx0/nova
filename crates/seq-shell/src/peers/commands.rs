@@ -714,7 +714,20 @@ pub(crate) fn on_device_event(
             if let (Some(live), Some(t)) = (app.live.get(), v["thread_id"].as_i64()) {
                 for ev in v["events"].as_array().into_iter().flatten() {
                     // Do not show the child as finished until its terminal event and status commit in the core Store.
-                    if remote_event_is_nonterminal(ev) {
+                    if !remote_event_is_nonterminal(ev) {
+                        continue;
+                    }
+                    // A runner's short approval id can also name a local card. Match Home on the thread.
+                    if matches!(ev["type"].as_str(), Some("approval" | "approval_resolved")) {
+                        let (Some(chat), Some(run), Some(id)) =
+                            (v["chat_id"].as_str(), v["run"].as_str(), ev["id"].as_str())
+                        else {
+                            continue;
+                        };
+                        let mut event = ev.clone();
+                        event["id"] = Value::String(super::devices::device_ask_id(chat, run, id));
+                        live.remote_event(t, &event);
+                    } else {
                         live.remote_event(t, ev);
                     }
                 }
