@@ -13099,6 +13099,10 @@ mod tests {
             result.unwrap_err(),
             "Waiting for the thread's computer to sync."
         );
+        assert_eq!(
+            api.v2_stop_thread(copy.to_string()).unwrap_err(),
+            "Waiting for the thread's computer to sync."
+        );
         assert_eq!(api.thread_messages(copy, None, None).unwrap().len(), 1);
         api.store.lock().unwrap().mem_apply(&first).unwrap();
         assert_eq!(reply(), Ok(copy.to_string()));
@@ -13134,6 +13138,8 @@ mod tests {
             .unwrap();
         s.add_message(original, "user", "text", "first prompt")
             .unwrap();
+        // A continuation needs the owner's thread record, as sent by the linked sync pass.
+        s.log_linked_conversations().unwrap();
         let uid = s.thread_uid(original).unwrap().unwrap();
         let dev = s.mem_device().unwrap();
         assert!(home.sync_bind(&dev));
