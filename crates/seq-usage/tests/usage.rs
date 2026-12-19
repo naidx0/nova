@@ -1083,6 +1083,38 @@ fn log_row_first_then_run_row_counts_the_request_once() {
 }
 
 #[test]
+fn nearby_distinct_messages_keep_their_usage_and_class() {
+    let ts = ms("2026-10-21T12:00:00Z");
+    for log_first in [false, true] {
+        for id in [Some("other"), None] {
+            let u = Usage::memory(UTC()).unwrap();
+            let mut run = run_usage("s", ts, id);
+            run.task_class = RunClass::Bot;
+            if id.is_none() {
+                run.cache_read = 20;
+            }
+            let log = sources::claude_line(
+                &claude_log_line("one", "s", "2026-10-21T12:00:01Z"),
+                "acc_claude",
+                "p",
+            )
+            .unwrap();
+            if log_first {
+                assert!(u.insert(&log).unwrap());
+            }
+            assert!(u.insert_run(run).unwrap());
+            if !log_first {
+                assert!(u.insert(&log).unwrap());
+            }
+            let rows = u.events(0, None).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].task_class, RunClass::Bot);
+            assert_eq!(rows[1].task_class, RunClass::Unknown);
+        }
+    }
+}
+
+#[test]
 fn without_a_request_id_session_and_timestamp_window_decide_in_both_orders() {
     let ts = ms("2026-10-21T12:00:00Z");
     // run first, log inside the window
