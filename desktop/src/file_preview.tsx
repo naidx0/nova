@@ -499,7 +499,12 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
   const name = data.title || nameOf(path);
   const [doc, setDoc] = useState<Panel>();
   useEffect(() => {
-    if (!id || offline) return;
+    if (offline) {
+      // The chip can stay mounted across a disconnect. Drop its contents before the next read.
+      setDoc(undefined);
+      return;
+    }
+    if (!id) return;
     let live = true;
     const content = call<string | null>("artifact", { thread, id }).then((text) => {
       if (text == null) throw Error("Document unavailable");
@@ -511,11 +516,13 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
   }, [id, name, language, thread, offline]);
 
   const kind = fileKind(path);
+  // For published documents openArtifact returns a note without source when the read fails.
   const panel: Panel | undefined = path
     ? kind ? { tool: "Preview", path, name, thread } : { tool: "Files", name: path }
-    : doc;
-  const page = useMemo(() => blockPage(doc?.markdown), [doc]);
+    : !offline && doc?.source != null ? doc : undefined;
+  const page = useMemo(() => blockPage(panel?.markdown), [panel?.markdown]);
   const body = offline ? <p role="status">{HOST_OFFLINE}</p>
+    : doc && !panel ? <p role="status">{doc.markdown}</p>
     : !panel ? <small>Opening document...</small>
     : panel.path && fileKind(panel.path) !== "pdf"
       ? <FilePreview compact hidden={false} scope={{ thread }} path={panel.path} text={panel.source} />
@@ -526,7 +533,7 @@ export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: s
   return (
     <OutputCard className="inlineFile genui" name={name}
       file={"message_id" in data ? { thread, message_id: data.message_id } : { thread, artifact_id: data.artifact_id }}
-      preview={() => panel && open(panel)}>
+      preview={() => !offline && panel && open(panel)}>
       {(trigger) => <>
         <div className="genuiHead">
           <Artifact />

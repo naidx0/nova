@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
-import { notice } from "../src/message_base";
+import { Host, notice } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
@@ -466,6 +466,43 @@ test("a broken inline viewer leaves its sibling card and reply mounted", async (
     expect(host.querySelector(".inlineFile .jsonValue")?.textContent).toContain("true");
   });
   expect(host.textContent).toContain("Still here");
+});
+
+test("a retained artifact chip waits for a fresh read after its host reconnects", async () => {
+  const open = vi.fn();
+  const messages = [{ id: 1, role: "user", body: "Report", created_at: 1 }];
+  const artifacts = [{ id: 9, turn_id: 1, thread: "7", title: "Report", kind: "code", language: "json", path: "" }];
+  const draw = online => act(async () => root.render(
+    <Host.Provider value={{ thread: "7", online }}>
+      <Transcript key="7" thread="7" messages={messages} artifacts={artifacts} working={false} live="" changes={[]} open={open} />
+    </Host.Provider>,
+  ));
+  const pending = Promise.withResolvers();
+  window.nova.call.mockResolvedValueOnce('{"old":true}').mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce('{"fresh":true}');
+  await draw(true);
+  await act(async () => host.querySelector('[aria-label="Preview in chat: Report.json"]').click());
+  await act(() => vi.dynamicImportSettled());
+  await vi.waitFor(() => expect(host.querySelector(".inlineFile .jsonValue")?.textContent).toContain("true"));
+  await act(async () => action("Source").click());
+  expect(host.querySelector(".fileSource").textContent).toContain("old");
+  await draw(false);
+  expect(host.textContent).toContain("Host computer offline");
+  expect(action("Expand").disabled).toBe(true);
+  expect(window.nova.call).toHaveBeenCalledTimes(1);
+  await draw(true);
+  action("Expand").click();
+  expect.soft(open).not.toHaveBeenCalled();
+  expect.soft(host.textContent).not.toContain("old");
+  expect.soft(action("Expand").disabled).toBe(true);
+  await act(async () => pending.reject(Error("Read refused")));
+  expect(host.textContent).toContain("Read refused");
+  expect(action("Expand").disabled).toBe(true);
+  await draw(false);
+  await draw(true);
+  expect(window.nova.call.mock.calls).toEqual(Array(3).fill(["artifact", { thread: "7", id: 9 }]));
+  action("Expand").click();
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ thread: "7", source: '{"fresh":true}' }));
 });
 
 async function inlineFile(path) {
