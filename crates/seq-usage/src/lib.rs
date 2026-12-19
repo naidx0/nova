@@ -1468,10 +1468,12 @@ pub fn by_class(evs: &[UsageEvent]) -> Vec<ClassRow> {
 const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2 AND source<>?3 AND (
     (?4<>'' AND request_id=?4) OR
     (?1='codex' AND ?4<>'' AND dedupe_key=?4) OR
-    ((?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log'))) AND ?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
+    ((?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log' OR dedupe_key='codex:'||session_id||':0')))
+        AND NOT EXISTS (SELECT 1 FROM claude_turn_messages WHERE event_id=usage_events.id)
+        AND ?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
         AND model=?8 AND input=?9 AND output=?10 AND cache_write=?11 AND cache_read=?12 AND reasoning=?13
         AND sidechain=?14 AND agent_id=?15))
-    ORDER BY (request_id=?4 AND ?4<>'') DESC, id LIMIT 1";
+    ORDER BY ((request_id=?4 OR dedupe_key=?4) AND ?4<>'') DESC, id LIMIT 1";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NOT NULL, account_id TEXT NOT NULL,
@@ -1482,6 +1484,9 @@ CREATE TABLE IF NOT EXISTS usage_events(id INTEGER PRIMARY KEY, provider TEXT NO
 -- 119 ms through a plain `ts` index and a row lookup each). It serves every `ts` range the plain index served.
 CREATE INDEX IF NOT EXISTS usage_events_ts_cover ON usage_events(ts, provider, account_id, model, input, output,
   cache_write, cache_read, cost_usd);
+CREATE TABLE IF NOT EXISTS claude_turn_messages(message_id TEXT NOT NULL, event_id INTEGER NOT NULL,
+  PRIMARY KEY(message_id, event_id));
+CREATE INDEX IF NOT EXISTS claude_turn_event ON claude_turn_messages(event_id);
 CREATE TABLE IF NOT EXISTS limit_snapshots(provider TEXT NOT NULL, account_id TEXT NOT NULL, window_kind TEXT NOT NULL,
   used_pct REAL NOT NULL, resets_at INTEGER, source TEXT NOT NULL, observed_at INTEGER NOT NULL,
   via TEXT, note TEXT NOT NULL DEFAULT '', scope TEXT NOT NULL DEFAULT '',
@@ -2025,7 +2030,7 @@ impl Usage {
         self.insert(&r.into_event())
     }
 
-    /// Keep the turn total unless the identified calls account for every counter, including reasoning.
+    /// Split a turn only when the identified calls account for every counter, including reasoning.
     /// Each call can then meet its own log row, even when only part of the transcript arrived first.
     pub fn insert_turn(
         &self,
@@ -2045,10 +2050,21 @@ impl Usage {
                 *sum += u128::from(*count);
             }
         }
+        // Reserve the writer before reading. A deferred WAL snapshot cannot be upgraded
+        // after the scanner commits, and a match outside the transaction can go stale.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         if calls.is_empty() || calls.contains_key("") || totals != expected.map(u128::from) {
-            return self.insert_run(run).map(|_| ());
+            if run.provider == "claude" && calls.keys().any(|id| !id.is_empty()) {
+                self.insert_partial_turn(run, calls)?;
+            } else {
+                self.insert_run(run)?;
+            }
+            tx.commit()?;
+            return Ok(());
         }
-        let tx = self.db.unchecked_transaction()?;
         for (id, &[input, output, cache_write, cache_read, reasoning]) in calls {
             self.insert_run(RunUsage {
                 request_id: Some(id.clone()),
@@ -2062,6 +2078,79 @@ impl Usage {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Claude's per-block counters can be provisional. Keep the result authoritative,
+    /// subtract only identified logs already charged, and remember the ids independently
+    /// of the residual so a different message cannot match it by time and size.
+    fn insert_partial_turn(
+        &self,
+        mut run: RunUsage,
+        calls: &std::collections::BTreeMap<String, [u64; 5]>,
+    ) -> Result<()> {
+        let ids = calls.keys().filter(|id| !id.is_empty());
+        let mut matched = Vec::new();
+        for id in ids.clone() {
+            if self.in_partial_turn(&run.account_id, id)? {
+                return Ok(());
+            }
+            let mut stmt = self.db.prepare_cached(
+                "SELECT id,input,output,cache_write,cache_read,reasoning FROM usage_events
+                 WHERE provider='claude' AND account_id=?1 AND request_id=?2 AND source='log'",
+            )?;
+            let mut rows = stmt.query(params![run.account_id, id])?;
+            while let Some(row) = rows.next()? {
+                let output: u64 = row.get(2)?;
+                let reasoning: u64 = row.get(5)?;
+                run.input = run.input.saturating_sub(row.get(1)?);
+                run.output = run.output.saturating_sub(output);
+                run.cache_write = run.cache_write.saturating_sub(row.get(3)?);
+                run.cache_read = run.cache_read.saturating_sub(row.get(4)?);
+                run.reasoning = run.reasoning.saturating_sub(reasoning);
+                matched.push((row.get::<_, i64>(0)?, output.saturating_sub(reasoning)));
+            }
+        }
+        // Reasoning is part of output. Only attribute it to logged output when
+        // there is too little output left in the result to hold it.
+        for &(id, available) in &matched {
+            let reasoning = run.reasoning.saturating_sub(run.output).min(available);
+            run.reasoning -= reasoning;
+            self.db.execute(
+                "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
+                 reasoning=reasoning+?3 WHERE id=?1",
+                params![id,run.task_class.as_str(),reasoning],
+            )?;
+        }
+        let residual = run.into_event();
+        let event_id = if residual.tokens() == 0 && !matched.is_empty() {
+            matched[0].0
+        } else {
+            if !self.insert_new(&residual)? {
+                return Ok(());
+            }
+            self.db.query_row(
+                "SELECT id FROM usage_events WHERE dedupe_key=?1",
+                [&residual.dedupe_key],
+                |r| r.get(0),
+            )?
+        };
+        for id in ids {
+            self.db.execute(
+                "INSERT INTO claude_turn_messages VALUES(?1,?2)",
+                params![id, event_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn in_partial_turn(&self, account: &str, message: &str) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached(
+                "SELECT 1 FROM claude_turn_messages m JOIN usage_events e ON e.id=m.event_id
+             WHERE m.message_id=?1 AND e.account_id=?2",
+            )?
+            .exists(params![message, account])?)
     }
 
     /// A shared id wins at any distance. Without one, require matching counters and model in the
@@ -2180,8 +2269,15 @@ impl Usage {
 
     /// Insert one event (live runs use this too). Returns false when it was a duplicate.
     pub fn insert(&self, e: &UsageEvent) -> Result<bool> {
+        if e.provider == "claude"
+            && !e.request_id.is_empty()
+            && self.in_partial_turn(&e.account_id, &e.request_id)?
+        {
+            return Ok(false);
+        }
         if let Some(id) = self.counted_by_other_feed(e)? {
-            // Keep the first row's price and give only that row the run's class and any missing identity.
+            // Counter-based matches already agree. An identified stream may still grow.
+            self.grow_duplicate(e, Some(id))?;
             self.db.execute(
                 "UPDATE usage_events SET task_class=CASE WHEN task_class='unknown' THEN ?2 ELSE task_class END,
                  request_id=CASE WHEN request_id='' THEN ?3 ELSE request_id END
@@ -2190,6 +2286,10 @@ impl Usage {
             )?;
             return Ok(false);
         }
+        self.insert_new(e)
+    }
+
+    fn insert_new(&self, e: &UsageEvent) -> Result<bool> {
         let day = self.day(e.ts);
         let n = self.db.execute(
             "INSERT OR IGNORE INTO usage_events(provider,account_id,session_id,project,model,ts,day,input,output,
@@ -2207,14 +2307,14 @@ impl Usage {
                     e.cache_write as i64, e.cache_read as i64, e.cost_usd.unwrap_or(0.0), e.cost_usd.is_none() as i64],
             )?;
         } else if e.source == Source::Log {
-            self.grow_duplicate(e)?;
+            self.grow_duplicate(e, None)?;
         }
         Ok(n > 0)
     }
 
     /// Claude writes multiple streaming lines with the same `(message.id, requestId)` whose `output_tokens` grows to
     /// the final count: when a later log line carries higher counts, update the row and adjust `daily_rollup` by delta.
-    fn grow_duplicate(&self, e: &UsageEvent) -> Result<()> {
+    fn grow_duplicate(&self, e: &UsageEvent, matched: Option<i64>) -> Result<()> {
         type Row = (
             i64,
             String,
@@ -2234,8 +2334,8 @@ impl Usage {
             .db
             .query_row(
                 "SELECT id,day,provider,account_id,model,COALESCE(project,''),input,output,cache_write,cache_read,reasoning,cost_usd,cost_source
-                 FROM usage_events WHERE dedupe_key=?1",
-                [&e.dedupe_key],
+                 FROM usage_events WHERE id=COALESCE(?1,(SELECT id FROM usage_events WHERE dedupe_key=?2))",
+                params![matched, e.dedupe_key],
                 |r| {
                     Ok((
                         r.get(0)?,
