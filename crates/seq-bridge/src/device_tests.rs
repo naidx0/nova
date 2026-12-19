@@ -1152,6 +1152,7 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
     // Each count is taken before the send it guards, so a refusal that made something fails here.
     let refused = |why: &str, text: &str, go: &dyn Fn() -> Result<Value, String>| {
         let before = (threads(&a).len(), threads(&b).len());
+        assert_eq!(before, (0, 0), "{why}: earlier threads could still sync");
         let r = go();
         assert!(r.as_ref().is_err_and(|e| e.contains(why)), "{why}: {r:?}");
         // Room for anything the refused send would have started on its own.
