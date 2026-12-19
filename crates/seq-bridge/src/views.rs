@@ -70,18 +70,15 @@ pub fn refresh_providers(api: &Api, requested: Option<Vec<String>>) -> R<Vec<Str
     Ok(allowed)
 }
 
-/// Serialize the read and publication so a slower refresh cannot undo a later removal.
 pub fn refresh_offers(live: &seq_shell::live::Live) {
     let Some(peers) = live.peers.get() else {
         return;
     };
-    static REFRESH: Mutex<()> = Mutex::new(());
-    let _guard = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
-    let allowed = live
-        .api()
-        .and_then(|api| refresh_providers(&api, None).ok())
-        .unwrap_or_default();
-    seq_shell::peers::commands::offer_allowed_agents(live, peers, Some(&allowed));
+    seq_shell::peers::commands::offer_allowed_agents(live, peers, || {
+        live.api()
+            .and_then(|api| refresh_providers(&api, None).ok())
+            .unwrap_or_default()
+    });
 }
 
 pub fn models(api: &Api) -> R<Value> {

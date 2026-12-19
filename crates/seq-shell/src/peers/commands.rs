@@ -26,6 +26,7 @@ use std::time::Duration;
 pub struct PeersApp {
     pub(crate) connect: super::connect::Connect,
     m: Mutex<Option<Machine>>,
+    offer_generation: Mutex<u64>,
     pump: Mutex<Option<std::thread::JoinHandle<()>>>,
     why: String,
     wake: Wake,
@@ -50,6 +51,7 @@ impl PeersApp {
     pub fn off(why: &str) -> PeersApp {
         PeersApp {
             m: Mutex::new(None),
+            offer_generation: Mutex::new(0),
             pump: Mutex::new(None),
             why: why.into(),
             wake: Wake::new(),
@@ -63,6 +65,7 @@ impl PeersApp {
     pub fn on(m: Machine) -> PeersApp {
         PeersApp {
             m: Mutex::new(Some(m)),
+            offer_generation: Mutex::new(0),
             pump: Mutex::new(None),
             why: String::new(),
             wake: Wake::new(),
@@ -219,34 +222,46 @@ pub fn start_with(
 /// A link's chat offers the agent CLIs `live` detected on this computer (17d), the list its runs start from: an engine
 /// given its CLIs (a test's fakes) offers those, never whatever else is on PATH.
 pub fn offer_detected_agents(live: &crate::live::Live, peers: &PeersApp) {
-    offer_allowed_agents(live, peers, None);
+    let kinds = live.cli_kinds();
+    let _ = peers.with(|m| {
+        m.update_device_offers(Some(&kinds), None);
+        Ok(())
+    });
 }
 
-/// The desktop narrows detection to its saved choices. A headless node offers every supported CLI it detected.
+/// Withdraw immediately. Detection can wait on an installer, so newer choices must be able to supersede it.
 pub fn offer_allowed_agents(
     live: &crate::live::Live,
     peers: &PeersApp,
-    allowed: Option<&[String]>,
+    choices: impl Fn() -> Vec<String>,
 ) {
-    let kinds = live.cli_kinds();
-    let (offered, withdrawn): (Vec<_>, Vec<_>) =
-        ["claude", "codex", "gemini", "opencode", "cursor"]
-            .into_iter()
-            .partition(|a| {
-                kinds.iter().any(|k| k == a)
-                    && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
-            });
-    let agents = offered
-        .into_iter()
-        .map(|a| (a.to_string(), a.to_string(), a.to_string()))
-        .collect();
-    let _ = peers.with(|m| {
-        if allowed.is_some() {
-            m.set_withdrawn_agents(withdrawn);
+    let generation = || {
+        peers
+            .offer_generation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    };
+    let apply = |detected: Option<&[String]>| {
+        let allowed = choices();
+        let _ = peers.with(|m| {
+            m.update_device_offers(detected, Some(&allowed));
+            Ok(())
+        });
+        !allowed.is_empty()
+    };
+    let scan = {
+        let mut current = generation();
+        *current += 1;
+        if !apply(None) {
+            return;
         }
-        m.set_device_agents(agents);
-        Ok(())
-    });
+        *current
+    };
+    let kinds = live.cli_kinds();
+    let current = generation();
+    if *current == scan {
+        apply(Some(&kinds));
+    }
 }
 
 /// Time as the peer pump waits on it: real wall time in the app, a fake clock in tests.

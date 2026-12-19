@@ -2037,6 +2037,32 @@ impl Machine {
         Ok(())
     }
 
+    pub(super) fn update_device_offers(
+        &mut self,
+        detected: Option<&[String]>,
+        allowed: Option<&[String]>,
+    ) {
+        let (offered, withdrawn): (Vec<_>, Vec<_>) =
+            ["claude", "codex", "gemini", "opencode", "cursor"]
+                .into_iter()
+                .partition(|a| {
+                    let available = match detected {
+                        Some(kinds) => kinds.iter().any(|k| k == a),
+                        None => self.dev.agents.iter().any(|(id, _, _)| id == a),
+                    };
+                    available && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
+                });
+        if allowed.is_some() {
+            self.set_withdrawn_agents(withdrawn);
+        }
+        self.set_device_agents(
+            offered
+                .into_iter()
+                .map(|a| (a.to_string(), a.to_string(), a.to_string()))
+                .collect(),
+        );
+    }
+
     pub(super) fn set_withdrawn_agents(&mut self, withdrawn: Vec<&'static str>) {
         if self.dev.withdrawn != withdrawn {
             self.dev.agents_sent.clear();

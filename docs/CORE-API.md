@@ -6310,7 +6310,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   In `devices_list`, a desktop offers linked computers only supported CLIs it detects among those choices.
   Bare picker hides leave offers intact. A `removed:<provider>` entry withdraws the offer even with an account.
   The running peer refreshes its offers after a settings or account change and after a successful managed install.
-  It withdraws all offers if the choices cannot be read. Saving a choice never starts peer services.
+  It applies removals before scanning for CLIs and withdraws all offers if the choices cannot be read.
+  Saving a choice never starts peer services.
   Before opening a thread the host refuses a withdrawn provider, even for an ask restored after restart.
   Headless `seq-bridge connect` and `seq-node` hosts still offer the supported CLIs they detect.
 - Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
