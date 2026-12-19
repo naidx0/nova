@@ -12461,6 +12461,90 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn device_link_waits_for_the_joiners_relay_before_asking_for_approval() {
+        use super::super::commands::{link_device, PeersApp};
+        use std::sync::Arc;
+        use tokio::time::{sleep, Duration, Instant};
+
+        for (hint, ready_ms, expected_ms) in [
+            (Some(0), Some(4_000), 4_000),
+            (Some(0), None, 8_000),
+            (Some(3), None, 0),
+            (None, None, 0),
+        ] {
+            let net = MemNetwork::new();
+            let mut home = machine(&net, "Home");
+            home.acknowledge(now_ms()).unwrap();
+            net.set_relay(Some(3));
+            let code = home.device_code(now_ms()).unwrap().link;
+            let laptop = Arc::new(PeersApp::on(machine(&net, "Laptop")));
+            net.set_relay(hint);
+            let (preview, ()) = tokio::join!(biased;
+                link_device(&laptop, code.clone(), false),
+                async { home.pump(now_ms()).unwrap() }
+            );
+            let number = preview.unwrap()["offer"]["pair_number"].clone();
+            assert!(number.is_string());
+            assert!(!laptop.with(|m| Ok(m.consented())).unwrap());
+
+            let start = Instant::now();
+            let submit = link_device(&laptop, code, true);
+            tokio::pin!(submit);
+            let reply = loop {
+                tokio::select! {
+                    reply = &mut submit => break reply.unwrap(),
+                    _ = sleep(Duration::from_millis(50)) => {}
+                }
+                let ms = start.elapsed().as_millis();
+                assert!(ms < expected_ms + 500, "join stalled at {ms} ms");
+                home.pump(now_ms()).unwrap();
+                if ms < expected_ms {
+                    assert!(home.pending_joins().is_empty(), "sent early at {ms} ms");
+                }
+                if ready_ms.is_some_and(|at| ms >= at) {
+                    net.set_relay(Some(3));
+                }
+            };
+            assert_eq!(reply["reply"], "pending");
+            let requests = home.pending_joins();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0]["pair_number"], number);
+            assert_eq!(requests[0]["request"], reply["request"]);
+            assert!(!laptop
+                .with(|m| Ok(m.social.is_device(&home.key())))
+                .unwrap());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn device_link_requires_the_same_preview_after_waiting_for_the_relay() {
+        use super::super::commands::{link_device, parse_code, PeersApp};
+
+        let net = MemNetwork::new();
+        let mut home = machine(&net, "Home");
+        home.acknowledge(now_ms()).unwrap();
+        let raw = home.device_code(now_ms()).unwrap().link;
+        let code = parse_code(&raw).unwrap();
+        let mut laptop = machine(&net, "Laptop");
+        laptop
+            .redeem_blocking(&raw, false, now_ms(), || home.pump(now_ms()).unwrap())
+            .unwrap();
+        let laptop = std::sync::Arc::new(PeersApp::on(laptop));
+        net.set_relay(Some(0));
+        let (reply, ()) = tokio::join!(biased; link_device(&laptop, raw, true), async {
+            laptop.with_quiet(|m| {
+                assert!(m.consented());
+                m.forget_offer(&code);
+                Ok(())
+            }).unwrap();
+            net.set_relay(Some(3));
+        });
+        assert_eq!(reply.unwrap_err(), "Check the pairing code first.");
+        home.pump(now_ms()).unwrap();
+        assert!(home.pending_joins().is_empty());
+    }
+
     /// A computer named past the 80 bytes a card carries (27 CJK characters) still makes a device code, named with the
     /// most of that name that fits.
     #[test]
