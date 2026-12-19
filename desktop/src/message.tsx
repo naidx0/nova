@@ -795,6 +795,8 @@ export function waitingOn(turn: Data[], agents: Data[]): Data[] {
 export type Background = {
   id: string;
   kind: "thread" | "command";
+  // The lead moved on while this side thread kept running.
+  independent?: boolean;
   title: string;
   // The whole command, or the side thread's task.
   detail: string;
@@ -805,7 +807,8 @@ export type Background = {
   // When it began (ms since the epoch).
   since?: number;
 };
-const sideWork = (a: Data): Background => ({
+const sideWork = (a: Data, independent: boolean): Background => ({
+  independent,
   id: a.id, kind: "thread", title: a.title || a.model || "Side thread", detail: a.title || "", model: a.model || undefined,
   machine: a.machine_name, since: a.started_at_ms ?? undefined,
 });
@@ -839,7 +842,8 @@ export function WaitingLine({ work, now, details, stop }: {
   const newest = work.at(-1)!;
   const command = newest.kind === "command";
   const since = Math.min(...work.map((w) => w.since ?? Infinity));
-  const verb = command ? "Waiting" : "Waiting on " + work.length + (work.length === 1 ? " subagent" : " subagents");
+  const count = work.length + (work.length === 1 ? " subagent" : " subagents");
+  const verb = command ? "Waiting" : newest.independent ? count + " running" : "Waiting on " + count;
   return (
     <div className="waitingOn" role="status">
       {command ? <Terminal /> : <Ring />}
@@ -868,14 +872,15 @@ function useNow(on: boolean) {
 }
 // The waiting line and its Details: the side threads a turn waits on, or the command it still runs. `details` goes to
 // a side thread; `stop` stops all of it, `stopThread` one side thread.
-export function WaitingOn({ agents = [], command, details, stop, stopThread }: {
+export function WaitingOn({ agents = [], independent = false, command, details, stop, stopThread }: {
   agents?: Data[];
+  independent?: boolean;
   command?: Background;
   details: (id: string) => void;
   stop?: () => void;
   stopThread?: (id: string) => void;
 }) {
-  const work = command ? [command] : agents.map(sideWork);
+  const work = command ? [command] : agents.map(a => sideWork(a, independent));
   const [shown, show] = useState(false);
   const now = useNow(!!work.length);
   // Work that ends closes its Details, so new work never opens on a stale one.
