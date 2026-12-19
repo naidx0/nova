@@ -279,6 +279,23 @@ const block = (selector: string) => {
 const stepRow = (id: number, event: Record<string, unknown>) =>
   ({ id, role: "assistant", kind: "step", body: JSON.stringify({ type: "step", ...event }) });
 
+test("failed thread messages report attempts without claiming delivery", () => {
+  const attempts = (...statuses: string[]) => stepRows(statuses.map((status, i) => stepRow(i, {
+    kind: "tool", label: "Messaged a thread", target: "Review the changes", status,
+    detail: status === "failed" ? "Thread is still working" : "",
+  })));
+  const log = (...statuses: string[]) => renderToStaticMarkup(<Log rows={attempts(...statuses)} />);
+  assert.match(log("completed"), />Messaged a thread</);
+  assert.match(log("failed"), />Message not sent</);
+  const failed = log("failed", "failed");
+  assert.match(failed, />Message not sent<.*Review the changes.*2 times.*2 failed.*Thread is still working/);
+  for (const mixed of [log("completed", "failed"), log("failed", "completed")])
+    assert.match(mixed, />Tried to message a thread<.*2 times.*1 failed.*Thread is still working/);
+  const live = (status: string) => renderToStaticMarkup(<Steps rows={attempts(status)} seconds={3} active />);
+  assert.match(live("running"), />Messaging a thread</);
+  assert.match(live("failed"), />Message not sent</);
+});
+
 test("a harness wait is a step, and the same wait over and over is one row with a count", () => {
   assert.equal(parseStep("Waited for a thread").kind, "wait");
   assert.equal(parseStep("Waited for a thread").now, "Waiting for a thread");
