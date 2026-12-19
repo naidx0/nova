@@ -26,14 +26,16 @@ test("a step row reads as a verb, a target and a glyph kind", () => {
   assert.equal(parseStep("Reading").kind, "think");
 });
 
-test("indented command text stays in the expandable preview, never beside the timer", () => {
+// A click must never wrap the command or change the height of a live row.
+test("indented command text stays on one line, never beside the timer", () => {
   const command = "python3 -c 'if ready:\n    print(" + "value".repeat(160) + ")'";
   const row = { id: 2, role: "assistant", kind: "step", body: JSON.stringify({
     type: "step", kind: "term", label: "Ran", target: command, detail: "exit 1", status: "failed",
   }) };
   for (const rows of [stepRows([row]), workLog([row], "", { active: true }).log]) {
     const html = renderToStaticMarkup(<Steps rows={rows} seconds={9} active />);
-    const preview = html.match(/<button[^>]*aria-expanded="false"[^>]*>([^<]*)<\/button>/)?.[1];
+    const preview = html.match(/<span class="what truncate" title="[^"]*">([^<]*)<\/span>/)?.[1];
+    assert.doesNotMatch(html, /commandPreview|aria-expanded=/);
     assert.equal(preview, command.replaceAll("'", "&#x27;"));
     const aside = html.slice(html.indexOf('class="aside"'));
     assert.doesNotMatch(aside, /print|value/);
