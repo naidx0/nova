@@ -175,8 +175,12 @@ Renaming the routine or changing how it handles missed runs keeps the answer val
 
 ## Approvals
 
-Your own runs start with full access by default. Press **Shift+Tab** in the composer to choose a permission mode
-for the agent. For example, choose **Ask** for Claude Code to review its requests to edit files or run commands.
+New Pilots start at full autonomy (**Full access**). Your own runs default to full access too. In that mode,
+Nova does not ask before pushing, deleting files or remote data, sending, publishing, paying, installing,
+signing in or entering a secret on the person's behalf. The agent's own rules and hooks still apply.
+
+Press **Shift+Tab** in the composer to choose a permission mode for the agent. For example, choose **Ask**
+for Claude Code to review its requests to edit files or run commands.
 When the agent asks for permission, **Approve** lets that call run once. **Decline** refuses it. **Stop** cancels the
 turn and closes the card.
 
