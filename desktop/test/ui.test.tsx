@@ -2041,6 +2041,55 @@ test("a failed handoff that was sent again draws neither its divider nor its mes
   assert.match(threadSource, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
 });
 
+const atlas = { workspace: "atlas", folder: "/a/atlas", repo: "git:example.com/origin/atlas" };
+const fork = { ...atlas, folder: "/b/atlas", repo: "git:example.com/fork/atlas" };
+const synced = { ...atlas, folder: "", copy: true };
+const cube = { pattern: "cube", tone: "--mark-azure" };
+const ring = { pattern: "ring", tone: "--mark-rose" };
+
+test("project marks separate same-name folders even before a repository is known", () => {
+  const a = { workspace: "atlas", folder: "/a/atlas" };
+  const b = { workspace: "atlas", folder: "/b/atlas" };
+  const auto = app.projectMarks([a, b], [], {});
+  assert.notDeepEqual(auto(a).mark, auto(b).mark);
+  assert.equal(auto(a).key, "folder:/a/atlas");
+  const read = app.projectMarks([a, b], [], { [auto(a).key]: cube, [auto(b).key]: ring });
+  assert.deepEqual(read(a.folder).mark, cube);
+  assert.deepEqual(read(b.folder).mark, ring);
+});
+
+test("project marks follow the origin and its copy, with an independent fork and exact local selection", () => {
+  const rows = [fork, synced, atlas];
+  const auto = app.projectMarks(rows, [], {});
+  assert.deepEqual(auto(atlas), auto(synced));
+  assert.notDeepEqual(auto(atlas).mark, auto(fork).mark);
+  const read = app.projectMarks(rows, [], { [atlas.repo]: cube, [fork.repo]: ring });
+  assert.deepEqual(read(atlas.folder), { key: atlas.repo, mark: cube });
+  assert.deepEqual(read(synced), read(atlas));
+  assert.deepEqual(read(fork.folder), { key: fork.repo, mark: ring });
+  assert.equal(read("/c/atlas").key, "folder:/c/atlas");
+  const local = { ...atlas, repo: "path:abc", folder: "C:\\work\\atlas" };
+  assert.equal(app.projectMarks([local], [], {})(local.folder).key, local.repo);
+  const copyOnly = app.projectMarks([{ ...synced, folder: atlas.folder }], [], {});
+  assert.equal(copyOnly(atlas.folder).key, "folder:/a/atlas");
+});
+
+test("project marks read legacy names only for a single identity, including unthreaded projects", () => {
+  const saved = Object.freeze({ atlas: cube });
+  const unique = app.projectMarks([atlas, synced], [{ path: atlas.folder }], saved);
+  assert.deepEqual(unique(atlas), { key: atlas.repo, mark: cube });
+  assert.deepEqual(unique(atlas.folder), unique(synced));
+  assert.deepEqual(app.projectMarks([atlas], [], { ...saved, [atlas.repo]: ring })(atlas).mark, ring);
+  const rows = [atlas, fork];
+  const auto = app.projectMarks(rows, [], {});
+  const ambiguous = app.projectMarks(rows, [], saved);
+  for (const row of rows) assert.deepEqual(ambiguous(row), auto(row));
+  const projects = [{ path: fork.folder }];
+  const unmatched = app.projectMarks([atlas], projects, saved);
+  assert.deepEqual(unmatched(atlas), auto(atlas));
+  assert.deepEqual(unmatched(fork.folder), app.projectMarks([], projects, {})(fork.folder));
+});
+
 test("a copied thread never borrows a local folder even for the same repository", () => {
   const row = (id: string, workspace: string, repo: string, folder = "") =>
     ({ id, workspace, repo, folder }) as Parameters<typeof app.rootOf>[0] & {};

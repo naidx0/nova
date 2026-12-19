@@ -480,8 +480,31 @@ function UsageList({ limits, providers, open }: { limits: Data[]; providers: Pro
   );
 }
 type Mark = { pattern: string; tone: string };
-// A project is known by its folder's name, so its threads and the new-thread line, on any computer, share one mark.
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
+type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy">;
+export function projectMarks(threads: MarkThread[], projects: { path: string }[], marks: Record<string, Mark>) {
+  const local = new Map<string, MarkThread>();
+  const names = new Map<string, string | null>();
+  function remember(name: string, key: string) {
+    names.set(name, names.has(name) && names.get(name) !== key ? null : key);
+  }
+  const keyOf = (t: MarkThread) => t.repo || "folder:" + ((!t.copy && t.folder) || t.workspace);
+  for (const t of threads) {
+    if (!t.copy && t.folder) local.set(t.folder, t);
+    remember(projectName(t.workspace), keyOf(t));
+  }
+  for (const { path } of projects) {
+    if (!local.has(path)) remember(projectName(path), "folder:" + path);
+  }
+  return (project: MarkThread | string) => {
+    const t = typeof project === "string" ? local.get(project) || { workspace: project } : project;
+    const key = keyOf(t);
+    const name = projectName(t.workspace);
+    // Old versions saved only the name. Never assign it to two different projects.
+    const legacy = names.get(name) === key && Object.hasOwn(marks, name) && marks[name];
+    return { key, mark: marks[key] || legacy || autoMark(key) };
+  };
+}
 // Repository identity groups rows. Only this thread's own local folder can resolve links.
 export function rootOf(thread: Thread | undefined) {
   return thread?.copy ? undefined : thread?.folder || undefined;
@@ -649,9 +672,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [marks, setMarks] = useState<Record<string, Mark>>(() =>
     stored(localStorage.getItem("projectMarks")),
   );
-  const markOf = (path: string) => marks[projectName(path)] || autoMark(projectName(path));
-  function setMark(path: string, mark: Mark) {
-    const next = { ...marks, [projectName(path)]: mark };
+  function setMark(key: string, mark: Mark) {
+    const next = { ...marks, [key]: mark };
     setMarks(next);
     localStorage.setItem("projectMarks", JSON.stringify(next));
   }
@@ -794,6 +816,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   );
   const snapshots = useQuery<Home>("home");
   const home = snapshots.data || empty;
+  const markOf = useMemo(() => projectMarks(home.workbench.threads, home.projects, marks),
+    [home.workbench.threads, home.projects, marks]);
   const [historyFailure, setHistoryFailure] = useState("");
   const [historySheet, showHistory] = useState<"scan" | "quiet" | "first" | "visible" | "background">();
   const popupOpen = useRef(false);
@@ -1582,6 +1606,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       }
     }
     function row(t: Thread & Data) {
+      const { key, mark } = markOf(t);
       const form = t.machine_key ? remoteForms.get(t.machine_key) : null;
       const OwnerIcon = t.machine_key || t.copy ? machineIcon(form) : Monitor;
       const folder = t.copy && thread === t.id ? ownerFolder : undefined;
@@ -1616,7 +1641,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               menu(popup === "Mark" && marking === t.id ? "" : "Mark");
             }}
           >
-            <ProjectMark {...markOf(t.workspace)} />
+            <ProjectMark {...mark} />
           </button>
           {popup === "Mark" && marking === t.id && (
             <Menu label="Project mark" keepOpenOnPick className="markMenu" close={() => menu("")}>
@@ -1624,8 +1649,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <div className="markGrid" role="radiogroup" aria-label="Tone">
                 {tones.map((tone) => (
                   <button key={tone} type="button" role="radio" aria-label={toneName(tone)} title={toneName(tone)}
-                    aria-checked={markOf(t.workspace).tone === tone}
-                    onClick={() => setMark(t.workspace, { ...markOf(t.workspace), tone })}>
+                    aria-checked={mark.tone === tone}
+                    onClick={() => setMark(key, { ...mark, tone })}>
                     <i style={{ background: "var(" + tone + ")" }} />
                   </button>
                 ))}
@@ -1633,9 +1658,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <div className="markGrid" role="radiogroup" aria-label="Pattern">
                 {patterns.map((pattern) => (
                   <button key={pattern} type="button" role="radio" aria-label={pattern}
-                    aria-checked={markOf(t.workspace).pattern === pattern}
-                    onClick={() => setMark(t.workspace, { ...markOf(t.workspace), pattern })}>
-                    <ProjectMark pattern={pattern} tone={markOf(t.workspace).tone} />
+                    aria-checked={mark.pattern === pattern}
+                    onClick={() => setMark(key, { ...mark, pattern })}>
+                    <ProjectMark pattern={pattern} tone={mark.tone} />
                   </button>
                 ))}
               </div>
@@ -1727,7 +1752,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         {!closed && (groupByProject ? [...projects].map(([key, threads]) => (
           <details key={key} open>
             <summary className="projectGroup cursor-pointer truncate p-2 text-(--t2)">
-              <ProjectMark {...markOf(threads[0].workspace)} />
+              <ProjectMark {...markOf(threads[0]).mark} />
               {threads[0].workspace.split(/[\\/]/).at(-1)}
             </summary>
             {threads.map(row)}
@@ -2468,7 +2493,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 {newThread && (
                   <div className="setup" role="group" aria-label="Where it runs">
                     <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
-                      {scope.project ? <ProjectMark {...markOf(scope.project)} /> : <Repo />}
+                      {scope.project ? <ProjectMark {...markOf(scope.project).mark} /> : <Repo />}
                       <span className="truncate">
                         {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
                       </span>
