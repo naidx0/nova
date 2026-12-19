@@ -107,9 +107,6 @@ code { background: var(--s1); border-radius: 5px; padding: 1px 5px; color: var(-
 .status code { white-space: nowrap; }
 .status i { display: block; width: 14px; height: 14px; border-radius: 50%; }
 .status i.shim { background: linear-gradient(90deg, var(--t3), var(--t1), var(--t3)); border-radius: 2px; width: 28px; height: 6px; }
-.approvalDemo { display: flex; align-items: center; gap: 14px; padding: 14px 14px 14px 16px; border-radius: 4px; background: var(--s1); }
-.approvalDemo > div { flex: 1; display: grid; }
-.approvalDemo .shield { color: var(--plan); display: flex; }
 .dots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 18px 12px; margin-top: 16px; }
 .dots span { display: grid; grid-template-columns: 32px 32px; gap: 4px; }
 .dots i { height: 32px; border-radius: 50%; }
@@ -153,7 +150,6 @@ code { background: var(--s1); border-radius: 5px; padding: 1px 5px; color: var(-
 .listGroup div + div { border-top: 1px solid var(--line); }
 button.sq { min-height: 44px; min-width: 120px; padding: 0 22px; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--t1) 9%, transparent); backdrop-filter: blur(20px) saturate(1.4); font: 500 13px var(--sans); letter-spacing: -.02em; color: var(--t1); }
 button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); color: var(--bg); }
-.approvalDemo button.sq { min-width: 0; min-height: 32px; }
 .glassGround { background: linear-gradient(135deg, var(--mark-azure), var(--mark-violet) 50%, var(--mark-amber)); }
 .glass { display: grid; gap: 4px; padding: 16px 20px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent); background: color-mix(in srgb, var(--pop) 52%, transparent); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--pop-shadow); font-weight: 500; letter-spacing: -.02em; }
 .menu { width: 170px; padding: 6px; border-radius: 12px; background: var(--pop); border: 1px solid var(--line2); box-shadow: var(--pop-shadow); font-size: 13px; }
@@ -312,16 +308,20 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .cz.box { border-radius: 16px; }
 .cz.box .ph { padding-bottom: 22px; }
 .czRow { display: flex; align-items: center; gap: 8px; }
-.czRow .plus { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s1); color: var(--t2); }
-.czRow .trigger { margin-left: auto; padding: 6px 12px; border-radius: 15px; background: var(--s1); color: var(--t3); }
-.czRow .trigger b { font-weight: 500; color: var(--t1); }
-.czRow .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s2); color: var(--t3); }
-.czRow .send.on { background: var(--t1); color: var(--bg); }
+:is(.czRow, .cz.line) .plus { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s1); color: var(--t2); }
+:is(.czRow, .cz.line) .trigger { margin-left: auto; padding: 6px 12px; border-radius: 15px; background: var(--s1); color: var(--t3); }
+:is(.czRow, .cz.line) .trigger b { font-weight: 500; color: var(--t1); }
+:is(.czRow, .cz.line) .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s2); color: var(--t3); }
+:is(.czRow, .cz.line) .send.on { background: var(--t1); color: var(--bg); }
 .czFoot { display: flex; align-items: center; gap: 18px; padding: 8px 6px 0; font-size: 11px; color: var(--t3); }
 .czFoot > span { display: flex; align-items: center; gap: 6px; }
 .czFoot .grow { flex: 1; }
-.czFoot .fq { display: grid; gap: 4px; justify-items: center; }
-.czFoot .fq .bar { width: 72px; }
+.czFoot > .gauge { position: relative; display: block; min-width: 76px; padding: 0 2px 5px; text-align: center; font-variant-numeric: tabular-nums; }
+.czFoot .gauge::before { content: ""; position: absolute; inset: auto 0 1px; height: 1px; background: var(--line2); }
+.czFoot .gauge .gf { position: absolute; bottom: 1px; left: 0; width: var(--fill); height: 1px; background: color-mix(in srgb, var(--t2) 90%, var(--quota)); opacity: .48; }
+.czFoot .gauge .pace { position: absolute; bottom: 0; height: 4px; border-left: 1px dotted var(--t3); opacity: .65; }
+.cz.line { display: flex; align-items: center; gap: 8px; }
+.cz.line .ph { flex: 1; padding: 0 4px; }
 .ctxChips { display: flex; justify-content: center; gap: 16px; margin-bottom: 14px; font-size: 12px; color: var(--t1); }
 .ctxChips span { display: flex; align-items: center; gap: 6px; }
 .ctxChips .pm { width: 9px; height: 9px; transform: rotate(45deg); box-shadow: inset 0 0 0 1.5px var(--mark-rose); }
@@ -387,15 +387,27 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .toast { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-height: 28px; padding: 0 2px 0 8px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent); background: color-mix(in srgb, var(--pop) 52%, transparent); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--pop-shadow); color: var(--t1); font-size: 12px; font-weight: 500; letter-spacing: -.02em; }
 .toast .ti { display: grid; color: var(--t2); }
 .toast .ti.needs { color: var(--plan); }
+.askStage { display: grid; align-content: end; min-height: 360px; padding: 20px 24px 16px; }
+.turnLine { margin: 0 0 14px; font-size: 13px; }
+.apr { display: grid; gap: 10px; margin-bottom: 12px; padding: 14px 16px; border-radius: 4px; background: var(--s1); font-size: 13px; }
+.apr > b { font-weight: 550; }
+.apr pre { margin: 0; padding: 12px; border-radius: 8px; background: var(--s1); font: 12px/1.5 var(--mono); color: var(--t2); }
+.aprActs { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.aprActs button.plain { min-height: 32px; padding: 0 12px; border: 0; border-radius: 2px; background: none; font: 500 13px var(--sans); letter-spacing: -.02em; color: var(--t1); }
+.aprActs button.sq { min-width: 0; min-height: 32px; padding: 0 16px; backdrop-filter: none; }
+.apr.ask { gap: 0; margin-bottom: 10px; background: var(--pop); box-shadow: var(--pop-shadow); }
+.askHead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.askHead .num { font-size: 12px; color: var(--t3); }
+.apr .legend { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+.apr.ask .aprActs { margin-top: 8px; }
+.opt { display: flex; align-items: center; gap: 10px; min-height: 40px; margin-bottom: 6px; padding: 0 14px; border-radius: 4px; background: var(--s1); font-size: 13px; color: var(--t1); }
+.opt.on { background: var(--planw); }
+.opt .radio { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--t3); }
+.opt.on .radio { box-shadow: inset 0 0 0 4px var(--plan); }
+.violetDemo { display: grid; gap: 10px; max-width: 340px; margin-top: 20px; }
+.violetDemo .tRow { margin: 0; }
 .toast button.sq.row { min-height: 22px; min-width: 0; padding: 0 10px; font-size: 12px; backdrop-filter: none; }
 .toast .x { display: grid; place-items: center; width: 22px; color: var(--t3); }
-.askDemo { display: grid; gap: 10px; padding: 16px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-.approvalCard { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 4px; background: var(--pop); box-shadow: var(--pop-shadow); }
-.approvalCard > div { display: grid; font-size: 13px; }
-.approvalCard .shield { color: var(--plan); display: flex; }
-.askDemo .acts { display: flex; gap: 8px; }
-.askDemo .acts button.sq { min-width: 0; min-height: 32px; padding: 0 16px; font-size: 12px; }
-.ghostCz .ph { padding: 4px 10px; }
 
 /* Print has no backdrop blur, so on paper glass and washes take the fill the blur would have made. */
 @media print {
@@ -432,7 +444,7 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   
   <p class="eyebrow">Contents</p>
   <h2>Inside</h2>
-  <ol class="contents"><li><a href="#p02"><span>Nova</span><span class="num">02</span></a></li><li><a href="#p03"><span>Principles</span><span class="num">03</span></a></li><li><a href="#p04"><span>The mark</span><span class="num">04</span></a></li><li><a href="#p06"><span>Wordmark</span><span class="num">06</span></a></li><li><a href="#p07"><span>Colour</span><span class="num">07</span></a></li><li><a href="#p10"><span>Type</span><span class="num">10</span></a></li><li><a href="#p11"><span>Space and surfaces</span><span class="num">11</span></a></li><li><a href="#p13"><span>Motion</span><span class="num">13</span></a></li><li><a href="#p15"><span>Pilots and icons</span><span class="num">15</span></a></li><li><a href="#p17"><span>Voice</span><span class="num">17</span></a></li><li><a href="#p18"><span>Where things live</span><span class="num">18</span></a></li><li><a href="#p21"><span>Elements</span><span class="num">21</span></a></li><li><a href="#p25"><span>In the product</span><span class="num">25</span></a></li><li><a href="#p38"><span>Checklist</span><span class="num">38</span></a></li></ol>
+  <ol class="contents"><li><a href="#p02"><span>Nova</span><span class="num">02</span></a></li><li><a href="#p03"><span>Principles</span><span class="num">03</span></a></li><li><a href="#p04"><span>The mark</span><span class="num">04</span></a></li><li><a href="#p06"><span>Wordmark</span><span class="num">06</span></a></li><li><a href="#p07"><span>Colour</span><span class="num">07</span></a></li><li><a href="#p10"><span>Type</span><span class="num">10</span></a></li><li><a href="#p11"><span>Space and surfaces</span><span class="num">11</span></a></li><li><a href="#p13"><span>Motion</span><span class="num">13</span></a></li><li><a href="#p15"><span>Pilots and icons</span><span class="num">15</span></a></li><li><a href="#p17"><span>Voice</span><span class="num">17</span></a></li><li><a href="#p18"><span>Where things live</span><span class="num">18</span></a></li><li><a href="#p21"><span>Elements</span><span class="num">21</span></a></li><li><a href="#p26"><span>In the product</span><span class="num">26</span></a></li><li><a href="#p39"><span>Checklist</span><span class="num">39</span></a></li></ol>
   <footer class="run"><span>01</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
@@ -597,7 +609,10 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
         <tr><td><i style="background:var(--warn)"></i></td><td>Warning, ahead of pace</td><td><code>--warn</code></td><td class="meta">#c2410c / #fb923c</td></tr>
         <tr><td><i class="shim"></i></td><td>Running</td><td><code>--live</code></td><td class="meta">a shimmer on the live line, never a colour</td></tr>
       </table>
-      <div class="approvalDemo"><span class="shield"><svg viewBox="0 0 256 256" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.27,47,25.53a8,8,0,0,0,4.2,0c1-.26,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0Z"/></svg></span><div><b>Run npm test in Studio?</b><span class="muted">Builder asks once</span></div><button class="sq solid">Approve</button></div>
+      <div class="violetDemo">
+        <div class="tRow live"><span class="rm"><span class="ws">Studio</span><span class="st needs"><svg viewBox="0 0 256 256" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128ZM84,116a12,12,0,1,0,12,12A12,12,0,0,0,84,116Zm88,0a12,12,0,1,0,12,12A12,12,0,0,0,172,116Zm60,12A104,104,0,0,1,79.12,219.82L45.07,231.17a16,16,0,0,1-20.24-20.24l11.35-34.05A104,104,0,1,1,232,128Zm-16,0A88,88,0,1,0,51.81,172.06a8,8,0,0,1,.66,6.54L40,216,77.4,203.53a7.85,7.85,0,0,1,2.53-.42,8,8,0,0,1,4,1.08A88,88,0,0,0,216,128Z"/></svg>Needs you</span><span class="num meta">now</span></span><span class="tt">Look at the screenshot tool</span></div>
+        <label class="opt on"><i class="radio"></i>Native</label>
+      </div>
     </div>
   </div>
   <footer class="run"><span>08</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
@@ -809,7 +824,7 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   <p class="eyebrow">Elements</p>
   <h2>Each element, and where it may appear.</h2>
   <table class="rules2 tight"><thead><tr><th>Element</th><th>Shape</th><th>Lives in</th><th>Never in</th></tr></thead>
-  <tbody><tr><td><b>Composer</b></td><td>a pill at one line in a thread (22 px), a 16 px box in a new chat</td><td>composer zone, a side thread</td><td class="never">the header, a floating panel, the sidebar</td></tr><tr><td><b>Model and effort trigger</b></td><td>one pill: model in <code>--t1</code>, effort in <code>--t3</code></td><td>the composer's right end</td><td class="never">the header, Settings, a second copy anywhere</td></tr><tr><td><b>Context chip</b></td><td>plain glyph and word, a caret if it opens a menu, a switch if it toggles</td><td>above a new chat's composer</td><td class="never">inside the composer, in a thread once it started</td></tr><tr><td><b>Washed action</b></td><td><code>button.sq</code>, 2 px</td><td>glass, the canvas, Settings, empty states</td><td class="never">the header, a sidebar row, a menu</td></tr><tr><td><b>Row action</b></td><td><code>button.sq.row</code>, 32 px</td><td>list group rows, notices</td><td class="never">the canvas's flow</td></tr><tr><td><b>Plain button</b></td><td>8 px, no fill at rest</td><td>the header, toolbars, the composer's foot, rows</td><td class="never">as the one primary of a surface</td></tr><tr><td><b>Pill</b></td><td>half its height</td><td>the composer, the effort track, switches, the round send, artifact launchers</td><td class="never">standalone actions, headers, labels around icons</td></tr><tr><td><b>Status glyph</b></td><td>Ring, Wave, Dots, Ping, 14 px</td><td>a row's meta, the waiting line, Agents, the live line</td><td class="never">buttons, titles, decoration; more than three in view</td></tr><tr><td><b>Violet</b></td><td><code>--plan</code></td><td>Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply</td><td class="never">running, success, decoration, an icon that only labels</td></tr><tr><td><b>Usage bar</b></td><td>8 px, 2 px corners, one colour per provider</td><td>the rail, the composer's foot, popovers, Limits</td><td class="never">a grid of squares, a ring, a second colour per provider</td></tr><tr><td><b>Notice</b></td><td>a 28 px glass line</td><td>in place of the thread title</td><td class="never">floating over the page, stacked</td></tr><tr><td><b>Menu</b></td><td>a 12 px floating panel</td><td>anchored to the control that opened it</td><td class="never">holding a form, a second menu inside it</td></tr></tbody></table>
+  <tbody><tr><td><b>Composer</b></td><td>a pill at one line in a thread (22 px), a 16 px box in a new chat</td><td>composer zone, a side thread</td><td class="never">the header, a floating panel, the sidebar</td></tr><tr><td><b>Model and effort trigger</b></td><td>one pill: model in <code>--t1</code>, effort in <code>--t3</code></td><td>the composer's right end</td><td class="never">the header, Settings, a second copy anywhere</td></tr><tr><td><b>Context chip</b></td><td>plain glyph and word, a caret if it opens a menu, a switch if it toggles</td><td>above a new chat's composer</td><td class="never">inside the composer, in a thread once it started</td></tr><tr><td><b>Washed action</b></td><td><code>button.sq</code>, 2 px</td><td>glass, the canvas, Settings, empty states</td><td class="never">the header, a sidebar row, a menu</td></tr><tr><td><b>Row action</b></td><td><code>button.sq.row</code>, 32 px</td><td>list group rows, notices</td><td class="never">the canvas's flow</td></tr><tr><td><b>Plain button</b></td><td>8 px, no fill at rest</td><td>the header, toolbars, the composer's foot, rows</td><td class="never">as the one primary of a surface</td></tr><tr><td><b>Pill</b></td><td>half its height</td><td>the composer, the effort track, switches, the round send, artifact launchers</td><td class="never">standalone actions, headers, labels around icons</td></tr><tr><td><b>Status glyph</b></td><td>Ring, Wave, Dots, Ping, 14 px</td><td>a row's meta, the waiting line, Agents, the live line</td><td class="never">buttons, titles, decoration; more than three in view</td></tr><tr><td><b>Violet</b></td><td><code>--plan</code></td><td>Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply</td><td class="never">running, success, decoration, an icon that only labels</td></tr><tr><td><b>Usage bar</b></td><td>8 px, 2 px corners, one colour per provider, an even-pace tick</td><td>Limits, popovers, the Overview</td><td class="never">the composer's foot, a grid of squares, a ring, a second colour per provider</td></tr><tr><td><b>Rail meter</b></td><td>a 4 px pill, 28 px wide, over the percent left</td><td>the rail, one per plan</td><td class="never">anywhere else</td></tr><tr><td><b>Foot gauge</b></td><td>a 1 px line under its reading, a 4 px pace mark</td><td>the composer's foot: plan left, context</td><td class="never">a thick bar, a fill that competes with the composer</td></tr><tr><td><b>Approval</b></td><td>a flat card: what it asks in bold, the call in mono, then Decline, Always allow and one solid Approve at the right</td><td>the thread's flow, where the turn asks</td><td class="never">floating, glass, the header, a toast</td></tr><tr><td><b>Question</b></td><td>a floating panel just over the composer: Question and its step, the prompt, answers as 40 px tiles, Decline and one solid Send answers</td><td>over the composer, one at a time</td><td class="never">the flow, a dialog, two at once</td></tr><tr><td><b>Notice</b></td><td>a 28 px glass line</td><td>in place of the thread title</td><td class="never">floating over the page, stacked</td></tr><tr><td><b>Menu</b></td><td>a 12 px floating panel</td><td>anchored to the control that opened it</td><td class="never">holding a form, a second menu inside it</td></tr></tbody></table>
   <footer class="run"><span>20</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
@@ -822,13 +837,13 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
     <div>
       <h3>In a thread</h3>
       <div class="stage">
-        <div class="cz"><span class="ph">Send a follow-up…</span><div class="czRow"><span class="plus"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg></span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></span></div></div>
-        <div class="czFoot"><span><svg viewBox="0 0 256 256" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg> master</span><span class="grow"></span><span class="fq">15% left<i class="bar"><i style="width:15%;background:var(--u0)"></i></i></span><span class="fq">Context 12%<i class="bar"><i style="width:12%;background:var(--t3)"></i></i></span></div>
+        <div class="cz line"><span class="plus"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg></span><span class="ph">Send a follow-up…</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></span></div>
+        <div class="czFoot"><span><svg viewBox="0 0 256 256" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg> master</span><span class="grow"></span><span class="gauge" style="--fill:15%;--quota:var(--u0)"><i class="pace" style="left:40%"></i><i class="gf"></i>15% left</span><span class="gauge" style="--fill:12%;--quota:var(--mark-azure)"><i class="gf"></i>Context 12%</span></div>
       </div>
       <ul class="rules tightList">
         <li>A pill at one line: 22 px corners around a 30 px text box inset 7 px. It grows; its corners never change.</li>
         <li>Model and effort are one trigger at the right end. No permission pill, no provider logo, no second send.</li>
-        <li>The foot is plain text in <code>--t3</code>: branch, plan left, context. Bars are 8 px with 2 px corners.</li>
+        <li>The foot is plain text in <code>--t3</code>: branch, plan left, context. Under each reading runs a 1 px gauge with a dotted pace mark; the 8 px bar stays in Limits and popovers.</li>
       </ul>
     </div>
     <div>
@@ -905,9 +920,9 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 <section class="page  " id="p24">
   <header class="run"><span>Elements</span><span>Nova brand book</span></header>
   
-  <p class="eyebrow">Glass, notices and asks</p>
-  <h2>One decision at a time, floating; one ask in the flow.</h2>
-  <div class="grid3">
+  <p class="eyebrow">Glass and notices</p>
+  <h2>One decision at a time, floating over the work.</h2>
+  <div class="grid2">
     <div>
       <div class="veilGround"><div class="fakePage"><i></i><i></i><i class="s"></i><i></i><i class="s"></i></div>
         <div class="updateSheet"><b>Nova 0.4.0 is ready</b><span class="muted">Restart to finish. Your threads stay where they are.</span><div class="acts"><button class="sq solid">Restart</button><button class="sq">Later</button></div></div></div>
@@ -918,20 +933,48 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
       <div class="barDemo"><span class="hb"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg></span><div class="toast"><span class="ti"><svg viewBox="0 0 256 256" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z"/></svg></span><span>Archived 2 threads</span><button class="sq row">Undo</button><span class="x"><svg viewBox="0 0 256 256" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></span></div><span class="hb"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z"/></svg></span></div>
       <h3>Notice</h3><p class="meta">A 28 px line of the same glass, in place of the thread title. Undo, a person needed, or what went wrong out of sight; nothing else.</p>
     </div>
-    <div>
-      <div class="askDemo"><div class="approvalCard"><span class="shield"><svg viewBox="0 0 256 256" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.27,47,25.53a8,8,0,0,0,4.2,0c1-.26,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0Z"/></svg></span><div><b>Run npm test in Studio?</b><span class="meta">Builder asks once</span></div></div><div class="acts"><button class="sq solid">Approve</button><button class="sq">Deny</button></div><div class="cz ghostCz"><span class="ph">Send a follow-up…</span></div></div>
-      <h3>Approval and question</h3><p class="meta">A flat card in the flow; a question floats just over the composer with <code>--pop-shadow</code>. Violet marks it.</p>
-    </div>
   </div>
   <footer class="run"><span>24</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
 <section class="page  " id="p25">
-  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
+  <header class="run"><span>Elements</span><span>Nova brand book</span></header>
   
-  <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: a new thread</p><h2>The mark greets a new thread.</h2><p>The orbital aperture sits over the one question on an empty canvas. The composer is a 16 px box with its footer under it; quiet starters below are rows, not cards.</p></div>
-    <figure class="still "><img src="stills/app-new-light.jpg" alt="A new thread (light)"></figure>
+  <p class="eyebrow">Approvals and questions</p>
+  <h2>When a run needs you, it asks and waits.</h2>
+  <div class="grid2">
+    <div>
+      <h3>An approval, in the flow</h3>
+      <div class="stage askStage">
+        <p class="turnLine">Running the tests before I go on.</p>
+        <div class="apr"><b>Run npm test</b><pre>{
+  "command": "npm test",
+  "cwd": "studio"
+}</pre><div class="aprActs"><button class="plain">Decline</button><button class="plain">Always allow</button><button class="sq solid">Approve</button></div></div>
+        <div class="cz line"><span class="plus"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg></span><span class="ph">Send a follow-up…</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send on"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg></span></div>
+      </div>
+      <ul class="rules tightList">
+        <li>A flat <code>--s1</code> card where the turn asks: what it wants in bold, then the call in mono.</li>
+        <li>Decline, Always allow, then the one solid Approve, at the right. A Pilot that asks every time drops Always allow.</li>
+        <li>The card stays neutral; violet is the thread row's Needs you.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>A question, over the composer</h3>
+      <div class="stage askStage">
+        <div class="apr ask"><div class="askHead"><b>Question</b><span class="num">1 of 2</span></div>
+          <p class="legend">Which runtime should the brief assume?</p>
+          <label class="opt on"><i class="radio"></i>Native</label><label class="opt"><i class="radio"></i>Python</label>
+          <div class="aprActs"><button class="plain">Decline</button><button class="sq solid">Next</button></div></div>
+        <div class="cz line"><span class="plus"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg></span><span class="ph">Send a follow-up…</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send on"><svg viewBox="0 0 256 256" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg></span></div>
+        <div class="czFoot"><span><svg viewBox="0 0 256 256" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg> master</span><span class="grow"></span><span class="gauge" style="--fill:15%;--quota:var(--u0)"><i class="pace" style="left:40%"></i><i class="gf"></i>15% left</span><span class="gauge" style="--fill:12%;--quota:var(--mark-azure)"><i class="gf"></i>Context 12%</span></div>
+      </div>
+      <ul class="rules tightList">
+        <li>It floats over the composer on <code>--pop</code>, one question at a time; the last says Send answers.</li>
+        <li>Answers are 40 px flat tiles; the chosen one takes the violet wash.</li>
+        <li>Nothing on it moves while it waits for you.</li>
+      </ul>
+    </div>
   </div>
   <footer class="run"><span>25</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
@@ -940,28 +983,28 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: a coding thread</p><h2>A coding thread, talk on the left, the change on the right.</h2><p>Replies are plain text on the canvas; your message is a bubble. Changed files are a flat card, and the diff opens in the side panel with green and red only for added and removed lines.</p></div>
-    <figure class="still "><img src="stills/app-coding-light.jpg" alt="A coding thread with its changes (light)"></figure>
+    <div class="shotText"><p class="eyebrow">The app: a new thread</p><h2>The mark greets a new thread.</h2><p>The orbital aperture sits over the one question on an empty canvas. The composer is a 16 px box with its footer under it; quiet starters below are rows, not cards.</p></div>
+    <figure class="still "><img src="stills/app-new-light.jpg" alt="A new thread (light)"></figure>
   </div>
   <footer class="run"><span>26</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
-<section class="page dark " id="p27">
+<section class="page  " id="p27">
+  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
+  
+  <div class="shot">
+    <div class="shotText"><p class="eyebrow">The app: a coding thread</p><h2>A coding thread, talk on the left, the change on the right.</h2><p>Replies are plain text on the canvas; your message is a bubble. Changed files are a flat card, and the diff opens in the side panel with green and red only for added and removed lines.</p></div>
+    <figure class="still "><img src="stills/app-coding-light.jpg" alt="A coding thread with its changes (light)"></figure>
+  </div>
+  <footer class="run"><span>27</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page dark " id="p28">
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
     <div class="shotText"><p class="eyebrow">The app: needs you</p><h2>Violet appears when a person is needed.</h2><p>The sidebar row says Needs you in violet; the question floats over the composer as the one flat card with depth. Nothing else on the screen takes the accent.</p></div>
     <figure class="still "><img src="stills/app-question-dark.jpg" alt="A question waiting on a person (dark)"></figure>
-  </div>
-  <footer class="run"><span>27</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
-</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
-</section>
-<section class="page  " id="p28">
-  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
-  
-  <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: a channel</p><h2>People and Pilots in one channel.</h2><p>A channel works like a team chat: people call a Pilot in, and each sender keeps a face and a name. Pilots are drawn as their silhouette, people as their own avatar.</p></div>
-    <figure class="still "><img src="stills/app-channel-light.jpg" alt="A channel with people and a Pilot (light)"></figure>
   </div>
   <footer class="run"><span>28</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
@@ -970,28 +1013,28 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: a Pilot</p><h2>A direct message with a Pilot.</h2><p>The Pilot's mark and colour follow it everywhere: the sidebar, the byline and its details. Bubbles from one sender stack under its first byline.</p></div>
-    <figure class="still "><img src="stills/app-pilots-light.jpg" alt="A chat with a Pilot (light)"></figure>
+    <div class="shotText"><p class="eyebrow">The app: a channel</p><h2>People and Pilots in one channel.</h2><p>A channel works like a team chat: people call a Pilot in, and each sender keeps a face and a name. Pilots are drawn as their silhouette, people as their own avatar.</p></div>
+    <figure class="still "><img src="stills/app-channel-light.jpg" alt="A channel with people and a Pilot (light)"></figure>
   </div>
   <footer class="run"><span>29</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
-<section class="page dark " id="p30">
+<section class="page  " id="p30">
+  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
+  
+  <div class="shot">
+    <div class="shotText"><p class="eyebrow">The app: a Pilot</p><h2>A direct message with a Pilot.</h2><p>The Pilot's mark and colour follow it everywhere: the sidebar, the byline and its details. Bubbles from one sender stack under its first byline.</p></div>
+    <figure class="still "><img src="stills/app-pilots-light.jpg" alt="A chat with a Pilot (light)"></figure>
+  </div>
+  <footer class="run"><span>30</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page dark " id="p31">
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
     <div class="shotText"><p class="eyebrow">The app: code review</p><h2>Findings with a severity, never a shout.</h2><p>Code review lists P1 to P3 findings as flat cards with their file and lines in Geist Mono. Severity is a small label, not a colour flood.</p></div>
     <figure class="still "><img src="stills/app-review-dark.jpg" alt="Code review findings (dark)"></figure>
-  </div>
-  <footer class="run"><span>30</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
-</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
-</section>
-<section class="page  " id="p31">
-  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
-  
-  <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: Settings</p><h2>Settings are plain rows in a floating panel.</h2><p>At most 980 by 680 px with 18 px corners, a 228 px page list, then list groups of 60 px rows. A choice that stays set lives here, not in a live view.</p></div>
-    <figure class="still "><img src="stills/app-settings-light.jpg" alt="The Settings sheet (light)"></figure>
   </div>
   <footer class="run"><span>31</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
@@ -1000,28 +1043,28 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: limits</p><h2>Thick numbers and solid bars.</h2><p>Each plan window is one line: its name, a 6 px bar of what is left in the provider's colour, the percent left and when it resets. No prose.</p></div>
-    <figure class="still "><img src="stills/app-usage-light.jpg" alt="Plan limits in Usage (light)"></figure>
+    <div class="shotText"><p class="eyebrow">The app: Settings</p><h2>Settings are plain rows in a floating panel.</h2><p>At most 980 by 680 px with 18 px corners, a 228 px page list, then list groups of 60 px rows. A choice that stays set lives here, not in a live view.</p></div>
+    <figure class="still "><img src="stills/app-settings-light.jpg" alt="The Settings sheet (light)"></figure>
   </div>
   <footer class="run"><span>32</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
-<section class="page dark " id="p33">
+<section class="page  " id="p33">
+  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
+  
+  <div class="shot">
+    <div class="shotText"><p class="eyebrow">The app: limits</p><h2>Thick numbers and solid bars.</h2><p>Each plan window is one line: its name, a 6 px bar of what is left in the provider's colour, the percent left and when it resets. No prose.</p></div>
+    <figure class="still "><img src="stills/app-usage-light.jpg" alt="Plan limits in Usage (light)"></figure>
+  </div>
+  <footer class="run"><span>33</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page dark " id="p34">
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
     <div class="shotText"><p class="eyebrow">The app: glass</p><h2>Glass is for one decision.</h2><p>The update sheet is the glass surface: a thin fill over a 40 px blur, a hairline edge, 4 px corners, a light veil behind. One solid action, then text links.</p></div>
     <figure class="still "><img src="stills/app-update-dark.jpg" alt="The update sheet over Usage (dark)"></figure>
-  </div>
-  <footer class="run"><span>33</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
-</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
-</section>
-<section class="page  " id="p34">
-  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
-  
-  <div class="shot">
-    <div class="shotText"><p class="eyebrow">The app: model and effort</p><h2>Model and effort share one control.</h2><p>Effort is a pill track with a knob and one rose to violet to indigo fade. Permission mode sits beside it; the composer itself has no permission control.</p></div>
-    <figure class="still "><img src="stills/app-picker-light.jpg" alt="The model and effort picker (light)"></figure>
   </div>
   <footer class="run"><span>34</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
@@ -1030,33 +1073,43 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
-    <div class="shotText"><p class="eyebrow">The website: trysequence.app</p><h2>The homepage speaks the same language.</h2><p>Display type in Geist 500 at -0.04em, the NOVA lockup, washed actions with one solid primary, and the aperture drawn as a halftone field.</p></div>
-    <figure class="still "><img src="stills/site-home-light.jpg" alt="The Nova homepage (light)"></figure>
+    <div class="shotText"><p class="eyebrow">The app: model and effort</p><h2>Model and effort share one control.</h2><p>Effort is a pill track with a knob and one rose to violet to indigo fade. Permission mode sits beside it; the composer itself has no permission control.</p></div>
+    <figure class="still "><img src="stills/app-picker-light.jpg" alt="The model and effort picker (light)"></figure>
   </div>
   <footer class="run"><span>35</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
-<section class="page dark " id="p36">
+<section class="page  " id="p36">
+  <header class="run"><span>In the product</span><span>Nova brand book</span></header>
+  
+  <div class="shot">
+    <div class="shotText"><p class="eyebrow">The website: trysequence.app</p><h2>The homepage speaks the same language.</h2><p>Display type in Geist 500 at -0.04em, the NOVA lockup, washed actions with one solid primary, and the aperture drawn as a halftone field.</p></div>
+    <figure class="still "><img src="stills/site-home-light.jpg" alt="The Nova homepage (light)"></figure>
+  </div>
+  <footer class="run"><span>36</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page dark " id="p37">
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
     <div class="shotText"><p class="eyebrow">The website: trysequence.app</p><h2>Dark is designed, not inverted.</h2><p>The ground goes to #141414 and the halftone aperture turns paper on ink. The same wash and corners as the app's washed actions.</p></div>
     <figure class="still "><img src="stills/site-home-dark.jpg" alt="The Nova homepage (dark)"></figure>
   </div>
-  <footer class="run"><span>36</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+  <footer class="run"><span>37</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
-<section class="page  " id="p37">
+<section class="page  " id="p38">
   <header class="run"><span>In the product</span><span>Nova brand book</span></header>
   
   <div class="shot">
     <div class="shotText"><p class="eyebrow">The website: /install</p><h2>Small pages, one card.</h2><p>/install and /join are one card on a quiet ground: the lockup, one heading, the exact command in Geist Mono and a Copy action.</p></div>
     <figure class="still "><img src="stills/site-install-light.jpg" alt="The install page (light)"></figure>
   </div>
-  <footer class="run"><span>37</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+  <footer class="run"><span>38</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
-<section class="page  " id="p38">
+<section class="page  " id="p39">
   <header class="run"><span>Checklist</span><span>Nova brand book</span></header>
   
   <p class="eyebrow">Before a screen ships</p>
@@ -1072,7 +1125,7 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
     <li>Shot light and dark, and somebody looked at both.</li>
   </ol>
   <p class="meta">node --test scripts/brand-v2.test.mjs keeps tokens.json and BRAND.md equal to theme.css.</p>
-  <footer class="run"><span>38</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+  <footer class="run"><span>39</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
 <section class="page dark back"><div><span class="lockup" style="--h:40px"><svg class="mark" viewBox="0 0 100 100" width="47.199999999999996" height="47.199999999999996" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>

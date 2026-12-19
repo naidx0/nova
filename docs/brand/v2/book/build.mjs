@@ -316,7 +316,10 @@ pages.push(page("Colour", `
         <tr><td><i style="background:var(--warn)"></i></td><td>Warning, ahead of pace</td><td><code>--warn</code></td><td class="meta">${L["--warn"]} / ${D["--warn"]}</td></tr>
         <tr><td><i class="shim"></i></td><td>Running</td><td><code>--live</code></td><td class="meta">a shimmer on the live line, never a colour</td></tr>
       </table>
-      <div class="approvalDemo"><span class="shield">${icon("Shield", 16)}</span><div><b>Run npm test in Studio?</b><span class="muted">Builder asks once</span></div><button class="sq solid">Approve</button></div>
+      <div class="violetDemo">
+        <div class="tRow live"><span class="rm"><span class="ws">Studio</span><span class="st needs">${icon("AlertCircle", 13)}Needs you</span><span class="num meta">now</span></span><span class="tt">Look at the screenshot tool</span></div>
+        <label class="opt on"><i class="radio"></i>Native</label>
+      </div>
     </div>
   </div>`));
 
@@ -521,6 +524,10 @@ pages.push(page("Where things live", `
   <table class="rules2 tight"><thead><tr><th>Element</th><th>Shape</th><th>Lives in</th><th>Never in</th></tr></thead>
   <tbody>${placements.map(([e, shape, lives, never]) => `<tr><td><b>${md(e)}</b></td><td>${md(shape)}</td><td>${md(lives)}</td><td class="never">${md(never)}</td></tr>`).join("")}</tbody></table>`));
 
+// The composer's foot: plain words over 1 px gauges, as quota.tsx draws them (.footMeters, .gaugeFill, .gaugePace).
+const gauge = (words, fill, quota, pace) => `<span class="gauge" style="--fill:${fill}%;--quota:${quota}">${pace === undefined ? "" : `<i class="pace" style="left:${pace}%"></i>`}<i class="gf"></i>${words}</span>`;
+const czFoot = `<div class="czFoot"><span>${icon("GitBranch", 12)} master</span><span class="grow"></span>${gauge("15% left", 15, "var(--u0)", 40)}${gauge("Context 12%", 12, "var(--mark-azure)")}</div>`;
+const czLine = (send = "ArrowUp") => `<div class="cz line"><span class="plus">${icon("Plus", 14)}</span><span class="ph">Send a follow-up…</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send${send === "Square" ? " on" : ""}">${icon(send, 14)}</span></div>`;
 // The composer, two ways
 pages.push(page("Elements", `
   ${eyebrow("Composer")}
@@ -529,13 +536,13 @@ pages.push(page("Elements", `
     <div>
       <h3>In a thread</h3>
       <div class="stage">
-        <div class="cz"><span class="ph">Send a follow-up…</span><div class="czRow"><span class="plus">${icon("Plus", 14)}</span><span class="trigger"><b>Opus 5.5</b> Medium</span><span class="send">${icon("ArrowUp", 14)}</span></div></div>
-        <div class="czFoot"><span>${icon("GitBranch", 12)} master</span><span class="grow"></span><span class="fq">15% left<i class="bar"><i style="width:15%;background:var(--u0)"></i></i></span><span class="fq">Context 12%<i class="bar"><i style="width:12%;background:var(--t3)"></i></i></span></div>
+        ${czLine()}
+        ${czFoot}
       </div>
       <ul class="rules tightList">
         <li>A pill at one line: 22 px corners around a 30 px text box inset 7 px. It grows; its corners never change.</li>
         <li>Model and effort are one trigger at the right end. No permission pill, no provider logo, no second send.</li>
-        <li>The foot is plain text in <code>--t3</code>: branch, plan left, context. Bars are 8 px with 2 px corners.</li>
+        <li>The foot is plain text in <code>--t3</code>: branch, plan left, context. Under each reading runs a 1 px gauge with a dotted pace mark; the 8 px bar stays in Limits and popovers.</li>
       </ul>
     </div>
     <div>
@@ -604,9 +611,9 @@ pages.push(page("Elements", `
 
 // Glass, notices and approvals
 pages.push(page("Elements", `
-  ${eyebrow("Glass, notices and asks")}
-  <h2>One decision at a time, floating; one ask in the flow.</h2>
-  <div class="grid3">
+  ${eyebrow("Glass and notices")}
+  <h2>One decision at a time, floating over the work.</h2>
+  <div class="grid2">
     <div>
       <div class="veilGround"><div class="fakePage"><i></i><i></i><i class="s"></i><i></i><i class="s"></i></div>
         <div class="updateSheet"><b>Nova 0.4.0 is ready</b><span class="muted">Restart to finish. Your threads stay where they are.</span><div class="acts"><button class="sq solid">Restart</button><button class="sq">Later</button></div></div></div>
@@ -617,9 +624,44 @@ pages.push(page("Elements", `
       <div class="barDemo"><span class="hb">${icon("PanelLeft", 14)}</span><div class="toast"><span class="ti">${icon("Archive", 13)}</span><span>Archived 2 threads</span><button class="sq row">Undo</button><span class="x">${icon("X", 12)}</span></div><span class="hb">${icon("Sliders", 14)}</span></div>
       <h3>Notice</h3><p class="meta">A 28 px line of the same glass, in place of the thread title. Undo, a person needed, or what went wrong out of sight; nothing else.</p>
     </div>
+  </div>`));
+
+// Approvals and questions, drawn as thread.tsx draws them
+pages.push(page("Elements", `
+  ${eyebrow("Approvals and questions")}
+  <h2>When a run needs you, it asks and waits.</h2>
+  <div class="grid2">
     <div>
-      <div class="askDemo"><div class="approvalCard"><span class="shield">${icon("Shield", 15)}</span><div><b>Run npm test in Studio?</b><span class="meta">Builder asks once</span></div></div><div class="acts"><button class="sq solid">Approve</button><button class="sq">Deny</button></div><div class="cz ghostCz"><span class="ph">Send a follow-up…</span></div></div>
-      <h3>Approval and question</h3><p class="meta">A flat card in the flow; a question floats just over the composer with <code>--pop-shadow</code>. Violet marks it.</p>
+      <h3>An approval, in the flow</h3>
+      <div class="stage askStage">
+        <p class="turnLine">Running the tests before I go on.</p>
+        <div class="apr"><b>Run npm test</b><pre>{
+  "command": "npm test",
+  "cwd": "studio"
+}</pre><div class="aprActs"><button class="plain">Decline</button><button class="plain">Always allow</button><button class="sq solid">Approve</button></div></div>
+        ${czLine("Square")}
+      </div>
+      <ul class="rules tightList">
+        <li>A flat <code>--s1</code> card where the turn asks: what it wants in bold, then the call in mono.</li>
+        <li>Decline, Always allow, then the one solid Approve, at the right. A Pilot that asks every time drops Always allow.</li>
+        <li>The card stays neutral; violet is the thread row's Needs you.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>A question, over the composer</h3>
+      <div class="stage askStage">
+        <div class="apr ask"><div class="askHead"><b>Question</b><span class="num">1 of 2</span></div>
+          <p class="legend">Which runtime should the brief assume?</p>
+          <label class="opt on"><i class="radio"></i>Native</label><label class="opt"><i class="radio"></i>Python</label>
+          <div class="aprActs"><button class="plain">Decline</button><button class="sq solid">Next</button></div></div>
+        ${czLine("Square")}
+        ${czFoot}
+      </div>
+      <ul class="rules tightList">
+        <li>It floats over the composer on <code>--pop</code>, one question at a time; the last says Send answers.</li>
+        <li>Answers are 40 px flat tiles; the chosen one takes the violet wash.</li>
+        <li>Nothing on it moves while it waits for you.</li>
+      </ul>
     </div>
   </div>`));
 

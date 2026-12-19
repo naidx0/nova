@@ -99,9 +99,6 @@ code { background: var(--s1); border-radius: 5px; padding: 1px 5px; color: var(-
 .status code { white-space: nowrap; }
 .status i { display: block; width: 14px; height: 14px; border-radius: 50%; }
 .status i.shim { background: linear-gradient(90deg, var(--t3), var(--t1), var(--t3)); border-radius: 2px; width: 28px; height: 6px; }
-.approvalDemo { display: flex; align-items: center; gap: 14px; padding: 14px 14px 14px 16px; border-radius: 4px; background: var(--s1); }
-.approvalDemo > div { flex: 1; display: grid; }
-.approvalDemo .shield { color: var(--plan); display: flex; }
 .dots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 18px 12px; margin-top: 16px; }
 .dots span { display: grid; grid-template-columns: 32px 32px; gap: 4px; }
 .dots i { height: 32px; border-radius: 50%; }
@@ -145,7 +142,6 @@ code { background: var(--s1); border-radius: 5px; padding: 1px 5px; color: var(-
 .listGroup div + div { border-top: 1px solid var(--line); }
 button.sq { min-height: 44px; min-width: 120px; padding: 0 22px; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--t1) 9%, transparent); backdrop-filter: blur(20px) saturate(1.4); font: 500 13px var(--sans); letter-spacing: -.02em; color: var(--t1); }
 button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); color: var(--bg); }
-.approvalDemo button.sq { min-width: 0; min-height: 32px; }
 .glassGround { background: linear-gradient(135deg, var(--mark-azure), var(--mark-violet) 50%, var(--mark-amber)); }
 .glass { display: grid; gap: 4px; padding: 16px 20px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent); background: color-mix(in srgb, var(--pop) 52%, transparent); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--pop-shadow); font-weight: 500; letter-spacing: -.02em; }
 .menu { width: 170px; padding: 6px; border-radius: 12px; background: var(--pop); border: 1px solid var(--line2); box-shadow: var(--pop-shadow); font-size: 13px; }
@@ -304,16 +300,20 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .cz.box { border-radius: 16px; }
 .cz.box .ph { padding-bottom: 22px; }
 .czRow { display: flex; align-items: center; gap: 8px; }
-.czRow .plus { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s1); color: var(--t2); }
-.czRow .trigger { margin-left: auto; padding: 6px 12px; border-radius: 15px; background: var(--s1); color: var(--t3); }
-.czRow .trigger b { font-weight: 500; color: var(--t1); }
-.czRow .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s2); color: var(--t3); }
-.czRow .send.on { background: var(--t1); color: var(--bg); }
+:is(.czRow, .cz.line) .plus { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s1); color: var(--t2); }
+:is(.czRow, .cz.line) .trigger { margin-left: auto; padding: 6px 12px; border-radius: 15px; background: var(--s1); color: var(--t3); }
+:is(.czRow, .cz.line) .trigger b { font-weight: 500; color: var(--t1); }
+:is(.czRow, .cz.line) .send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--s2); color: var(--t3); }
+:is(.czRow, .cz.line) .send.on { background: var(--t1); color: var(--bg); }
 .czFoot { display: flex; align-items: center; gap: 18px; padding: 8px 6px 0; font-size: 11px; color: var(--t3); }
 .czFoot > span { display: flex; align-items: center; gap: 6px; }
 .czFoot .grow { flex: 1; }
-.czFoot .fq { display: grid; gap: 4px; justify-items: center; }
-.czFoot .fq .bar { width: 72px; }
+.czFoot > .gauge { position: relative; display: block; min-width: 76px; padding: 0 2px 5px; text-align: center; font-variant-numeric: tabular-nums; }
+.czFoot .gauge::before { content: ""; position: absolute; inset: auto 0 1px; height: 1px; background: var(--line2); }
+.czFoot .gauge .gf { position: absolute; bottom: 1px; left: 0; width: var(--fill); height: 1px; background: color-mix(in srgb, var(--t2) 90%, var(--quota)); opacity: .48; }
+.czFoot .gauge .pace { position: absolute; bottom: 0; height: 4px; border-left: 1px dotted var(--t3); opacity: .65; }
+.cz.line { display: flex; align-items: center; gap: 8px; }
+.cz.line .ph { flex: 1; padding: 0 4px; }
 .ctxChips { display: flex; justify-content: center; gap: 16px; margin-bottom: 14px; font-size: 12px; color: var(--t1); }
 .ctxChips span { display: flex; align-items: center; gap: 6px; }
 .ctxChips .pm { width: 9px; height: 9px; transform: rotate(45deg); box-shadow: inset 0 0 0 1.5px var(--mark-rose); }
@@ -379,15 +379,27 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .toast { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-height: 28px; padding: 0 2px 0 8px; border-radius: 4px; border: 1px solid color-mix(in srgb, var(--t1) 7%, transparent); background: color-mix(in srgb, var(--pop) 52%, transparent); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--pop-shadow); color: var(--t1); font-size: 12px; font-weight: 500; letter-spacing: -.02em; }
 .toast .ti { display: grid; color: var(--t2); }
 .toast .ti.needs { color: var(--plan); }
+.askStage { display: grid; align-content: end; min-height: 360px; padding: 20px 24px 16px; }
+.turnLine { margin: 0 0 14px; font-size: 13px; }
+.apr { display: grid; gap: 10px; margin-bottom: 12px; padding: 14px 16px; border-radius: 4px; background: var(--s1); font-size: 13px; }
+.apr > b { font-weight: 550; }
+.apr pre { margin: 0; padding: 12px; border-radius: 8px; background: var(--s1); font: 12px/1.5 var(--mono); color: var(--t2); }
+.aprActs { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.aprActs button.plain { min-height: 32px; padding: 0 12px; border: 0; border-radius: 2px; background: none; font: 500 13px var(--sans); letter-spacing: -.02em; color: var(--t1); }
+.aprActs button.sq { min-width: 0; min-height: 32px; padding: 0 16px; backdrop-filter: none; }
+.apr.ask { gap: 0; margin-bottom: 10px; background: var(--pop); box-shadow: var(--pop-shadow); }
+.askHead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.askHead .num { font-size: 12px; color: var(--t3); }
+.apr .legend { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+.apr.ask .aprActs { margin-top: 8px; }
+.opt { display: flex; align-items: center; gap: 10px; min-height: 40px; margin-bottom: 6px; padding: 0 14px; border-radius: 4px; background: var(--s1); font-size: 13px; color: var(--t1); }
+.opt.on { background: var(--planw); }
+.opt .radio { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--t3); }
+.opt.on .radio { box-shadow: inset 0 0 0 4px var(--plan); }
+.violetDemo { display: grid; gap: 10px; max-width: 340px; margin-top: 20px; }
+.violetDemo .tRow { margin: 0; }
 .toast button.sq.row { min-height: 22px; min-width: 0; padding: 0 10px; font-size: 12px; backdrop-filter: none; }
 .toast .x { display: grid; place-items: center; width: 22px; color: var(--t3); }
-.askDemo { display: grid; gap: 10px; padding: 16px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); }
-.approvalCard { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-radius: 4px; background: var(--pop); box-shadow: var(--pop-shadow); }
-.approvalCard > div { display: grid; font-size: 13px; }
-.approvalCard .shield { color: var(--plan); display: flex; }
-.askDemo .acts { display: flex; gap: 8px; }
-.askDemo .acts button.sq { min-width: 0; min-height: 32px; padding: 0 16px; font-size: 12px; }
-.ghostCz .ph { padding: 4px 10px; }
 
 /* Print has no backdrop blur, so on paper glass and washes take the fill the blur would have made. */
 @media print {

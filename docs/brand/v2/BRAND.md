@@ -398,14 +398,19 @@ keeps the brand.
 | Pill | half its height | the composer, the effort track, switches, the round send, artifact launchers | standalone actions, headers, labels around icons |
 | Status glyph | Ring, Wave, Dots, Ping, 14 px | a row's meta, the waiting line, Agents, the live line | buttons, titles, decoration; more than three in view |
 | Violet | `--plan` | Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply | running, success, decoration, an icon that only labels |
-| Usage bar | 8 px, 2 px corners, one colour per provider | the rail, the composer's foot, popovers, Limits | a grid of squares, a ring, a second colour per provider |
+| Usage bar | 8 px, 2 px corners, one colour per provider, an even-pace tick | Limits, popovers, the Overview | the composer's foot, a grid of squares, a ring, a second colour per provider |
+| Rail meter | a 4 px pill, 28 px wide, over the percent left | the rail, one per plan | anywhere else |
+| Foot gauge | a 1 px line under its reading, a 4 px pace mark | the composer's foot: plan left, context | a thick bar, a fill that competes with the composer |
+| Approval | a flat card: what it asks in bold, the call in mono, then Decline, Always allow and one solid Approve at the right | the thread's flow, where the turn asks | floating, glass, the header, a toast |
+| Question | a floating panel just over the composer: Question and its step, the prompt, answers as 40 px tiles, Decline and one solid Send answers | over the composer, one at a time | the flow, a dialog, two at once |
 | Notice | a 28 px glass line | in place of the thread title | floating over the page, stacked |
 | Menu | a 12 px floating panel | anchored to the control that opened it | holding a form, a second menu inside it |
 
 - A new element picks its region first, then its surface (the six above), then its tokens. If no region's job fits,
   the element is probably a Settings row or nothing at all.
 - An element keeps its shape in every region it may appear in: the composer is the same pill in a thread and a side
-  thread, a usage bar is 8 px in the rail and in Limits.
+  thread, a usage bar is 8 px in Limits and in a popover. A meter that must stay quiet is its own element with its own
+  shape: the rail meter at 4 px, the foot gauge at 1 px.
 - Motion follows the element, not the region: a Ring means working wherever it sits, and nothing that waits on a
   person moves.
 
@@ -445,6 +450,9 @@ keeps the brand.
   verdict rides in the row's title. Nothing wraps: the name and the reset shorten first.
 - What is left is the number everywhere a plan limit shows: the Limits page, the usage popovers, the composer's footer
   and the rail. A context window still reads as how full it is.
+- Three weights, one per place. The 8 px bar is for where you read usage: Limits, popovers, the Overview. The rail
+  keeps a 4 px pill over its percent. The composer's foot keeps a 1 px line under each reading, with a dotted 4 px
+  pace mark, so the foot never competes with what you type.
 - Provider colours: Claude `--u0`, Codex `--add-text`, Gemini `--mark-azure`, Antigravity `--mark-cyan`. The same
   colour marks the provider everywhere its usage shows.
 - Daily tokens are solid columns, one per day on one scale, a segment per model; the past 24 hours is one bar split by
@@ -502,6 +510,9 @@ keeps the brand.
 | A plan window's bar | `.quotaBar` | `height: 8px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
 | The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
+| The rail's meter | `.rail .railBar` | `width: 28px`, `height: 4px`, `border-radius: var(--pill)`, `background: var(--s3)` |
+| The foot gauge's line | `.gaugeFill` | `width: var(--fill)`, `height: 1px`, `opacity: 0.48` |
+| The foot gauge's pace mark | `.gaugePace` | `border-left: 1px dotted var(--t3)` |
 | Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
 | Codex's colour | `.quotaBar[data-provider="codex"]` | `--quota: var(--add-text)` |
 | Gemini's colour | `.quotaBar[data-provider="gemini"]` | `--quota: var(--mark-azure)` |
