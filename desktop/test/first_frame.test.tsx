@@ -120,7 +120,11 @@ before(async () => {
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
       if (op === "chat_members" || op === "chat_invites") return [];
-      if (op === "post") { global.post = args; return null; }
+      if (op === "post") {
+        global.post = args;
+        if (global.holdPost) return new Promise((_, reject) => global.refusePost = () => reject(Error("Test refusal")));
+        return null;
+      }
       if (op === "send") {
         global.payload = args;
         sends.push(args.text);
@@ -991,6 +995,29 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
   return { app, page, box, visit, finish, alerts };
 }
+
+test("a late channel rejection cannot restore text in another account", async t => {
+  const pair = await open(t, "light");
+  const { app, page, box, commit } = pair;
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.channels = [{ id: "n4", title: "Design" }];
+    engine.holdPost = true;
+    engine.startEngine([]);
+  });
+  await page.getByTitle("Workspace", { exact: true }).click();
+  await page.getByText("Design", { exact: true }).first().click();
+  await page.locator("header").getByText("Design", { exact: true }).waitFor();
+  await box.fill("first");
+  await box.press("Enter");
+  await page.getByTitle("Stop", { exact: true }).waitFor();
+  await deliver(pair, switched);
+  await app.evaluate(() => (globalThis as any).refusePost());
+  await page.getByTitle("Send", { exact: true }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  assert.equal(await page.locator(".composerAlert").count(), 0);
+});
 
 test("a late success keeps the thread selected on a return visit", async t => {
   const { page, box, visit, finish } = await pendingSend(t, "1");
