@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -1195,11 +1195,18 @@ test("project history undo removes one batch and only its new project, then perm
   assert.equal((await call("history.import",{items})).added,2);
 });
 
-test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
-  const { call, project, env } = await session(t);
+async function databaseSession(t) {
+  // Node runs after hooks in registration order. Windows cannot remove the world with SQLite still open.
+  let db;
+  t.after(() => db?.close());
+  const world = await session(t);
   const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
-  t.after(() => db.close());
+  db = new DatabaseSync(join(world.env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
+  return { ...world, db };
+}
+
+test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
+  const { call, project, env, db } = await databaseSession(t);
   db.exec("PRAGMA busy_timeout=5000");
   const add = () => String(db.prepare("INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Draft','claude',?,1,1)").run(project).lastInsertRowid);
   const thread = add(), other = add();
@@ -1281,11 +1288,8 @@ test("output_file resolves only this local thread's stored artifact or file widg
 });
 
 test("output_handler_roots includes projects, other worktrees and the application stores", async (t) => {
-  const { call, project, env } = await session(t);
-  const { DatabaseSync } = await import("node:sqlite");
+  const { call, project, env, db } = await databaseSession(t);
   const store = join(env.SEQUENCE_DEBUG_PROFILE, "app");
-  const db = new DatabaseSync(join(store, "sequence.db"));
-  t.after(() => db.close());
   const other = join(project, "..", "other"), tree = join(project, "..", "tree");
   db.prepare("INSERT INTO threads(title,agent,project,worktree,created_at,updated_at) VALUES('Other','claude',?,?,1,1)").run(other, tree);
   const roots = await call("output_handler_roots");
@@ -1293,16 +1297,13 @@ test("output_handler_roots includes projects, other worktrees and the applicatio
 });
 
 test("project history excludes pre-upgrade resume records without usage, including parked seats", async t => {
-  const { call, env, project } = await session(t);
+  const { call, env, project, db } = await databaseSession(t);
   const put = logs(env);
   put("claude", project, "fork", 1);
   put("codex", project, "parked", 2);
   put("codex", project, "other", 3);
   const stale = (await call("history.list")).items.filter(item => item.key !== "codex:other");
   assert.equal(stale.length, 2);
-  const { DatabaseSync } = await import("node:sqlite");
-  const db = new DatabaseSync(join(env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
-  t.after(() => db.close());
   const id = db.prepare("INSERT INTO threads(title,agent,created_at,updated_at) VALUES('Fork','claude',1,1)").run().lastInsertRowid;
   const save = db.prepare("INSERT INTO app_kv(key,value) VALUES(?,?)");
   save.run("resume." + id, ["claude","default",project,"config","fork"].join("\t"));
@@ -1318,7 +1319,7 @@ test("project history rejects a selected folder redirected to a CLI home", async
   logs(env)("codex", link, "alias", 1);
   const { items } = await call("history.list");
   assert.equal(items[0].sensitive, false);
-  rmSync(link);
+  unlinkSync(link);
   symlinkSync(join(env.HOME, ".claude"), link, "junction");
   const result = await call("history.import", {items});
   assert.deepEqual([result.added, result.failed], [0, 1]);
@@ -1360,7 +1361,7 @@ test("project history stores one canonical project even if an alias moves after 
   assert.equal(items.length, 2);
   assert.equal(new Set(items.map(i => i.resolved)).size, 1);
   assert.equal((await call("history.import",{items})).added, 2);
-  rmSync(link);
+  unlinkSync(link);
   symlinkSync(join(env.HOME, ".claude"), link, "junction");
   const home = await call("home");
   assert.deepEqual(home.projects.map(p => p.path), [project]);
