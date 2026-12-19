@@ -448,6 +448,24 @@ test("a discovered effort reaches both the model preference and the launched CLI
   await call("message", { thread: next, pilot: second, text: "Check auto placement" });
   await waitForPilotReply(call, next);
   assert.equal(launched().length, before + 2, "auto on this computer preserves the advertised effort");
+  // A group ask, by the Pilot's own process that received its prompt (a cheap helper may read it too): the built-in
+  // model's Pilot and the discovered model's.
+  const room = Number(await call("channel", { name: "Room", pilot: id }));
+  const lines = path => readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const flag = (argv, name) => argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined;
+  for (const [teammate, model] of [[id, pick.model], [second, "claude-flow-v2"]]) {
+    const prompt = "Check the group ask " + teammate;
+    const asked = await call("teammate_ask", { thread_id: room, teammate, prompt, mode: "auto" });
+    const side = String(asked.thread_id);
+    const answered = async () =>
+      (await call("detail", { thread: side })).messages.some(m => m.role === "agent" && m.kind === "text");
+    for (let i = 0; i < 150 && !(await answered()); i++) await delay(100);
+    assert.ok(await answered(), "the asked Pilot answers in the room");
+    const pids = new Set(lines(env.FAKE_PROMPT_LOG).filter(p => p.text.includes(prompt)).map(p => p.pid));
+    const run = lines(env.FAKE_SPAWN_LOG).find(s => pids.has(s.pid) && flag(s.argv, "--model") === model);
+    assert.ok(run, `the ${model} Pilot received the group ask`);
+    assert.equal(flag(run.argv, "--effort"), pick.effort, "a group ask launches the Pilot at its saved effort");
+  }
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {

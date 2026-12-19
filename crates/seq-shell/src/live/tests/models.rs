@@ -314,3 +314,87 @@ async fn codex_in_a_project_chat_can_write_files_in_the_project() {
         "# Notes\n"
     );
 }
+
+/// Every local door that starts a Pilot or a session with no model asked (`teammate_ask`, `agent_spawn`, a session
+/// start) reads the model list this computer's CLI reported: a saved effort the CLI advertises for a built-in model, and
+/// a Pilot or a Settings default on a model only the CLI lists, reach the launch as saved. Red before: the static
+/// registry dropped `Deep-v2` from the built-in model and refused or passed over the discovered one.
+#[tokio::test]
+async fn local_pilot_and_session_starts_keep_a_discovered_model_and_effort() {
+    let dir = scratch("spawn-discovered-effort");
+    let claude = sequence_core::providers::registry()
+        .provider("claude")
+        .unwrap();
+    let mut built_in = claude.models[0].clone();
+    built_in.efforts.push("Deep-v2".into());
+    let mut flow = claude.models[0].clone();
+    flow.id = "claude-flow-v2".into();
+    flow.name = "Flow 2".into();
+    flow.label = None;
+    flow.efforts = vec!["Deep-v2".into()];
+    flow.recommended = Some("Deep-v2".into());
+    let mut cache = seq_providers::models::Cache::default();
+    cache.providers.insert(
+        "claude".into(),
+        seq_providers::models::CacheEntry {
+            at_ms: 1,
+            version: None,
+            models: vec![built_in.clone(), flow],
+        },
+    );
+    cache
+        .save(&seq_providers::models::cache_path(&dir.join("data")))
+        .unwrap();
+    let app = live_app(&dir, vec![("claude", fake_bin("fake-claude"))]);
+    let live = &app.live;
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::new(),
+    });
+    api.live.set(live.clone()).ok();
+    live.api.set(Arc::downgrade(&api)).ok();
+    let chat = {
+        let s = live.store.lock().unwrap();
+        for (id, model) in [("ada", built_in.id.as_str()), ("bea", "claude-flow-v2")] {
+            let t: sequence_core::teammates::Teammate = serde_json::from_value(json!({
+                "id": id, "name": id, "agent": "claude", "model": model, "effort": "Deep-v2"
+            }))
+            .unwrap();
+            s.put_teammate(&t).unwrap();
+        }
+        let v = json!({ "default_model": { "provider": "claude", "model": "claude-flow-v2" } });
+        s.app_settings_set(None, &v).unwrap();
+        s.create_thread("chat", "claude", None).unwrap()
+    };
+    let ran = |started: Value| -> (String, String) {
+        let tid = started["thread_id"].as_i64().unwrap();
+        let s = live.store.lock().unwrap();
+        let mark = (s.messages(tid, 0, 50).unwrap().into_iter())
+            .find(|m| m.kind == "model")
+            .unwrap_or_else(|| panic!("thread {tid} names no model"));
+        let v: Value = crate::json_from_str(&mark.body).unwrap();
+        (
+            v["model"].as_str().unwrap().into(),
+            v["effort"].as_str().unwrap_or("").into(),
+        )
+    };
+    let deep = |model: &str| (model.to_string(), "Deep-v2".to_string());
+    for (id, model) in [("ada", built_in.id.as_str()), ("bea", "claude-flow-v2")] {
+        let asked = api.teammate_ask(chat, id.into(), "look".into(), Mode::Auto);
+        assert_eq!(ran(asked.unwrap()), deep(model), "teammate_ask {id}");
+    }
+    let member = live.spawn_member(chat, "look", Some("bea"), Judge::Mode(Mode::Auto), 1);
+    assert_eq!(ran(member.unwrap()), deep("claude-flow-v2"), "agent_spawn");
+    let session = api.session_start(chat, "claude", "look", None, Mode::Auto);
+    assert_eq!(
+        ran(session.unwrap()),
+        deep("claude-flow-v2"),
+        "session start"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
