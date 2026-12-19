@@ -115,6 +115,28 @@ test("a remote thread whose computer is off says so once, calmly, at its top; on
   assert.match(source("src/main.tsx"), /<OfflineBanner host=\{detail\.data\?\.host\} \/>\s*<Transcript\s+key=\{thread\}/);
 });
 
+test("a sidebar row whose computer is not online mutes that computer's name and says offline; an online one does not", async () => {
+  const { OwnerName, ownerOffline } = await import("../src/connect");
+  const fleet = [
+    { key: "pine", online: false }, { key: "birch", online: true }, { key: "here", this: true, online: true },
+  ];
+  // Positive and negative control, then fail closed: once the fleet is read, a computer it does not list is offline.
+  assert.equal(ownerOffline(fleet, "pine", true), true);
+  assert.equal(ownerOffline(fleet, "birch", true), false);
+  assert.equal(ownerOffline(fleet, "gone", true), true);
+  // A local thread, or a fleet not read yet, marks nothing.
+  assert.equal(ownerOffline(fleet, null, true), false);
+  assert.equal(ownerOffline([], "pine", false), false);
+  const off = renderToStaticMarkup(<OwnerName name="Pine" offline />);
+  assert.equal(off, '<span class="truncate muted">Pine</span><span class="ownerOffline">offline</span>');
+  const on = renderToStaticMarkup(<OwnerName name="Birch" offline={false} />);
+  assert.equal(on, '<span class="truncate">Birch</span>');
+  // The row draws it, and the open synced row names its repository instead of an error when the path is unread.
+  const main = source("src/main.tsx");
+  assert.match(main, /<OwnerName name=\{t\.machine_name \|\| "This computer"\}\s+offline=\{ownerOffline\(machines, t\.machine_key, fleetRead\)\} \/>/);
+  assert.doesNotMatch(main, /Folder unavailable/);
+});
+
 test("the offline banner and a pasted picture's place wear theme tokens only", () => {
   const css = source("src/theme.css");
   for (const rule of [".hostOffline {", ".prompt .pastedPicture {", ".prompt .pastedMissing {"]) {

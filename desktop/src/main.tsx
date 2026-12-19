@@ -70,7 +70,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
+import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, OwnerName, ownerOffline, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -900,6 +900,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : stats?.providers,
     };
   }) : legacy;
+  // A thread's computer reads offline only once a fleet has been read: before that nothing is known either way.
+  const fleetRead = link.rows.length > 0 || !!fleet.data;
   const current = home.workbench.threads.find((t) => t.id === thread);
   const hostState = detail.data?.host;
   const copied = current?.copy && !shared;
@@ -1740,7 +1742,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <span className="rowMeta">
               {t.copy && <FolderOpen />}
               <span className={"truncate grow" + (folder ? " font-(family-name:--mono)" : "")} title={folder}>
-                {t.copy && thread === t.id ? folder || "Folder unavailable" : t.workspace.split(/[\/]/).at(-1)}
+                {folder || t.workspace.split(/[\/]/).at(-1)}
               </span>
               {state !== "Idle" && <span className={"status " + state}>
                 <Status status={state} />
@@ -1757,9 +1759,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
               <OwnerIcon />
-              <span className="truncate">
-                {t.machine_name || "This computer"}
-              </span>
+              <OwnerName name={t.machine_name || "This computer"}
+                offline={ownerOffline(machines, t.machine_key, fleetRead)} />
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}

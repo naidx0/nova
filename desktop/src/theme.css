@@ -834,6 +834,11 @@ main,
   height: 14px;
   width: 14px;
 }
+/* A row whose computer is not online: its name quiet, and the word offline after it. The row keeps its own state. */
+.rowMeta .ownerOffline {
+  flex: none;
+  color: var(--quiet);
+}
 /* The agent's mark closes a thread row's bottom line, pinned right under the time; the computer keeps the left. */
 .rowMeta .glyph {
   height: 13px;

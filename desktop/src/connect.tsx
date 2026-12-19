@@ -45,6 +45,20 @@ export function machineWord(m: Pick<ConnectMachine, "status" | "online" | "seen_
   return { word, tone };
 }
 
+/** Whether a thread's computer is not online, once the fleet has been read: a computer it does not list is not online
+ *  (fail closed), and a local thread (no key) never is marked. */
+export function ownerOffline(machines: { key?: string; online?: boolean }[], key: string | null | undefined, read: boolean) {
+  return !!key && read && !machines.find((m) => m.key === key)?.online;
+}
+
+/** A sidebar row's computer: muted, with "offline" after it, while that computer is not online. */
+export function OwnerName({ name, offline }: { name: string; offline: boolean }) {
+  return <>
+    <span className={"truncate" + (offline ? " muted" : "")}>{name}</span>
+    {offline && <span className="ownerOffline">offline</span>}
+  </>;
+}
+
 export function useConnect() {
   const [status, setStatus] = useState<ConnectStatus>();
   const [rows, setRows] = useState<ConnectMachine[]>([]);
