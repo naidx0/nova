@@ -508,6 +508,7 @@ mod tests {
             .create_thread_as("PC fix", "codex", None, "chat", Some(&pc_nova))
             .unwrap();
         pc.add_message(pc_fix, "user", "text", "go").unwrap();
+        pc.set_thread_settled(pc_fix, true, 1234).unwrap();
         let mac = Store::memory_db().unwrap();
         mac.create_thread_as("Fork work", "claude", None, "chat", Some(&fork))
             .unwrap();
@@ -541,6 +542,11 @@ mod tests {
         );
         assert_eq!(mine.folder, worktree, "this computer's own folder");
         assert_eq!(copy.folder, "", "a copy's folder stays on its computer");
+        assert_eq!(mine.machine_transport, "local");
+        assert!(copy.settled, "settled on the owner stays settled here");
+        assert_eq!(copy.machine_name, UNKNOWN_MACHINE);
+        assert_ne!(copy.machine_transport, "local");
+        assert_eq!(snap.machine_by_thread[&copy.id], UNKNOWN_MACHINE);
         assert_eq!(
             (mine.repo.as_str(), copy.repo.as_str()),
             ("git:github.com/owner/nova", "git:github.com/owner/nova"),
@@ -572,6 +578,9 @@ mod tests {
         mac.mem_apply(&pc.mem_ops_since(&device, 0).unwrap())
             .unwrap();
         let api = api(mac);
+        let sidebar = api.v2_workbench_snapshot().unwrap();
+        assert_eq!(sidebar.threads[0].machine_name, UNKNOWN_MACHINE);
+        assert_ne!(sidebar.threads[0].machine_transport, "local");
         let got = api
             .mesh_threads_with(vec![
                 machine("pc-key", "PC", false, true, 0),

@@ -146,6 +146,7 @@ pub const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 /// Events kept for a stalled consumer before further non-terminal ones are dropped; Done, Error and Exit are always kept.
 const DEFERRED_CAP: usize = 4096;
+const APPROVAL_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 
 /// The drive's output: the run's bounded event queue, plus the events held back in order while its consumer is stalled.
 struct Out<'a> {
@@ -959,6 +960,9 @@ async fn turn(
     // reply in the same text, never glued onto the last word of the one before. So does the first answer of an agent
     // that took the turn over.
     let mut new_turn = took_over;
+    let mut queued = VecDeque::new();
+    let mut queued_bytes = 0usize;
+    let mut turn_ended = false;
     loop {
         let ev = tokio::select! {
             biased;
@@ -971,7 +975,16 @@ async fn turn(
                 return End::Finished;
             }
             _ = next_limit(limits) => continue,
-            ev = s.events().recv() => ev,
+            ev = async {
+                match queued.pop_front() {
+                    Some((ev, size)) => {
+                        queued_bytes -= size;
+                        Some(ev)
+                    }
+                    None if turn_ended => None,
+                    None => s.events().recv().await,
+                }
+            } => ev,
         };
         let Some(ev) = ev else {
             *outcome = Outcome::Failed("the agent's session ended".into());
@@ -1076,17 +1089,64 @@ async fn turn(
             AgentEvent::Approval {
                 id, tool, input, ..
             } => {
-                // Stop wins over a question nobody has answered: the tool is denied (never run) and the turn ends.
-                let (d, why) = tokio::select! {
-                    _ = &mut *stop => {
-                        *outcome = Outcome::Stopped;
-                        let _ = tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny)).await;
-                        interrupt(s).await;
-                        return End::Finished;
+                if turn_ended {
+                    continue;
+                }
+                // Drivers enqueue the resolution while responding. Keep reading even after the person
+                // answers or a full event queue can block that very reply.
+                let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
+                let mut overflow = false;
+                let mut replying = false;
+                {
+                    let approval = async {
+                        let (decision, why) = host.approve_why(&tool, input).await;
+                        replying = true;
+                        let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                    };
+                    tokio::pin!(approval);
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = &mut *stop => break,
+                            _ = &mut approval => break,
+                            event = events.recv() => {
+                                // A persistent session can end a turn without closing its channel.
+                                turn_ended = matches!(event, None | Some(AgentEvent::Exit { .. } | AgentEvent::Done { .. }));
+                                if let Some(ev) = event {
+                                    let size = crate::json_to_string(&ev).map_or(usize::MAX, |s| s.len());
+                                    if queued.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - queued_bytes {
+                                        overflow = true;
+                                        break;
+                                    }
+                                    queued_bytes += size;
+                                    queued.push_back((ev, size));
+                                }
+                                if turn_ended {
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    d = host.approve_why(&tool, input) => d,
-                };
-                let _ = s.respond_with(&id, d, why.as_deref()).await;
+                }
+                *s.events() = events;
+                if stop_requested(stop) {
+                    *outcome = Outcome::Stopped;
+                    if !replying {
+                        let _ =
+                            tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny))
+                                .await;
+                    }
+                    interrupt(s).await;
+                    return End::Finished;
+                }
+                if overflow {
+                    let message =
+                        "The agent sent too much output while waiting for approval.".to_string();
+                    *outcome = Outcome::Failed(message.clone());
+                    interrupt(s).await;
+                    let _ = out.send(AgentEvent::Error { message }).await;
+                    return End::Finished;
+                }
             }
             AgentEvent::Done { summary } => {
                 // The agent ended the turn on the error it already reported: the turn failed, nothing continues it,
@@ -1132,6 +1192,7 @@ async fn turn(
                     };
                     match prompted {
                         Ok(()) => {
+                            turn_ended = false;
                             new_turn = true;
                             continue;
                         }
@@ -1514,6 +1575,177 @@ mod continuation_stop_tests {
         assert_eq!(exits, vec![Some(ExitTermination::Stopped)]);
     }
 
+    struct ApprovalHost {
+        asked: Notify,
+    }
+
+    #[async_trait]
+    impl Host for ApprovalHost {
+        async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String> {
+            SettlingHost.open(agent, program).await
+        }
+        async fn approve(&self, _tool: &str, _input: Value) -> Decision {
+            self.asked.notify_one();
+            std::future::pending().await
+        }
+        fn account_id(&self, agent: &str) -> String {
+            agent.into()
+        }
+        async fn candidates(&self, _current: &str) -> Vec<Candidate> {
+            vec![]
+        }
+    }
+
+    enum ApprovalEnd {
+        Exit,
+        FailedTurn,
+        Flood,
+        Disconnect,
+        Stop,
+    }
+
+    async fn ended_during_approval(end: ApprovalEnd) {
+        let (tx, events) = mpsc::channel(4);
+        let session = Box::new(BlockingContinuation {
+            events,
+            continuation_started: Default::default(),
+            prompts: AtomicUsize::new(0),
+            interrupted: Default::default(),
+        });
+        let host = std::sync::Arc::new(ApprovalHost {
+            asked: Notify::new(),
+        });
+        let driver_host = host.clone();
+        let (out, mut rows) = mpsc::channel(16);
+        let (stop_tx, mut stop) = oneshot::channel();
+        let run = tokio::spawn(async move {
+            drive_outcome(
+                &*driver_host,
+                session,
+                "agent",
+                "initial",
+                None,
+                &out,
+                &mut stop,
+            )
+            .await
+        });
+        tx.send(AgentEvent::Approval {
+            id: "test-approval".into(),
+            label: "Test action".into(),
+            tool: "test-action".into(),
+            input: Value::Null,
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(1), host.asked.notified())
+            .await
+            .unwrap();
+        for delta in ["first", "second"] {
+            tx.send(AgentEvent::Text {
+                delta: delta.into(),
+            })
+            .await
+            .unwrap();
+        }
+        let keep = match end {
+            ApprovalEnd::FailedTurn => {
+                tx.send(AgentEvent::Error {
+                    message: "turn failed".into(),
+                })
+                .await
+                .unwrap();
+                tx.send(AgentEvent::Done {
+                    summary: String::new(),
+                })
+                .await
+                .unwrap();
+                Some(tx)
+            }
+            ApprovalEnd::Flood => {
+                for _ in 0..=DEFERRED_CAP {
+                    if tx
+                        .send(AgentEvent::Text {
+                            delta: String::new(),
+                        })
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Some(tx)
+            }
+            ApprovalEnd::Exit => {
+                tx.send(AgentEvent::Exit {
+                    code: Some(1),
+                    duration_ms: 0,
+                    stderr_tail: "fake provider exited".into(),
+                    termination: None,
+                })
+                .await
+                .unwrap();
+                Some(tx)
+            }
+            ApprovalEnd::Disconnect => {
+                drop(tx);
+                None
+            }
+            ApprovalEnd::Stop => {
+                stop_tx.send(()).unwrap();
+                Some(tx)
+            }
+        };
+
+        let (text, outcome) = tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .expect("provider termination ends the pending approval")
+            .unwrap();
+        drop(keep);
+        if matches!(end, ApprovalEnd::Stop) {
+            assert_eq!(outcome, Outcome::Stopped);
+            return;
+        }
+        if matches!(end, ApprovalEnd::Flood) {
+            assert!(matches!(outcome, Outcome::Failed(why) if why.contains("approval")));
+            return;
+        }
+        assert!(matches!(outcome, Outcome::Failed(_)));
+        assert_eq!(text, "firstsecond");
+        let mut deltas = Vec::new();
+        while let Ok(event) = rows.try_recv() {
+            if let AgentEvent::Text { delta } = event {
+                deltas.push(delta);
+            }
+        }
+        assert_eq!(deltas, ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn provider_error_then_done_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::FailedTurn).await;
+    }
+
+    #[tokio::test]
+    async fn provider_flood_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Flood).await;
+    }
+
+    #[tokio::test]
+    async fn provider_exit_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Exit).await;
+    }
+
+    #[tokio::test]
+    async fn provider_disconnect_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Disconnect).await;
+    }
+
+    #[tokio::test]
+    async fn stop_ends_pending_approval() {
+        ended_during_approval(ApprovalEnd::Stop).await;
+    }
+
     /// A CLI that stopped reading its input (stuck in a command): the interrupt is never taken.
     struct DeafSession {
         events: mpsc::Receiver<AgentEvent>,
@@ -1621,7 +1853,14 @@ mod keep_tests {
     }
 
     fn scripted(turns: Vec<Vec<AgentEvent>>) -> (Box<dyn Session>, Probe) {
-        let (tx, events) = mpsc::channel(64);
+        scripted_with_capacity(turns, 64)
+    }
+
+    fn scripted_with_capacity(
+        turns: Vec<Vec<AgentEvent>>,
+        capacity: usize,
+    ) -> (Box<dyn Session>, Probe) {
+        let (tx, events) = mpsc::channel(capacity);
         let probe = Probe {
             prompts: Arc::default(),
             closed: Arc::default(),
@@ -1660,7 +1899,20 @@ mod keep_tests {
         async fn interrupt(&mut self) -> crate::Result<()> {
             Ok(())
         }
-        async fn respond(&mut self, _id: &str, _decision: Decision) -> crate::Result<()> {
+        async fn respond(&mut self, id: &str, decision: Decision) -> crate::Result<()> {
+            if id == "blocked" {
+                self.tx.send(text("replying")).await.unwrap();
+                return std::future::pending().await;
+            }
+            self.tx.send(text("before")).await.unwrap();
+            self.tx
+                .send(AgentEvent::ApprovalResolved {
+                    id: id.into(),
+                    decision,
+                })
+                .await
+                .unwrap();
+            self.tx.send(done()).await.unwrap();
             Ok(())
         }
         async fn fork(&mut self) -> crate::Result<String> {
@@ -1746,6 +1998,54 @@ mod keep_tests {
         let (tx, rx) = oneshot::channel();
         std::mem::forget(tx);
         rx
+    }
+
+    #[tokio::test]
+    async fn stop_interrupts_a_blocked_approval_reply() {
+        let (session, probe) = scripted(vec![vec![AgentEvent::Approval {
+            id: "blocked".into(),
+            tool: "example".into(),
+            label: "A question".into(),
+            input: Value::Null,
+        }]]);
+        let (stop, stopped) = oneshot::channel();
+        let host = plain();
+        let run = keep_turn(&host, session, "first", None, stopped);
+        tokio::pin!(run);
+        assert!(futures::poll!(&mut run).is_pending());
+        assert_eq!(*probe.prompts.lock().unwrap(), ["first"]);
+        stop.send(()).unwrap();
+        let (_, outcome, kept, _) = tokio::time::timeout(Duration::from_secs(1), run)
+            .await
+            .expect("Stop cancels the reply");
+        assert_eq!(outcome, Outcome::Stopped);
+        assert!(kept.is_none());
+    }
+
+    #[tokio::test]
+    async fn full_provider_queue_during_an_approval_reply_keeps_event_order_and_the_session() {
+        let approval = AgentEvent::Approval {
+            id: "request".into(),
+            tool: "example".into(),
+            label: "A question".into(),
+            input: Value::Null,
+        };
+        let (session, _) = scripted_with_capacity(vec![vec![approval], vec![done()]], 1);
+        let (said, outcome, kept, events) =
+            keep_turn(&plain(), session, "first", None, no_stop()).await;
+        assert_eq!((said.as_str(), outcome), ("before", Outcome::Finished));
+        assert!(
+            matches!(events.as_slice(), [
+            AgentEvent::Text { .. },
+            AgentEvent::ApprovalResolved { id, decision: Decision::Allow },
+            AgentEvent::Done { .. },
+            AgentEvent::Exit { .. }
+        ] if id == "request"),
+            "{events:?}"
+        );
+        let (_, outcome, _, _) =
+            keep_turn(&plain(), kept.unwrap().session, "next", None, no_stop()).await;
+        assert_eq!(outcome, Outcome::Finished);
     }
 
     #[tokio::test]

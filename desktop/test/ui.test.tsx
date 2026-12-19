@@ -812,10 +812,17 @@ test("the transcript column is exactly as wide as the composer, and the strip un
   // The transcript reserves a scrollbar gutter on both edges; it reaches out past them so its column, not its gutters,
   // spans the composer's width.
   const transcript = rule(".transcript");
-  const pull = -Number(transcript.match(/\n\s*margin-inline:\s*(-\d+)px/)?.[1]);
-  const pad = Number(transcript.match(/\n\s*padding:\s*\d+px (\d+)px/)?.[1]);
+  // One responsive inset keeps the scrollbar visible when the window crosses either breakpoint.
+  // Side threads render directly in Workbench, outside .chat. Keep their original 12px plus the gutter.
+  assert.equal(px(rule(".bench"), "--chat-inset"), 18);
+  assert.equal(px(rule(".chat"), "--chat-inset"), 28);
+  assert.match(rule(".chat"), /\n\s*padding: 0 var\(--chat-inset\) 10px;/);
   assert.match(transcript, /scrollbar-gutter: stable both-edges/);
-  assert.equal(pull, pad + px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(transcript, /margin-inline: calc\(-1 \* var\(--chat-inset\)\);/);
+  const gutter = Number(transcript.match(/padding: 28px calc\(var\(--chat-inset\) - (\d+)px\) 48px;/)?.[1]);
+  assert.equal(gutter, px(rule("::-webkit-scrollbar"), "width"), "the column is the composer's width");
+  assert.match(css, /@media \(max-width: 1150px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 16px;/);
+  assert.match(css, /@media \(max-width: 1000px\)\s*{[^@]*?\.chat\s*{\s*--chat-inset: 14px;/);
   // One inset: the composer's buttons sit --cz-in from its edge, and the strip's first glyph and last figure the same.
   assert.ok(px(rule(".composerArea"), "--cz-in") > 0);
   assert.match(rule(".chat:not(.new) .composer"), /\n\s*padding: var\(--cz-in\);/);
@@ -1496,15 +1503,16 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.equal(px(rule(".sideComposer textarea"), "min-height"), px(rule(".chat:not(.new) .composer textarea"), "min-height"));
 });
 
-test("Overview docks beside the full column at a usual window width, and floats over a veiled chat below it", () => {
-  // Changed expectation: this used to ask for a 264px Overview on each side of the centred column (1328px of workspace,
-  // about a 1640px window: a full screen on a 14 inch laptop), so people could hardly ever dock it. Overview is one
-  // panel, on the right: it docks where the 744px column, its 28px gutters and one Overview fit, and the column moves
-  // left of it, never narrower.
-  assert.equal(app.overviewFits(1063), false);
-  assert.equal(app.overviewFits(1064), true);
-  assert.ok(app.overviewFits(1440 - 304 - 2), "the default 1440px window with the default sidebar docks it");
-  assert.match(rule(".chat[data-beside]"), /\n\s*padding-right: calc\(28px \+ var\(--ow\)\);/, "the column clears it");
+test("Overview docks only where the chat stays centred beside it, and floats over a veiled chat below it", () => {
+  // Changed expectation: Overview used to dock from 1064px of workspace and move the column left of it, so opening it
+  // pulled the thread and the composer off the pane's centre. The chat stays centred on its pane: Overview docks only
+  // where the 744px column, its 28px gutters and a 264px Overview fit on each side of the centred column (1328px), and
+  // is a drawer over the chat below that. The column still never narrows.
+  assert.equal(app.overviewFits(1327), false);
+  assert.equal(app.overviewFits(1328), true);
+  assert.equal(app.overviewFits(1440 - 304 - 2), false, "the default 1440px window with the default sidebar draws it");
+  assert.match(rule(".chat[data-beside]"), /\n\s*padding-inline: calc\(var\(--chat-inset\) \+ var\(--ow\)\);/,
+    "the column clears it and keeps the pane's centre");
   assert.doesNotMatch(css, /\.beside|100cqi - 2 \* var\(--ow\)/, "nothing narrows the column for Overview");
   assert.match(rule('.overview[data-drawer="open"]'), /\n\s*box-shadow: var\(--pop-shadow\), 0 0 0 100vmax var\(--veil\);/);
   assert.match(css, /\n\s*--veil: color-mix\(in srgb, var\(--bg2\) 55%, transparent\);/);
@@ -1852,8 +1860,9 @@ test("a chosen computer offers only its own providers in the model picker", () =
   // An explicitly advertised empty list offers none; undefined (this computer or unknown) offers all.
   assert.deepEqual(app.offered(list, []), []);
   assert.equal(app.offered(list, undefined), list);
-  assert.match(source, /providers=\{offered\(visibleProviders\(/);
-  assert.match(source, /const there = offered\(providers, m\.providers\);/);
+  // Hosts use their own offers against the catalog. Send and the model picker share this same list.
+  assert.match(source, /providers=\{choices\} model=\{model\}/);
+  assert.match(source, /offered\(catalog, chosen\?\.providers \|\| \[\]\)\.filter\(p => !seat\?\.agent \|\| p\.id === seat\.agent\)/);
 });
 
 test("the plan gauges under an open thread follow that thread's own agent", () => {
@@ -1952,11 +1961,14 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   assert.equal(app.offerNote(here, "claude", [], "Studio"),
     "Studio runs none of the agents set up here. Choose another computer.");
-  assert.match(source, /const chosen = lands === "default" \? machines\.find\(\(m\) => !m\.this && m\.key === machine\) : undefined;/);
+  // A remote follow-up needs the saved key even after a different new-thread destination was picked.
+  assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
+  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
-  assert.match(source, /const canSend = writable && ready && hasDraft && model && !unoffered &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
-  assert.match(source, /if \(!canSend \|\| !model\) return;/);
+  // Human posts use a separate RPC with no model. Coding prompts still need an available model.
+  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(!!model && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
+  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!model\) return;[\s\S]+?call<string>\("send"/);
 });
 
 test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {

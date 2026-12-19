@@ -28,6 +28,10 @@ Open a thread to read its messages, source and model. Nova keeps a local, read-o
 thread** puts the last question and answer in an editable draft in the project. Review the text and choose a
 model before sending.
 
+A new computer starts with no providers. Choose **Settings > Providers > Add provider**, choose a provider and
+finish connecting its account. Checking a CLI or refreshing its models leaves your list unchanged. If Nova already
+has an account from an earlier automatic import, choose **Add** beside it to use it on this computer.
+
 In **Settings > Providers**, choose **Hide** on a card to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
 it back. To keep the card and hide only its models, open the card and turn off **In the model picker**.

@@ -763,7 +763,7 @@ function Breakdown({ view }: { view: UsageView }) {
   );
 }
 
-export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh?: () => void }) {
+export function Limits({ limits, refresh = () => {}, selection }: { limits: Data[]; refresh?: () => void; selection?: ProviderSelection }) {
   const [adding, add] = useState(false);
   const models = useQuery(adding ? "models" : "");
   const account = (
@@ -773,7 +773,7 @@ export function Limits({ limits, refresh = () => {} }: { limits: Data[]; refresh
       </button>
       {adding && (models.data ? (
         <ProviderSettings providers={models.data.providers} accounts={models.data.accounts}
-          startAdding refresh={refresh} />
+          startAdding refresh={refresh} added={models.data.configured} {...selection} />
       ) : <p>{models.error || "Loading providers…"}</p>)}
     </div>
   );
@@ -880,7 +880,7 @@ export function ContinuityView({
   );
 }
 
-export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }) {
+export function Usage({ usage, refresh, selection }: { usage?: Data; refresh?: () => void; selection?: ProviderSelection }) {
   const [days, pick] = useState(7);
   const [chosen, show] = useState<UsageTab>();
   if (!usage) return null;
@@ -912,7 +912,7 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
         </div>
       </div>
       {tab === "Limits" ? (
-        <Limits limits={limits} refresh={refresh} />
+        <Limits limits={limits} refresh={refresh} selection={selection} />
       ) : (
         <>
           <UsageTop view={view} />
@@ -924,6 +924,7 @@ export function Usage({ usage, refresh }: { usage?: Data; refresh?: () => void }
   );
 }
 type PageProps = {
+  selection?: ProviderSelection;
   home: Home;
   providers: Provider[];
   hidden?: string[];
@@ -3558,7 +3559,7 @@ export function Station(props: PageProps) {
             {page === "Skills" && skills.data && (
               <Skills {...props} items={skills.data} />
             )}
-            {page === "Usage" && <Usage usage={usage} refresh={refresh} />}
+            {page === "Usage" && <Usage usage={usage} refresh={refresh} selection={props.selection} />}
             {!compact && ["Activity", "Pilots"].includes(page) && (
               <div className="roster">
                 <div className="rosterHead">
@@ -4681,7 +4682,15 @@ export function CliUpdateRows({
   );
 }
 
+type ProviderSelection = {
+  added: string[];
+  include?: (id: string) => void;
+  hidden?: string[];
+};
+
 export function ProviderSettings({
+  added,
+  include,
   startAdding = false,
   startOpen = "",
   providers,
@@ -4690,13 +4699,12 @@ export function ProviderSettings({
   hidden = [],
   hide,
   defaults,
-}: {
+}: ProviderSelection & {
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
   startOpen?: string;
   refresh: () => void;
-  hidden?: string[];
   hide?: (hidden: string[]) => void;
   defaults?: Defaults;
 }) {
@@ -4710,21 +4718,25 @@ export function ProviderSettings({
   const [notice, show] = useState("");
   const [error, fail] = useState("");
   const [name, rename] = useState("");
-  const login = useRef("");
+  const login = useRef<{ request: string; id: string; adding: boolean } | undefined>(undefined);
   // The name the person gave the account being added, applied once it is connected.
   const naming = useRef("");
   naming.current = name.trim();
   const active = providers.find((p) => p.id === selected);
   const canSignIn = !!active?.login?.length;
+  const unfinished = useQuery<DesktopRpc["accounts_unfinished"][1]>(adding && !active ? "accounts_unfinished" : "");
   const saved = accounts.flatMap((group) => group.accounts);
-  const accountCount = saved.filter((a) => a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
+  const removed = (id: string) => hidden.includes(removedProvider(id));
+  const cards = [...new Set([...providers.map(p => p.id), ...accounts.map(g => g.provider as string)])];
+  const listed = cards.filter(id => added.includes(id) && !removed(id));
+  const accountCount = saved.filter(a => listed.includes(a.provider) && a.sign_in === "signed_in" && a.connected_as === "cli_sign_in").length;
   const clear = () => {
     add(false);
     pick("");
     rename("");
     update(undefined);
     checked(undefined);
-    login.current = "";
+    login.current = undefined;
     fail("");
   };
   async function run(label: string, action: () => Promise<void>) {
@@ -4748,6 +4760,7 @@ export function ProviderSettings({
         fail(reason(err));
       }
     }
+    include?.(selected);
     clear();
     show("Account connected");
     refresh();
@@ -4758,29 +4771,37 @@ export function ProviderSettings({
         if (
           topic !== "accounts://connect" ||
           !login.current ||
-          payload.id !== login.current
+          payload.id !== login.current.id ||
+          payload.request !== login.current.request
         )
           return;
         const step = payload.progress;
-        if (step.step === "connected") void connected(step.account_id);
-        else if (step.step === "failed") {
+        if (step.step === "connected") {
+          const { request, adding } = login.current;
+          login.current = undefined;
+          void run("Connecting", async () => {
+            if (adding) await rpc("accounts_confirm_login", { account_id: step.account_id, request });
+            await connected(step.account_id);
+          });
+        } else if (step.step === "failed") {
           fail(step.reason || "Sign-in failed.");
-          login.current = "";
+          login.current = undefined;
           update(undefined);
         } else update(step);
       }),
-    [refresh],
+    [refresh, selected, include],
   );
   function connect(provider: string, account_id?: string, own = false) {
     pick(provider);
     openProvider(provider);
     add(true);
-    login.current = account_id || provider;
+    const request = crypto.randomUUID();
+    login.current = { request, id: account_id || provider, adding: !account_id };
     run("Starting sign-in", async () => {
       update(undefined);
-      if (account_id) await rpc("accounts_sign_in_again", { account_id });
-      else if (own) await rpc("accounts_connect_own", { provider });
-      else await rpc("accounts_connect", { provider });
+      if (account_id) await rpc("accounts_sign_in_again", { account_id, request });
+      else if (own) await rpc("accounts_connect_own", { provider, request });
+      else await rpc("accounts_connect", { provider, request });
     });
   }
   function check(kind: string) {
@@ -4811,13 +4832,8 @@ export function ProviderSettings({
       recheck((n) => n + 1);
     });
   }
-  // Every provider the model picker can list, and any other that holds an account.
-  const cards = [
-    ...providers.filter((p) => p.models.length || saved.some((a) => a.provider === p.id)).map((p) => p.id),
-    ...accounts.map((g) => g.provider as string).filter((id) => !providers.some((p) => p.id === id)),
-  ];
-  const removed = (id: string) => hidden.includes(removedProvider(id));
-  const listed = cards.filter((id) => !removed(id));
+  // A previous sign-in can be chosen without duplicating its account or probing the CLI again.
+  const retained = cards.filter(id => removed(id) || (!added.includes(id) && saved.some(a => a.provider === id)));
   const open = listed.includes(opened) ? opened : "";
   const accountsOf = (id: string): Data[] => accounts.find((g) => g.provider === id)?.accounts || [];
   const nameOf = (id: string) => providers.find((p) => p.id === id)?.name || label(id);
@@ -4840,13 +4856,13 @@ export function ProviderSettings({
         <b className="grow">{accountCount} signed in</b>
         <button
           className="sq row"
-          disabled={!!busy || adding}
+          disabled={!!busy || adding || !listed.length}
           onClick={() =>
             run("Refreshing", async () => {
-              const result = await rpc("models_refresh", { force: true });
+              const result = await rpc("models_refresh", { force: true, providers: listed });
               refresh();
               const live = result.providers.filter(
-                (p) => p.source === "cli",
+                (p) => listed.includes(p.id) && p.source === "cli",
               );
               show(
                 live.length
@@ -4897,22 +4913,43 @@ export function ProviderSettings({
                   Close
                 </button>
               </div>
-              {cards.filter(removed).map((id) => (
+              {!!unfinished.data?.length && (
+                <>
+                  <b>Unfinished sign-ins</b>
+                  {unfinished.data.map(({ id, provider, name }) => (
+                    <button className="wide py-3!" key={id} disabled={!!busy}
+                      aria-label={"Recover " + nameOf(provider) + " " + name}
+                      onClick={() => run("Recovering account", async () => {
+                        await rpc("accounts_recover", { account_id: id });
+                        include?.(provider);
+                        clear();
+                        openProvider(provider);
+                        refresh();
+                      })}>
+                      <ProviderLogo id={provider} />
+                      {nameOf(provider)} <span className="truncate">{name}</span>
+                      <span className="ml-auto">Recover</span>
+                    </button>
+                  ))}
+                </>
+              )}
+              {retained.map((id) => (
                 <button
                   className="wide py-3!"
                   key={id}
-                  aria-label={"Restore " + nameOf(id)}
+                  aria-label={(removed(id) ? "Restore " : "Add ") + nameOf(id)}
                   onClick={() => {
-                    hide?.(hidden.filter((key) => key !== removedProvider(id)));
+                    if (include) include(id);
+                    else hide?.(hidden.filter((key) => key !== removedProvider(id)));
                     clear();
                   }}
                 >
                   <ProviderLogo id={id} />
                   {nameOf(id)}
-                  <span className="ml-auto">Restore</span>
+                  <span className="ml-auto">{removed(id) ? "Restore" : "Add"}</span>
                 </button>
               ))}
-              {providers.filter((p) => !removed(p.id) || !cards.includes(p.id)).map((p) => (
+              {providers.filter((p) => !retained.includes(p.id)).map((p) => (
                 <button
                   className="wide py-3!"
                   key={p.id}
@@ -5118,6 +5155,7 @@ export function Settings({
   model,
   provider,
   providers,
+  selection,
   accounts,
   defaults,
   refresh,
@@ -5129,6 +5167,7 @@ export function Settings({
   start = "Appearance",
 }: {
   prefs: Prefs;
+  selection: ProviderSelection;
   save: SetPref;
   close: () => void;
   thread?: string;
@@ -5373,14 +5412,14 @@ export function Settings({
               providers={providers}
               accounts={accounts}
               refresh={refresh}
-              hidden={prefs.hidden}
+              {...selection}
               hide={(hidden) => save({ hidden })}
               defaults={defaults}
             />
           )}
           {/* Failover is between providers, so it is set where they are. */}
           {tab === "Providers" && (
-            <ContinuityView prefs={prefs} providers={providers.map((p) => p.id)} save={save} />
+            <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
           {tab === "Computers & Mesh" && (
             <>
@@ -5730,12 +5769,13 @@ export function ConnectFirst({ busy, connect, fail, error }: {
 
 // An account server's address. Set, Save changes it and Clear removes it ("" to the bridge), so a mistyped one never
 // has to be typed over. Unset, ConnectFirst leads and this closed field, unchecked, is for a server of one's own.
-export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
-  server: ConnectServer; open: boolean;
+export function ServerSetup({ server, open, busy = false, toggle, beginSave, saved, fail }: {
+  server: ConnectServer; open: boolean; busy?: boolean;
   toggle: (open: boolean) => void; beginSave?: () => () => boolean;
   saved: (url: string, current: () => boolean) => Promise<void>; fail: (why: string) => void;
 }) {
   async function save(url: string) {
+    if (busy) return;
     const current = beginSave?.() ?? (() => true);
     try {
       await rpc("account_set_url", { url });
@@ -5749,10 +5789,10 @@ export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
         e.preventDefault();
         void save(String(new FormData(e.currentTarget).get("server")).trim());
       }}>
-        <input type="url" required name="server" placeholder="https://nova-connect.example.workers.dev"
+        <input type="url" required disabled={busy} name="server" placeholder="https://nova-connect.example.workers.dev"
           defaultValue={server.url || ""} />
-        <button className="pill">Save</button>
-        {server.url && <button type="button" onClick={() => save("")}>Clear</button>}
+        <button className="pill" disabled={busy}>Save</button>
+        {server.url && <button type="button" disabled={busy} onClick={() => save("")}>Clear</button>}
       </form>}
     </details>
   </div>;
@@ -5823,14 +5863,13 @@ export function SetupStep({ check }: { check: () => Promise<unknown> }) {
 
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
-// `auth`: the sign-ins that server set up (`connect.auth`), undefined until read, null when it does not say.
-export function SignIn({ failed = false, server, auth, reload = () => {} }: {
-  failed?: boolean; server?: ConnectServer; auth?: SignInMethod[] | null; reload?: () => void;
+export function SignIn({ failed = false, server, auth, readError, reload = () => {} }: {
+  failed?: boolean; server?: ConnectServer; auth?: ConnectAuth["auth"]; readError?: string; reload?: () => void;
 }) {
   const link = useContext(ConnectContext);
   const [setup, showSetup] = useState(failed);
-  // The sign-in the person asked for before a server was set: it goes on once one is saved.
-  const [waiting, hold] = useState<ConnectStart>();
+  const [checkError, failCheck] = useState("");
+  const unavailable = checkError || readError;
   const [challenge, set] = useState<ConnectChallenge>();
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
@@ -5849,6 +5888,7 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     wait(false);
     enter(false);
     fail("");
+    link?.ask(undefined);
     link?.hold(undefined);
   }
   useEffect(() => {
@@ -5883,21 +5923,20 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     return () => { active = false; clearTimeout(timer); };
   }, [challenge, link?.changed]);
 
-  // The profile menu's "Sign in with GitHub" lands here and starts at once (or waits for an account server, as the
-  // button does).
+  // Keep one profile request through a save, setup or a failed status read. A second click during
+  // the same sign-in belongs to that attempt, never to the next one.
   useEffect(() => {
-    if (link?.asked !== "github" || challenge) return;
+    if (link?.asked !== "github" || busy || failed || unavailable || link.offered || !server?.url ||
+        auth === undefined || auth === "unset") return;
+    if (challenge) return link.ask(undefined);
+    if (auth?.length === 0) return;
     link.ask(undefined);
-    if (failed) return;
+    enter(false);
+    if (!offeredSignIns(auth).includes("github")) return fail("This server does not offer GitHub sign-in.");
     void submit({ provider: "github" });
-  }, [failed, link?.asked]);
-  async function submit(start?: ConnectStart, code?: string, ready = !needsServer(server)) {
+  }, [link?.asked, link?.offered, busy, failed, unavailable, server, auth, challenge]);
+  async function submit(start?: ConnectStart, code?: string) {
     if (busy) return;
-    if (start && !ready) {
-      hold(start);
-      fail("");
-      return;
-    }
     const id = ++generation.current;
     wait(true);
     fail("");
@@ -5905,20 +5944,33 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       if (start) {
         // Started for the person (the profile menu, a connect link, a held one): only a sign-in the server set up,
         // never one it would refuse. Otherwise the panel reads the server again and says the step left.
-        const named = await connect.auth().then((r) => r?.auth ?? null, () => null);
+        let named;
+        try {
+          named = (await connect.auth()).auth;
+        } catch (e) {
+          if (id === generation.current) failCheck(reason(e));
+          return;
+        }
         if (id !== generation.current) return;
-        if (!offeredSignIns(named).includes(start.provider)) return reload();
+        if (!offeredSignIns(named).includes(start.provider)) {
+          enter(false);
+          return reload();
+        }
         const next = await connect.signin_start(start);
         if (id === generation.current) set(next);
       } else {
         const result = await connect.signin_poll({ code });
-        if (!result.pending) link?.changed(result.status);
+        if (id === generation.current && !result.pending) link?.changed(result.status);
       }
     } catch (e) {
-      if (id === generation.current) fail(reason(e));
+      if (id !== generation.current) return;
+      fail(reason(e));
       link?.hold(undefined);
     } finally {
-      if (id === generation.current) wait(false);
+      if (id === generation.current) {
+        if (start?.provider === "github") link?.ask(undefined);
+        wait(false);
+      }
     }
   }
   // Yes to an offered Nova Connect, or one typed in ConnectFirst: main.cjs checks its /health and gives the address to
@@ -5936,13 +5988,14 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       if (!current()) return;
       link?.hold(offer.fragment ? offer : undefined);
       link?.offer(undefined);
-      hold(undefined);
+      failCheck("");
       showSetup(false);
       reload();
-      await link?.refreshStatus();
+      link?.ask("github");
+      const ready = await link?.refreshStatus();
       if (!current()) return;
       wait(false);
-      await submit({ provider: "github" }, undefined, true);
+      if (ready !== false) await submit({ provider: "github" });
     } catch (e) {
       if (!current()) return;
       fail(reason(e));
@@ -5953,13 +6006,13 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
   const dismiss = () => link?.offer(undefined);
   const use = offered && linkUse(offered, link?.status, failed, server);
   const refused = typeof use === "object" ? use.refused : "";
-  if (offered && !refused) return <section className="connectSign">
+  if (offered && !refused && !(use === "wait" && unavailable)) return <section className="connectSign">
     <b>Nova Connect</b>
     {use === "adopt" && <ConnectOffer host={offered.host} current={server?.url} busy={busy}
       note={offered.fragment ? INVITE_NOTE : undefined} use={() => void useOffered(offered)} dismiss={dismiss} />}
     {error && <span className="red" role="status">{error}</span>}
   </section>;
-  const unset = needsServer(server);
+  const unset = needsServer(server) || auth === "unset";
   const found = !failed && !challenge && !email && unset && server?.from === "none" && server.found !== passed
     ? server.found : undefined;
   // ConnectFirst says its own refusals, under its field.
@@ -5969,6 +6022,14 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
     {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
+      : unavailable ? <div className="connectActions">
+        <span role="alert">{unavailable}</span>
+        <button className="sq row" disabled={busy} onClick={() => {
+          failCheck("");
+          enter(false);
+          reload();
+        }}>Retry</button>
+      </div>
       : email ? <form className="connectActions" key={challenge ? "code" : "email"}
         onSubmit={(e) => {
           e.preventDefault();
@@ -5983,7 +6044,7 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
       : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
-      : auth === undefined ? <p>Checking sign-in…</p>
+      : !server || auth === undefined ? <p>Checking sign-in…</p>
       : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
         <p>Sign in on each computer to share threads and open remote previews.</p>
@@ -5996,9 +6057,11 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
-    {!challenge && !found && server && <ServerSetup server={server} open={setup}
-      toggle={showSetup} fail={fail} beginSave={() => {
-        wait(false);
+    {!challenge && !found && server && <ServerSetup server={server} open={setup} busy={busy}
+      toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {
+        wait(true);
+        enter(false);
+        failCheck("");
         return chooseServer();
       }} saved={async (url, current) => {
         // A server saved by hand replaces the one a held invite was for.
@@ -6006,12 +6069,9 @@ export function SignIn({ failed = false, server, auth, reload = () => {} }: {
         reload();
         await link?.refreshStatus();
         if (!current()) return;
+        wait(false);
         fail("");
-        // Cleared, the setup stays open for the right address, and a sign-in waiting on one keeps waiting.
-        if (!url) return;
-        showSetup(false);
-        hold(undefined);
-        if (waiting) await submit(waiting, undefined, true);
+        if (url) showSetup(false);
       }} />}
   </section>;
 }
@@ -6040,9 +6100,10 @@ function ConnectPanel({ machines, active }: {
 }) {
   const link = useContext(ConnectContext)!;
   const [saved, savedServer] = useState(0);
-  const server = useQuery<ConnectServer>("account_url", {}, saved);
-  // Which sign-ins the saved server set up, read while there is one to sign in to.
-  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "", {}, saved);
+  // A new address or retry must not offer the previous check's methods while the new read is pending.
+  const server = useQuery<ConnectServer>("account_url", {}, 0, { session: String(saved) });
+  const signIns = useQuery<ConnectAuth>(server.data?.url && !link.status?.signed_in ? "connect.auth" : "",
+    {}, 0, { workspace: server.data?.url ?? undefined, session: String(saved) });
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
   const [adding, add] = useState(false);
@@ -6066,7 +6127,7 @@ function ConnectPanel({ machines, active }: {
         ? "Access revoked" : "Waiting for admission"}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
     </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
-      auth={signIns.error ? null : signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
+      readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
     {offer && use === "join" && <JoinOffer host={offer.host} dismiss={() => link.offer(undefined)} join={() => {
       link.hold(offer);

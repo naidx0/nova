@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useRef, useState } from "react";
-import { connect, queries, reason, rpc, subscribe, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data, type SignInMethod } from "./api";
+import { connect, queries, reason, rpc, subscribe, type ConnectAuth, type ConnectLink, type ConnectMachine, type ConnectStatus, type Data, type SignInMethod } from "./api";
 import { Monitor } from "./icons";
 import { Item } from "./menu";
 
@@ -20,6 +20,7 @@ export function useConnect() {
     const id = ++version.current;
     queries.observeConnectStatus(next);
     setStatus(next);
+    if (next.signed_in) ask(undefined);
     fail("");
     if (!next.bound) {
       setRows(next.machine ? [next.machine] : []);
@@ -42,12 +43,15 @@ export function useConnect() {
     const id = ++version.current;
     try {
       const next = await connect.status();
-      if (id === version.current) changed(next);
+      if (id !== version.current) return false;
+      changed(next);
+      return !next.signed_in;
     } catch (e) {
-      if (id !== version.current) return;
+      if (id !== version.current) return false;
       setRows([]);
       setStatus(undefined);
       fail(reason(e));
+      return false;
     }
   }, [changed]);
   useEffect(() => {
@@ -92,13 +96,15 @@ export function inviteFate(status?: ConnectStatus): "keep" | "join" | "drop" {
   return !status.bound && status.machine.state === "Pending" ? "join" : "drop";
 }
 
-/** The sign-ins to offer: those the account server named (`connect.auth`), or every one while it has not said. */
-export const offeredSignIns = (auth?: SignInMethod[] | null): SignInMethod[] => auth ?? ["github", "google", "email"];
+/** Only a successful response from a server that predates auth offers all three. */
+export const offeredSignIns = (auth?: ConnectAuth["auth"]): SignInMethod[] =>
+  auth === null ? ["github", "google", "email"] : Array.isArray(auth) ? auth : [];
 
-/** The profile menu's sign-in item: GitHub where the server offers it, the setup step where it offers none, else (and
- * while `auth` is still read) one that opens Connect. */
-export const menuSignIn = (auth?: SignInMethod[] | null): "github" | "open" | "setup" =>
-  auth === undefined ? "open" : offeredSignIns(auth).includes("github") ? "github" : auth?.length ? "open" : "setup";
+export function menuSignIn(auth?: ConnectAuth["auth"]): "github" | "open" | "setup" {
+  if (auth === undefined) return "open";
+  const methods = offeredSignIns(auth);
+  return methods.includes("github") ? "github" : methods.length ? "open" : "setup";
+}
 
 /** The account server in effect (`account_url`); `found` is the Nova Connect a linked computer of the person's uses. */
 export type ConnectServer = { url?: string | null; from?: string | null; found?: string };
