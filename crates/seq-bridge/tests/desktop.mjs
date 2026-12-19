@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false } = {}) {
+async function session(t, registry = "", traceClaude = false, { profile = "", withGit = false, holdInterrupts = false } = {}) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
@@ -34,6 +34,11 @@ async function session(t, registry = "", traceClaude = false, { profile = "", wi
   }
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
+  if (holdInterrupts) {
+    env.FAKE_CODEX_HANDSHAKE = join(world, "requests");
+    env.FAKE_HOLD_ON = "turn/interrupt";
+    env.FAKE_HOLD_UNTIL = join(project, "release");
+  }
   if (traceClaude) env.FAKE_HOME_CAPTURE = join(world, "claude-started.json");
   const child = spawn(resolve("target/debug/seq-bridge"), [], {
     env,
@@ -86,8 +91,8 @@ async function session(t, registry = "", traceClaude = false, { profile = "", wi
   return { call, project, events, socket, unasked, env };
 }
 
-async function chosenSession(t, added = ["claude"]) {
-  const app = await session(t);
+async function chosenSession(t, added = ["claude"], options) {
+  const app = await session(t, "", false, options);
   await app.call("settings.save", { patch: { added } });
   return app;
 }
@@ -791,26 +796,37 @@ test("explicit Stop during the version probe cancels pending desktop steers", { 
 });
 
 test("explicit Stop with a queued follow-up leaves the other thread running", { timeout: 30000 }, async (t) => {
-  const { call, project, env } = await chosenSession(t);
-  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const { call, project, env, events } = await chosenSession(t, ["codex"], { holdInterrupts: true });
+  const model = (await call("models")).providers.find(p => p.id === "codex").models[0];
   const send = (text, thread_id) => call("send", {
-    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+    project, provider: "codex", model: model.id, effort: model.recommended || "", text, thread_id,
   });
-  const release = join(project, "release");
-  const thread = await send("first thread\nSTREAM 100 50 UNTIL " + release);
-  const other = await send("other thread\nSTREAM 100 50 UNTIL " + release);
-  for (let i = 0; i < 150 && turnPrompts(env).length < 2; i++) await delay(50);
+  const thread = await send("first thread hold");
+  const other = await send("other thread hold");
+  // Prompt logging precedes turn/start's reply. Wait for both turn IDs to be live before steering.
+  const started = id => events.some(e => e.topic === "thread://event" && String(e.payload?.thread_id) === id
+    && e.payload.event?.type === "text");
+  for (let i = 0; i < 150 && !(started(thread) && started(other)); i++) await delay(50);
+  assert.ok(started(thread) && started(other));
   assert.equal(turnPrompts(env).length, 2);
   await send("cancel this steer", thread);
   await send("keep this steer", other);
+  // A steer interrupts its turn. Keep both replies pending so neither queue can drain before Stop.
+  const interrupts = () => readFileSync(env.FAKE_CODEX_HANDSHAKE, "utf8").split(/\r?\n/)
+    .filter(method => method === "turn/interrupt").length;
+  for (let i = 0; i < 100 && interrupts() < 2; i++) await delay(10);
+  assert.equal(interrupts(), 2);
   const queue = () => call("queue_list", { thread_id: Number(thread) });
   assert.equal((await queue()).length, 1);
+  assert.equal((await call("queue_list", { thread_id: Number(other) })).length, 1);
   await call("stop", { thread });
-  writeFileSync(release, "");
+  assert.deepEqual(await queue(), []);
+  writeFileSync(env.FAKE_HOLD_UNTIL, "");
   for (let i = 0; i < 150 && !turnPrompts(env).some(p => p.includes("keep this steer")); i++) await delay(50);
   assert.match(turnPrompts(env).join("\n"), /keep this steer/);
   await delay(500);
   assert.equal(turnPrompts(env).length, 3);
+  assert.doesNotMatch(turnPrompts(env).join("\n"), /cancel this steer/);
   assert.deepEqual(await queue(), []);
 });
 
