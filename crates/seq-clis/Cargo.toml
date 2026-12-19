@@ -23,7 +23,7 @@ name = "shell_env"
 path = "tests/shell_env.rs"
 
 [dependencies]
-sequence-core = { version = "0.3.8", path = "../core" }
+sequence-core = { version = "0.3.9", path = "../core" }
 jiff.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
