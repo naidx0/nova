@@ -43,6 +43,13 @@ test("the rail shows the lowest remaining plan and reporting count without openi
   assert.equal(rail(missing).visible, "No data");
   assert.equal(rail([unknown, meter("Studio", 0)]).visible, "100% left");
   assert.equal(rail([meter("Studio", 100)]).visible, "0% left");
+  for (const used of [99.6, 99.99]) {
+    const last = rail([meter("Studio", used), meter("Work", 20)]);
+    assert.equal(last.visible, "<1% min left 2 plans");
+    assert.match(last.html, /aria-label="Usage Lowest: &lt;1% left across 2 plans/);
+    assert.doesNotMatch(last.html, /\b0% left|style="--v:0"/);
+    assert.equal(rail([meter("Studio", used)]).visible, "<1% left");
+  }
   const many = rail(Array.from({ length: 12 }, (_, i) => meter(String(i), i === 11 ? 100 : i)));
   assert.equal(many.visible, "0% min left 12 plans");
   assert.equal(many.html.match(/class="railBar"/g)?.length, 3);
