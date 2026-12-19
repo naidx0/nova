@@ -180,6 +180,9 @@ export class QueryStore {
       return;
     }
     const previous = entry.snapshot;
+    // A failed Home read says nothing about whether a question is still open.
+    // Keep the mounted form and its inputs until a fresh list replaces it.
+    if (method === "home" && result.error && previous?.data?.pending?.length) result.data = previous.data;
     entry.snapshot = result;
     if (method === "detail") {
       result.position = previous?.position ?? {};
@@ -203,7 +206,7 @@ export class QueryStore {
   }
 
   private invalidate(entry: Entry, delay = 0) {
-    if (entry.archived || (entry.method === "detail" && this.paused)) return;
+    if (entry.archived || (this.paused && (entry.method === "detail" || entry.method === "home"))) return;
     if (!entry.listeners.size) {
       if (entry.reading) ++entry.generation;
       return;
@@ -356,10 +359,19 @@ export class QueryStore {
     const changed = person !== this.account;
     if (topic === "offline" || changed) {
       // The first status describes the current session. A later switch can reuse its thread ids.
-      if (topic !== "connect://status" || this.account !== undefined || !payload.signed_in)
-        this.cancelSubmissions();
+      const reset = topic !== "connect://status" || this.account !== undefined || !payload.signed_in;
       if (topic === "offline") this.offline = true;
       this.account = person;
+      // A late read must not restore permissions from a previous session.
+      if (reset) {
+        this.cancelSubmissions();
+        for (const entry of this.entries.values()) {
+          if (entry.method !== "home") continue;
+          this.drop(entry);
+          entry.listeners.forEach((fn) => fn());
+          this.invalidate(entry);
+        }
+      }
       // Advance every detail generation, including detached reads, on either side of sign-in.
       this.forget(undefined, true);
       if (topic === "offline") return;

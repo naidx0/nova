@@ -34,7 +34,6 @@ export function useAnswer(thread: string, id: string, refresh: () => void) {
         ? "Check your answers and try again." : message);
       sending.current = false;
       setBusy(false);
-      if (!home) refresh();
       return;
     }
     // Keep the decision locked until the refreshed list removes it.

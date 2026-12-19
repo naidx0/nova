@@ -1422,7 +1422,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : !chosen.online ? hostName + " is offline."
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
-  const ready = !!snapshots.data && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const ready = !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
   const failed = snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);

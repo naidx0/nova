@@ -150,7 +150,7 @@ export function Approval({
             {vendor ? "Send answers" : "Approve"}
           </button>
         ) : (
-          <button type="button" className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
+          <button type="button" disabled={busy} className="primary" onClick={(e) => next(e.currentTarget.form!)}>Next</button>
         )}
       </div>
     </form>
