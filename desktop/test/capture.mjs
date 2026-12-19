@@ -1334,7 +1334,7 @@ try {
     await page.locator("textarea").fill("NARRATE UNTIL " + hold);
     await click("Send");
     await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
-    const run = page.locator(".transcript section").last().locator(".steps");
+    const run = page.locator(".transcript section[data-turn]").last().locator(".steps");
     assert.equal(await run.getAttribute("class"), "steps live");
     const said = await run.innerText();
     assert.doesNotMatch(said, /Worked for|\d steps?\n/);
@@ -1344,11 +1344,11 @@ try {
     await snap("live-work");
     writeFileSync(hold, "");
     await page.locator(".working").waitFor({ state: "detached" });
-    const folded = page.locator(".transcript section").last().locator(".steps");
+    const folded = page.locator(".transcript section[data-turn]").last().locator(".steps");
     assert.equal(await folded.getAttribute("class"), "steps");
     assert.match(await folded.locator(".head").innerText(), /^Worked for/);
     const brief = "The research brief is ready: a native serving layer with a pluggable training step.";
-    assert.equal((await page.locator(".transcript section").last().innerText()).split(brief).length - 1, 1, "the answer shows once");
+    assert.equal((await page.locator(".transcript section[data-turn]").last().innerText()).split(brief).length - 1, 1, "the answer shows once");
     await snap("worked-for");
   }
   await page.locator("textarea").fill("NARRATE ASK");
