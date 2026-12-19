@@ -6461,6 +6461,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `home.pending` also lists each question a linked computer's run asks here (`device_questions`, oldest first, after
   this computer's own): `{item: {id: "device:<chat>:<run>:<id>", thread_id, label, tool: "device", input: null},
   fields: null, vendor: false, once: "Asked on <name>. Your answer covers this request only.", device: {key, name}}`.
+  The linked run's `approval` and `approval_resolved` events on `thread://event` use this same full id so the
+  app can withdraw the matching card even if Home cannot reload. `peers://device_run` keeps the runner's raw id.
   `answer {thread, id, decision}` with such an id takes only `allow` or `deny` (`Api::device_question_answer_in`):
   any other decision, an id not listed now, or a thread other than the question's `thread_id` sends nothing and
   leaves it listed; an answer that cannot leave keeps it listed with the `device_question_answer` error. The app

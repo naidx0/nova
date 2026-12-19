@@ -698,11 +698,15 @@ pub struct DeviceQuestion {
     pub since: i64,
 }
 
+pub(super) fn device_ask_id(chat: &str, run: &str, id: &str) -> String {
+    format!("device:{chat}:{run}:{id}")
+}
+
 impl DeviceQuestion {
     /// The question in the one list of what waits (docs/genui-plan.md slice 6): an approval, id `device:<chat>:<run>:<id>`.
     pub fn waiting(&self) -> sequence_core::asks::Waiting {
         sequence_core::asks::Waiting {
-            id: format!("device:{}:{}:{}", self.chat_id, self.run, self.id),
+            id: device_ask_id(&self.chat_id, &self.run, &self.id),
             kind: "approval",
             thread: self.thread_id,
             title: self.label.clone(),
