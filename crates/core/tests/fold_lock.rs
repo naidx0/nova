@@ -40,6 +40,7 @@ fn a_short_foreign_write_lock_is_waited_out_and_the_fold_happens() {
     assert!(took < Duration::from_secs(3), "{took:?}");
     let whole = serde_json::to_string(&AgentEvent::Text {
         delta: "abc".into(),
+        phase: None,
     })
     .unwrap();
     assert_eq!(text_rows(&s, t), vec![whole]);

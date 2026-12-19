@@ -2887,7 +2887,10 @@ mod tests {
         let store = Store::open(&path).unwrap();
         let t = store.create_thread("Fix", "claude", None).unwrap();
         store.add_message(t, "user", "text", "fix it").unwrap();
-        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let text = |d: &str| AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        };
         let done = AgentEvent::Done {
             summary: String::new(),
         };

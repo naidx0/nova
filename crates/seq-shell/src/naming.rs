@@ -68,7 +68,7 @@ pub(crate) async fn ask_on(
     let read = async {
         while let Some(ev) = s.events().recv().await {
             match ev {
-                AgentEvent::Text { delta } => text.push_str(&delta),
+                AgentEvent::Text { delta, .. } => text.push_str(&delta),
                 AgentEvent::Done { .. } | AgentEvent::Exit { .. } => return true,
                 // Naming a chat never needs a tool: every request is denied at once.
                 AgentEvent::Approval { id, .. } => {

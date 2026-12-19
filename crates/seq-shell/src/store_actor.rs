@@ -443,6 +443,7 @@ mod tests {
         for i in 0..2000 {
             let delta = AgentEvent::Text {
                 delta: format!("w{i} "),
+                phase: None,
             };
             api.store
                 .lock()

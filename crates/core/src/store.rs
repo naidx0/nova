@@ -1429,10 +1429,16 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if rows.len() < 2 {
         return Ok(());
     }
-    let mut delta = String::new();
+    // A reply's pieces never declare two phases ([`crate::memlayers::oplog::continues`]): the one they declare is its own.
+    let (mut delta, mut phase) = (String::new(), None);
+    let mut marked = false;
     for (_, body, _) in rows {
         match crate::json_from_str(body) {
-            Ok(AgentEvent::Text { delta: d }) => delta.push_str(&d),
+            Ok(AgentEvent::Text { delta: d, phase: p }) => {
+                marked = d.is_empty() && p.is_some();
+                delta.push_str(&d);
+                phase = phase.or(p.filter(|p| *p != crate::TextPhase::End));
+            }
             _ => return Ok(()),
         }
     }
@@ -1448,8 +1454,16 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if indexed >= first {
         crate::search::refold(c, thread_id, (first, last), indexed)?;
     }
-    let body = crate::json_to_string(&AgentEvent::Text { delta })
+    let mut body = crate::json_to_string(&AgentEvent::Text { delta, phase })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    // A mark followed immediately by another text item must survive the fold, even
+    // when one item never declares a phase. A step already separates the replies.
+    if marked && c.query_row(
+        "SELECT kind='text' AND role='agent' FROM messages WHERE thread_id=?1 AND id>?2 ORDER BY id LIMIT 1",
+        params![thread_id, last], |r| r.get::<_, bool>(0),
+    ).optional()?.unwrap_or(false) {
+        body = c.query_row("SELECT json_set(?1,'$.reply_end',json('true'))", [body], |r| r.get(0))?;
+    }
     c.execute(
         "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
         params![last, body, started],
@@ -3196,6 +3210,7 @@ impl Store {
             None,
             &AgentEvent::Text {
                 delta: text.to_string(),
+                phase: None,
             },
         );
     }
@@ -4440,6 +4455,15 @@ impl Store {
         Ok(())
     }
 
+    /// The id of thread `thread_id`'s newest row, whoever wrote it (a batch still held is not written yet).
+    pub fn newest_message_id(&self, thread_id: i64) -> Result<Option<i64>> {
+        self.conn.query_row(
+            "SELECT MAX(id) FROM messages WHERE thread_id=?1",
+            [thread_id],
+            |r| r.get(0),
+        )
+    }
+
     pub fn add_message(&self, thread_id: i64, role: &str, kind: &str, body: &str) -> Result<i64> {
         self.flush_text(thread_id)?;
         let t = now();
@@ -4784,6 +4808,7 @@ impl Store {
             for delta in deltas {
                 let body = crate::json_to_string(&AgentEvent::Text {
                     delta: delta.clone(),
+                    phase: None,
                 })
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 insert.execute(params![thread_id, body, t])?;
@@ -4844,6 +4869,7 @@ impl Store {
             for delta in deltas {
                 let body = crate::json_to_string(&AgentEvent::Text {
                     delta: delta.clone(),
+                    phase: None,
                 })
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 insert.execute(params![thread_id, body, at])?;
@@ -7462,7 +7488,10 @@ mod tests {
         let t = w.create_thread("a", "claude", None).unwrap();
         let r = Store::open_read_only(&db).unwrap();
         assert_eq!(r.runlog_root(), w.runlog_root());
-        let said = AgentEvent::Text { delta: "hi".into() };
+        let said = AgentEvent::Text {
+            delta: "hi".into(),
+            phase: None,
+        };
         let _ = r.record_event(t, "claude", "d0", &said);
         let _ = r.prepare_continue(t, "codex", "other");
         let log = crate::runlog::RunLog::at(w.runlog_root().unwrap());
@@ -7873,6 +7902,7 @@ mod tests {
         };
         let answer = AgentEvent::Text {
             delta: "Ready.".into(),
+            phase: None,
         };
         s.record_run_event_id("run-a", t, "claude", "d0", &thought)
             .unwrap();
@@ -7930,7 +7960,10 @@ mod tests {
         let s = Store::memory_db().unwrap();
         let deltas: Vec<String> = (0..200).map(|i| format!("d{i} ")).collect();
         let whole = deltas.concat();
-        let text = |d: &String| AgentEvent::Text { delta: d.clone() };
+        let text = |d: &String| AgentEvent::Text {
+            delta: d.clone(),
+            phase: None,
+        };
         let ran = s.create_thread("run", "claude", None).unwrap();
         for d in &deltas[..100] {
             s.record_run_event_id("r", ran, "claude", "d0", &text(d))
@@ -7954,6 +7987,153 @@ mod tests {
         assert_eq!(reply_rows(&s, bare), (1, whole));
     }
 
+    /// A reply's declared phase (Codex's `agentMessage.phase`, Claude's from its response's shape) is stored with its
+    /// words, so a reloaded or synced thread tells narration from the answer as the live run did. The fold keeps it; a
+    /// piece with no words declares the reply it ends (Claude learns it after the words); a piece that declares another
+    /// phase than the reply before it starts a reply of its own even with nothing between (Codex's commentary message,
+    /// then its answer); and each reply travels to the person's other computers as one message, phase and all.
+    #[test]
+    fn a_declared_phase_is_kept_by_the_fold_and_a_new_phase_starts_a_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let record = |json: &str| {
+            let ev = crate::json_from_str::<AgentEvent>(json).unwrap();
+            s.record_run_event_id("r", t, "codex", "d0", &ev).unwrap();
+        };
+        record(r#"{"type":"text","delta":"Let me check "}"#);
+        record(r#"{"type":"text","delta":"the folder."}"#);
+        record(r#"{"type":"text","delta":"","phase":"commentary"}"#);
+        record(
+            r#"{"type":"step","kind":"term","label":"Ran","target":"ls","status":"done","id":"c1"}"#,
+        );
+        record(r#"{"type":"text","delta":"Checking ","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"once more.","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"\n\nAll ","phase":"final_answer"}"#);
+        record(r#"{"type":"text","delta":"done.","phase":"final_answer"}"#);
+        record(r#"{"type":"done","summary":""}"#);
+        let texts: Vec<serde_json::Value> = s
+            .messages(t, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "text")
+            .map(|m| serde_json::from_str(&m.body).unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                serde_json::json!({"type": "text", "delta": "Let me check the folder.", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "Checking once more.", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "\n\nAll done.", "phase": "final_answer"}),
+            ]
+        );
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.body)
+            .collect();
+        assert_eq!(travelled.len(), 3, "one message per reply: {travelled:?}");
+        for (body, phase) in travelled
+            .iter()
+            .zip(["commentary", "commentary", "final_answer"])
+        {
+            assert!(
+                body.contains(&format!("\\\"phase\\\":\\\"{phase}\\\"")),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn adjacent_completion_marks_keep_two_replies_and_two_sync_messages() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        for (delta, phase) in [
+            ("Looking.", None),
+            ("", Some("commentary")),
+            ("It is ", None),
+            ("fixed.", None),
+            ("", Some("final_answer")),
+        ] {
+            let e = serde_json::json!({"type":"text", "delta":delta, "phase":phase});
+            s.record_run_event_id("r", t, "codex", "d0", &serde_json::from_value(e).unwrap())
+                .unwrap();
+        }
+        s.record_run_event_id(
+            "r",
+            t,
+            "codex",
+            "d0",
+            &AgentEvent::Done {
+                summary: String::new(),
+            },
+        )
+        .unwrap();
+        let ops = s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap();
+        let sent: Vec<_> = ops
+            .iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"kind\":\"text\""))
+            .collect();
+        assert_eq!(sent.len(), 2);
+        for (op, (words, phase)) in sent
+            .iter()
+            .zip([("Looking.", "commentary"), ("It is fixed.", "final_answer")])
+        {
+            assert!(
+                op.body.contains(words) && op.body.contains(phase),
+                "{}",
+                op.body
+            );
+        }
+        assert_eq!(s.last_answer(t).unwrap().as_deref(), Some("It is fixed."));
+    }
+
+    /// A reply's phase is the one its pieces declared, so words declaring another phase start a reply of their own even
+    /// when undeclared words sit between them: commentary, undeclared words, then the answer are two replies, and the
+    /// answer keeps its phase in the store and on the person's other computers.
+    #[test]
+    fn undeclared_words_never_join_two_declared_phases_into_one_reply() {
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        let record = |json: &str| {
+            let ev = crate::json_from_str::<AgentEvent>(json).unwrap();
+            s.record_run_event_id("r", t, "codex", "d0", &ev).unwrap();
+        };
+        record(r#"{"type":"text","delta":"A","phase":"commentary"}"#);
+        record(r#"{"type":"text","delta":"B"}"#);
+        record(r#"{"type":"text","delta":"C","phase":"final_answer"}"#);
+        record(r#"{"type":"done","summary":""}"#);
+        let texts: Vec<serde_json::Value> = s
+            .messages(t, 0, 100)
+            .unwrap()
+            .iter()
+            .filter(|m| m.kind == "text")
+            .map(|m| serde_json::from_str(&m.body).unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                serde_json::json!({"type": "text", "delta": "AB", "phase": "commentary"}),
+                serde_json::json!({"type": "text", "delta": "C", "phase": "final_answer"}),
+            ]
+        );
+        let device = s.mem_device().unwrap();
+        let travelled: Vec<String> = s
+            .mem_ops_since(&device, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == "msg" && o.body.contains("\"role\":\"agent\",\"kind\":\"text\""))
+            .map(|o| o.body)
+            .collect();
+        assert_eq!(travelled.len(), 2, "one message per reply: {travelled:?}");
+        assert!(
+            travelled[1].contains("\\\"phase\\\":\\\"final_answer\\\""),
+            "{travelled:?}"
+        );
+    }
+
     /// A reply's uid is bound when its first row is written, so its live events can carry it while it streams. It is the
     /// uid of the one row the reply is folded into and of the `msg` operation that row travels as; the next reply gets
     /// its own.
@@ -7967,6 +8147,7 @@ mod tests {
         assert_eq!(s.reply_uid(t).unwrap(), None, "no reply yet");
         let text = AgentEvent::Text {
             delta: "Hello ".into(),
+            phase: None,
         };
         s.record_run_event_id("r", t, "claude", "d0", &text)
             .unwrap();
@@ -8060,7 +8241,7 @@ mod tests {
             .filter_map(|o| {
                 let m: serde_json::Value = serde_json::from_str(&o.body).unwrap();
                 match crate::json_from_str(m["body"].as_str()?).ok()? {
-                    AgentEvent::Text { delta } => Some((o.uid, delta)),
+                    AgentEvent::Text { delta, .. } => Some((o.uid, delta)),
                     _ => None,
                 }
             })
@@ -8092,7 +8273,10 @@ mod tests {
     }
 
     fn says(d: &str) -> AgentEvent {
-        AgentEvent::Text { delta: d.into() }
+        AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        }
     }
 
     /// A run and a Pilot answering in a group (its rows have an author and no run) stream into one thread at once, their
@@ -8603,11 +8787,21 @@ mod tests {
                 "what a reply is",
                 concat!("SELECT ", crate::memlayers::oplog::continues!("?1")).to_string(),
             ),
-            ("the binding trigger", trigger_when(&s, "messages_uid_bind")),
+            (
+                "the binding trigger",
+                trigger_when(&s, "messages_reply_start"),
+            ),
             ("reply_uid_of", REPLY_UID_OF.to_string()),
         ] {
             let p = plan(&s, &sql);
-            assert_eq!(p.matches(by_id).count(), 2, "{what}:\n{p}");
+            // Changed contract: a reply's phase is looked up past its undeclared pieces, which finds their runs too, so
+            // the count of lookups is no longer two. What this guards is unchanged: each one goes through the index.
+            let runs = p
+                .lines()
+                .filter(|l| l.starts_with("SEARCH r ") || l.starts_with("SCAN r"))
+                .count();
+            assert!(runs >= 2, "{what}:\n{p}");
+            assert_eq!(p.matches(by_id).count(), runs, "{what}:\n{p}");
             assert!(!p.lines().any(|l| l == "SCAN r"), "{what}:\n{p}");
         }
         let p = plan(&s, WAITING_REPLIES);
@@ -8924,7 +9118,7 @@ mod tests {
         for i in 0..200 {
             let delta = format!("d{i} ");
             whole.push_str(&delta);
-            let body = crate::json_to_string(&AgentEvent::Text { delta }).unwrap();
+            let body = crate::json_to_string(&AgentEvent::Text { delta, phase: None }).unwrap();
             s.add_message(t, "agent", "text", &body).unwrap();
         }
         // Changed contract (one reply rule): rows this build writes start a reply at their first row, and the sweep folds
@@ -9207,7 +9401,10 @@ mod tests {
                 thread,
                 "claude",
                 "d0",
-                &AgentEvent::Text { delta: "B".into() },
+                &AgentEvent::Text {
+                    delta: "B".into(),
+                    phase: None,
+                },
             )
             .unwrap()
             .unwrap();
@@ -10067,7 +10264,10 @@ mod tests {
                 thread,
                 "claude",
                 "d0",
-                &AgentEvent::Text { delta: "A".into() },
+                &AgentEvent::Text {
+                    delta: "A".into(),
+                    phase: None,
+                },
             )
             .unwrap();
         }
@@ -10100,7 +10300,10 @@ mod tests {
             thread,
             "claude",
             "d0",
-            &AgentEvent::Text { delta: "A".into() },
+            &AgentEvent::Text {
+                delta: "A".into(),
+                phase: None,
+            },
         )
         .unwrap();
         assert!(s
@@ -10279,6 +10482,7 @@ mod tests {
             "d0",
             &AgentEvent::Text {
                 delta: "partial".into(),
+                phase: None,
             },
         )
         .unwrap();

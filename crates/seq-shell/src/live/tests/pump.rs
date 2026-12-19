@@ -18,6 +18,7 @@ async fn production_pump_associates_batched_text_and_artifact_with_the_run() {
     for delta in ["one", "two"] {
         tx.send(AgentEvent::Text {
             delta: delta.into(),
+            phase: None,
         })
         .await
         .unwrap();
@@ -99,6 +100,7 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
     for _ in 0..10_000 {
         tx.send(AgentEvent::Text {
             delta: "x".repeat(100),
+            phase: None,
         })
         .await
         .unwrap();
@@ -187,6 +189,7 @@ async fn the_event_pump_stops_and_surfaces_a_store_write_failure() {
     let (tx, rx) = mpsc::channel(2);
     tx.send(AgentEvent::Text {
         delta: "unsaved".into(),
+        phase: None,
     })
     .await
     .unwrap();
@@ -970,7 +973,7 @@ fn text_rows(s: &Store, thread: i64) -> Vec<String> {
         .into_iter()
         .filter(|m| m.role == "agent" && m.kind == "text")
         .filter_map(|m| match serde_json::from_str(&m.body) {
-            Ok(AgentEvent::Text { delta }) => Some(delta),
+            Ok(AgentEvent::Text { delta, .. }) => Some(delta),
             _ => None,
         })
         .collect()
@@ -986,6 +989,7 @@ async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
     for (i, piece) in pieces.iter().enumerate() {
         tx.send(AgentEvent::Text {
             delta: piece.clone(),
+            phase: None,
         })
         .await
         .unwrap();
@@ -1015,7 +1019,7 @@ async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
     let words: String = shown
         .iter()
         .filter_map(|(ev, _)| match ev {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect();
@@ -1056,7 +1060,10 @@ async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
         Some(live.taps.clone()),
         None,
     ));
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     for piece in ["Before ", "the report."] {
         tx.send(text(piece)).await.unwrap();
         assert_eq!(view.recv().await.unwrap(), text(piece));
@@ -1099,7 +1106,10 @@ async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
 /// The second piece has reached the window but its timer has not fired when the other writer arrives.
 async fn assert_write_follows_shown_text(kind: &str, write: impl FnOnce(&Store, i64, i64)) {
     let (store, thread, tx, shown, pump) = streamed_run();
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     for piece in ["Before ", "the write."] {
         tx.send(text(piece)).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
@@ -1207,7 +1217,10 @@ async fn a_synced_dm_cannot_overtake_shown_text_on_first_contact() {
 #[tokio::test(start_paused = true)]
 async fn empty_pieces_count_toward_the_write_limit() {
     let (store, thread, tx, shown, pump) = streamed_run();
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     tx.send(text("first")).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     tx.send(text("second")).await.unwrap();
@@ -1230,7 +1243,10 @@ async fn empty_pieces_count_toward_the_write_limit() {
 #[tokio::test(start_paused = true)]
 async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
     let (store, thread, tx, shown, pump) = streamed_run();
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
         "label": "Read", "target": "src/a.rs", "status": "done", "id": "toolu_1"}))
     .unwrap();
@@ -1267,7 +1283,7 @@ async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
     let mut said = String::new();
     for (ev, stored) in shown.iter() {
         match ev {
-            AgentEvent::Text { delta } => said.push_str(delta),
+            AgentEvent::Text { delta, .. } => said.push_str(delta),
             other => assert_eq!(
                 stored.as_deref(),
                 Some(said.as_str()),
@@ -1282,6 +1298,132 @@ async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
     );
 }
 
+/// A reply's declared phase reaches the page with each piece and the store with each reply, sent back to back as a fast
+/// stream does: a mark with no words declares the words right before it (Claude learns it once the response calls a
+/// tool), a mark with no words before it marks nothing and is neither shown nor stored, and a piece that declares another
+/// phase than the reply it follows is stored as a reply of its own (Codex's narration, then its answer).
+#[tokio::test(start_paused = true)]
+async fn a_declared_phase_reaches_the_page_per_piece_and_the_store_per_reply() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let ev = |v: serde_json::Value| -> AgentEvent { serde_json::from_value(v).unwrap() };
+    for e in [
+        json!({"type": "text", "delta": "Looking "}),
+        json!({"type": "text", "delta": "around."}),
+        json!({"type": "text", "delta": "", "phase": "commentary"}),
+        json!({"type": "step", "kind": "read", "label": "Read", "target": "a.rs", "status": "done", "id": "t1"}),
+        json!({"type": "text", "delta": "", "phase": "final_answer"}),
+        json!({"type": "text", "delta": "Plan: ", "phase": "commentary"}),
+        json!({"type": "text", "delta": "check it.", "phase": "commentary"}),
+        json!({"type": "text", "delta": "\n\nIt works.", "phase": "final_answer"}),
+        json!({"type": "done", "summary": ""}),
+    ] {
+        tx.send(ev(e)).await.unwrap();
+    }
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let text = |delta: &str, phase: Option<&str>| match phase {
+        Some(p) => json!({"type": "text", "delta": delta, "phase": p}),
+        None => json!({"type": "text", "delta": delta}),
+    };
+    let pieces: Vec<serde_json::Value> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(e, _)| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "text")
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            text("Looking ", None),
+            text("around.", None),
+            text("", Some("commentary")),
+            text("Plan: ", Some("commentary")),
+            text("check it.", Some("commentary")),
+            text("\n\nIt works.", Some("final_answer")),
+        ]
+    );
+    let rows: Vec<serde_json::Value> = store
+        .lock()
+        .unwrap()
+        .messages(thread, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .map(|m| serde_json::from_str(&m.body).unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            text("Looking around.", Some("commentary")),
+            text("Plan: check it.", Some("commentary")),
+            text("\n\nIt works.", Some("final_answer")),
+        ]
+    );
+}
+
+/// A mark declares the words right before it in the thread. When another writer stores a row after the words were
+/// stored and before the mark comes (a reaction, the person's line), the words' reply has ended: the mark marks nothing,
+/// so it is neither shown nor stored as an empty reply of its own, and nothing empty travels to the person's other
+/// computers.
+#[tokio::test(start_paused = true)]
+async fn a_mark_after_another_writers_row_marks_nothing() {
+    let (store, thread, tx, shown, pump) = streamed_run();
+    let text = |delta: &str, phase: Option<sequence_core::TextPhase>| AgentEvent::Text {
+        delta: delta.into(),
+        phase,
+    };
+    tx.send(text("Looking ", None)).await.unwrap();
+    tx.send(text("around.", None)).await.unwrap();
+    // The window ends and the words are stored.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        stored_text(&store.lock().unwrap(), thread),
+        "Looking around."
+    );
+    store
+        .lock()
+        .unwrap()
+        .add_message(thread, "user", "text", "thanks")
+        .unwrap();
+    tx.send(text("", Some(sequence_core::TextPhase::Commentary)))
+        .await
+        .unwrap();
+    tx.send(AgentEvent::Done {
+        summary: String::new(),
+    })
+    .await
+    .unwrap();
+    drop(tx);
+    pump.await.unwrap().unwrap();
+    let pieces: Vec<AgentEvent> = shown
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(e, _)| e.clone())
+        .filter(|e| matches!(e, AgentEvent::Text { .. }))
+        .collect();
+    assert_eq!(pieces, [text("Looking ", None), text("around.", None)]);
+    let s = store.lock().unwrap();
+    let rows: Vec<String> = s
+        .messages(thread, 0, 100)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.role == "agent" && m.kind == "text")
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(rows, [r#"{"type":"text","delta":"Looking around."}"#]);
+    let device = s.mem_device().unwrap();
+    let empty: Vec<String> = s
+        .mem_ops_since(&device, 0)
+        .unwrap()
+        .into_iter()
+        .filter(|o| o.kind == "msg" && o.body.contains(r#"\"delta\":\"\""#))
+        .map(|o| o.body)
+        .collect();
+    assert!(empty.is_empty(), "{empty:?}");
+}
+
 /// A pump that dies mid-reply (the app killed, its task dropped) loses at most the words of the window it held: what
 /// it stored is the reply's start, in order, and no more than one window of pieces is missing.
 #[tokio::test(start_paused = true)]
@@ -1291,6 +1433,7 @@ async fn a_pump_that_dies_mid_reply_loses_at_most_one_window() {
     for piece in &pieces {
         tx.send(AgentEvent::Text {
             delta: piece.clone(),
+            phase: None,
         })
         .await
         .unwrap();

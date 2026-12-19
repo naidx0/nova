@@ -78,6 +78,7 @@ pub fn map_event(v: &Value) -> Vec<AgentEvent> {
             match d["type"].as_str().unwrap_or("") {
                 "text_delta" => vec![AgentEvent::Text {
                     delta: d["delta"].as_str().unwrap_or("").into(),
+                    phase: None,
                 }],
                 "thinking_delta" => vec![AgentEvent::Thinking {
                     text: d["delta"].as_str().unwrap_or("").into(),

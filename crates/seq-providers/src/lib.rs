@@ -1629,6 +1629,7 @@ mod tests {
         for i in 0..n {
             tx.send(AgentEvent::Text {
                 delta: format!("t{i}"),
+                phase: None,
             })
             .await
             .unwrap();
@@ -1671,7 +1672,7 @@ mod tests {
         let texts: Vec<String> = got
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.clone()),
+                AgentEvent::Text { delta, .. } => Some(delta.clone()),
                 _ => None,
             })
             .collect();

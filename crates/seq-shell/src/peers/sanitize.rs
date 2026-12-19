@@ -11,7 +11,7 @@
 //! The scrubber hides the folders an agent prints; it is not a guard against an agent asked to spell them out (a
 //! member can ask it to), which is why every tool call still needs the owner's own approval.
 use seq_peer::stream::PeerOutcome;
-use sequence_core::AgentEvent;
+use sequence_core::{AgentEvent, TextPhase};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -244,15 +244,34 @@ impl Hide {
     }
 }
 
+/// A streamed piece's kind: text, with the phase it declares, or thinking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Piece {
-    Text,
+    Text(Option<TextPhase>),
     Thinking,
+}
+
+impl Piece {
+    /// Whether a `next` piece joins this one: of one kind, and text of no different declared phases.
+    fn joins(self, next: Piece) -> bool {
+        match (self, next) {
+            (Piece::Text(a), Piece::Text(b)) => TextPhase::continues(a, b),
+            (a, b) => a == b,
+        }
+    }
+
+    /// This piece with `next` joined: text declares the phase either declared.
+    fn with(self, next: Piece) -> Piece {
+        match (self, next) {
+            (Piece::Text(a), Piece::Text(b)) => Piece::Text(a.or(b)),
+            (a, _) => a,
+        }
+    }
 }
 
 fn piece_event(kind: Piece, s: String) -> AgentEvent {
     match kind {
-        Piece::Text => AgentEvent::Text { delta: s },
+        Piece::Text(phase) => AgentEvent::Text { delta: s, phase },
         Piece::Thinking => AgentEvent::Thinking { text: s },
     }
 }
@@ -283,7 +302,15 @@ impl Stream {
     /// The events to send for `ev`, in order (none, while a piece waits).
     pub fn push(&mut self, ev: AgentEvent) -> Vec<AgentEvent> {
         match ev {
-            AgentEvent::Text { delta } => self.piece(Piece::Text, delta),
+            AgentEvent::Text {
+                ref delta,
+                phase: Some(_),
+            } if delta.is_empty() => {
+                let mut out = self.finish();
+                out.push(ev);
+                out
+            }
+            AgentEvent::Text { delta, phase } => self.piece(Piece::Text(phase), delta),
             AgentEvent::Thinking { text } => self.piece(Piece::Thinking, text),
             other => {
                 let Some(shown) = self.hide.event(other) else {
@@ -298,14 +325,14 @@ impl Stream {
 
     fn piece(&mut self, kind: Piece, s: String) -> Vec<AgentEvent> {
         let mut out = vec![];
-        let mut raw = match self.held.take() {
-            Some((k, held)) if k == kind => held,
+        let (kind, mut raw) = match self.held.take() {
+            Some((k, held)) if k.joins(kind) => (k.with(kind), held),
             Some(other) => {
                 self.held = Some(other);
                 out.extend(self.finish());
-                String::new()
+                (kind, String::new())
             }
-            None => String::new(),
+            None => (kind, String::new()),
         };
         raw.push_str(&s);
         let (shown, used) = self.hide.scan(&raw, false);
@@ -465,10 +492,12 @@ mod tests {
         // Positive control: plain text passes as it is.
         assert_eq!(
             h.event(AgentEvent::Text {
-                delta: "Done.".into()
+                delta: "Done.".into(),
+                phase: None
             }),
             Some(AgentEvent::Text {
-                delta: "Done.".into()
+                delta: "Done.".into(),
+                phase: None
             })
         );
     }
@@ -498,7 +527,10 @@ mod tests {
         let mut s = Stream::new(h.clone());
         let mut out = vec![];
         for p in pieces {
-            out.extend(s.push(AgentEvent::Text { delta: (*p).into() }));
+            out.extend(s.push(AgentEvent::Text {
+                delta: (*p).into(),
+                phase: None,
+            }));
         }
         out.extend(s.finish());
         joined(&out)
@@ -508,7 +540,12 @@ mod tests {
     fn per_piece(h: &Hide, pieces: &[&str]) -> String {
         let out: Vec<AgentEvent> = pieces
             .iter()
-            .filter_map(|p| h.event(AgentEvent::Text { delta: (*p).into() }))
+            .filter_map(|p| {
+                h.event(AgentEvent::Text {
+                    delta: (*p).into(),
+                    phase: None,
+                })
+            })
             .collect();
         joined(&out)
     }
@@ -516,7 +553,7 @@ mod tests {
     fn joined(evs: &[AgentEvent]) -> String {
         evs.iter()
             .map(|e| match e {
-                AgentEvent::Text { delta } => delta.as_str(),
+                AgentEvent::Text { delta, .. } => delta.as_str(),
                 other => panic!("only text was sent in: {other:?}"),
             })
             .collect()
@@ -606,7 +643,10 @@ mod tests {
             let mut s = Stream::new(h.clone());
             let mut out = vec![];
             for p in &pieces {
-                out.extend(s.push(AgentEvent::Text { delta: (*p).into() }));
+                out.extend(s.push(AgentEvent::Text {
+                    delta: (*p).into(),
+                    phase: None,
+                }));
                 out.extend(s.push(AgentEvent::Raw {
                     line: "C:\\Users\\alex-PLANTED7f3a".into(),
                 }));
@@ -629,10 +669,12 @@ mod tests {
         let mut s = Stream::new(planted());
         assert_eq!(
             s.push(AgentEvent::Text {
-                delta: "See C:\\Users\\alex-PLANTED7f3a\\code\\edi".into()
+                delta: "See C:\\Users\\alex-PLANTED7f3a\\code\\edi".into(),
+                phase: None
             }),
             vec![AgentEvent::Text {
-                delta: "See ".into()
+                delta: "See ".into(),
+                phase: None
             }]
         );
         let held = s.held.as_ref().map(|(_, t)| t.len()).unwrap();
@@ -660,7 +702,8 @@ mod tests {
         assert_eq!(
             out[0],
             AgentEvent::Text {
-                delta: "~\\code\\edi".into()
+                delta: "~\\code\\edi".into(),
+                phase: None
             },
             "the end of the text, before the step"
         );
@@ -674,6 +717,7 @@ mod tests {
             .all(|e| matches!(e, AgentEvent::Thinking { .. })));
         let out = s.push(AgentEvent::Text {
             delta: "de/editor".into(),
+            phase: None,
         });
         assert_eq!(
             out,
@@ -682,20 +726,29 @@ mod tests {
                     text: "~/co".into()
                 },
                 AgentEvent::Text {
-                    delta: "de/editor".into()
+                    delta: "de/editor".into(),
+                    phase: None
                 }
             ]
         );
         // The end of the run lets the last held piece go, scrubbed.
         assert_eq!(
             s.push(AgentEvent::Text {
-                delta: " and C:\\Users\\alex-PLANTED7f3a".into()
+                delta: " and C:\\Users\\alex-PLANTED7f3a".into(),
+                phase: None
             }),
             vec![AgentEvent::Text {
-                delta: " and ".into()
+                delta: " and ".into(),
+                phase: None
             }]
         );
-        assert_eq!(s.finish(), vec![AgentEvent::Text { delta: "~".into() }]);
+        assert_eq!(
+            s.finish(),
+            vec![AgentEvent::Text {
+                delta: "~".into(),
+                phase: None
+            }]
+        );
         assert!(s.finish().is_empty());
     }
 }

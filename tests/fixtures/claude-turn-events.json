@@ -9,6 +9,11 @@
     "delta": "I will check the skill, then read and edit the files."
   },
   {
+    "type": "text",
+    "delta": "",
+    "phase": "commentary"
+  },
+  {
     "type": "step",
     "kind": "tool",
     "label": "Used skill",
@@ -301,6 +306,11 @@
   {
     "type": "text",
     "delta": "\n\nDone. Edited chat.ts and added new.ts."
+  },
+  {
+    "type": "text",
+    "delta": "",
+    "phase": "final_answer"
   },
   {
     "type": "usage",

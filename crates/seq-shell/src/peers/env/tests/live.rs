@@ -39,7 +39,7 @@ impl Window {
         let mut out: Vec<Value> = vec![];
         for e in &evs[from..] {
             match (e, out.last_mut()) {
-                (AgentEvent::Text { delta }, Some(last)) if last["type"] == "text" => {
+                (AgentEvent::Text { delta, .. }, Some(last)) if last["type"] == "text" => {
                     let joined = format!("{}{delta}", last["delta"].as_str().unwrap_or_default());
                     last["delta"] = json!(joined);
                 }
@@ -158,7 +158,10 @@ impl crate::Events for Rereads {
 }
 
 fn text(d: &str) -> AgentEvent {
-    AgentEvent::Text { delta: d.into() }
+    AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    }
 }
 
 fn end() -> AgentEvent {
@@ -355,7 +358,7 @@ async fn a_dropped_link_reads_as_off_and_coming_back_shows_what_was_missed_once(
     until("the turn ends here", || lw.ended(lc)).await;
     let words: Vec<String> = (lw.of(lc).into_iter())
         .filter_map(|(_, e)| match e {
-            AgentEvent::Text { delta } => Some(delta),
+            AgentEvent::Text { delta, .. } => Some(delta),
             _ => None,
         })
         .collect();
@@ -429,7 +432,7 @@ async fn a_computer_removed_from_the_circle_mid_turn_gets_no_later_piece() {
     assert!(
         !lw.of(lc)
             .iter()
-            .any(|(_, e)| matches!(e, AgentEvent::Text { delta } if delta.contains("after"))),
+            .any(|(_, e)| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("after"))),
         "{:?}",
         lw.of(lc)
     );
@@ -504,7 +507,7 @@ async fn a_computer_removed_here_mid_turn_streams_nothing_more_to_this_window() 
     };
     let said = |evs: &[AgentEvent]| {
         evs.iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("after")))
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("after")))
     };
     tx.send(text("after.")).await.unwrap();
     until(
@@ -774,7 +777,7 @@ async fn two_holds_on_one_thread_make_one_watch_and_each_word_comes_once() {
     until("the turn ends here", || lw.ended(lc)).await;
     two_passes(&here).await;
     let said = (lw.of(lc).into_iter())
-        .filter(|(_, e)| matches!(e, AgentEvent::Text { delta } if delta.contains("the form.")))
+        .filter(|(_, e)| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("the form.")))
         .count();
     assert_eq!(said, 1, "each word comes once");
 
@@ -3298,7 +3301,7 @@ impl World {
         for (i, &(at, k)) in SLOTS.iter().enumerate() {
             let mark = RUNS_ON[k].1;
             for (_, e) in self.windows[at].of(self.copies[i]) {
-                if let AgentEvent::Text { delta } = e {
+                if let AgentEvent::Text { delta, .. } = e {
                     if !delta.starts_with(mark) {
                         return Err(format!(
                             "the {}'s window on the {}'s thread shows {delta:?}",

@@ -1363,6 +1363,7 @@ mod settlement_tests {
         let (tx, rx) = mpsc::channel(4);
         tx.send(AgentEvent::Text {
             delta: "finished reply".into(),
+            phase: None,
         })
         .await
         .unwrap();

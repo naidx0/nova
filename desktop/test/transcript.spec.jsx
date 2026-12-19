@@ -760,6 +760,13 @@ test("live paragraphs stay separate before the first detail read", async () => {
   expect(host.querySelector("article.streaming").textContent).toBe("Done.");
 });
 
+test("declared narration stays out of the open before the first detail read", async () => {
+  await act(async () => root.render(<Transcript thread="7" messages={[]} working artifacts={[]} open={vi.fn()}
+    live="Checking.Done." breaks={[9]} phases={["commentary", "final_answer"]} />));
+  expect([...host.querySelectorAll("article")].map(a => a.textContent)).toEqual(["Done."]);
+  expect(host.querySelector("article.streaming").textContent).toBe("Done.");
+});
+
 test("only the last turn draws again while the composer and stream change", async () => {
   const render = thread(30);
   await render("first");
@@ -794,16 +801,20 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
 
 const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
 
+// Changed contract: the report stayed in the open because of its shape (tables and a list). Shape no longer decides; the
+// phase the agent declares does, so the report is declared a partial answer (Codex marks stable answer text that more
+// work follows that way) and the sign-off a final one. What this spec guards is unchanged: the answer keeps its place,
+// its node and the person's selection across later commands, settling and the next prompt.
 test("a report keeps its place and selection across commands, a short final reply and another prompt", async () => {
   let id = 0;
   const row = event => ({ id: ++id, role: "assistant", kind: event.type, body: JSON.stringify(event), created_at: id * 1000 });
-  const say = delta => row({ type: "text", delta });
+  const say = (delta, phase) => row({ type: "text", delta, phase });
   const command = (target, status = "done") => row({ type: "step", kind: "term", label: "Ran", target, status });
   const messages = [
     { id: ++id, role: "user", kind: "text", body: "Compare costs", created_at: 0 },
     row({ type: "thinking", text: "Decide what to check" }),
     command("list"), command("prices"),
-    say(tables + "\n\n1. Order pencils\n2. Order ink"),
+    say(tables + "\n\n1. Order pencils\n2. Order ink", "partial_answer"),
   ];
   const draw = working => act(async () => root.render(
     <Transcript messages={[...messages]} working={working} live="" artifacts={[]} open={vi.fn()} />));
@@ -829,7 +840,7 @@ test("a report keeps its place and selection across commands, a short final repl
   expect(host.querySelectorAll(".stack")).toHaveLength(2);
   expect(host.querySelector(".thought button").getAttribute("aria-expanded")).toBe("false");
   messages.pop();
-  messages.push(command("save"), say("Saved."));
+  messages.push(command("save"), say("Saved.", "final_answer"));
   await draw(false);
   check();
   const head = host.querySelector(".steps .head");

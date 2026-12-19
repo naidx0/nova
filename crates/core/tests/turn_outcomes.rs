@@ -19,6 +19,7 @@ fn a_thread_reads_back_one_outcome_per_turn() {
             "d1",
             &AgentEvent::Text {
                 delta: format!("working {i}"),
+                phase: None,
             },
         )
         .unwrap();

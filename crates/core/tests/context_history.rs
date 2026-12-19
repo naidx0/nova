@@ -4,8 +4,16 @@ use sequence_core::event::{PlanItem, PlanStatus};
 use sequence_core::{AgentEvent, StepKind, StepStatus, Store};
 
 fn delta(s: &Store, t: i64, d: &str) {
-    s.record_event(t, "claude", "d1", &AgentEvent::Text { delta: d.into() })
-        .unwrap();
+    s.record_event(
+        t,
+        "claude",
+        "d1",
+        &AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        },
+    )
+    .unwrap();
 }
 
 #[test]

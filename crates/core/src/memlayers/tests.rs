@@ -4198,7 +4198,7 @@ fn replies(s: &Store, t: i64) -> Vec<String> {
     let mut open = false;
     for (role, kind, body) in rows {
         match (role.as_str(), kind.as_str(), crate::json_from_str(&body)) {
-            ("agent", "text", Ok(crate::AgentEvent::Text { delta })) => {
+            ("agent", "text", Ok(crate::AgentEvent::Text { delta, .. })) => {
                 if open {
                     out.last_mut().unwrap().push_str(&delta);
                 } else {
@@ -4257,6 +4257,7 @@ fn two_streamed_turns_read_once_each_after_the_log_replays() {
                 "2026-11-23",
                 &crate::AgentEvent::Text {
                     delta: d.to_string(),
+                    phase: None,
                 },
             )
             .unwrap();

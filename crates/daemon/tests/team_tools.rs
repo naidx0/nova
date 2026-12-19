@@ -80,7 +80,7 @@ async fn lead_says(spec: SessionSpec) -> String {
             .expect("the turn ends")
             .expect("events");
         match ev {
-            AgentEvent::Text { delta } => text.push_str(&delta),
+            AgentEvent::Text { delta, .. } => text.push_str(&delta),
             AgentEvent::Done { .. } | AgentEvent::Error { .. } => break,
             _ => {}
         }

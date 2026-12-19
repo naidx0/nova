@@ -224,7 +224,7 @@ async fn a_pilot_in_a_channel_works_in_its_own_chat_and_posts_only_its_report() 
     let words: Vec<(String, String)> = heard
         .iter()
         .filter_map(|(m, e)| match e {
-            AgentEvent::Text { delta } => Some((m.clone(), delta.clone())),
+            AgentEvent::Text { delta, .. } => Some((m.clone(), delta.clone())),
             _ => None,
         })
         .collect();

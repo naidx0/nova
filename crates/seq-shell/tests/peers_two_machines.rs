@@ -607,7 +607,7 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
         "{args:?}"
     );
     assert!(!args.contains(&"bypassPermissions"), "{args:?}");
-    assert!(evs.iter().any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("please check the zebra parser"))));
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("please check the zebra parser"))));
     // The run streams to Bo (batched and sealed), then its answer lands in the chat.
     w.until("the stream and the answer reach Bo", |w| {
         w.pcs[bo].saw("peer://stream", |v| {
@@ -668,6 +668,7 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
     for ev in [
         AgentEvent::Text {
             delta: "codex here, all good".into(),
+            phase: None,
         },
         AgentEvent::Done {
             summary: String::new(),
@@ -744,12 +745,15 @@ fn two_machines_friend_chat_prompt_stream_team_access_and_restart_with_no_intern
         page,
         AgentEvent::Text {
             delta: format!("Looked at {}", file.display()),
+            phase: None,
         },
         AgentEvent::Text {
             delta: again[..cut].to_string(),
+            phase: None,
         },
         AgentEvent::Text {
             delta: again[cut..].to_string(),
+            phase: None,
         },
         AgentEvent::Done {
             summary: String::new(),

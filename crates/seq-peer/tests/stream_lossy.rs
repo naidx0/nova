@@ -12,7 +12,10 @@ use sequence_core::group::{AgentOrigin, ChatMember};
 use sequence_core::{AgentEvent, StepKind, StepStatus};
 
 fn text(s: &str) -> AgentEvent {
-    AgentEvent::Text { delta: s.into() }
+    AgentEvent::Text {
+        delta: s.into(),
+        phase: None,
+    }
 }
 
 fn step(id: &str, status: StepStatus) -> AgentEvent {
@@ -192,7 +195,7 @@ fn drops_repeats_and_reordering_still_converge_exactly() {
         let want: String = ev
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.clone()),
+                AgentEvent::Text { delta, .. } => Some(delta.clone()),
                 _ => None,
             })
             .collect();
@@ -272,7 +275,7 @@ fn the_owners_agent_streams_to_every_member_and_a_reconnect_resumes_it() {
     let ev = script(400);
     let mut want = String::new();
     for (i, e) in ev.iter().enumerate() {
-        if let AgentEvent::Text { delta } = e {
+        if let AgentEvent::Text { delta, .. } = e {
             want.push_str(delta);
         }
         w.host
@@ -311,7 +314,7 @@ fn the_owners_agent_streams_to_every_member_and_a_reconnect_resumes_it() {
     for e in w.peers[bo].s.take_events() {
         if let MemberEvent::Stream { events, .. } = e {
             for x in events {
-                if let AgentEvent::Text { delta } = x {
+                if let AgentEvent::Text { delta, .. } = x {
                     seen.push_str(&delta);
                 }
             }
@@ -366,7 +369,7 @@ fn a_members_agent_streams_through_the_host_to_the_others_on_her_own_plan() {
     let want: String = ev
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.clone()),
+            AgentEvent::Text { delta, .. } => Some(delta.clone()),
             _ => None,
         })
         .collect();
@@ -462,7 +465,7 @@ fn a_run_that_ends_while_its_only_member_is_away_waits_for_them_for_a_bounded_ti
         let ev = script(300);
         let mut want = String::new();
         for (i, e) in ev.iter().enumerate() {
-            if let AgentEvent::Text { delta } = e {
+            if let AgentEvent::Text { delta, .. } = e {
                 want.push_str(delta);
             }
             w.host

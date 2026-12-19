@@ -1154,7 +1154,7 @@ pub fn step_server(title: &str) -> Option<(String, bool)> {
 pub fn map_update(u: &SessionUpdate) -> Option<AgentEvent> {
     match u {
         SessionUpdate::AgentMessageChunk(c) => {
-            text_of(&c.content).map(|delta| AgentEvent::Text { delta })
+            text_of(&c.content).map(|delta| AgentEvent::Text { delta, phase: None })
         }
         SessionUpdate::AgentThoughtChunk(c) => {
             text_of(&c.content).map(|text| AgentEvent::Thinking { text })

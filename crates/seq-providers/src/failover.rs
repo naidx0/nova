@@ -1294,7 +1294,7 @@ async fn turn(
                 }
                 return End::Finished;
             }
-            AgentEvent::Text { delta } => {
+            AgentEvent::Text { delta, phase } => {
                 if new_turn && !delta.trim().is_empty() {
                     new_turn = false;
                     if !after_step && !text.trim().is_empty() {
@@ -1306,6 +1306,7 @@ async fn turn(
                             let _ = out
                                 .send(AgentEvent::Text {
                                     delta: "\n".repeat(2 - had),
+                                    phase: None,
                                 })
                                 .await;
                         }
@@ -1319,7 +1320,7 @@ async fn turn(
                     }
                 }
                 text.push_str(&delta);
-                let _ = out.send(AgentEvent::Text { delta }).await;
+                let _ = out.send(AgentEvent::Text { delta, phase }).await;
             }
             AgentEvent::Error { message }
                 if is_limit_message(&message) || is_rate_limit_message(&message) =>
@@ -1483,6 +1484,7 @@ mod timeout_send_tests {
         let (out, mut events) = mpsc::channel(1);
         out.send(AgentEvent::Text {
             delta: "occupy output queue".into(),
+            phase: None,
         })
         .await
         .unwrap();
@@ -1849,6 +1851,7 @@ mod continuation_stop_tests {
         for delta in ["first", "second"] {
             tx.send(AgentEvent::Text {
                 delta: delta.into(),
+                phase: None,
             })
             .await
             .unwrap();
@@ -1872,6 +1875,7 @@ mod continuation_stop_tests {
                     if tx
                         .send(AgentEvent::Text {
                             delta: String::new(),
+                            phase: None,
                         })
                         .await
                         .is_err()
@@ -1919,7 +1923,7 @@ mod continuation_stop_tests {
         assert_eq!(text, "firstsecond");
         let mut deltas = Vec::new();
         while let Ok(event) = rows.try_recv() {
-            if let AgentEvent::Text { delta } = event {
+            if let AgentEvent::Text { delta, .. } = event {
                 deltas.push(delta);
             }
         }
@@ -2167,7 +2171,10 @@ mod keep_tests {
     }
 
     fn text(t: &str) -> AgentEvent {
-        AgentEvent::Text { delta: t.into() }
+        AgentEvent::Text {
+            delta: t.into(),
+            phase: None,
+        }
     }
 
     fn done() -> AgentEvent {
@@ -2403,7 +2410,7 @@ mod keep_tests {
         let sent: String = evs
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.as_str()),
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                 _ => None,
             })
             .collect();
@@ -2438,7 +2445,7 @@ mod keep_tests {
             let sent: String = evs
                 .iter()
                 .filter_map(|e| match e {
-                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                     _ => None,
                 })
                 .collect();
@@ -2648,7 +2655,10 @@ mod pause_tests {
 
     fn finished(text: &str) -> Vec<AgentEvent> {
         vec![
-            AgentEvent::Text { delta: text.into() },
+            AgentEvent::Text {
+                delta: text.into(),
+                phase: None,
+            },
             AgentEvent::Done {
                 summary: String::new(),
             },
@@ -2844,7 +2854,7 @@ mod pause_tests {
         assert!(ran
             .events
             .iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta == "back on claude")));
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta == "back on claude")));
         assert_eq!(ran.outcome, Outcome::Finished);
     }
 
@@ -3007,7 +3017,7 @@ mod pause_tests {
         #[test]
         fn provider_switch_waits_until_current_turn_ends(n in 0usize..6) {
             let mut first: Vec<AgentEvent> = (0..n)
-                .map(|i| AgentEvent::Text { delta: format!("t{i}") })
+                .map(|i| AgentEvent::Text { delta: format!("t{i}"), phase: None })
                 .collect();
             first.extend(limit(5200));
             let host = PauseHost::new(
@@ -3049,7 +3059,7 @@ mod pause_tests {
         #[test]
         fn empty_eligible_graph_emits_error_without_open_or_switch(n in 0usize..4, same in 0usize..3) {
             let mut first: Vec<AgentEvent> = (0..n)
-                .map(|_| AgentEvent::Text { delta: "t".into() })
+                .map(|_| AgentEvent::Text { delta: "t".into(), phase: None })
                 .collect();
             first.extend(limit(5200));
             let order = vec!["claude"; same + 1];

@@ -95,7 +95,10 @@ mod tests {
     use super::*;
 
     fn text(t: &str) -> AgentEvent {
-        AgentEvent::Text { delta: t.into() }
+        AgentEvent::Text {
+            delta: t.into(),
+            phase: None,
+        }
     }
 
     #[test]

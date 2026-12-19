@@ -22,6 +22,7 @@ fn reopening_a_long_thread_keeps_its_newest_turn() {
         for i in 0..500 {
             let ev = AgentEvent::Text {
                 delta: format!("t{turn} d{i} "),
+                phase: None,
             };
             s.record_event(t, "codex", "d0", &ev).unwrap();
         }

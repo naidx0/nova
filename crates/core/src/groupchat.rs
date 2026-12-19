@@ -7,7 +7,7 @@ use crate::goals::{GoalState, GoalStep, Owner, StepState as GoalsStep};
 use crate::group::{AgentOrigin, ChatMember, MemberKind};
 use crate::store::{now, Store};
 use crate::teammates::{profile, Teammate};
-use crate::AgentEvent;
+use crate::{AgentEvent, TextPhase};
 use crate::{AgentRun, AgentSpec};
 use rusqlite::params;
 use serde::Serialize;
@@ -2220,7 +2220,7 @@ pub async fn run_reply_with(
     while let Some(e) = run.events.recv().await {
         on(&e);
         match e {
-            AgentEvent::Text { delta } => said.push_str(&delta),
+            AgentEvent::Text { delta, .. } => said.push_str(&delta),
             AgentEvent::Raw { line } if spec.plain => {
                 said.push_str(&line);
                 said.push('\n');
@@ -2464,30 +2464,61 @@ fn reaches_room(e: &AgentEvent, peer: bool) -> bool {
     }
 }
 
-/// The words a run ends on: what it said after its last step, else its last words before one. In a room these are the
-/// Pilot's report; what it said on the way is its thinking, kept in its own chat.
+/// The words a run ends on: the answer it declared last (`TextPhase`), else what it said after its last step, else its
+/// last words before one. In a room these are the Pilot's report; what it said on the way is its thinking, kept in its
+/// own chat. Words of another declared phase end the words before them as a step does (Codex's narration, then the
+/// answer with nothing between).
 #[derive(Default)]
 struct Words {
     now: String,
+    /// The phase `now` declares: the first its pieces declare.
+    phase: Option<TextPhase>,
     last: String,
+    /// The newest words the run declared an answer, once they ended.
+    answer: Option<String>,
 }
 
 impl Words {
     fn note(&mut self, e: &AgentEvent) {
         match e {
-            AgentEvent::Text { delta } => self.now.push_str(delta),
-            AgentEvent::Step { .. } if !self.now.trim().is_empty() => {
-                self.last = std::mem::take(&mut self.now)
+            AgentEvent::Text { delta, phase } => {
+                if delta.is_empty() && phase.is_some() {
+                    self.phase = self.phase.or(*phase);
+                    self.close();
+                    return;
+                }
+                if !TextPhase::continues(self.phase, *phase) {
+                    self.close();
+                }
+                self.now.push_str(delta);
+                self.phase = self.phase.or(*phase);
             }
+            AgentEvent::Step { .. } => self.close(),
             _ => {}
         }
     }
 
+    /// The words so far ended: a step, or words of another phase, follow them.
+    fn close(&mut self) {
+        let phase = self.phase.take();
+        if self.now.trim().is_empty() {
+            self.now.clear();
+            return;
+        }
+        let said = std::mem::take(&mut self.now);
+        if phase.is_some_and(TextPhase::answers) {
+            self.answer = Some(said.clone());
+        }
+        self.last = said;
+    }
+
     fn end(self) -> String {
-        let said = if self.now.trim().is_empty() {
-            self.last
-        } else {
-            self.now
+        let narration = self.phase == Some(TextPhase::Commentary);
+        let said = match (self.now.trim().is_empty() || narration, self.answer) {
+            (false, _) => self.now,
+            (true, Some(answer)) => answer,
+            (true, None) if !self.now.trim().is_empty() => self.now,
+            (true, None) => self.last,
         };
         said.trim().to_string()
     }
@@ -3006,6 +3037,7 @@ where
                 &m,
                 &AgentEvent::Text {
                     delta: body.clone(),
+                    phase: None,
                 },
             );
         }
@@ -3088,6 +3120,7 @@ where
                     m,
                     &AgentEvent::Text {
                         delta: said.clone(),
+                        phase: None,
                     },
                 );
                 out.push(Reply {
@@ -3172,6 +3205,7 @@ where
                 m,
                 &AgentEvent::Text {
                     delta: body.clone(),
+                    phase: None,
                 },
             );
         }
@@ -3294,6 +3328,7 @@ mod tests {
             .unwrap();
         let said = AgentEvent::Text {
             delta: "Checking the form first.".into(),
+            phase: None,
         };
         s.keep_event_by(t, &said, Some("mate:atlas")).unwrap();
         s.add_message_by(
@@ -3466,7 +3501,7 @@ mod tests {
                             .map_or_else(|| t.id.clone(), |m| m.id.clone());
                         s.keep_event_by(self.thread, ev, Some(&by)).unwrap();
                     }
-                    if let AgentEvent::Text { delta } = ev {
+                    if let AgentEvent::Text { delta, .. } = ev {
                         said.push_str(delta);
                     }
                     on(ev);
@@ -3486,7 +3521,10 @@ mod tests {
     /// steps before the marker. Control: a reply in words stays, as the row the run kept.
     #[tokio::test]
     async fn a_kept_run_that_only_reacts_leaves_no_message() {
-        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let text = |d: &str| AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        };
         let done = || AgentEvent::Done {
             summary: String::new(),
         };
@@ -3606,6 +3644,102 @@ mod tests {
             ],
             "a reply in words is the row its run kept, once"
         );
+    }
+
+    /// A Pilot's post is the answer its run declared: Codex's narration and the answer right after it, with no step
+    /// between, post the answer alone, not the two joined, and two Pilots each post theirs under their own name.
+    /// Control: words that declare nothing post what the run said after its last step, as before.
+    #[tokio::test]
+    async fn a_pilots_post_is_its_declared_answer_not_the_narration_before_it() {
+        use crate::TextPhase;
+        let said = |d: &str, phase: Option<TextPhase>| AgentEvent::Text {
+            delta: d.into(),
+            phase,
+        };
+        let done = || AgentEvent::Done {
+            summary: String::new(),
+        };
+        let pilot = |id: &str, name: &str| -> Teammate {
+            serde_json::from_value(
+                serde_json::json!({ "id": id, "name": name, "agent": "codex", "model": "gpt-6-luna" }),
+            )
+            .unwrap()
+        };
+        let pilots = [pilot("wren", "Wren"), pilot("ivy", "Ivy")];
+        let post = |tag: &str, events: Vec<AgentEvent>| {
+            let pilots = pilots.clone();
+            let tag = tag.to_string();
+            async move {
+                let s = store(&tag);
+                for p in &pilots {
+                    s.put_teammate(p).unwrap();
+                }
+                let t = s
+                    .create_thread_as("Fix login", "codex", None, "chat", Some("/tmp/repo"))
+                    .unwrap();
+                s.add_thread_person(t, "me", "Bank").unwrap();
+                let s = crate::sync::Mutex::new(s);
+                let runner = Keeps {
+                    store: &s,
+                    thread: t,
+                    events,
+                };
+                let r = chat_turn_run(
+                    |f| f(&s.lock().unwrap()),
+                    &chat_id_of(t),
+                    t,
+                    "me",
+                    "@wren @ivy fix the form",
+                    &[],
+                    runner,
+                    |_, _| {},
+                )
+                .await
+                .unwrap();
+                let mut posts: Vec<_> =
+                    r.iter().map(|r| (r.name.clone(), r.body.clone())).collect();
+                posts.sort();
+                posts
+            }
+        };
+        let answer = post(
+            "post-declared",
+            vec![
+                said("Looking at the form.", Some(TextPhase::Commentary)),
+                said("\n\nThe form is fixed.", Some(TextPhase::FinalAnswer)),
+                done(),
+            ],
+        )
+        .await;
+        let each = |said: &str| {
+            [
+                ("Ivy".to_string(), said.to_string()),
+                ("Wren".to_string(), said.to_string()),
+            ]
+        };
+        assert_eq!(
+            answer,
+            each("The form is fixed."),
+            "each under its own name"
+        );
+        let late = post(
+            "post-late",
+            vec![
+                said("Looking.", None),
+                said("", Some(TextPhase::Commentary)),
+                said("The form is fixed.", None),
+                said("", Some(TextPhase::FinalAnswer)),
+                done(),
+            ],
+        )
+        .await;
+        assert_eq!(late, each("The form is fixed."));
+        let plain = post(
+            "post-undeclared",
+            vec![said("The form ", None), said("is fixed.", None), done()],
+        )
+        .await;
+        assert_eq!(plain, each("The form is fixed."));
     }
 
     /// T59: only an asked plan plans; a plain mention of a coding agent does not.

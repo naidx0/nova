@@ -230,8 +230,9 @@ impl Store {
     }
 
     /// The words the newest agent message ended on, for a thread's sidebar line: [`Store::last_reply`] from the run's
-    /// last step on. What it said on the way to a tool call ("Let me look at the folder first.") is its work's, not
-    /// its answer. A run that ends on a step, or says only blanks after it, gives its words before that step.
+    /// last step on, and from where the phase its words declare changes (Codex's narration, then the answer with no step
+    /// between). What it said on the way to a tool call ("Let me look at the folder first.") is its work's, not its
+    /// answer. A run that ends on a step, or says only blanks after it, gives its words before that step.
     pub fn last_answer(&self, thread_id: i64) -> rusqlite::Result<Option<String>> {
         self.newest_words(thread_id, "step")
     }
@@ -253,16 +254,38 @@ impl Store {
         })?;
         let mut who: Option<Option<String>> = None;
         let mut parts: Vec<String> = vec![];
+        // The phase the words read so far declare; only an answer (a cut) ends where it changes.
+        let mut said: Option<crate::TextPhase> = None;
         for row in rows {
             let (role, kind, author, body) = row?;
             let agent_text = role == "agent" && kind == "text";
+            let event = (!cut.is_empty() && agent_text)
+                .then(|| crate::json_from_str::<Value>(&body).ok())
+                .flatten();
+            if !parts.is_empty()
+                && event.as_ref().is_some_and(|v| {
+                    v["reply_end"] == true || (v["delta"] == "" && v["phase"].is_string())
+                })
+            {
+                break;
+            }
+            let phase = event.and_then(|v| crate::TextPhase::of_wire(&v["phase"]));
             match &who {
                 None if agent_text => {
+                    said = phase;
                     parts.push(text_of(&body));
                     who = Some(author);
                 }
                 None => {}
-                Some(a) if agent_text && *a == author => parts.push(text_of(&body)),
+                Some(a)
+                    if agent_text && *a == author && !crate::TextPhase::continues(said, phase) =>
+                {
+                    break
+                }
+                Some(a) if agent_text && *a == author => {
+                    said = said.or(phase);
+                    parts.push(text_of(&body))
+                }
                 // Only blanks since the cut: the words before it.
                 Some(_) if kind == cut && parts.iter().all(|p| p.trim().is_empty()) => {
                     parts.clear();
@@ -772,7 +795,10 @@ mod tests {
     fn a_threads_last_answer_is_the_words_after_its_runs_last_step() {
         use crate::AgentEvent;
         let s = Store::memory_db().unwrap();
-        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let text = |d: &str| AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        };
         let step = |target: &str| -> AgentEvent {
             serde_json::from_value(serde_json::json!({
                 "type": "step", "kind": "read", "label": "Read", "target": target, "status": "done"
@@ -840,6 +866,37 @@ mod tests {
         assert_eq!(s.last_answer(t).unwrap().as_deref(), Some("All good."));
         let quiet = s.create_thread("t", "claude", None).unwrap();
         assert_eq!(s.last_answer(quiet).unwrap(), None);
+    }
+
+    /// A thread's sidebar line is the answer its run declared, not the narration before it: Codex's commentary and the
+    /// answer right after it, with no step between, read as the answer alone. `last_reply` still joins the turn.
+    #[test]
+    fn a_threads_last_answer_is_its_declared_answer_not_the_narration_before_it() {
+        use crate::{AgentEvent, TextPhase};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        s.add_message(t, "user", "text", "fix the parser").unwrap();
+        for (delta, phase) in [
+            ("Looking at the parser.", TextPhase::Commentary),
+            ("\n\nThe parser is fixed.", TextPhase::FinalAnswer),
+        ] {
+            s.keep_event(
+                t,
+                &AgentEvent::Text {
+                    delta: delta.into(),
+                    phase: Some(phase),
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            s.last_answer(t).unwrap().as_deref().map(str::trim),
+            Some("The parser is fixed.")
+        );
+        assert_eq!(
+            s.last_reply(t).unwrap().as_deref(),
+            Some("Looking at the parser.\n\nThe parser is fixed.")
+        );
     }
 
     /// A thread's last line is the newest message [`Store::said`] reads, whatever its tail: the person's own line, an

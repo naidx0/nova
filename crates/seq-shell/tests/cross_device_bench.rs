@@ -295,7 +295,7 @@ impl BenchWindow {
             .map_or(0, |i| i + 1);
         let mut out = String::new();
         for e in &mine[start..end] {
-            if let AgentEvent::Text { delta } = e {
+            if let AgentEvent::Text { delta, .. } = e {
                 out.push_str(delta);
             }
         }
@@ -307,7 +307,7 @@ impl BenchWindow {
         evs.iter()
             .filter(|(_, c, _)| *c == copy)
             .filter_map(|(at, _, e)| match e {
-                AgentEvent::Text { delta } => Some((*at, delta.len())),
+                AgentEvent::Text { delta, .. } => Some((*at, delta.len())),
                 _ => None,
             })
             .collect()
@@ -606,6 +606,7 @@ async fn cross_device_bench_env_live() {
     let first_word = "first-hello ";
     tx.send(AgentEvent::Text {
         delta: first_word.into(),
+        phase: None,
     })
     .await
     .unwrap();
@@ -642,7 +643,12 @@ async fn cross_device_bench_env_live() {
         expected_b.push_str(&chunk);
         end_offsets.push(expected_b.len());
         sent_at.push(Instant::now());
-        tx.send(AgentEvent::Text { delta: chunk }).await.unwrap();
+        tx.send(AgentEvent::Text {
+            delta: chunk,
+            phase: None,
+        })
+        .await
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     until("all deltas delivered", || {
@@ -693,7 +699,12 @@ async fn cross_device_bench_env_live() {
         let chunk = format!("off-{i:03} ");
         offline_c.push_str(&chunk);
         want_c.push_str(&chunk);
-        tx.send(AgentEvent::Text { delta: chunk }).await.unwrap();
+        tx.send(AgentEvent::Text {
+            delta: chunk,
+            phase: None,
+        })
+        .await
+        .unwrap();
     }
     let last_off_marker = "off-099 ";
     until("host stored offline deltas", || {
@@ -722,7 +733,12 @@ async fn cross_device_bench_env_live() {
     for i in 0..100usize {
         let chunk = format!("post-{i:03} ");
         want_c.push_str(&chunk);
-        tx.send(AgentEvent::Text { delta: chunk }).await.unwrap();
+        tx.send(AgentEvent::Text {
+            delta: chunk,
+            phase: None,
+        })
+        .await
+        .unwrap();
     }
     until("post-reconnect stream complete", || {
         win.text_after_last_done(lc) == want_c
@@ -749,7 +765,12 @@ async fn cross_device_bench_env_live() {
         let chunk = format!("d1-{i:04} sleep chunk ");
         d1_payload += chunk.len();
         want_d1.push_str(&chunk);
-        tx.send(AgentEvent::Text { delta: chunk }).await.unwrap();
+        tx.send(AgentEvent::Text {
+            delta: chunk,
+            phase: None,
+        })
+        .await
+        .unwrap();
         if (i + 1).is_multiple_of(10) {
             tx.send(step_done(i / 10)).await.unwrap();
         }
@@ -789,7 +810,12 @@ async fn cross_device_bench_env_live() {
         let chunk = format!("d2-{i:04} sleep chunk ");
         d2_payload += chunk.len();
         want_d2.push_str(&chunk);
-        tx.send(AgentEvent::Text { delta: chunk }).await.unwrap();
+        tx.send(AgentEvent::Text {
+            delta: chunk,
+            phase: None,
+        })
+        .await
+        .unwrap();
         if i < 600 {
             tx.send(step_done(1000 + i)).await.unwrap();
         }
@@ -940,6 +966,7 @@ fn cross_device_bench_peer_session() {
             "claude",
             AgentEvent::Text {
                 delta: "hello ".into(),
+                phase: None,
             },
             now,
         )
@@ -977,7 +1004,15 @@ fn cross_device_bench_peer_session() {
             now += step_ms;
             let t0 = Instant::now();
             host.s
-                .agent_event(run_id, "claude", AgentEvent::Text { delta: chunk }, now)
+                .agent_event(
+                    run_id,
+                    "claude",
+                    AgentEvent::Text {
+                        delta: chunk,
+                        phase: None,
+                    },
+                    now,
+                )
                 .unwrap();
             pump_both(&mut host, &mut mem, now);
             pump_both(&mut host, &mut mem, now);
@@ -1011,7 +1046,15 @@ fn cross_device_bench_peer_session() {
         expected_c.push_str(&chunk);
         now += 50;
         host.s
-            .agent_event("r_c", "claude", AgentEvent::Text { delta: chunk }, now)
+            .agent_event(
+                "r_c",
+                "claude",
+                AgentEvent::Text {
+                    delta: chunk,
+                    phase: None,
+                },
+                now,
+            )
             .unwrap();
         pump_both(&mut host, &mut mem, now);
         pump_both(&mut host, &mut mem, now);
@@ -1027,7 +1070,15 @@ fn cross_device_bench_peer_session() {
         expected_c.push_str(&chunk);
         now += 50;
         host.s
-            .agent_event("r_c", "claude", AgentEvent::Text { delta: chunk }, now)
+            .agent_event(
+                "r_c",
+                "claude",
+                AgentEvent::Text {
+                    delta: chunk,
+                    phase: None,
+                },
+                now,
+            )
             .unwrap();
         host.s.pump(&mut host.t, &mut host.sink, now);
     }
@@ -1054,7 +1105,15 @@ fn cross_device_bench_peer_session() {
         expected_c.push_str(&chunk);
         now += 50;
         host.s
-            .agent_event("r_c", "claude", AgentEvent::Text { delta: chunk }, now)
+            .agent_event(
+                "r_c",
+                "claude",
+                AgentEvent::Text {
+                    delta: chunk,
+                    phase: None,
+                },
+                now,
+            )
             .unwrap();
         pump_both(&mut host, &mut mem, now);
         pump_both(&mut host, &mut mem, now);
@@ -1082,6 +1141,7 @@ fn cross_device_bench_peer_session() {
                 "claude",
                 AgentEvent::Text {
                     delta: "start ".into(),
+                    phase: None,
                 },
                 now,
             )
@@ -1106,7 +1166,15 @@ fn cross_device_bench_peer_session() {
             want.push_str(&chunk);
             now += step_ms;
             host.s
-                .agent_event(run_id, "claude", AgentEvent::Text { delta: chunk }, now)
+                .agent_event(
+                    run_id,
+                    "claude",
+                    AgentEvent::Text {
+                        delta: chunk,
+                        phase: None,
+                    },
+                    now,
+                )
                 .unwrap();
             host.s.pump(&mut host.t, &mut host.sink, now);
         }

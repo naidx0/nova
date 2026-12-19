@@ -21,6 +21,34 @@ function fixture() {
   return { store, reads, watch, event, frames };
 }
 
+test("a declared phase sorts live text: a new phase starts a reply, a mark names only the words right before it", () => {
+  const { store } = fixture();
+  const send = (event: Data) => store.dispatch("thread://event", { thread_id: 1, event });
+  const live = store.live("1");
+  const stop = live.subscribe(listen);
+  const now = () => {
+    store.flush();
+    const { text, breaks, phases } = live.getSnapshot()!;
+    return { text, breaks, phases };
+  };
+  // Codex: every delta carries its message's phase, so its answer right after its narration is a reply of its own.
+  send({ type: "text", delta: "Reading.", phase: "commentary" });
+  send({ type: "text", delta: " More.", phase: "commentary" });
+  send({ type: "text", delta: "\n\nFixed.", phase: "final_answer" });
+  assert.deepEqual(now(), { text: "Reading. More.\n\nFixed.", breaks: [14], phases: ["commentary", "final_answer"] });
+  send({ type: "done" });
+  // Claude: its words come undeclared, and a mark with no words names them once the response shows what it was.
+  send({ type: "text", delta: "Looking." });
+  send({ type: "text", delta: "", phase: "commentary" });
+  send({ type: "step", id: "t1" });
+  send({ type: "text", delta: "", phase: "final_answer" });
+  send({ type: "text", delta: "Empty." });
+  assert.deepEqual(now(), { text: "Looking.Empty.", breaks: [8], phases: ["commentary"] });
+  send({ type: "text", delta: "", phase: "final_answer" });
+  assert.deepEqual(now(), { text: "Looking.Empty.", breaks: [8], phases: ["commentary", "final_answer"] });
+  stop();
+});
+
 test("a tool finishing after text does not start a new paragraph, but another call does", () => {
   const { store, event } = fixture();
   const step = (id: string) => store.dispatch("thread://event", { thread_id: 1, event: { type: "step", id } });

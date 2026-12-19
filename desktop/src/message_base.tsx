@@ -125,6 +125,12 @@ export function parsedBody(row: Data) {
   return value;
 }
 
+// What a reply is in its turn, as its agent declared it: Codex's `agentMessage.phase`, or Claude's response shape
+// (words before a tool call are narration, the response that ends the turn is the answer). Anything else is undeclared.
+export type Phase = "commentary" | "partial_answer" | "final_answer";
+export const phaseOf = (value: unknown): Phase | undefined =>
+  value === "commentary" || value === "partial_answer" || value === "final_answer" ? value : undefined;
+
 // Only agent events are encoded. A user's example can itself be valid JSON.
 export function storedText(row: Record<string, any>) {
   if (row.role === "user") return row.body;

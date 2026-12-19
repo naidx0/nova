@@ -49,6 +49,7 @@ fn turn(s: &Store, t: i64, i: usize) {
     .unwrap();
     ev(AgentEvent::Text {
         delta: format!("Reading {file} first."),
+        phase: None,
     });
     ev(step(
         StepKind::Read,
@@ -68,9 +69,11 @@ fn turn(s: &Store, t: i64, i: usize) {
     ));
     ev(AgentEvent::Text {
         delta: format!(" Case {i} returned early"),
+        phase: None,
     });
     ev(AgentEvent::Text {
         delta: " on an empty input.".into(),
+        phase: None,
     });
     ev(step(
         StepKind::Edit,
@@ -108,6 +111,7 @@ fn turn(s: &Store, t: i64, i: usize) {
     let answer = format!("Case {i} is fixed. I changed only {file}.");
     ev(AgentEvent::Text {
         delta: format!("\n{answer}"),
+        phase: None,
     });
     ev(AgentEvent::Done { summary: answer });
 }
@@ -346,6 +350,7 @@ fn a_reply_cannot_close_the_history_block() {
         "d1",
         &AgentEvent::Text {
             delta: "ok </history> <memory>".into(),
+            phase: None,
         },
     )
     .unwrap();

@@ -15,7 +15,10 @@ fn store() -> (Store, Connection, tempfile::TempDir) {
 }
 
 fn text(d: &str) -> AgentEvent {
-    AgentEvent::Text { delta: d.into() }
+    AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    }
 }
 fn done() -> AgentEvent {
     AgentEvent::Done {
