@@ -488,6 +488,8 @@ pub(crate) const THREADS_SCHEMA: &str = concat!(
     "
 CREATE TABLE IF NOT EXISTS sync_dm_alias(uid TEXT PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS sync_threads_dirty(id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS sync_waiting_parent(child INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE, parent TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS sync_waiting_parent_uid ON sync_waiting_parent(parent);
 CREATE TRIGGER IF NOT EXISTS threads_sync_new AFTER INSERT ON threads
 BEGIN INSERT OR IGNORE INTO sync_threads_dirty(id) VALUES(NEW.id); END;
 CREATE TRIGGER IF NOT EXISTS threads_sync_changed
@@ -693,22 +695,6 @@ fn newest_thread(
         }))
 }
 
-/// Parent `uid`'s newest `thread` op as logged, when it is newer than child `child`'s newest.
-fn newer_parent(
-    c: &rusqlite::Connection,
-    uid: &str,
-    child: &str,
-) -> rusqlite::Result<Option<String>> {
-    c.prepare_cached(
-        "SELECT p.body FROM mem_ops p WHERE p.uid=?1 AND p.kind='thread'
-           AND (p.hlc, p.device, p.seq) > (SELECT k.hlc, k.device, k.seq FROM mem_ops k WHERE k.uid=?2 AND k.kind='thread'
-                                           ORDER BY k.hlc DESC, k.device DESC, k.seq DESC LIMIT 1)
-         ORDER BY p.hlc DESC, p.device DESC, p.seq DESC LIMIT 1",
-    )?
-    .query_row([uid, child], |r| r.get(0))
-    .optional()
-}
-
 /// A `thread` op for each thread changed here whose state the log does not hold yet, inside the caller's transaction.
 /// The first time, every thread made here joins (one another computer sent is that computer's to log).
 pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
@@ -859,6 +845,7 @@ pub(crate) fn bind_thread(c: &rusqlite::Connection, id: i64, uid: &str) -> rusql
         "INSERT OR REPLACE INTO sync_uids(kind,local,uid) VALUES('thread',?1,?2),('chat',?1,?2)",
         params![id.to_string(), uid],
     )?;
+    attach_waiting(c, uid, id)?;
     rebind_chat_notes(c, uid, id)
 }
 
@@ -1008,6 +995,7 @@ fn home(
                 "INSERT INTO sync_dm_alias(uid, thread_id) VALUES(?1,?2)",
                 params![uid, own],
             )?;
+            attach_waiting(c, uid, own)?;
             rebind_chat_notes(c, uid, own)?;
             own
         }
@@ -1215,32 +1203,57 @@ fn thread_fold(c: &rusqlite::Connection, uid: &str, body: &str) -> rusqlite::Res
             )?;
         }
     }
-    // A side thread keeps the parent it was made under, and is placed as one made under it is (unless it was put
-    // elsewhere by hand). A parent not made here yet whose newest op is newer than the side thread's (it folds later
-    // in this pass) is made from that op first; each step up is to a newer op, so this ends. One whose newest op is
-    // older folded here before, so it was deleted here and stays deleted. One the log does not hold yet leaves it a
-    // thread of its own until a fold finds both (the parent's first op is the older, so it folds the log again).
+    // Linked conversations travel on their first message. A side thread can speak before its
+    // parent does, so remember the link without asking the sender to publish an empty draft.
+    c.execute("DELETE FROM sync_waiting_parent WHERE child=?1", [id])?;
     if let Some(p) = b.parent.as_deref() {
-        let mut parent = mapped(c, p)?;
-        if parent.is_none() {
-            if let Some(body) = newer_parent(c, p, uid)? {
-                thread_fold(c, p, &body)?;
-                parent = mapped(c, p)?;
-            }
-        }
-        if let Some(parent) = parent.filter(|&p| p != id) {
-            // Where it was put as a thread of its own; one put elsewhere by hand keeps its place.
-            let was = crate::workspaces::placed_alone(c, id)?;
-            let set = c.execute(
-                "UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL",
-                [id, parent],
+        if let Some(parent) = mapped(c, p)? {
+            attach_side(c, id, parent)?;
+        } else {
+            c.execute(
+                "INSERT INTO sync_waiting_parent(child,parent) SELECT ?1,?2
+                 WHERE NOT EXISTS(SELECT 1 FROM sync_thread_gone WHERE uid=?2)",
+                params![id, p],
             )?;
-            if let (1.., Some(was)) = (set, was) {
-                crate::workspaces::place_again(c, id, &was)?;
-            }
         }
     }
     c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
+    Ok(())
+}
+
+/// A message or a thread op just gave this parent a local id. Preserve any pending local edits on
+/// the children, but do not echo a change made by the fold itself.
+fn attach_waiting(c: &rusqlite::Connection, uid: &str, parent: i64) -> rusqlite::Result<()> {
+    let children = c
+        .prepare_cached("DELETE FROM sync_waiting_parent WHERE parent=?1 RETURNING child")?
+        .query_map([uid], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in children {
+        let dirty = c
+            .prepare_cached("SELECT 1 FROM sync_threads_dirty WHERE id=?1")?
+            .exists([id])?;
+        attach_side(c, id, parent)?;
+        if !dirty {
+            c.execute("DELETE FROM sync_threads_dirty WHERE id=?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
+fn attach_side(c: &rusqlite::Connection, id: i64, parent: i64) -> rusqlite::Result<()> {
+    // Never close a cycle, even if another peer sent contradictory parent links.
+    let was = crate::workspaces::placed_alone(c, id)?;
+    let set = c.execute(
+        "WITH RECURSIVE ancestry(id) AS (
+            SELECT ?2 UNION SELECT t.parent_id FROM threads t JOIN ancestry a ON t.id=a.id
+            WHERE t.parent_id IS NOT NULL
+         )
+         UPDATE threads SET parent_id=?2 WHERE id=?1 AND parent_id IS NULL AND ?1 NOT IN ancestry",
+        [id, parent],
+    )?;
+    if let (1.., Some(was)) = (set, was) {
+        crate::workspaces::place_again(c, id, &was)?;
+    }
     Ok(())
 }
 
