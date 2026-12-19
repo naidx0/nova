@@ -34,7 +34,16 @@ use tokio_tungstenite::{
     },
 };
 
-fn event_frame(_api: &seq_shell::Api, topic: &str, payload: Value) -> Value {
+fn event_frame(api: &seq_shell::Api, topic: &str, payload: Value) -> Value {
+    // A managed install finishes after the request returns.
+    if topic == seq_shell::provider_install::INSTALL_PROGRESS_TOPIC
+        && payload["phase"] == "succeeded"
+    {
+        if let Some(live) = api.live.get().filter(|live| live.peers.get().is_some()) {
+            let live = live.clone();
+            seq_shell::rt::spawn_blocking(move || views::refresh_offers(&live));
+        }
+    }
     json!({"jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":payload}})
 }
 

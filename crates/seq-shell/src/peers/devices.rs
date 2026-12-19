@@ -2030,6 +2030,13 @@ impl Machine {
         Ok(())
     }
 
+    pub(super) fn check_device_offer(&self, chat: &str, from: &KeyId, provider: &str) -> R<()> {
+        if self.dev.withdrawn.contains(&provider) && self.device_chat(from) == chat {
+            return Err(format!("This computer no longer offers {provider}."));
+        }
+        Ok(())
+    }
+
     pub(super) fn set_withdrawn_agents(&mut self, withdrawn: Vec<&'static str>) {
         if self.dev.withdrawn != withdrawn {
             self.dev.agents_sent.clear();

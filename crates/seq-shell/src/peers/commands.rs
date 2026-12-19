@@ -1431,6 +1431,8 @@ pub(crate) fn run_thread(
     folder: &Path,
 ) -> Result<i64, String> {
     let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
+    // Queued and restored requests can outlive the offer the sender saw.
+    peers.with_quiet(|m| m.check_device_offer(chat, &req.prompt.from_key, provider))?;
     let asked = req.place.thread.as_deref();
     if let Some(env) = req
         .envelope
