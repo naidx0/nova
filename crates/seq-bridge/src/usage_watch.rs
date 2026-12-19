@@ -923,6 +923,24 @@ fn check_reimport(old_path: &str, new_path: &str) {
         imported.id
     );
     assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
+
+    // The same spelling can point at a different profile after the original one moves.
+    let original = new.home.canonicalize().unwrap();
+    assert!(accounts.remove(&new.id).unwrap());
+    let replacement = home.join("replacement");
+    std::fs::create_dir_all(&replacement).unwrap();
+    let link = home.join(".claude");
+    std::fs::rename(&link, home.join("saved")).unwrap();
+    crate::files::tests::redirect_folder(&link, &replacement);
+    let next = accounts.add("claude", "New", None, true).unwrap();
+    let mut redirected = usage_set(&data, &home).unwrap();
+    redirected[0].home = original;
+    assert_eq!(
+        claim_imports(&data, &home, &redirected, &mut Vec::new(), &[]),
+        0
+    );
+    assert!(usage.events(0, Some(&next.id)).unwrap().is_empty());
+    assert_eq!(usage.events(0, Some(&new.id)).unwrap().len(), 1);
 }
 
 #[cfg(test)]
