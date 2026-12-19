@@ -435,7 +435,7 @@ for (const surface of ["details", "DM", "editor"]) {
 }
 
 test("running subagents stay accessible across steers while the lead thinks or runs a command", async () => {
-  const agents = ["Pricing", "Docs", "Finished"].map((title, i) => ({ id: String(i), title, running: i < 2 }));
+  const agents = ["Tests", "Docs", "Finished"].map((title, i) => ({ id: String(i), title, running: i < 2 }));
   const user = (id, body) => ({ id, role: "user", kind: "text", body, created_at: id * 1000 });
   const row = (id, event) => ({ id, role: "assistant", kind: event.type, body: JSON.stringify(event), created_at: id * 1000 });
   const props = { artifacts: [], open: vi.fn(), stopAgents: vi.fn(), stopAgent: vi.fn(), stopTurn: vi.fn() };
@@ -457,7 +457,7 @@ test("running subagents stay accessible across steers while the lead thinks or r
   await act(async () => action("Details").click());
   await act(() => vi.dynamicImportSettled());
   const dialog = document.querySelector(".backgroundWork");
-  expect([...dialog.querySelectorAll(".bgTitle")].map(el => el.textContent)).toEqual(["Pricing", "Docs"]);
+  expect([...dialog.querySelectorAll(".bgTitle")].map(el => el.textContent)).toEqual(["Tests", "Docs"]);
   expect([...dialog.querySelectorAll(".bgState")].map(el => el.textContent)).toEqual(["Running", "Running"]);
   await act(async () => [...dialog.querySelectorAll("button")].find(b => b.textContent === "Stop").click());
   expect(props.stopAgent).toHaveBeenCalledWith("0");
