@@ -1072,7 +1072,7 @@ test("dismissing Open With while handlers load cancels the chooser", async () =>
 });
 
 test.each([
-  ["missing", "File not found"], ["another computer", "On another computer"], ["script", ""],
+  ["File not found", "File not found"], ["another computer", "On another computer"], ["script", ""],
   ["Stored output is incomplete", "Saved copy is incomplete"], ["That holds secrets", "Protected file"],
 ])("the output menu disables unavailable actions for %s", async (problem, message) => {
   window.nova.outputAction = vi.fn();
