@@ -6342,6 +6342,9 @@ header .tb.actionsButton[data-state="failed"] > svg {
   box-shadow: var(--pop-shadow);
   font-size: var(--f13);
 }
+.connectToast button {
+  white-space: nowrap;
+}
 .connectToast p {
   color: var(--t2);
   font-size: var(--f12);

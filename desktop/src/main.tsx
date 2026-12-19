@@ -3037,12 +3037,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       })()}
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
-          <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
-          <p>Type the code {pending.name} shows</p>
           <div className="flex items-center gap-2">
-            <button onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
-            <Admit machine={pending} busy={link.busy} update={link.update} />
+            <Monitor /><b>{pending.name} wants to connect</b>
+            <button className="ml-auto" onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
           </div>
+          <p>Type the code {pending.name} shows</p>
+          <Admit machine={pending} busy={link.busy} update={link.update} />
         </section>
       )}
       {roomDialog && (

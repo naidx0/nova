@@ -244,7 +244,7 @@ export function Admit({ machine, busy, update }: {
     return update(connect.admit(machine.key, code)).catch(() => undefined);
   }}>
     <input name="code" required autoComplete="off" spellCheck={false} maxLength={40}
-      placeholder="Code shown on that computer" aria-label={"Code shown on " + machine.name} />
+      placeholder="Verification code" aria-label={"Code shown on " + machine.name} />
     <button className="primary" disabled={busy}>Admit</button>
   </form>;
 }

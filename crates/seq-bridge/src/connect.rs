@@ -91,7 +91,7 @@ fn standing(
     match (this, m.state, s.bound) {
         (true, MachineState::Revoked, _) => (
             Standing::Removed,
-            "This computer was removed from your account. Sign in again to ask to rejoin.".into(),
+            "This computer was removed from your account. Use another computer linked to your account.".into(),
         ),
         (false, MachineState::Revoked, _) => (
             Standing::Removed,
@@ -115,11 +115,11 @@ fn standing(
                         theirs.unwrap_or_default()
                     ),
                 ),
-                _ => (Standing::Online, format!("{name} is linked and answering.")),
+                _ => (Standing::Online, format!("{name} is linked to this computer.")),
             },
             Some(d) if d.linked => (
                 Standing::Offline,
-                format!("{name} is asleep, closed or off the network. Its threads stay readable here; sending waits until it is back."),
+                format!("You can read {name}’s threads here. Keep your draft and press Send when {name} is online."),
             ),
             _ => (
                 Standing::Connecting,

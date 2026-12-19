@@ -97,8 +97,8 @@ export function OfflineBanner({ host, name, seen, check, computers }: {
   return (
     <div className="hostOffline" role="status">
       <b>{(name || "The other computer") + " is offline"}</b>
-      <span>{(seen ? "Last seen " + seen + ". " : "") + "You can read this thread. Sending waits until " +
-        (name || "it") + " is back."}</span>
+      <span>{(seen ? "Last seen " + seen + ". " : "") + "You can read this thread. Keep your draft and press Send when " +
+        (name || "it") + " is online."}</span>
       <div className="hostOfflineActions">
         <button type="button" className="pill" onClick={check}>Check again</button>
         <button type="button" className="pill" onClick={computers}>Open Computers</button>

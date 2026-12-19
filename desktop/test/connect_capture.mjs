@@ -36,11 +36,11 @@ writeFileSync(join(world, "main.cjs"), `
     fingerprint: state === "Pending" && status !== "waiting" ? undefined : "3f2a 9c01 77de 0b4e 51aa c2f0", ...extra });
   const rows = [
     row("here", "Desk", "this", "Active", true, { reason: "You are using this computer." }),
-    row("birch", "Birch", "online", "Active", true, { reason: "Birch is linked and answering." }),
+    row("birch", "Birch", "online", "Active", true, { reason: "Birch is linked to this computer." }),
     row("elm", "Elm", "connecting", "Active", false, { reason: "Elm is allowed in your account. The link starts once the app is open on it." }),
     row("fir", "Fir", "allow", "Pending", false, { reason: "Type the code Fir shows, or allow it from Add a device." }),
     row("pine", "Pine", "offline", "Active", false, { seen_at: now - 2 * hour,
-      reason: "Pine is asleep, closed or off the network. Its threads stay readable here; sending waits until it is back." }),
+      reason: "You can read Pine’s threads here. Keep your draft and press Send when Pine is online." }),
     row("oak", "Oak", "update", "Active", true, { version: "0.3.2",
       reason: "Oak runs release 0.3.2, this computer runs 0.4.0. Update it so threads and previews keep working." }),
     row("ash", "Ash", "removed", "Revoked", false, { reason: "Ash was removed from your account and can no longer reach your threads." }),
@@ -116,6 +116,7 @@ try {
       const peer = page.locator(".connectCard").filter({ hasText: "Oak" });
       await peer.getByText("Test connection").click();
       await peer.getByText("Copy diagnostics").waitFor();
+      await peer.screenshot({ path: join(shots, "diagnostics-" + theme + ".png") });
       await app.evaluate(({ ipcMain }) => ipcMain.emit("close-peer"));
       await peer.getByText("Offline", { exact: true }).waitFor();
       assert.equal(await peer.getByText("Copy diagnostics").isVisible(), false, "drop the earlier online report");
@@ -140,6 +141,13 @@ try {
         }));
         assert.deepEqual(lines, [["Dismiss", 1], ["Admit", 1]], String(width));
         assert.ok(await toast.evaluate(el => el.scrollWidth <= el.clientWidth));
+        assert.ok(await toast.locator("input").evaluate(input => {
+          const style = getComputedStyle(input);
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = style.fontSize + " " + style.fontFamily;
+          return ctx.measureText(input.placeholder).width <=
+            input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        }), "the full code prompt fits");
       }
     } finally {
       await app.close();

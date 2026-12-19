@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { connect, label, reason, type ConnectPing } from "./api";
 // Loaded only from pages, so this import adds nothing to the launch chunk.
 import { rungName } from "./pages";
@@ -53,11 +53,10 @@ export function diagnostics(about: About, r: ConnectPing) {
     "Reachable: " + (r.reachable ? "yes" : "no"),
     "Path: " + path(r),
     r.rtt_ms != null && "Round trip: " + r.rtt_ms + " ms",
-    r.version && "Version: " + r.version,
-    r.os && "OS: " + r.os,
-    "Agent CLIs: " + (r.providers.length ? r.providers.join(", ") : "none"),
-    r.problem && "Problem: " + r.problem,
-    r.hint && "Hint: " + r.hint,
+    // Error text, hints and arbitrary peer strings stay off the clipboard.
+    r.version && /^v?\d+\.\d+\.\d+$/.test(r.version) && "Version: " + r.version,
+    r.os && ["macos", "windows", "linux"].includes(r.os) && "OS: " + r.os,
+    r.reachable && "Agent CLIs: " + r.providers.length,
   ].filter(Boolean).join("\n");
 }
 
@@ -88,7 +87,8 @@ export function TestConnection({ machine, about }: { machine: string; about?: Ab
   const [report, show] = useState<ConnectPing>();
   const [busy, setBusy] = useState(false);
   const [test] = useState(() => tester(show, setBusy));
-  useEffect(() => () => test.drop(), [machine, test]);
+  // Discard both completed and in-flight tests before painting a changed row.
+  useLayoutEffect(() => () => test.drop(), [machine, about?.name, about?.word, about?.reason, test]);
   return <>
     <div className="connectActions">
       <button className="pill" disabled={busy} onClick={() => test.run(machine)}>
