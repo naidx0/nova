@@ -515,7 +515,12 @@ async fn drive_inner(
     // several to stay ready).
     let service = tokio::select! {
         biased;
-        _ = &mut *stop => None,
+        _ = &mut *stop => {
+            *outcome = Outcome::Stopped;
+            session.close().await;
+            emit_exit(out, started, 0, true).await;
+            return text;
+        }
         s = host.service_start(&agent) => s,
     };
     let mut first = service
@@ -785,7 +790,8 @@ async fn drive_inner(
     let mut open = None;
     if keep.is_some()
         && matches!(outcome, Outcome::Finished)
-        && agent == tried[0]
+        // Resuming after a pause resets the candidate list, not the original session key.
+        && !took_over
         && !stop_requested(stop)
     {
         open = Some(session);
