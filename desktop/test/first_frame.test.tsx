@@ -1194,7 +1194,8 @@ test("an inline comparison follows the width of its frame and keeps the active c
     const engine = globalThis as any;
     const html = '<section class="grid2"><div><h4>Direct lookup</h4><p class="metric">276/276</p>' +
       '<label>Examples <input type="range" name="n" min="1" max="10" step="1" value="4"/></label></div>' +
-      '<div><h4>Ranked lookup</h4><p class="metric">272/276</p><p>Four places needed a second choice.</p></div></section>';
+      '<div><h4>Ranked lookup</h4><p class="metric">272/276</p><p>Four places needed a second choice.</p></div>' +
+      '<div><h4>Manual review</h4><p>All examples checked.</p></div></section>';
     engine.messages = [
       { id: 1, role: "user", kind: "text", body: "Compare the two runs" },
       { id: 2, role: "agent", kind: "widget", body: JSON.stringify({ type: "widget", kind: "inline",
@@ -1207,14 +1208,18 @@ test("an inline comparison follows the width of its frame and keeps the active c
   const frame = host.frameLocator("iframe");
   const slider = frame.getByRole("slider");
   await slider.press("ArrowRight");
-  for (const width of [680, 330, 680]) {
+  const inner = await (await host.locator("iframe").elementHandle())?.contentFrame();
+  assert.ok(inner);
+  for (const width of [680, 330, 680, 1200]) {
     await host.evaluate((el, w) => { el.style.width = w + "px"; }, width);
+    // On macOS the sandbox can still have the previous viewport after its host resizes.
+    await inner.waitForFunction(w => window.innerWidth === w, width, { polling: 25 });
     const layout = await frame.locator(".grid2").evaluate(el => {
-      const [a, b] = Array.from(el.children, c => c.getBoundingClientRect());
+      const [a, b, third] = Array.from(el.children, c => c.getBoundingClientRect());
       return { across: a.top === b.top && a.right < b.left, stacked: a.bottom < b.top && a.left === b.left,
-        fits: el.scrollWidth <= el.clientWidth };
+        fits: el.scrollWidth <= el.clientWidth, nextRow: third.top > b.bottom && third.left === a.left };
     });
-    assert.deepEqual(layout, { across: width === 680, stacked: width === 330, fits: true });
+    assert.deepEqual(layout, { across: width !== 330, stacked: width === 330, fits: true, nextRow: true });
     assert.equal(await slider.inputValue(), "5");
   }
 });
