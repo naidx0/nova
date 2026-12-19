@@ -518,6 +518,18 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
             .owner_mentions_thread(tid, target)
             .unwrap()
     });
+    // The chip is stored before the run registers. Only trust idle after seeing its reply.
+    let owner_replied = |view: &Value| {
+        view["messages"].as_array().unwrap().iter().any(|row| {
+            row["role"] == "agent" && row["body"].as_str().unwrap().contains("settle this")
+        })
+    };
+    wait(|| owner_replied(&snapshot()));
+    wait(|| snapshot()["run_id"].is_null());
+    seq_shell::rt::block_on(a.api.live.get().unwrap().close_thread_session(tid));
+    let view = snapshot();
+    assert!(view["run_id"].is_null(), "the owner turn is still running");
+    assert!(owner_replied(&view));
     stop(b);
     stop(a);
 }
