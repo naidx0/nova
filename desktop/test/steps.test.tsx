@@ -450,6 +450,11 @@ test("a finished turn with previews folds its commentary into the log, and shows
   const fence = "```html-live\n<p>chart</p>\n```";
   const drawn = workLog([turn[0], said("Looking."), ran("ls"), said(fence), ran("pwd"), said("Done.")], "");
   assert.deepEqual(drawn.reply, [fence, "Done."]);
+  const trailing = [turn[0], said(fence), ran("pwd"), said("Done."), ran("cleanup")];
+  const finished = workLog(trailing, "");
+  assert.deepEqual(finished.reply, [fence, "Done."], "an earlier visual cannot hide the last answer behind cleanup");
+  assert.ok(!finished.log.some((r) => typeof r !== "string" && r.text === "Done."));
+  assert.deepEqual(workLog(trailing, "", { active: true }).reply, [fence]);
   assert.ok(!drawn.log.some((r) => typeof r !== "string" && r.text === fence));
   assert.ok(drawn.log.some((r) => typeof r !== "string" && r.text === "Looking."));
 });
