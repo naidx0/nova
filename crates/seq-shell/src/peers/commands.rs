@@ -2247,7 +2247,6 @@ pub fn parse_code(raw: &str) -> R<seq_peer::code::Code> {
 }
 
 const RELAY_LIMIT: Duration = Duration::from_secs(8);
-const RELAY_RETRY: Duration = Duration::from_millis(150);
 
 /// `make` again while this computer is still reaching its relay, for up to 8 seconds: a code made before then would
 /// carry no relay to meet at.
@@ -2258,7 +2257,7 @@ pub fn wait_for_relay<T>(mut make: impl FnMut() -> R<T>) -> R<T> {
         if !matches!(&result, Err(e) if e == super::RELAY_WAIT) || start.elapsed() >= RELAY_LIMIT {
             return result;
         }
-        std::thread::sleep(RELAY_RETRY);
+        std::thread::sleep(Duration::from_millis(150));
     }
 }
 
@@ -2289,8 +2288,8 @@ pub async fn link_device(p: P<'_>, raw: String, submit: bool) -> R<Value> {
         while tokio::time::Instant::now() < deadline
             && p.with_quiet(|m| Ok(m.net.relays_on() && m.net.relay_hint() == 0))?
         {
-            tokio::time::sleep_until((tokio::time::Instant::now() + RELAY_RETRY).min(deadline))
-                .await;
+            let next = tokio::time::Instant::now() + Duration::from_millis(150);
+            tokio::time::sleep_until(next.min(deadline)).await;
         }
         p.with(|m| {
             if preview(m) != Some(device) {
