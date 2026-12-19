@@ -157,6 +157,7 @@ before(async () => {
     ipcMain.handle("connectLink", () => {});
     ipcMain.handle("saveImage", async () => {
       global.savingImage = true;
+      global.imageStarted?.();
       global.saves = (global.saves || 0) + 1;
       await global.imageGate;
       return "/studio/image.png";
@@ -1012,7 +1013,10 @@ async function sendingAttachments(t: TestContext, uploading = false) {
   await app.evaluate((_, hold) => {
     const engine = globalThis as any;
     engine.holdSend = true;
-    if (hold) engine.imageGate = new Promise(resolve => engine.releaseImage = resolve);
+    if (hold) {
+      engine.upload = new Promise(resolve => engine.imageStarted = resolve);
+      engine.imageGate = new Promise(resolve => engine.releaseImage = resolve);
+    }
   }, uploading);
   await box.fill("first @thr");
   await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
@@ -1020,8 +1024,10 @@ async function sendingAttachments(t: TestContext, uploading = false) {
   if (uploading) await attachPicture(pair, "second.png");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor();
-  if (uploading) assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
-  else {
+  if (uploading) {
+    await app.evaluate(() => (globalThis as any).upload);
+    assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
+  } else {
     await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
     assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
     assert.match(await app.evaluate(() => (globalThis as any).payload.text), /@thread:2 .*\n@\/studio\/image.png$/);
@@ -1058,6 +1064,19 @@ for (const boundary of ["account switch", "disconnect"]) for (const stage of ["s
     await app.evaluate(() => (globalThis as any).finish());
   });
 }
+
+test("Compose releases submitted attachments at account switch before the reply", async t => {
+  const pair = await sendingAttachments(t);
+  const { app, page, box } = pair;
+  await deliver(pair, switched);
+  await box.fill("other draft");
+  assert.equal(await page.locator(".threadChips button, .draftImages button").count(), 0);
+  await attachPicture(pair, "other.png");
+  await app.evaluate(() => (globalThis as any).finish(false));
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await box.inputValue(), "other draft");
+  assert.equal(await page.getByRole("button", { name: "Remove other.png" }).count(), 1);
+});
 
 test("Compose retries refused attachments and consumes only the submitted files", async t => {
   const pair = await sendingAttachments(t);
