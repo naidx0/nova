@@ -425,6 +425,41 @@ test("measuring history keeps the end pinned before the browser delivers scroll 
   expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
 });
 
+// A live turn keeps its work in view while the agent talks between steps: commentary streaming after a step used to
+// fold the whole run to "Worked for" until the next step began. Only a finished turn folds, and its last words show once.
+test("a live turn keeps its steps and words open while it talks, and folds once to Worked for with the reply shown once", async () => {
+  let id = 0;
+  const said = (delta) => ({ id: ++id, role: "assistant", kind: "text", body: JSON.stringify({ type: "text", delta }), created_at: id * 1000 });
+  const step = (label, target) => ({ id: ++id, role: "assistant", kind: "step", body: JSON.stringify({ type: "step", label, target }), created_at: id * 1000 });
+  const messages = [
+    { id: ++id, role: "user", kind: "text", body: "Fix the build", created_at: 0 },
+    said("Looking at the failing test first."),
+    step("Read", "src/build.rs"),
+    step("Read", "src/main.rs"),
+    step("Ran", "cargo test"),
+    said("The test expects the old name. Renaming it now."),
+  ];
+  const props = { changes: [], artifacts: [], open: vi.fn(), live: "" };
+  await act(async () => root.render(<Transcript {...props} messages={messages} working />));
+  const run = host.querySelector(".steps");
+  expect(run.classList.contains("live")).toBe(true);
+  expect(run.textContent).not.toMatch(/Worked for/);
+  expect(run.textContent).toMatch(/Looking at the failing test first\./);
+  expect(run.textContent).toMatch(/Read 2 files/);
+  expect(run.textContent).toMatch(/cargo test/);
+  expect(run.querySelector(".now")).toBeNull();
+  expect(host.querySelector(".working")?.textContent).toMatch(/Writing/);
+  const done = [...messages, step("Edited", "src/build.rs"), said("Renamed it; the build is green.")];
+  await act(async () => root.render(<Transcript {...props} messages={done} working={false} />));
+  const folded = host.querySelector(".steps");
+  expect(folded.classList.contains("live")).toBe(false);
+  expect(folded.querySelector(".head").textContent).toMatch(/^Worked for/);
+  expect(folded.querySelector(".head").getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent.split("Renamed it; the build is green.").length - 1).toBe(1);
+  expect(host.textContent).not.toMatch(/Looking at the failing test first/);
+  expect(host.querySelector(".working")).toBeNull();
+});
+
 test("an expanded prompt stays expanded when the next turn begins", async () => {
   const messages = [{ id: 1, role: "user", body: "long prompt ".repeat(80), created_at: 0 }];
   const props = { working: true, changes: [], artifacts: [], open: vi.fn(), live: "reply" };
