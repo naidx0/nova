@@ -730,7 +730,7 @@ fn desktop_profile_upgrade_only_repairs_the_matching_peer_name() {
             1,
         )
         .unwrap();
-        m.set_profile(old, "online", Some("Drawing"), None, 2)
+        m.set_profile(old, "available", Some("Drawing"), None, 2)
             .unwrap();
         let peers = Arc::new(PeersApp::on(m));
         let store = Mutex::new(Store::memory_db().unwrap());
