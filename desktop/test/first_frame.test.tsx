@@ -1230,8 +1230,9 @@ test("the project picker shows one row per repository and the computer step pick
   await setup.getByTitle("/work", { exact: true }).waitFor({ timeout: 3000 });
   await setup.locator("button").nth(1).click();
   const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
-  assert.deepEqual(await here.allTextContents(), ["This computer/studio", "This computer/work"]);
-  await here.first().click();
+  // Most recent first, as the choice itself starts there.
+  assert.deepEqual(await here.allTextContents(), ["This computer/work", "This computer/studio"]);
+  await here.last().click();
   await setup.getByTitle("/studio", { exact: true }).waitFor({ timeout: 3000 });
 });
 
