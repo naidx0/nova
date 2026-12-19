@@ -997,13 +997,13 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
   return { app, page, box, visit, finish, alerts };
 }
 
-async function attachPicture({ page, box }: Awaited<ReturnType<typeof threadPair>>) {
-  await box.evaluate(el => {
+async function attachPicture({ page, box }: Awaited<ReturnType<typeof threadPair>>, name = "image.png") {
+  await box.evaluate((el, filename) => {
     const data = new DataTransfer();
-    data.items.add(new File(["image"], "image.png", { type: "image/png" }));
+    data.items.add(new File(["image"], filename, { type: "image/png" }));
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
-  });
-  await page.getByRole("button", { name: "Remove image.png" }).waitFor();
+  }, name);
+  await page.getByRole("button", { name: "Remove " + name }).waitFor();
 }
 
 async function sendingAttachments(t: TestContext, uploading = false) {
@@ -1017,7 +1017,7 @@ async function sendingAttachments(t: TestContext, uploading = false) {
   await box.fill("first @thr");
   await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
   await attachPicture(pair);
-  if (uploading) await attachPicture(pair);
+  if (uploading) await attachPicture(pair, "second.png");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor();
   if (uploading) assert.equal(await app.evaluate(() => (globalThis as any).savingImage), true);
@@ -1071,12 +1071,13 @@ test("Compose retries refused attachments and consumes only the submitted files"
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
   await box.fill("next");
-  await attachPicture(pair);
+  await attachPicture(pair, "follow-up.png");
   await app.evaluate(() => (globalThis as any).finish());
   await page.locator(".composer .send:enabled").waitFor();
   assert.equal(await box.inputValue(), "next");
   assert.equal(await page.locator(".threadChips button").count(), 0);
   assert.equal(await page.locator(".draftImages button").count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Remove follow-up.png" }).count(), 1);
   await box.press("Enter");
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
   const sends = await app.evaluate(() => (globalThis as any).sends);
