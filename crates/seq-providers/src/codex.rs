@@ -393,7 +393,18 @@ impl Streamed {
             }
             "item/reasoning/summaryPartAdded" => (self.flush(item), true),
             "item/completed" => match params.pointer("/item/id").and_then(Value::as_str) {
-                Some(id) if self.ids.remove(id) => (self.flush(Some(id)), true),
+                Some(id) if self.ids.remove(id) => {
+                    let mut shown = self.flush(Some(id));
+                    // A message that declares its phase only now marks the words it streamed undeclared.
+                    let declared = params.pointer("/item/phase").and_then(TextPhase::of_wire);
+                    if let Some(phase) = declared.filter(|_| !self.phases.contains_key(id)) {
+                        shown.push(AgentEvent::Text {
+                            delta: String::new(),
+                            phase: Some(phase),
+                        });
+                    }
+                    (shown, true)
+                }
                 _ => (vec![], false),
             },
             "turn/completed" => {

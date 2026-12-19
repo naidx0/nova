@@ -229,7 +229,8 @@ unknown phase as undeclared (`sequence_core::TextPhase`). Sources:
 
 - Codex: `agentMessage.phase` on `item/started`, before the message's first delta; every
   `item/agentMessage/delta` of that `itemId` carries it, and a whole message that did not stream carries its own. A
-  legacy model's `null` is undeclared.
+  message whose phase comes only on its `item/completed` streamed undeclared, so it is marked then, with an empty text
+  event as Claude's words are (below). A legacy model's `null` is undeclared.
 - Claude Code declares none; its response's shape does. Words in a response that goes on to call a tool are
   `commentary`, said as the call's block starts (`content_block_start` of a `tool_use`, or the response's `message_delta`
   with `stop_reason` `tool_use`; whole lines: the call's line in the words' message); the words that end the turn are
