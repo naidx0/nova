@@ -1277,3 +1277,70 @@ test("Cancel is available while the review snapshot is still being read", async 
   expect(window.nova.call).toHaveBeenCalledWith("code_review.cancel", { thread: "17" });
   await act(async () => finish(review));
 });
+
+test("a live prose burst advances between deliveries without replaying history or delaying completion", async () => {
+  const frames = new Map();
+  let id = 0;
+  vi.stubGlobal("requestAnimationFrame", fn => { frames.set(++id, fn); return id; });
+  vi.stubGlobal("cancelAnimationFrame", key => frames.delete(key));
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const render = (text, streaming = true) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
+  const tick = async ms => {
+    const next = [...frames.values()];
+    frames.clear();
+    await act(async () => next.forEach(fn => fn(ms)));
+    return host.textContent;
+  };
+  const start = "These words are already on the screen.";
+  await render(start);
+  expect(host.textContent).toBe(start);
+  await render(start + " Now");
+  expect(host.textContent).toBe(start + " Now");
+  const line = start + " Now we can read the next few words as they arrive.";
+  const before = performance.now();
+  await render(line);
+  const first = host.textContent;
+  expect(first.length).toBeGreaterThan(start.length + 4);
+  expect(first.length).toBeLessThan(line.length);
+  const middle = await tick(before + 48);
+  expect(middle.startsWith(first)).toBe(true);
+  expect(middle.length).toBeGreaterThan(first.length);
+  expect(middle.length).toBeLessThan(line.length);
+  expect(await tick(before + 160)).toBe(line);
+  expect(frames.size).toBe(0);
+
+  const more = line + " Another group of words lands here.";
+  await render(more);
+  expect(host.textContent.length).toBeLessThan(more.length);
+  await render(more + " And another one follows right behind it.");
+  expect(host.textContent.startsWith(more)).toBe(true);
+  await render(more, false);
+  expect(host.textContent).toBe(more);
+  expect(frames.size).toBe(0);
+  expect(await tick(before + 1000)).toBe(more);
+});
+
+test("prose pacing respects motion preferences, replacement text and structured Markdown", async () => {
+  const render = (text) => act(async () => root.render(<Reply text={text} streaming inline />));
+  const first = "The";
+  const next = first + " first reply is already here.";
+  await render(first);
+  await render(next);
+  expect(host.textContent).toBe(next);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  document.documentElement.dataset.motion = "low";
+  try {
+    await render(next + " More text arrives in one piece.");
+    expect(host.textContent).toBe(next + " More text arrives in one piece.");
+  } finally {
+    delete document.documentElement.dataset.motion;
+  }
+  await render("Read");
+  await render("Read **all the linked words together**");
+  expect(host.querySelector("strong").textContent).toBe("all the linked words together");
+  await render("Different");
+  await render("Different words arrive in one big batch.");
+  await render("A replacement message is visible immediately.");
+  expect(host.textContent).toBe("A replacement message is visible immediately.");
+});
+
