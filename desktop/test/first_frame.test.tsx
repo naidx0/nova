@@ -81,7 +81,7 @@ before(async () => {
         if (op === "connect.signin_start") {
           r.starts.push(args.provider);
           if (r.refuse) throw Error("Sign-in refused");
-          return { provider: "github", attempt: String(r.starts.length), user_code: "ABCD-1234", interval: r.interval ?? 60, expires_in: 900 };
+          return { provider: "github", attempt: String(r.starts.length), user_code: "ABCD-1234", interval: r.starts.length === 1 ? r.interval ?? 60 : 60, expires_in: 900 };
         }
         if (op === "connect.signin_poll") {
           r.poll = args.attempt;
@@ -296,6 +296,7 @@ test("Connect cancels the exact GitHub poll on Cancel and on leaving Computers",
   await code.waitFor();
   assert.deepEqual(await state(), ["1", "1"]);
   await app.evaluate(() => (globalThis as any).registry.finish());
+  await code.waitFor();
   await page.getByTitle("Threads", { exact: true }).click();
   await sign.waitFor({ state: "detached" });
   assert.deepEqual(await state(), ["1", "2"]);

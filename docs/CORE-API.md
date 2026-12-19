@@ -5955,8 +5955,9 @@ the registry. Device and access credentials stay out of desktop responses.
 |---|---|---|
 | `connect.status` | `{}` | `ConnectStatus` |
 | `connect.auth` | `{}` | `{auth: ("github" \| "google" \| "email")[] \| "unset" \| null}` from `GET /health` without a session (`account::auth_methods`). With no account server, `"unset"` opens setup. A failed request or invalid response rejects the call and Connect offers **Retry**. Health must report `ok: true`. A named service must be `nova-connect` or `seq-idd`. Only one of those services without `auth` returns `null` and offers all three legacy methods. Otherwise Connect offers the known names in the order above. With `[]` it shows the remaining setup step (`GITHUB_CLIENT_ID` in the Worker's Settings, then Variables and Secrets) and **Check again**. A sign-in from the panel, profile menu or a connect link rechecks the methods before starting. |
-| `connect.signin_start` | `{provider:"github"}`, `{provider:"google"}` or `{provider:"email",email}` | provider plus GitHub `verification_uri,user_code,interval,expires_in`, Google `client_id`, or just the email provider |
-| `connect.signin_poll` | GitHub `{}`, Google `{credential}` (ID token), email `{code}` | `{pending:true,interval}` in seconds or `{pending:false,status:ConnectStatus}` |
+| `connect.signin_start` | `{provider:"github"}`, `{provider:"google"}` or `{provider:"email",email}` | provider plus GitHub `attempt,verification_uri,user_code,interval,expires_in`, Google `client_id`, or just the email provider |
+| `connect.signin_poll` | GitHub `{attempt}`, Google `{credential}` (ID token), email `{code}` | `{pending:true,interval}` in seconds or `{pending:false,status:ConnectStatus}` |
+| `connect.signin_cancel` | `{attempt}` from GitHub start (opaque string) | `null`. Cancel and leaving the panel retire that attempt only. A new start or sign-out also invalidates an outstanding GitHub poll. The bridge rejects stale replies before enrollment. Cancellation never signs out an enrolled account. |
 | `connect.machines` | `{}` | `ConnectMachine[]` |
 | `connect.admit` | `{key,code}`, `code` as typed from the new computer's screen | `ConnectStatus`; a code that is not that key's fingerprint is refused before the registry is asked |
 | `connect.revoke` | `{key}` | `ConnectStatus` after unlink and renewal of the sealed sync and environment sessions |

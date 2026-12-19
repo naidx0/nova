@@ -10,7 +10,7 @@ use seq_id::{attestation_message_v2, AttestPurpose, Attestation};
 pub use seq_id::{Machine, MachineState, Person};
 pub use seq_peer::id::Identity;
 use seq_peer::id::{self, KeyId, KeyVault, MACHINE_KEY_LABEL};
-use sequence_core::Store;
+use sequence_core::{sync::Mutex, Store};
 use std::io::{Read, Write};
 use std::process::Stdio;
 
@@ -1095,6 +1095,17 @@ impl Api {
 /// One in-memory login per authenticated bridge. The GitHub device grant stays here.
 #[derive(Default)]
 pub struct Login {
+    current: Mutex<Attempt>,
+}
+
+#[derive(Default)]
+struct Attempt {
+    github: Option<String>,
+    challenge: Option<Challenge>,
+}
+
+#[derive(Default)]
+struct Challenge {
     server: String,
     expires: i64,
     flow: Option<Flow>,
@@ -1109,7 +1120,7 @@ enum Flow {
     Email(String),
 }
 
-impl Login {
+impl Challenge {
     fn start(
         &mut self,
         http: &dyn IdHttp,
@@ -1299,24 +1310,75 @@ pub fn refresh(api: &Api) -> R<AccountStatus> {
 
 impl Login {
     pub fn signin_start(
-        &mut self,
+        &self,
         api: &Api,
         provider: &str,
         email: Option<&str>,
     ) -> R<serde_json::Value> {
-        self.start(
+        let mut current = self.current.lock().map_err(e)?;
+        *current = Attempt::default();
+        let mut challenge = Challenge::default();
+        let mut reply = challenge.start(
             &CurlId,
             &api.registry_read(base)?,
             provider,
             email,
             seq_id::now(),
-        )
+        )?;
+        if provider == "github" {
+            let id = getrandom::u64().map_err(e)?.to_string();
+            reply["attempt"] = serde_json::json!(id);
+            current.github = Some(id);
+        }
+        current.challenge = Some(challenge);
+        Ok(reply)
     }
-    pub fn signin_poll(&mut self, api: &Api, input: Option<&str>) -> R<Signin> {
+
+    /// A late Cancel cannot clear a retry. Sign-out retires any outstanding GitHub attempt.
+    pub fn cancel_github(&self, attempt: Option<&str>) -> R<()> {
+        let mut current = self.current.lock().map_err(e)?;
+        if current.github.is_some() && (attempt.is_none() || current.github.as_deref() == attempt) {
+            *current = Attempt::default();
+        }
+        Ok(())
+    }
+
+    pub fn signin_poll(&self, api: &Api, input: Option<&str>, attempt: Option<&str>) -> R<Signin> {
+        let mut current = self.current.lock().map_err(e)?;
+        let poll = |challenge: &mut Challenge| {
+            challenge.poll(&CurlId, &api.registry_read(base)?, input, seq_id::now())
+        };
+        let v = if let Some(id) = attempt {
+            if current.github.as_deref() != Some(id) {
+                return Err("Sign-in cancelled".into());
+            }
+            // Only this poll owns the grant. Cancel and retry can retire its id during the HTTP call.
+            let mut challenge = current.challenge.take().ok_or("Already polling")?;
+            drop(current);
+            let reply = poll(&mut challenge);
+            current = self.current.lock().map_err(e)?;
+            if current.github.as_deref() != Some(id) {
+                return Err("Sign-in cancelled".into());
+            }
+            current.challenge = Some(challenge);
+            reply?
+        } else {
+            if current.github.is_some() {
+                return Err("Missing sign-in attempt".into());
+            }
+            poll(current.challenge.as_mut().ok_or("Start sign-in first")?)?
+        };
+        if v["pending"] == true {
+            return Ok(Signin::Pending(v));
+        }
+        // Keep the decision and enrollment serialized with sign-out.
+        let challenge = current.challenge.take().ok_or("Start sign-in again")?;
+        current.github = None;
         api.registry_read(|store| {
-            let v = self.poll(&CurlId, &base(store)?, input, seq_id::now())?;
-            if v["pending"] == true {
-                return Ok(Signin::Pending(v));
+            if attempt.is_some()
+                && (challenge.server != base(store)? || seq_id::now() >= challenge.expires)
+            {
+                return Err("Start sign-in again".into());
             }
             enroll(
                 store,
@@ -2318,7 +2380,7 @@ pub(crate) mod tests {
                 ))
             }
         }
-        let mut login = Login::default();
+        let mut login = Challenge::default();
         let v = login
             .start(&Fake, "https://id.example.com", "github", None, 0)
             .unwrap();

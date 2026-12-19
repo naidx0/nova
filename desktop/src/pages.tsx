@@ -5833,13 +5833,20 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   // A Nova Connect another of the person's computers uses (account_url's found), until the person says Not now.
   const [passed, pass] = useState<string>();
   const generation = useRef(0);
-  useEffect(() => () => { generation.current++; }, []);
+  const github = useRef<string | undefined>(undefined);
+  function abandon() {
+    generation.current++;
+    const attempt = github.current;
+    github.current = undefined;
+    if (attempt) void connect.signin_cancel(attempt).catch(() => {});
+  }
+  useEffect(() => abandon, []);
   function chooseServer() {
     const id = ++generation.current;
     return () => id === generation.current;
   }
   function cancel() {
-    generation.current++;
+    abandon();
     set(undefined);
     wait(false);
     enter(false);
@@ -5849,10 +5856,11 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   }
   useEffect(() => {
     if (!challenge) return;
+    const id = generation.current;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     function stop(e: unknown) {
-      if (!active) return;
+      if (!active || id !== generation.current) return;
       cancel();
       fail(reason(e));
     }
@@ -5863,15 +5871,19 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       return () => { active = false; void window.nova.cancelGoogle(); };
     }
     if (challenge.provider !== "github") return;
+    const { attempt } = challenge;
     const expires = Date.now() + challenge.expires_in * 1000;
     function schedule(seconds: number) {
       timer = setTimeout(async () => {
         if (Date.now() >= expires) return stop("Code expired. Sign in again.");
         try {
-          const result = await connect.signin_poll();
-          if (!active) return;
+          const result = await connect.signin_poll({ attempt });
+          if (!active || id !== generation.current) return;
           if (result.pending) schedule(result.interval);
-          else link?.changed(result.status);
+          else {
+            github.current = undefined;
+            link?.changed(result.status);
+          }
         } catch (e) { stop(e); }
       }, Math.min(seconds * 1000, expires - Date.now()));
     }
@@ -5913,8 +5925,13 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
           return reload();
         }
         const next = await connect.signin_start(start);
-        if (id === generation.current) set(next);
-      } else {
+        if (id !== generation.current) {
+          if (next.provider === "github") void connect.signin_cancel(next.attempt).catch(() => {});
+          return;
+        }
+        if (next.provider === "github") github.current = next.attempt;
+        set(next);
+      } else if (code !== undefined) {
         const result = await connect.signin_poll({ code });
         if (id === generation.current && !result.pending) link?.changed(result.status);
       }

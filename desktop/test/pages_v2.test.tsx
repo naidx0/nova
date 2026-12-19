@@ -749,7 +749,7 @@ test("Connect offers three sign-ins, the headless command and a device challenge
   for (const name of ["Sign in with GitHub", "Google", "Email"])
     assert.ok(html.includes(name));
   const challenge = {
-    provider: "github" as const, verification_uri: "https://github.com/login/device",
+    provider: "github" as const, attempt: "first", verification_uri: "https://github.com/login/device",
     user_code: "ABCD-EFGH", interval: 5, expires_in: 60,
   };
   const code = renderToStaticMarkup(<pages.DeviceCode challenge={challenge} />);

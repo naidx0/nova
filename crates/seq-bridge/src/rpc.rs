@@ -180,7 +180,7 @@ pub fn dispatch(
         "connect.auth" | "connect.status" | "connect.machines" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
-        "connect.signin_start" | "connect.signin_poll" => {
+        "connect.signin_start" | "connect.signin_poll" | "connect.signin_cancel" => {
             crate::connect::dispatch(api, &connect, method, &p)?
         }
         "connect.admit" | "connect.revoke" => crate::connect::dispatch(api, &connect, method, &p)?,
@@ -921,6 +921,9 @@ pub fn dispatch(
         )?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
         _ => {
+            if method == "account_signout" {
+                connect.cancel_github()?;
+            }
             let result = crate::engine::dispatch(api, method, &p)?;
             if matches!(
                 method,
