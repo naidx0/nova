@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import { linkFace, formatOf } from "../src/link_face";
 import { ProjectFiles } from "../src/message";
-import Reply, { copyWritten } from "../src/markdown";
+import Reply, { copyWritten, FileCode } from "../src/markdown";
 
 const files = [
   "README.md",
@@ -158,6 +158,33 @@ test("formatting cannot hide the actual destination or turn folders into file ac
   for (const folder of ["drone-rl-3d", "drone-rl-3d/"]) {
     assert.match(html("[folder](" + folder + ")"), /data-mark="folder" aria-disabled="true"/);
   }
+});
+
+test("hover and focus reveal one exact destination until Escape, scrolling or unmount", () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const { window } = new JSDOM("<article></article>");
+  const doc = window.document;
+  const chip = FileCode({ text: "src/app.ts:42", files: { list: files, open() {} } });
+  doc.querySelector("article").innerHTML = renderToStaticMarkup(chip);
+  const button = doc.querySelector("button");
+  const dispose = chip.props.ref(button);
+  const tip = () => doc.querySelector('[role="tooltip"]');
+  assert.equal(tip(), null);
+  button.dispatchEvent(new window.MouseEvent("mouseenter"));
+  assert.equal(tip().textContent, "src/app.ts:42");
+  assert.equal(button.getAttribute("aria-describedby"), tip().id);
+  assert.equal(button.hasAttribute("title"), false);
+  window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.equal(tip(), null);
+  button.focus();
+  assert.equal(tip().textContent, "src/app.ts:42");
+  doc.dispatchEvent(new window.Event("scroll"));
+  assert.equal(tip(), null);
+  button.dispatchEvent(new window.MouseEvent("mouseenter"));
+  dispose();
+  assert.equal(tip(), null);
+  assert.equal(button.title, "src/app.ts:42");
+  window.close();
 });
 
 test("commands and addresses in code stay code, never links", () => {

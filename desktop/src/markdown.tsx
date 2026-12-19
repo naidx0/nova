@@ -47,6 +47,59 @@ function textOf(children: React.ReactNode): string {
   if (Array.isArray(children)) return children.map(textOf).join("");
   return isValidElement<React.PropsWithChildren>(children) ? textOf(children.props.children) : "";
 }
+
+// Keep the hint outside the transcript's clipped scroller. Only the active target needs layout.
+let dismissDestination: (() => void) | undefined;
+function destination(anchor: HTMLElement | null) {
+  if (!anchor) return;
+  const target = anchor;
+  let close: (() => void) | undefined;
+  function open() {
+    const label = target.title;
+    if (!label || close) return;
+    const doc = target.ownerDocument;
+    const view = doc.defaultView;
+    if (!view) return;
+    dismissDestination?.();
+    const tip = doc.createElement("div");
+    tip.id = "reply-destination";
+    tip.className = "linkDestination";
+    tip.setAttribute("role", "tooltip");
+    tip.textContent = label;
+    target.removeAttribute("title");
+    target.setAttribute("aria-describedby", tip.id);
+    doc.body.append(tip);
+    const box = target.getBoundingClientRect();
+    const gap = 8;
+    const x = (box.left + box.right - tip.offsetWidth) / 2;
+    tip.style.left = Math.max(gap, Math.min(x, view.innerWidth - tip.offsetWidth - gap)) + "px";
+    const below = box.bottom + gap;
+    const top = below + tip.offsetHeight + gap > view.innerHeight ? box.top - tip.offsetHeight - gap : below;
+    tip.style.top = Math.max(gap, top) + "px";
+    const events = new view.AbortController();
+    const { signal } = events;
+    close = () => {
+      events.abort();
+      tip.remove();
+      target.removeAttribute("aria-describedby");
+      if (!target.hasAttribute("title")) target.title = label;
+      dismissDestination = undefined;
+      close = undefined;
+    };
+    dismissDestination = close;
+    for (const name of ["mouseleave", "blur", "click"]) target.addEventListener(name, close, { signal });
+    view.addEventListener("scroll", close, { signal, capture: true });
+    view.addEventListener("resize", close, { signal });
+    view.addEventListener("keydown", e => { if (e.key === "Escape") close?.(); }, { signal });
+  }
+  target.addEventListener("mouseenter", open);
+  target.addEventListener("focus", open);
+  return () => {
+    close?.();
+    target.removeEventListener("mouseenter", open);
+    target.removeEventListener("focus", open);
+  };
+}
 // A link that names something wears its mark before its words: a GitHub page, a file by its format, a folder. Written
 // as its own address it reads as the short name (a pull request's number, `notes.md:12`) and copies as the address
 // (copyWritten). Words that hide the host it opens get that host beside them; a file the project cannot open is marked
@@ -67,7 +120,8 @@ function Link({ href = "", children }: React.PropsWithChildren<{ href?: string }
   return (
     <a
       href={href}
-      title={face?.missing ? "Not in this project: " + face.title : folder ? "Folder: " + face.title : face?.title ?? href}
+      ref={destination}
+      title={face?.title ?? href}
       className={face ? "mdLink" : undefined}
       data-mark={face?.mark}
       aria-disabled={disabled || undefined}
@@ -123,9 +177,11 @@ export function copyWritten(e: Pick<React.ClipboardEvent<HTMLElement>, "currentT
 export function FileCode({ text, files }: { text: string; files: ProjectFileList }) {
   const hit = resolveFileRef(text, files.list);
   if (!hit) return <code>{text}</code>;
-  const Mark = marks[formatOf(hit.path)];
+  const format = formatOf(hit.path);
+  const Mark = marks[format];
+  const path = hit.path + (hit.line ? ":" + hit.line : "");
   return (
-    <button type="button" className="fileRef" title={"Open " + hit.path} onClick={() => files.open(hit.path, hit.line)}>
+    <button type="button" className="fileRef" ref={destination} title={path} data-mark={format} onClick={() => files.open(hit.path, hit.line)}>
       <code><Mark className="chipMark" />{text}</code>
     </button>
   );

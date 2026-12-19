@@ -1944,25 +1944,29 @@ article .fileRef:hover > code {
   background: var(--s2);
   box-shadow: inset 0 0 0 1px var(--plan);
 }
-/* A link that names something wears a small mark of what it opens before its words: a GitHub page, a file by its
-   format, a folder. The mark takes the link's colour and keeps the first letter on its line; a chip's mark is quieter,
-   in the code's own ink. Keyboard focus shows the whole target, as hover's title does. */
-article .mdLink {
-  position: relative;
-}
+/* Only the mark identifies the format. Link and chip text keep their usual ink. */
+article [data-mark="github"] { --format-ink: var(--mark-azure); }
+article [data-mark="markdown"] { --format-ink: var(--mark-jade); }
+article [data-mark="code"] { --format-ink: var(--mark-cyan); }
+article [data-mark="table"] { --format-ink: var(--mark-moss); }
+article [data-mark="pdf"] { --format-ink: var(--mark-rose); }
+article [data-mark="image"] { --format-ink: var(--mark-violet); }
+article [data-mark="json"] { --format-ink: var(--mark-amber); }
+article [data-mark="notebook"] { --format-ink: var(--mark-ember); }
+article [data-mark="video"] { --format-ink: var(--mark-indigo); }
+article [data-mark="audio"] { --format-ink: var(--mark-rose); }
+article [data-mark="folder"] { --format-ink: var(--mark-amber); }
 article .mdHead {
   white-space: nowrap;
 }
 article .linkMark,
 article .chipMark {
+  color: var(--format-ink, var(--mark-slate));
   display: inline-block;
   width: 1em;
   height: 1em;
   margin-right: 0.25em;
   vertical-align: -0.125em;
-}
-article .chipMark {
-  color: var(--t3);
 }
 /* The host a link really opens, beside words that name another: it reads as the warning it is. */
 article .linkHost {
@@ -1977,14 +1981,13 @@ article .mdLink[aria-disabled="true"] {
   text-decoration-style: dotted;
   cursor: default;
 }
-article .mdLink:focus-visible::after {
-  content: attr(title);
-  position: absolute;
-  left: 0;
-  top: calc(100% + var(--space-4));
-  z-index: 5;
+.linkDestination {
+  position: fixed;
+  z-index: 80;
   width: max-content;
-  max-width: 420px;
+  max-width: min(60ch, calc(100vw - var(--space-16)));
+  max-height: calc(100vh - var(--space-16));
+  overflow: hidden;
   padding: var(--space-4) var(--space-8);
   border: 1px solid var(--line2);
   border-radius: var(--r-sm);
