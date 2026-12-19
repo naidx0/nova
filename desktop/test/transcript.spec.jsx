@@ -49,6 +49,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  queries.dispatch("offline");
+  queries.dispatch("online");
   window.nova.call.mockReset();
   host.remove();
   vi.restoreAllMocks();
@@ -201,6 +203,109 @@ test.each(["thread", "Control"])("an open device approval in %s retries only by 
   expect(refresh).toHaveBeenCalledOnce();
   expect(bridge).toHaveBeenCalledTimes(3);
   expect(bridge).toHaveBeenLastCalledWith("answer", { thread: "7", id: "device:ask", decision: "allow" });
+});
+
+function Decisions() {
+  const { data } = useQuery("home");
+  const [thread, open] = React.useState();
+  const refresh = () => queries.refresh(["home"]);
+  if (!data) return null;
+  if (!thread) return <Station page="Control" visible home={data} machines={[]} jobs={{ jobs: [] }}
+    refresh={refresh} go={(_, id) => open(id)} />;
+  return <>
+    <button onClick={() => open()}>Control</button>
+    {data.pending.filter(q => String(q.item.thread_id) === thread).map(q =>
+      <Approval key={q.item.id} question={q} refresh={refresh} />)}
+  </>;
+}
+
+const localHome = { pending: [request], workbench: { threads: [] }, channels: [], pilots: [], spaces: [], projects: [] };
+const review = () => host.querySelector(".approvalRow .wide").click();
+const answersSent = () => window.nova.call.mock.calls.filter(([name]) => name === "answer");
+
+test.each(["pending", "retained"])("Review cannot resubmit a %s Control decision", async phase => {
+  const attempt = Promise.withResolvers();
+  let unavailable = false;
+  window.nova.call.mockImplementation(async method => {
+    if (method === "answer") return attempt.promise;
+    if (method === "home" && unavailable) throw Error("Status unavailable");
+    if (method === "home") return localHome;
+  });
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  if (phase === "pending") {
+    await act(async () => review());
+    await act(async () => submit());
+    expect(answersSent()).toHaveLength(1);
+    expect(action("Approve").disabled).toBe(true);
+  }
+  unavailable = true;
+  await act(async () => attempt.resolve(true));
+  expect(queries.query("home").getSnapshot().error).toBe("Status unavailable");
+  if (phase === "retained") await act(async () => review());
+  await act(async () => submit());
+  expect(answersSent()).toHaveLength(1);
+  expect(action("Decline").disabled).toBe(true);
+  unavailable = false;
+  await act(async () => queries.refresh(["home"]));
+  expect(action("Approve").disabled).toBe(true);
+  await act(async () => action("Control").click());
+  expect(action("Deny").disabled).toBe(true);
+});
+
+test("a rejected Control decision unlocks Review for a manual retry", async () => {
+  const attempt = Promise.withResolvers();
+  window.nova.call.mockImplementation(async method => method === "answer" ? attempt.promise : localHome);
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  await act(async () => review());
+  expect(action("Approve").disabled).toBe(true);
+  await act(async () => attempt.reject(Error("Delivery failed")));
+  expect(host.querySelector('[role="alert"]').textContent).toBe("Delivery failed");
+  expect(action("Approve").disabled).toBe(false);
+  expect(answersSent()).toHaveLength(1);
+  window.nova.call.mockResolvedValueOnce(true);
+  await act(async () => action("Decline").click());
+  expect(answersSent()).toHaveLength(2);
+  expect(action("Approve").disabled).toBe(true);
+});
+
+test("Home clears a decision only when its own thread and question disappear", async () => {
+  const other = { item: { ...request.item, thread_id: 8 } };
+  let home = localHome;
+  window.nova.call.mockImplementation(async method => method === "answer" ? true : home);
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  expect(action("Approve").disabled).toBe(true);
+  home = { ...localHome, pending: [other] };
+  await act(async () => queries.refresh(["home"]));
+  expect(action("Approve").disabled).toBe(false);
+  home = localHome;
+  await act(async () => queries.refresh(["home"]));
+  expect(action("Approve").disabled).toBe(false);
+});
+
+test.each(["answer", "home"])("a late %s result cannot unlock a reused question in a new session", async phase => {
+  const old = Promise.withResolvers();
+  window.nova.call.mockImplementation(async method => method === "answer" ? old.promise : localHome);
+  await act(async () => root.render(<Decisions />));
+  await act(async () => action("Approve").click());
+  const check = Promise.withResolvers();
+  if (phase === "home") {
+    window.nova.call.mockReturnValueOnce(check.promise);
+    await act(async () => old.reject(Error("Old session")));
+    expect(window.nova.call.mock.calls.at(-1)[0]).toBe("home");
+  }
+  await act(async () => queries.dispatch("account://changed", { signed_in: true, person: { id: phase } }));
+  expect(action("Approve").disabled).toBe(false);
+  window.nova.call.mockResolvedValueOnce(true);
+  await act(async () => action("Approve").click());
+  expect(answersSent()).toHaveLength(2);
+  const count = window.nova.call.mock.calls.length;
+  await act(async () => phase === "answer" ? old.reject(Error("Old session")) : check.resolve(localHome));
+  expect(window.nova.call.mock.calls).toHaveLength(count);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(action("Deny").disabled).toBe(true);
 });
 
 test("the review picker offers only visible agents the engine can hold to reads", async () => {
