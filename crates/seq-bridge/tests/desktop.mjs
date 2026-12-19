@@ -742,6 +742,12 @@ test("a Codex turn's declared phases reach the page as it streams and stay with 
 
 test("adjacent Codex messages keep the final answer outside the log live and on reload", { timeout: 40000 }, async (t) => {
   const desktop = new URL("../../../desktop/package.json", import.meta.url);
+  const config = process.env.TSX_TSCONFIG_PATH;
+  process.env.TSX_TSCONFIG_PATH = fileURLToPath(new URL("tsconfig.json", desktop));
+  t.after(() => {
+    if (config === undefined) delete process.env.TSX_TSCONFIG_PATH;
+    else process.env.TSX_TSCONFIG_PATH = config;
+  });
   const tsx = createRequire(desktop)("tsx/cjs/api");
   const { QueryStore } = tsx.require("./src/queries.ts", fileURLToPath(desktop));
   const { workLog } = tsx.require("./src/message.tsx", fileURLToPath(desktop));
