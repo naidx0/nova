@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { Message, Steps, Log, WaitingOn, Working, liveGlyph, parseStep, tally, artifactsByTurn, turnReply, traceGroups, stepRows, waitingOn, workLog, liveVerb } from "../src/message";
-import { Menu, Item, ModePicker, currentMode, type Modes } from "../src/menu";
+import { Menu, Item, ModePicker, currentMode, modeForSend, type Modes } from "../src/menu";
 import { ModeGlyph, ProjectMark, patterns } from "../src/icons";
 
 const run = [
@@ -195,6 +195,21 @@ test("a permission mode is kept per provider and a new thread starts in it", () 
   assert.equal(currentMode(claude, { claude: "gone" })?.id, "bypassPermissions", "a mode the CLI dropped falls back");
   assert.equal(currentMode({ ...claude, selected: "default" }, { claude: "plan" }, "7")?.id, "default", "a thread keeps its own");
   assert.equal(currentMode(null, { claude: "plan" }), undefined, "a CLI without modes shows none");
+});
+
+test("discovering the current ACP mode is not a pick, but choosing that same mode is", () => {
+  const acp: Modes = {
+    provider: "gemini", selected: "code", default: "code",
+    modes: ["code", "ask"].map(id => ({ id, label: id, detail: "", kind: "other" })),
+  };
+  for (const access of [undefined, acp]) {
+    const send = (kept: Record<string, string>) =>
+      modeForSend(currentMode(access, kept, undefined, "gemini"), kept.gemini);
+    assert.equal(send({}), undefined);
+    assert.equal(send({ gemini: "code" }), "code");
+    assert.equal(send({ gemini: "ask" }), "ask");
+  }
+  assert.equal(modeForSend(currentMode(acp, { gemini: "gone" }), "gone"), undefined);
 });
 
 // Grok's Auto model is `auto`, a name the engine once resolved to another agent: a prompt to Grok then went out in

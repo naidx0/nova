@@ -69,7 +69,7 @@ import {
 import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { Menu, Item, currentMode, pointOf, under, type Mode, type Modes, type Point } from "./menu";
+import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
 import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
@@ -1596,7 +1596,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         effort,
         text: prompt,
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
-        permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
+        permission_mode: thread ? undefined : modeForSend(mode, prefs.modes[provider.id]),
       }).catch(err => {
         if (session.aborted) throw err;
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
