@@ -965,3 +965,33 @@ fn seen_marks_only_up_to_the_row_the_screen_showed() {
         (&json!(shown), &json!(1))
     );
 }
+
+#[cfg(test)]
+#[test]
+fn the_preview_lookup_can_select_a_side_thread_without_listing_it_in_the_sidebar() {
+    let (_dir, api) = test_api();
+    let (parent, child, uid) = {
+        let db = api.store.lock().unwrap();
+        let parent = db.create_thread("Parent", "codex", None).unwrap();
+        let child = db.create_thread("Side", "codex", Some(parent)).unwrap();
+        let room = db.room_by_thread_id(child).unwrap().unwrap();
+        (parent.to_string(), child.to_string(), room.room_uid)
+    };
+    let rows = |args| {
+        let mesh = dispatch(&api, "v2_mesh_threads", &args).unwrap();
+        mesh["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|p| p["threads"].as_array().unwrap().iter().cloned())
+            .collect::<Vec<_>>()
+    };
+    let sidebar = rows(json!({}));
+    assert_eq!(sidebar.len(), 1);
+    assert_eq!(sidebar[0]["thread_id"], parent);
+    let selected = rows(json!({"preview_thread":child}));
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0]["thread_id"], child);
+    assert_eq!(selected[0]["preview_uid"], uid);
+    assert!(rows(json!({"preview_thread":"999"})).is_empty());
+}
