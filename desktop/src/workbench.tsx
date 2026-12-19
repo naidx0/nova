@@ -58,7 +58,6 @@ import {
   said,
 } from "./api";
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
-import { FileRefresh } from "./message_base";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
 import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
@@ -665,7 +664,6 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
 }) {
   const host = useContext(Host);
   const copy = host && host.thread === scope.thread && !scope.session;
-  const fileRefresh = useContext(FileRefresh);
   const { data, error } = useQuery<string[]>(copy ? "" : via("files", scope), scope, rev);
   const [filter, search] = useState("");
   const [limit, show] = useState(300);
@@ -748,7 +746,7 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
                 : "Folder unavailable"}
             </div>
             {!hidden && host.online && host.folder && host.owner && (
-              <OwnerDevActions key={JSON.stringify([host.thread, host.owner, host.folder, fileRefresh])}
+              <OwnerDevActions key={JSON.stringify([host.thread, host.owner, host.folder])}
                 thread={host.thread} owner={host.owner} folder={host.folder} />
             )}
           </> : <>
