@@ -293,6 +293,8 @@ fn linked_conversations_keep_their_project_and_settlement_without_copying_empty_
             .unwrap();
         s.add_message(id, "user", "text", "check").unwrap();
         s.set_thread_settled(id, true, now_ms()).unwrap();
+        // An existing profile may have replayed the messages before joining a circle.
+        s.mem_rebuild().unwrap();
         (id, draft)
     };
     circle(&[&a, &b]);

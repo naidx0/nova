@@ -734,6 +734,15 @@ pub(crate) fn thread_pending_with(
     if !ready {
         return Ok(());
     }
+    mark_initial_threads(c)?;
+    let dirty: Vec<i64> = c
+        .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    log_thread_changes(c, dirty)
+}
+
+fn mark_initial_threads(c: &rusqlite::Connection) -> rusqlite::Result<()> {
     let backfilled = c
         .prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
         .exists([THREADS_BACKFILLED])?;
@@ -789,11 +798,7 @@ pub(crate) fn thread_pending_with(
             [THREADS_BACKFILLED],
         )?;
     }
-    let dirty: Vec<i64> = c
-        .prepare_cached("SELECT id FROM sync_threads_dirty ORDER BY id")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    log_thread_changes(c, dirty)
+    Ok(())
 }
 
 fn log_thread_changes(c: &rusqlite::Connection, dirty: Vec<i64>) -> rusqlite::Result<()> {
@@ -2567,18 +2572,13 @@ impl Store {
     /// Offer the state of this computer's conversations whose messages already travel. A draft
     /// stays dirty until its first message. A received copy never publishes itself as a local thread.
     pub fn log_linked_conversations(&self) -> Result<(), String> {
+        if self.auto_thread_backfill {
+            return Ok(());
+        }
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
-        let dirty = tx
-            .prepare_cached(
-                "SELECT d.id FROM sync_threads_dirty d
-                 JOIN threads t ON t.id=d.id WHERE t.imported IS NULL
-                 AND NOT EXISTS (SELECT 1 FROM sync_thread_owner o WHERE o.id=d.id)
-                 AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=d.id AND m.uid IS NOT NULL AND m.uid!='')
-                 ORDER BY d.id",
-            )
-            .and_then(|mut q| q.query_map([], |r| r.get(0))?.collect())
-            .map_err(db)?;
+        mark_initial_threads(&tx).map_err(db)?;
+        let dirty = crate::store::linked_conversations(&tx).map_err(db)?;
         log_thread_changes(&tx, dirty).map_err(db)?;
         tx.commit().map_err(db)
     }
