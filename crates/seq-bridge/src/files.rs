@@ -26,26 +26,35 @@ pub fn here(api: &Api, p: &Value) -> R<()> {
 
 /// The folder a thread this computer runs works in, else the chosen project; never one for a copy ([`here`]).
 pub fn folder(api: &Api, p: &Value) -> R<PathBuf> {
-    folder_and_project(api, p).map(|(folder, _)| folder)
+    if let Some(id) = p["thread"].as_str() {
+        let s = api.store.lock().map_err(e)?;
+        return remote::local_folder(&s, id.parse().map_err(e)?)?
+            .map(PathBuf::from)
+            .ok_or("Select a project first".into());
+    }
+    project(api, p).map(PathBuf::from)
 }
 
-/// [`folder`] and the project it belongs to: a thread's worktree belongs to the project it was made from.
-pub fn folder_and_project(api: &Api, p: &Value) -> R<(PathBuf, String)> {
-    let found = if let Some(id) = p["thread"].as_str() {
-        let id = id.parse::<i64>().map_err(e)?;
-        let s = api.store.lock().map_err(e)?;
-        let folder = remote::local_folder(&s, id)?;
-        let project = seq_shell::live::thread_project(&s, id).unwrap_or_default();
-        folder.map(|folder| (folder, project))
-    } else {
-        api.projects_list()?
-            .into_iter()
-            .find(|r| Some(&*r.path) == p["project"].as_str())
-            .map(|r| (r.path.clone(), r.path))
-    };
-    found
-        .map(|(folder, project)| (PathBuf::from(folder), project))
+fn project(api: &Api, p: &Value) -> R<String> {
+    api.projects_list()?
+        .into_iter()
+        .find(|r| Some(&*r.path) == p["project"].as_str())
+        .map(|r| r.path)
         .ok_or("Select a project first".into())
+}
+
+/// Resolve execution separately from file access. A thread always wins over a fallback project.
+pub fn command_scope(api: &Api, p: &Value) -> R<(PathBuf, String)> {
+    if !p["thread"].is_null() {
+        let id = p["thread"]
+            .as_str()
+            .ok_or("Invalid thread")?
+            .parse()
+            .map_err(e)?;
+        return remote::command_folder(api, id);
+    }
+    let path = project(api, p)?;
+    Ok((PathBuf::from(&path), path))
 }
 
 // Only an existing, listed skill can be edited. Resolve its location here, never

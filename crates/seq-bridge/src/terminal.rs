@@ -137,7 +137,7 @@ pub(crate) fn stream(mut reader: impl Read, id: &str, tx: Sender<Value>) {
 }
 
 fn open(api: &Api, p: &Value, id: String, tx: Sender<Value>) -> R<Session> {
-    let root = crate::files::folder(api, p)?;
+    let (root, _) = crate::files::command_scope(api, p)?;
     if !root.is_absolute() || !root.is_dir() {
         return Err("Project folder unavailable".into());
     }

@@ -6117,6 +6117,11 @@ refuse with "That thread runs on another computer: its folder is there, not here
 and names each file by its full path there. Nothing of a folder at the same
 path here is listed, run or written in its place.
 
+For `actions.list`, `actions.run`, `preview.detect`, `preview.run` and `terminal.open`, a thread pinned to a
+linked computer, a room hosted elsewhere or a remotely delegated side thread also refuses with `NOT_LOCAL`.
+A local checkout or a supplied `project` cannot override that placement. Clearing a pin restores local commands
+when the thread otherwise runs here.
+
 | Peer method (over the sealed `env` channel) | Args | Answer |
 |---|---|---|
 | `connect.thread_folder` | `{thread}`, portable uid | The owned, non-imported thread’s existing absolute worktree folder, else its project when there is no worktree. Missing or secret folders return null or refusal. Requires the same circle and admission as file reads. |

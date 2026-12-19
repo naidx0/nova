@@ -864,12 +864,12 @@ pub fn dispatch(api: &Api, method: &str, p: &Value) -> R<Value> {
     let id = || p["run"].as_u64().ok_or("Missing run");
     Ok(match method {
         "actions.list" => {
-            let (folder, project) = crate::files::folder_and_project(api, p)?;
+            let (folder, project) = crate::files::command_scope(api, p)?;
             usable(&folder)?;
             listing(&api.store, &folder, &project)
         }
         "actions.run" => {
-            let (folder, project) = crate::files::folder_and_project(api, p)?;
+            let (folder, project) = crate::files::command_scope(api, p)?;
             usable(&folder)?;
             let name = p["name"].as_str().ok_or("Missing name")?;
             let shown = (p["approve"] == true)
