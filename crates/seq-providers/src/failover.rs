@@ -8,6 +8,7 @@
 //! settle ([`Host::settle_open_tasks`]) and continued with their results ([`MAX_CONTINUE`] times at most).
 use crate::{AgentEvent, Decision, ExitTermination, Session};
 use async_trait::async_trait;
+use futures::StreamExt;
 use sequence_core::failover::{
     agent_label, is_limit_message, is_quota_notice, is_rate_limit_message, note_why, pick_next,
     reset_at, Candidate, Why,
@@ -1096,46 +1097,86 @@ async fn turn(
                 // answers or a full event queue can block that very reply.
                 let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
                 let mut overflow = false;
-                let mut replying = false;
-                {
-                    let approval = async {
+                let ask = |id: String, tool: String, input| {
+                    futures::future::abortable(async move {
                         let (decision, why) = host.approve_why(&tool, input).await;
-                        replying = true;
-                        let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                        (id, decision, why)
+                    })
+                };
+                let mut answers = futures::stream::FuturesUnordered::new();
+                let (answer, cancel) = ask(id.clone(), tool, input);
+                answers.push(answer);
+                let mut waiting = std::collections::HashMap::from([(id, cancel)]);
+                let mut bytes = queued_bytes;
+                let mut reply: Option<(String, Decision, Option<String>)> = None;
+                // The session has one writer. Keep draining events during each write, and let
+                // each outstanding question finish or be withdrawn by its own provider id.
+                'batch: while !waiting.is_empty() || reply.is_some() {
+                    let writing = reply.is_some();
+                    let current = reply.take();
+                    let send = async {
+                        if let Some((id, decision, why)) = current {
+                            let _ = s.respond_with(&id, decision, why.as_deref()).await;
+                        }
                     };
-                    tokio::pin!(approval);
+                    tokio::pin!(send);
                     loop {
                         tokio::select! {
                             biased;
-                            _ = &mut *stop => break,
-                            _ = &mut approval => break,
+                            _ = &mut *stop => break 'batch,
+                            _ = &mut send, if writing => break,
+                            Some(answer) = answers.next(), if !writing => {
+                                let Ok((id, decision, why)) = answer else { continue };
+                                waiting.remove(&id);
+                                reply = Some((id, decision, why));
+                                break;
+                            }
                             event = events.recv() => {
-                                // A persistent session can end a turn without closing its channel.
                                 turn_ended = matches!(event, None | Some(AgentEvent::Exit { .. } | AgentEvent::Done { .. }));
                                 if let Some(ev) = event {
                                     let size = crate::json_to_string(&ev).map_or(usize::MAX, |s| s.len());
-                                    if queued.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - queued_bytes {
+                                    if queued.len() + answers.len() >= DEFERRED_CAP || size > APPROVAL_QUEUE_BYTES - bytes {
                                         overflow = true;
-                                        break;
+                                        break 'batch;
+                                    }
+                                    bytes += size;
+                                    if let AgentEvent::Approval { id, tool, input, .. } = ev {
+                                        let (answer, cancel) = ask(id.clone(), tool, input);
+                                        if let Some(previous) = waiting.insert(id, cancel) {
+                                            previous.abort();
+                                        }
+                                        answers.push(answer);
+                                        continue;
+                                    }
+                                    if let AgentEvent::ApprovalResolved { id, .. } = &ev {
+                                        if let Some(cancel) = waiting.remove(id) {
+                                            cancel.abort();
+                                            if waiting.is_empty() && !writing {
+                                                break 'batch;
+                                            }
+                                            continue;
+                                        }
                                     }
                                     queued_bytes += size;
                                     queued.push_back((ev, size));
                                 }
                                 if turn_ended {
-                                    break;
+                                    break 'batch;
                                 }
                             }
                         }
                     }
                 }
+                drop(answers);
                 *s.events() = events;
                 if stop_requested(stop) {
                     *outcome = Outcome::Stopped;
-                    if !replying {
-                        let _ =
-                            tokio::time::timeout(INTERRUPT_GRACE, s.respond(&id, Decision::Deny))
-                                .await;
-                    }
+                    let _ = tokio::time::timeout(INTERRUPT_GRACE, async {
+                        for (id, _) in waiting {
+                            let _ = s.respond(&id, Decision::Deny).await;
+                        }
+                    })
+                    .await;
                     interrupt(s).await;
                     return End::Finished;
                 }

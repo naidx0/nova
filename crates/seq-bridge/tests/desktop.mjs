@@ -458,7 +458,12 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
   for (let i = 0; i < 100 && (await status()) !== "done"; i++) await delay(50);
   assert.equal(await status(), "done");
   const messages = (await call("detail", { thread })).messages;
-  const receipts = messages.filter((m) => m.role === "agent").map((m) => m.body).join("");
+  const events = messages.filter((m) => m.role === "agent").map((m) => JSON.parse(m.body));
+  const resolutions = events.filter((e) => e.type === "approval_resolved" && ids.includes(e.id));
+  assert.deepEqual(resolutions.map((e) => [e.id, e.decision]).sort(), [
+    [ids[0], "allow"], [ids[1], "deny"], [ids[2], "allow"], [ids[3], "deny"], [ids[4], "deny"],
+  ].sort());
+  const receipts = events.filter((e) => e.type === "text").map((e) => e.delta).join("");
   assert.match(receipts, /received ask-4 deny \[use a scratch folder\]/);
   assert.match(receipts, /received ask-3 deny \[(?!use a scratch folder)[^\]]+\]/);
   assert.match(receipts, /received ask-2 allow \[blue\]/);
