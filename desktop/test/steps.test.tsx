@@ -34,15 +34,28 @@ test("a finished run folds to how long it took and what it did", () => {
   assert.equal(tally(run.map(parseStep)), "Read 2 files, edited 1 file, ran 1 command");
 });
 
-test("a live run shows the step happening now, present tense, with older steps folded", () => {
+// Changed contract: a live run folded its older steps under a count and showed only the last two, so a person watching
+// lost what the agent had just done. While the turn runs every step it took stays in view, in order, with reads in a
+// row grouped as one line, and the step happening now under them; only a finished run folds.
+test("a live run shows every step it took, in order, and the step happening now, present tense", () => {
   const html = renderToStaticMarkup(<Steps rows={run} seconds={5} active />);
   assert.doesNotMatch(html, /Worked for/);
+  assert.doesNotMatch(html, /\d steps?</, "no count folds the older steps away");
   assert.match(html, /class="[^"]*\bnow\b[^"]*"/);
   assert.match(html, /<span class="verb shimmer">Running<\/span>/);
-  assert.match(html, /cargo test/);
-  assert.match(html, /Edited/);
-  assert.match(html, /2 steps/);
+  const at = ["Read 2 files", "crates/live.rs", "cargo test"].map((words) => html.indexOf(words));
+  assert.ok(at.every((n) => n >= 0), "every step is in view: " + at);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in the order it was taken");
   assert.equal((html.match(/shimmer/g) || []).length, 1);
+});
+
+test("while the reply streams, a live run keeps its steps open and draws no line for a step happening now", () => {
+  const html = renderToStaticMarkup(<Steps rows={run} seconds={5} active writing />);
+  assert.doesNotMatch(html, /Worked for/, "the run does not fold while the turn is still going");
+  assert.match(html, /cargo test/);
+  assert.match(html, /crates\/live\.rs/);
+  assert.doesNotMatch(html, /shimmer|class="step now"/, "the line under the reply carries the clock");
+  assert.equal(renderToStaticMarkup(<Steps rows={[]} seconds={0} active writing />), "", "a reply with no steps draws no run");
 });
 
 test("the same step twice is one row with a count", () => {
