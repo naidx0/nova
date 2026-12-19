@@ -767,11 +767,18 @@ exec "${cli}-fake" "$@"
   assert.ok(existsSync(probe));
   assert.equal((await call("thread", { thread })).row.status, "running");
   const start = Date.now();
+  await send("discard this edit", thread);
+  await send("cancel this row", thread);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  const [edited, removed] = await queue();
+  await call("queue_edit", { id: edited.id, text: "leave this queued" });
+  await call("queue_remove", { id: removed.id });
   await send("use the blue button", thread);
   writeFileSync(release, "");
   for (let i = 0; i < 150 && !turnPrompts(env).length; i++) await delay(50);
   t.diagnostic(`first stdin after steer in ${Date.now() - start} ms`);
   assert.match(turnPrompts(env)[0], /use the blue button/);
+  assert.deepEqual((await queue()).map(q => [q.id, q.text]), [[edited.id, "leave this queued"]]);
 });
 
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {

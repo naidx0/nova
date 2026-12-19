@@ -4,6 +4,7 @@
 //! ([`crate::store_actor::StoreActor`]): [`Api::sidebar_summary_snapshot`] and one read per detail.
 //! Works identically whether the customer has zero Pilots or many Pilots configured: no Pilot
 //! handles or mock records are ever hardcoded.
+use crate::live::Guard;
 use crate::peers::devices::DeviceRow;
 use crate::{Api, Events, R};
 use sequence_core::memlayers::project_repo;
@@ -1390,12 +1391,12 @@ impl Api {
 
     async fn drain_steers(weak: std::sync::Weak<Api>, tid: i64) {
         while let Some(api) = weak.upgrade() {
-            let live = api.live.get().unwrap();
+            let Some(live) = api.live.get() else { return };
             let done = live.tails_done.notified();
             tokio::pin!(done);
             done.as_mut().enable();
             let (row, req) = {
-                let mut steers = live.steers.lock().unwrap();
+                let mut steers = live.steers.guard();
                 let Some(next) = steers.get(&tid).and_then(|q| q.front()).cloned() else {
                     steers.remove(&tid);
                     return;
@@ -1419,12 +1420,9 @@ impl Api {
                 }
                 Ok(true) => {}
             }
-            live.steers
-                .lock()
-                .unwrap()
-                .get_mut(&tid)
-                .unwrap()
-                .pop_front();
+            if let Some(queue) = live.steers.guard().get_mut(&tid) {
+                queue.pop_front();
+            }
         }
     }
 
@@ -1523,7 +1521,7 @@ impl Api {
                     if working {
                         target = live.steer_target(tid);
                     }
-                    working || live.steers.lock().unwrap().contains_key(&tid)
+                    working || live.steers.guard().contains_key(&tid)
                 } else {
                     working
                 };
@@ -1687,9 +1685,12 @@ impl Api {
             (tid, agent, project, false)
         };
         if let (true, Some(request), Some(app)) = (is_working, desktop, &live_app) {
-            let live = app.live.get().unwrap();
+            let live = app
+                .live
+                .get()
+                .ok_or("A queued message needs a live thread.")?;
             let s = self.store.lock().map_err(crate::e)?;
-            let mut steers = live.steers.lock().unwrap();
+            let mut steers = live.steers.guard();
             let row = s.queue_add(tid, text).map_err(|e| e.message)?.id;
             let first = !steers.contains_key(&tid);
             let pending = steers.entry(tid).or_default();
