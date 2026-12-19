@@ -125,14 +125,16 @@ test("a copy shows only the owner's folder as text and drops it offline", async 
 });
 
 test("Files shows only the current owner's dev action count and never guesses zero", async () => {
-  const { Host } = await import("../src/message_base");
+  const { FileRefresh, Host } = await import("../src/message_base");
   const stale = Promise.withResolvers();
   window.nova.call.mockResolvedValueOnce(1).mockReturnValueOnce(stale.promise)
     .mockResolvedValueOnce(0).mockResolvedValueOnce(null).mockResolvedValueOnce(2);
   const show = (owner, rev, online = true) => act(async () => {
-    root.render(<Host.Provider value={{ thread: "77", online, folder: "/app", owner }}>
-      <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={rev} changes={[]} select={() => {}} hidden={false} />
-    </Host.Provider>);
+    root.render(<FileRefresh.Provider value={rev}>
+      <Host.Provider value={{ thread: "77", online, folder: "/app", owner }}>
+        <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={0} changes={[]} select={() => {}} hidden={false} />
+      </Host.Provider>
+    </FileRefresh.Provider>);
   });
   await show("studio", 1);
   expect(host.textContent).toContain("1 dev action running");
