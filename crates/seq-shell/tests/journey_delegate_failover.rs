@@ -1371,11 +1371,12 @@ async fn assert_pilot_dm_delegate(api: &Api, provider: &str, project: &Path) -> 
         &msgs,
         "start a coding thread for me under a Sonnet 5.5 subagent, call it tree drawing",
     );
+    // A local DM can also propose a routine. Only delegate starts a coding thread.
     assert!(
         turn_said(
             &msgs,
             turn,
-            "tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"
+            "tools=[\"await\", \"delegate\", \"routine_set\", \"teammate_memory\", \"workspace\"]"
         ),
         "the {provider} DM's actual harness tools: {msgs:?}"
     );
@@ -1494,11 +1495,12 @@ async fn a_pilot_dm_starts_the_named_child_thread_and_gets_its_result() {
         .find(|t| t.parent_id == Some(dm) && t.title == "tree drawing")
         .unwrap();
     wait_outcome(&api, child.id, "finished").await;
+    // A local DM can also propose a routine. Only delegate starts a coding thread.
     assert!(
         turn_said(
             &msgs,
             turn,
-            "tools=[\"await\", \"delegate\", \"teammate_memory\", \"workspace\"]"
+            "tools=[\"await\", \"delegate\", \"routine_set\", \"teammate_memory\", \"workspace\"]"
         ),
         "the DM lists the one work-start path: {msgs:?}"
     );

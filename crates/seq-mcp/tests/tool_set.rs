@@ -169,6 +169,7 @@ fn all() -> Caps {
         corpus: true,
         research: true,
         preview: true,
+        routine: false,
         actions: true,
         read_only: false,
     }
@@ -197,7 +198,6 @@ async fn the_tool_names_per_depth_are_pinned() {
         "inbox",
         "memory",
         "repo",
-        "routine_set",
         "run_read",
         "run_search",
         "show",

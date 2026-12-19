@@ -971,9 +971,13 @@ pub async fn serve_listener(
             };
             let mut hold = None;
             let out = match crate::json_from_str::<Value>(&line) {
-                // A cancelled tool closes its connection. Release the run lease and
-                // subscription on EOF or listener shutdown even if nobody answers.
-                Ok(v) if v["op"] == "wait_card" || v["op"] == "connector_elicit" => {
+                // Drop the pending question or subscription when its caller disconnects.
+                Ok(v)
+                    if matches!(
+                        v["op"].as_str(),
+                        Some("wait_card" | "connector_elicit" | "routine_set")
+                    ) =>
+                {
                     #[cfg(target_os = "macos")]
                     if v["op"] == "connector_elicit" {
                         prepare_connector_reply(&w);
