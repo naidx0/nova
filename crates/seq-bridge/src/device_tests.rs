@@ -1430,3 +1430,33 @@ fn desktop_profile_local_name_never_becomes_a_peer_name() {
     );
     stop(a);
 }
+
+#[test]
+fn desktop_profile_clear_restores_the_local_peer_choice_across_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
+    let boot = || {
+        let app = start(root.path(), &net, vault.clone(), "Aster");
+        call(&app, "devices_pair", json!({})).unwrap();
+        app
+    };
+    let a = boot();
+    a.api
+        .live
+        .get()
+        .unwrap()
+        .peers
+        .get()
+        .unwrap()
+        .with(|m| m.set_name("Willow", 1))
+        .unwrap();
+    save_name(&a, "River");
+    stop(a);
+    let a = boot();
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    let name = || peers.with(|m| Ok(m.me().name.clone())).unwrap();
+    assert_eq!(name(), "River");
+    choices(&a, json!({"profile":{}}));
+    assert_eq!(name(), "Willow");
+    stop(a);
+}

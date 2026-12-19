@@ -5168,3 +5168,22 @@ fn desktop_profile_clear_after_a_local_name_survives_replay() {
         json!({"key":"desktop.profile","patch":{"name":null}})
     );
 }
+
+#[test]
+fn desktop_profile_already_held_by_an_older_build_is_checked_before_relay() {
+    let s = Store::memory_db().unwrap();
+    s.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
+    let device = s.mem_device().unwrap();
+    let mut op = s.mem_ops_since(&device, 0).unwrap().remove(0);
+    op.body = r#"{"key":"desktop.profile","patch":{"name":"A/B","name":"River"}}"#.into();
+    op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
+    op.hash = super::oplog::op_hash(&op);
+    s.conn
+        .execute(
+            "UPDATE mem_ops SET body=?1,body_hash=?2,hash=?3 WHERE device=?4 AND seq=1",
+            (&op.body, &op.body_hash, &op.hash, &device),
+        )
+        .unwrap();
+    assert!(s.mem_ops_since(&device, 0).is_err());
+}
