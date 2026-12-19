@@ -13237,6 +13237,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        let local = replies[0].0;
         for (i, (id, uid)) in replies.into_iter().enumerate() {
             api.peers()
                 .unwrap()
@@ -13282,8 +13283,53 @@ mod tests {
                 use super::super::commands::vet_placed_open;
                 assert!(vet_placed_open(&desktop.store, id, &projects[i]).is_ok());
                 assert!(vet_placed_open(&desktop.store, id, &projects[1 - i]).is_err());
+                // Keep the same UID and folder. A pin or archive while waiting for a slot must still stop the run.
+                let pin = |value: &str| {
+                    desktop
+                        .store
+                        .lock()
+                        .unwrap()
+                        .set_kv(&run_on_key(id), value)
+                        .unwrap()
+                };
+                let archive = |yes| {
+                    desktop
+                        .store
+                        .lock()
+                        .unwrap()
+                        .set_archived(id, yes, sequence_core::store::ArchiveSource::Menu)
+                        .unwrap()
+                };
+                pin(&key);
+                let pinned = vet_placed_open(&desktop.store, id, &projects[i]);
+                pin("");
+                archive(true);
+                let archived = vet_placed_open(&desktop.store, id, &projects[i]);
+                archive(false);
+                assert!(
+                    pinned.is_err() && archived.is_err(),
+                    "pin {pinned:?}, archive {archived:?}"
+                );
+                assert!(vet_placed_open(&desktop.store, id, &projects[i]).is_ok());
             }
         }
+        // The owner's next ordinary turn clears the remote placement. A limit resume keeps it.
+        assert!(desktop.store.lock().unwrap().placed_run(local).unwrap());
+        crate::rt::block_on(desktop.run_agent(
+            local,
+            "continue locally".into(),
+            "claude".into(),
+            Mode::Ask,
+            None,
+            None,
+            Some(projects[0].display().to_string()),
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        assert!(!desktop.store.lock().unwrap().placed_run(local).unwrap());
     }
 
     #[test]
