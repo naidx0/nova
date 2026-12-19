@@ -1108,6 +1108,7 @@ for (const empty of [true, false]) {
     const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
     assert.ok(calls.includes("history.list"));
     assert.deepEqual(calls.filter(op => ["history.import", "provider_status_check_one", "accounts_connect", "models_refresh"].includes(op)), []);
+    await button("Claude").click();
     await button("Cancel").click();
     assert.equal(await page.locator(".providerCard").count(), 0);
     for (const name of ["Claude", "Codex"]) {
