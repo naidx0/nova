@@ -707,15 +707,21 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
   assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
 });
 
+// Chat naming also runs the fake CLI and includes the original request in its input.
+function turnPrompts(env) {
+  return existsSync(env.FAKE_PROMPT_LOG)
+    ? readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").filter(Boolean)
+      .map(line => JSON.parse(line).text).filter(text => !text.startsWith("Name this chat"))
+    : [];
+}
+
 test("rapid steers survive a long first follow-up in submission order", { timeout: 60000 }, async (t) => {
   const { call, project, env } = await chosenSession(t);
   const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
   const send = (text, thread_id) => call("send", {
     project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
   });
-  const received = () => existsSync(env.FAKE_PROMPT_LOG)
-    ? readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line).text)
-    : [];
+  const received = () => turnPrompts(env);
   const waitFor = async (count) => {
     for (let i = 0; i < 150 && received().length < count; i++) await delay(50);
     assert.equal(received().length, count);
@@ -763,9 +769,9 @@ exec "${cli}-fake" "$@"
   const start = Date.now();
   await send("use the blue button", thread);
   writeFileSync(release, "");
-  for (let i = 0; i < 150 && !existsSync(env.FAKE_PROMPT_LOG); i++) await delay(50);
+  for (let i = 0; i < 150 && !turnPrompts(env).length; i++) await delay(50);
   t.diagnostic(`first stdin after steer in ${Date.now() - start} ms`);
-  assert.match(JSON.parse(readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n")[0]).text, /use the blue button/);
+  assert.match(turnPrompts(env)[0], /use the blue button/);
 });
 
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
