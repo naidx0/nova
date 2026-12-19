@@ -7,6 +7,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { call, reason, type Data, type Panel, type DesktopRpc } from "./api";
 import { Host, Message, type PreviewRef } from "./message";
+import { FileRefresh } from "./message_base";
 import { blockPage, BlockView } from "./blocks";
 import { HOST_OFFLINE, openArtifact } from "./turn_files";
 import { Browser } from "./workbench";
@@ -425,6 +426,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   start?: "preview" | "source";
 }) {
   const kind = fileKind(path)!;
+  const fileRefresh = useContext(FileRefresh);
   const elsewhere = !!useContext(Host) || !!scope.session;
   const [mode, choose] = useState(start);
   const [visited, visit] = useState(start === "source");
@@ -446,7 +448,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     return () => {
       live = false;
     };
-  }, [given, path, scope.thread, scope.project, scope.session, elsewhere, rev]);
+  }, [given, path, scope.thread, scope.project, scope.session, elsewhere, rev, fileRefresh]);
   const now: Loaded | undefined = given ? { state: "ready", bytes: given } : loaded;
   const local = compact ? undefined : now?.local;
   const toggle = !binaryKind(kind) && (!compact || now?.state === "ready") && (

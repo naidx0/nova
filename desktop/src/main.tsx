@@ -120,6 +120,7 @@ export const Glyph = ({ id }: { id?: string }) => (Logo && id ? <Logo id={id.spl
 import {
   duration,
   Follow,
+  FileRefresh,
   ProjectFiles,
   type ProjectFileList,
   Host,
@@ -780,6 +781,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [localPick, choose] = useState<Data>(),
     [remotePick, chooseRemote] = useState<{ machine: string; pick: Data }>(),
     [rev, bump] = useState(0),
+    [fileRefresh, refreshFiles] = useState(0),
     [error, report] = useState("");
   // What the composer could not do with the draft: a line under it, in place, until the next edit.
   const [composerError, sayInComposer] = useState("");
@@ -1975,6 +1977,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     <ConnectContext.Provider value={link}>
     <Follow.Provider value={followLink}>
     <ProjectFiles.Provider value={projectFiles}>
+    <FileRefresh.Provider value={fileRefresh}>
     {/* A thread another computer runs: its pictures come from there. */}
     <Host.Provider value={threadHost}>
     <div
@@ -2359,6 +2362,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             onClick={() => {
               void link.refreshStatus();
               queries.refresh();
+              refreshFiles((n) => n + 1);
             }}
           >
             <RefreshCw />
@@ -3015,6 +3019,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       )}
     </div>
     </Host.Provider>
+    </FileRefresh.Provider>
     </ProjectFiles.Provider>
     </Follow.Provider>
     </ConnectContext.Provider>
