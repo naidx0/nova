@@ -158,6 +158,7 @@ export function Approval({
 }
 type TranscriptProps = {
   root?: string;
+  slotWaiting?: boolean;
   // The thread shown: its pasted pictures and changed pages are read from where it runs.
   thread?: string;
   // The thread's subagents, and how to stop the running ones: a turn waiting on them says so in its run.
@@ -323,12 +324,16 @@ export const Transcript = memo(function Transcript({
   artifacts,
   open,
   root,
+  slotWaiting,
   agents = [],
   stopAgents,
   stopAgent,
   stopTurn,
   thread,
 }: TranscriptProps) {
+  // A queued turn still has Stop, but none of its steps are running yet.
+  const waitingForSlot = working && slotWaiting && !room;
+  working = working && !waitingForSlot;
   const el = useRef<HTMLDivElement>(null);
   const restore = useRef(position?.id);
   const follow = useRef(restore.current == null);
@@ -506,6 +511,8 @@ export const Transcript = memo(function Transcript({
             stop={stopTurn}
             face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
+        ) : waitingForSlot ? (
+          <Working since={last?.[0]?.created_at} verb="Waiting for a free agent slot" />
         ) : working && (writing || conversation || !groups.length) && (
           <Working since={groups.at(-1)?.[0]?.created_at}
             verb={conversation ? "Working" : writing ? "Writing" : liveVerb(groups.at(-1) ?? [])} />

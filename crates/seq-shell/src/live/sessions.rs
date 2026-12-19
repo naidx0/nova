@@ -115,23 +115,28 @@ impl Live {
             }
         };
         let _ = self.store.guard().set_status(thread_id, "queued");
-        let _ = self.events.send(
-            "thread://agent_slot",
-            json!({"thread_id": thread_id, "running": slots.running(), "cap": slots.cap()}),
-        );
-        let _waiting = slots.waiting(thread_id);
+        let notify = || {
+            let _ = self.events.send(
+                "thread://agent_slot",
+                json!({"thread_id": thread_id, "running": slots.running(), "cap": slots.cap()}),
+            );
+        };
+        let waiting = slots.waiting(thread_id);
+        notify();
+        // Move the future into select so Stop drops its own waiting guard before the next read.
         let acquire = slots.acquire(thread_id, depth);
-        tokio::pin!(acquire);
         let result = if let Some(stop) = stop {
             tokio::select! {
                 biased;
                 _ = stop => Err(OPEN_STOPPED.to_string()),
-                slot = &mut acquire => Ok(slot),
+                slot = acquire => Ok(slot),
             }
         } else {
             Ok(acquire.await)
         };
+        drop(waiting);
         restore(self);
+        notify();
         result
     }
 
