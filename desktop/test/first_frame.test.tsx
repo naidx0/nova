@@ -1066,6 +1066,7 @@ test("one project uses the selected computer's matching checkout even with a slo
   const sent = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(sent.machine, "birch");
   assert.equal(sent.project, "D:/Work/checkout");
+  assert.equal(sent.project_remote, "github.com/team/atlas");
 });
 
 test("one project refuses a stale checkout when only a fork remains and keeps the draft", async t => {
@@ -1093,6 +1094,10 @@ test("one project offers each matching checkout and never offers an unrelated wo
   const row = page.getByRole("button", { name: "Birch", exact: true });
   await row.nth(1).waitFor({ timeout: 3000 });
   assert.deepEqual(await row.allTextContents(), ["BirchD:/Work/checkout", "Birch/work/second"]);
+  const menu = page.locator('.menu[aria-label="Computer"]');
+  await page.waitForFunction(() => document.querySelector('.menu[aria-label="Computer"]')?.getAnimations().length === 0);
+  const bottom = await setup.evaluate(el => el.getBoundingClientRect().bottom);
+  assert.ok(await menu.evaluate(el => el.getBoundingClientRect().top) >= bottom, "the menu leaves the heading and setup visible");
   await row.nth(1).click();
   await box.fill("first");
   await box.press("Enter");
