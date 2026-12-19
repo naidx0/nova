@@ -1216,8 +1216,10 @@ impl Api {
             .map_err(crate::e)?
             .thread_owner(thread_id)?;
         if let Some(owner) = owner {
-            self.online_thread_owner(&owner.device)?;
-            return self.peers()?.with(|m| m.stop_continuation(thread_id));
+            let computer = self.online_thread_owner(&owner.device)?;
+            return self
+                .peers()?
+                .with(|m| m.stop_continuation(thread_id, Some(&computer.key)));
         }
         self.runs.stop_thread(thread_id);
         // Stop also cancels a turn a usage limit left waiting for its reset.

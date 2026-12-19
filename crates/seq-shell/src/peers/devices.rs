@@ -4149,7 +4149,7 @@ impl Machine {
             .collect()
     }
 
-    pub(crate) fn stop_continuation(&mut self, thread: i64) -> R<()> {
+    pub(crate) fn stop_continuation(&mut self, thread: i64, owner: Option<&str>) -> R<()> {
         let Some(((chat, run), r)) = self
             .dev
             .runs
@@ -4158,9 +4158,10 @@ impl Machine {
         else {
             return Ok(());
         };
+        // A sync can correct the owner while a continuation on the previous computer is still open.
         self.request_device_stop(
             thread,
-            &r.key.to_hex(),
+            owner.unwrap_or(&r.key.to_hex()),
             &chat.clone(),
             &run.clone(),
             &r.message_id.clone(),

@@ -200,17 +200,16 @@ impl Live {
             }
         }
         if targets.is_empty() {
-            return self
-                .peers
-                .get()
-                .map_or(Ok(()), |peers| peers.with(|m| m.stop_continuation(thread)));
+            return self.peers.get().map_or(Ok(()), |peers| {
+                peers.with(|m| m.stop_continuation(thread, None))
+            });
         }
         let peers = self
             .peers
             .get()
             .ok_or("The linked computer cannot be reached.")?;
         peers.with(|m| {
-            let mut result = m.stop_continuation(thread);
+            let mut result = m.stop_continuation(thread, None);
             for r in targets {
                 let next = match r.binding {
                     Some(b) => m.request_device_stop(
