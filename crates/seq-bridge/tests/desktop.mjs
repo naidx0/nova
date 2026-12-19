@@ -400,7 +400,8 @@ test("a discovered effort reaches both the model preference and the launched CLI
   const cache = join(env.SEQUENCE_DATA, "models-cache.json");
   mkdirSync(env.SEQUENCE_DATA, { recursive: true });
   writeFileSync(cache, JSON.stringify({ providers: { claude: {
-    at_ms: Date.now(), version: null, models: [{ ...first, efforts: [...first.efforts, pick.effort] }, other],
+    at_ms: Date.now(), version: null, models: [{ ...first, efforts: [...first.efforts, pick.effort] }, other,
+      { ...first, id: "claude-flow-v2", efforts: [pick.effort], recommended: pick.effort }],
   } } }));
   assert.ok((await models())[0].efforts.includes(pick.effort));
   await assert.rejects(call("v2_set_model_effort", { ...pick, model: other.id }), /has no effort/);
@@ -425,6 +426,13 @@ test("a discovered effort reaches both the model preference and the launched CLI
   await call("message", { thread: dm, pilot: id, text: "Check the Pilot effort" });
   await waitForPilotReply(call, dm);
   assert.equal(launched().length, before + 1, "the saved Pilot launches with the same effort");
+  await call("pilot_defaults_set", { defaults: { sandbox: "auto" } });
+  assert.equal((await call("pilot_defaults_get")).sandbox, "auto");
+  const { id: second } = await call("pilot", { draft: { ...draft, name: "Birch", model: "claude-flow-v2" } });
+  const next = String((await call("dm", { id: second })).thread_id);
+  await call("message", { thread: next, pilot: second, text: "Check auto placement" });
+  await waitForPilotReply(call, next);
+  assert.equal(launched().length, before + 2, "auto on this computer preserves the advertised effort");
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {

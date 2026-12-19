@@ -14,7 +14,7 @@ async fn delegate_accepts_a_discovered_model_the_picker_can_show() {
     next.id = "claude-next".into();
     next.name = "Next 1".into();
     next.label = None;
-    next.efforts = vec!["low".into()];
+    next.efforts = vec!["low".into(), "Deep-v2".into()];
     let mut cache = seq_providers::models::Cache::default();
     cache.providers.insert(
         "claude".into(),
@@ -56,6 +56,25 @@ async fn delegate_accepts_a_discovered_model_the_picker_can_show() {
     let done = h.await_task(&caller, &id, 30_000).await.unwrap();
     assert_eq!(done.status, TaskStatus::Done, "{done:?}");
     assert_eq!(done.model.as_deref(), Some("Next 1"));
+    // A later message must use the same discovered effort as creation.
+    let task = DelegateArgs {
+        effort: Some("Deep-v2".into()),
+        ..task
+    };
+    let id = h.delegate(&caller, &task).await.unwrap();
+    let done = h.await_task(&caller, &id, 30_000).await.unwrap();
+    assert_eq!(done.status, TaskStatus::Done, "{done:?}");
+    let thread = sequence_core::team::task_thread(&id).unwrap();
+    assert_eq!(
+        sequence_core::team::asked_of(&live.store.lock().unwrap(), thread)
+            .1
+            .as_deref(),
+        Some("Deep-v2")
+    );
+    let again = h.thread_message(&caller, thread, "continue").await.unwrap();
+    assert_eq!(sequence_core::team::task_thread(&again), Some(thread));
+    let done = h.await_task(&caller, &again, 30_000).await.unwrap();
+    assert_eq!(done.status, TaskStatus::Done, "{done:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
