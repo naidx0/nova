@@ -1078,7 +1078,7 @@ for (const empty of [true, false]) {
   test(`first provider setup with ${empty ? "no" : "available"} history waits for a choice`, async t => {
     const { app, page, commit } = await open(t, "light");
     await commit();
-    await app.evaluate(noHistory => {
+    await app.evaluate((_, noHistory) => {
       const engine = globalThis as any;
       engine.fresh = true;
       engine.emptyScan = noHistory;
