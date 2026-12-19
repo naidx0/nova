@@ -1097,10 +1097,13 @@ async fn turn(
                 // answers or a full event queue can block that very reply.
                 let mut events = std::mem::replace(s.events(), mpsc::channel(1).1);
                 let mut overflow = false;
+                // Only the handoff to the writer waits. Keep polling every ask so an abort
+                // drops its hub registration even while another reply is blocked.
+                let writer = &tokio::sync::Mutex::new(());
                 let ask = |id: String, tool: String, input| {
                     futures::future::abortable(async move {
                         let (decision, why) = host.approve_why(&tool, input).await;
-                        (id, decision, why)
+                        (id, decision, why, writer.lock().await)
                     })
                 };
                 let mut answers = futures::stream::FuturesUnordered::new();
@@ -1108,14 +1111,14 @@ async fn turn(
                 answers.push(answer);
                 let mut waiting = std::collections::HashMap::from([(id, cancel)]);
                 let mut bytes = queued_bytes;
-                let mut reply: Option<(String, Decision, Option<String>)> = None;
+                let mut reply: Option<(String, Decision, Option<String>, _)> = None;
                 // The session has one writer. Keep draining events during each write, and let
                 // each outstanding question finish or be withdrawn by its own provider id.
                 'batch: while !waiting.is_empty() || reply.is_some() {
                     let writing = reply.is_some();
                     let current = reply.take();
                     let send = async {
-                        if let Some((id, decision, why)) = current {
+                        if let Some((id, decision, why, _guard)) = current {
                             let _ = s.respond_with(&id, decision, why.as_deref()).await;
                         }
                     };
@@ -1125,10 +1128,10 @@ async fn turn(
                             biased;
                             _ = &mut *stop => break 'batch,
                             _ = &mut send, if writing => break,
-                            Some(answer) = answers.next(), if !writing => {
-                                let Ok((id, decision, why)) = answer else { continue };
-                                waiting.remove(&id);
-                                reply = Some((id, decision, why));
+                            Some(answer) = answers.next() => {
+                                let Ok(ready) = answer else { continue };
+                                waiting.remove(&ready.0);
+                                reply = Some(ready);
                                 break;
                             }
                             event = events.recv() => {
@@ -1489,11 +1492,15 @@ mod timeout_send_tests {
 mod continuation_stop_tests {
     use super::*;
     use crate::AgentEvent;
+    use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::runs::TaskStatus;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use tokio::sync::Notify;
 
+    type Write = (String, Decision, Option<String>, oneshot::Sender<()>);
+
     struct BlockingContinuation {
+        writes: Option<mpsc::Sender<Write>>,
         events: mpsc::Receiver<AgentEvent>,
         continuation_started: std::sync::Arc<Notify>,
         prompts: AtomicUsize,
@@ -1523,6 +1530,22 @@ mod continuation_stop_tests {
             Ok(())
         }
         async fn respond(&mut self, _id: &str, _decision: Decision) -> crate::Result<()> {
+            Ok(())
+        }
+        async fn respond_with(
+            &mut self,
+            id: &str,
+            decision: Decision,
+            why: Option<&str>,
+        ) -> crate::Result<()> {
+            if let Some(writes) = &self.writes {
+                let (release, blocked) = oneshot::channel();
+                writes
+                    .send((id.into(), decision, why.map(str::to_owned), release))
+                    .await
+                    .unwrap();
+                blocked.await.unwrap();
+            }
             Ok(())
         }
         async fn fork(&mut self) -> crate::Result<String> {
@@ -1569,6 +1592,7 @@ mod continuation_stop_tests {
         let continuation_started = std::sync::Arc::new(Notify::new());
         let interrupted = std::sync::Arc::new(AtomicBool::new(false));
         let session = Box::new(BlockingContinuation {
+            writes: None,
             events: event_rx,
             continuation_started: continuation_started.clone(),
             prompts: AtomicUsize::new(0),
@@ -1637,6 +1661,107 @@ mod continuation_stop_tests {
         }
     }
 
+    #[async_trait]
+    impl Host for ApprovalHub {
+        async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String> {
+            SettlingHost.open(agent, program).await
+        }
+        async fn approve(&self, tool: &str, input: Value) -> Decision {
+            self.request("run", tool, input).await
+        }
+        async fn approve_why(&self, tool: &str, input: Value) -> (Decision, Option<String>) {
+            self.request_driver("run", tool, input).await
+        }
+        fn account_id(&self, agent: &str) -> String {
+            agent.into()
+        }
+        async fn candidates(&self, _current: &str) -> Vec<Candidate> {
+            vec![]
+        }
+    }
+
+    #[tokio::test]
+    async fn withdrawal_during_a_blocked_reply_rejects_late_answers() {
+        let (hub, mut asks) = ApprovalHub::new(Mode::Ask);
+        hub.set_run_mode("run", Mode::Ask);
+        let (tx, events) = mpsc::channel(4);
+        let (writes, mut replies) = mpsc::channel(4);
+        let session = Box::new(BlockingContinuation {
+            writes: Some(writes),
+            events,
+            continuation_started: Default::default(),
+            prompts: AtomicUsize::new(0),
+            interrupted: Default::default(),
+        });
+        let (out, _rows) = mpsc::channel(16);
+        let (_stop, mut stop) = oneshot::channel();
+        let run = drive_outcome(&*hub, session, "agent", "initial", None, &out, &mut stop);
+        tokio::pin!(run);
+        let question = |id: &str| AgentEvent::Approval {
+            id: id.into(),
+            label: "Which folder?".into(),
+            tool: "AskUserQuestion".into(),
+            input: serde_json::json!({"questions":[{"question":"Which folder?"}]}),
+        };
+        tx.try_send(question("a")).unwrap();
+        tx.try_send(question("b")).unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        let a = asks.try_recv().unwrap();
+        let b = asks.try_recv().unwrap();
+        assert!(hub.decline_with_reason(&a.id, "skip a"));
+        assert!(futures::poll!(&mut run).is_pending());
+        let (id, decision, why, release) = replies.try_recv().unwrap();
+        assert_eq!(
+            (id.as_str(), decision, why.as_deref()),
+            ("a", Decision::Deny, Some("skip a"))
+        );
+
+        tx.try_send(AgentEvent::ApprovalResolved {
+            id: "b".into(),
+            decision: Decision::Deny,
+        })
+        .unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        assert_eq!(tx.capacity(), tx.max_capacity());
+        let pending = hub.pending_ids();
+        let late = hub.decline_with_reason(&b.id, "too late");
+        assert_eq!((pending, late), (vec![], false));
+
+        // Even an answered question can be withdrawn before its write starts.
+        tx.try_send(question("withdrawn")).unwrap();
+        tx.try_send(question("c")).unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        let withdrawn = asks.try_recv().unwrap();
+        let c = asks.try_recv().unwrap();
+        assert!(hub.respond(&withdrawn.id, Decision::Allow));
+        assert!(futures::poll!(&mut run).is_pending());
+        tx.try_send(AgentEvent::ApprovalResolved {
+            id: "withdrawn".into(),
+            decision: Decision::Deny,
+        })
+        .unwrap();
+        assert!(hub.decline_with_reason(&c.id, "skip c"));
+        assert!(futures::poll!(&mut run).is_pending());
+        assert!(replies.is_empty());
+        release.send(()).unwrap();
+        assert!(futures::poll!(&mut run).is_pending());
+        let (id, decision, why, release) = replies.try_recv().unwrap();
+        assert_eq!(
+            (id.as_str(), decision, why.as_deref()),
+            ("c", Decision::Deny, Some("skip c"))
+        );
+        release.send(()).unwrap();
+        tx.try_send(AgentEvent::Done {
+            summary: String::new(),
+        })
+        .unwrap();
+        assert_eq!(
+            futures::poll!(&mut run),
+            std::task::Poll::Ready((String::new(), Outcome::Finished))
+        );
+        assert!(replies.is_empty());
+    }
+
     enum ApprovalEnd {
         Exit,
         FailedTurn,
@@ -1648,6 +1773,7 @@ mod continuation_stop_tests {
     async fn ended_during_approval(end: ApprovalEnd) {
         let (tx, events) = mpsc::channel(4);
         let session = Box::new(BlockingContinuation {
+            writes: None,
             events,
             continuation_started: Default::default(),
             prompts: AtomicUsize::new(0),
