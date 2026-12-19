@@ -317,6 +317,27 @@ test("steps, settlement, accounts, devices and usage reach just their subscriber
   await check("home", "detail/1");
 });
 
+test("a linked computer's question arriving, answered or withdrawn reloads Home at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { store, watch, reads } = fixture();
+  for (const m of ["home", "machines"]) watch(m);
+  watch("detail", "1");
+  await tick();
+  reads.length = 0;
+  // Control: another peers event leaves Home alone.
+  store.dispatch("peers://status", {});
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.ok(!reads.includes("home"), reads.join());
+  reads.length = 0;
+  store.dispatch("peers://device_question", { chat_id: "dev-1", run: "r1" });
+  await tick();
+  assert.deepEqual(reads.splice(0), ["home"], "no timer: an approval is urgent");
+  t.mock.timers.tick(2000);
+  await tick();
+  assert.deepEqual(reads.splice(0).sort(), ["machines"]);
+});
+
 test("slow approval reads publish during continuous background writes, with one trailing read", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { store, answers } = delayed();

@@ -204,14 +204,6 @@ pub fn start_with(
     match Machine::open(dir, vault, name, factory, now_ms()) {
         Ok(mut m) => {
             m.set_runner(true);
-            // A link's chat offers the agent CLIs this computer has (17d).
-            m.set_device_agents(
-                ["claude", "codex", "gemini", "opencode", "cursor"]
-                    .iter()
-                    .filter(|a| crate::live::program_for(a).is_some())
-                    .map(|a| (a.to_string(), a.to_string(), a.to_string()))
-                    .collect(),
-            );
             m.set_home(home);
             m.set_attachments(Some(crate::live::data_dir().join("attachments")));
             m.set_device_frames(Some(crate::computer::frames_dir(&crate::live::data_dir())));
@@ -222,6 +214,21 @@ pub fn start_with(
         }
         Err(e) => PeersApp::off(&e),
     }
+}
+
+/// A link's chat offers the agent CLIs `live` detected on this computer (17d), the list its runs start from: an engine
+/// given its CLIs (a test's fakes) offers those, never whatever else is on PATH.
+pub fn offer_detected_agents(live: &crate::live::Live, peers: &PeersApp) {
+    let kinds = live.cli_kinds();
+    let agents = ["claude", "codex", "gemini", "opencode", "cursor"]
+        .into_iter()
+        .filter(|a| kinds.iter().any(|k| k == a))
+        .map(|a| (a.to_string(), a.to_string(), a.to_string()))
+        .collect();
+    let _ = peers.with(|m| {
+        m.set_device_agents(agents);
+        Ok(())
+    });
 }
 
 /// Time as the peer pump waits on it: real wall time in the app, a fake clock in tests.

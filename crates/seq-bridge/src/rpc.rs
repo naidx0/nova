@@ -208,6 +208,15 @@ pub fn dispatch(
                     let once = api.approval_terms(q.id()).and_then(|terms| terms.once);
                     json!({"item":item,"fields":fields,"vendor":vendor,"once":once})
                 })
+                // A linked computer's question waits here too (B2), answered through `answer` with Approve or Deny.
+                .chain(api.device_questions().iter().map(|q| {
+                    json!({
+                        "item":{"id":q.waiting().id,"thread_id":q.thread_id,"label":q.label,"tool":"device","input":null},
+                        "fields":null,"vendor":false,
+                        "once":format!("Asked on {}. Your answer covers this request only.", q.name),
+                        "device":{"key":q.key,"name":q.name}
+                    })
+                }))
                 .collect::<Vec<_>>();
             let snap = api.sidebar_summary_snapshot();
             let mut workbench = json!(&*api.v2_workbench_snapshot()?);
@@ -441,6 +450,10 @@ pub fn dispatch(
         "answer" => {
             let tid = id()?;
             let key = s("id")?;
+            if key.starts_with("device:") {
+                api.device_question_answer_in(tid, &key, &s("decision")?)?;
+                return Ok(json!(true));
+            }
             let q = api
                 .approvals_pending()
                 .into_iter()
