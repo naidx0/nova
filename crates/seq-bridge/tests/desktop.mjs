@@ -409,11 +409,22 @@ test("a discovered effort reaches both the model preference and the launched CLI
     if ((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text")) break;
     await delay(100);
   }
-  const launches = readFileSync(env.FAKE_SPAWN_LOG, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.ok(launches.some(({ argv }) => argv.some((arg, i) => arg === "--effort" && argv[i + 1] === pick.effort)),
-    "the CLI must receive the exact effort offered by this model");
+  const launched = () => readFileSync(env.FAKE_SPAWN_LOG, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(({ argv }) => argv.some((arg, i) => arg === "--effort" && argv[i + 1] === pick.effort));
+  assert.ok(launched().length, "the CLI must receive the exact effort offered by this model");
+  assert.ok((await call("detail", { thread })).messages.some(m => m.role === "agent" && m.kind === "text"),
+    "the CLI must answer the thread");
   await call("v2_set_model_effort", pick);
   assert.equal((await call("models")).defaults.efforts["claude/" + first.id], pick.effort);
+
+  const draft = { name: "Finch", agent: pick.provider, model: pick.model, effort: pick.effort };
+  await assert.rejects(call("pilot", { draft: { ...draft, model: other.id } }), /effort/);
+  const { id } = await call("pilot", { draft });
+  const dm = String((await call("dm", { id })).thread_id);
+  const before = launched().length;
+  await call("message", { thread: dm, pilot: id, text: "Check the Pilot effort" });
+  await waitForPilotReply(call, dm);
+  assert.equal(launched().length, before + 1, "the saved Pilot launches with the same effort");
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {
