@@ -3089,6 +3089,8 @@ impl Machine {
                 again: false,
                 joins,
             });
+            // Let the maker in now, not at the next pump: its yes can come first, and its dial is the only one.
+            self.sync_links();
             return true;
         }
         false

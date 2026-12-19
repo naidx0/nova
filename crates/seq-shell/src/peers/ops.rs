@@ -3157,6 +3157,41 @@ mod tests {
         assert_eq!(t.b.waits(), 0, "nothing waits after the yes");
     }
 
+    /// A yes that comes before the joiner's machine has run once since it began to wait still reaches it at once: the
+    /// maker's dial on its yes used to be refused (the joiner let the maker in only at its next pump), nothing dialled
+    /// again, and the person sat waiting for the 30 s re-ask.
+    #[test]
+    fn a_rooms_yes_before_the_joiner_runs_again_reaches_it_at_once() {
+        let net = MemNetwork::new();
+        let mut t = Two {
+            a: machine(&net, "Alex"),
+            b: machine(&net, "Bo"),
+            now: T0,
+            ea: vec![],
+            eb: vec![],
+        };
+        t.a.acknowledge(T0).unwrap();
+        t.b.acknowledge(T0).unwrap();
+        let chat = sequence_core::rooms::shared_session(
+            &t.a.key().to_hex(),
+            "00000000-0000-7000-8000-000000000000",
+        );
+        t.a.host_chat(&chat, "Planning", None, &[], Mode::Ask, None, T0)
+            .unwrap();
+        let (_, request) = request_room(&mut t, &chat);
+        let yes_at = t.now;
+        t.a.approve_join(&request, true, yes_at).unwrap();
+        t.a.pump(yes_at).unwrap();
+        t.until("Bo is in the room", |t| {
+            t.b.chat_status(&chat).is_ok_and(|s| s["link"] == "online")
+        });
+        assert!(
+            t.now - yes_at < 2_000,
+            "Bo joined {} ms after the yes, not at once",
+            t.now - yes_at
+        );
+    }
+
     /// The maker invites the friend into a chat the moment it says yes, before the friend has heard it (the two
     /// friends check does): the invitation still reaches the friend. What the maker sent while the friend did not yet
     /// count it as one is sent again once it does.
