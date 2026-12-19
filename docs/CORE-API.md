@@ -220,6 +220,39 @@ is Stop. Enter submits or queues; Shift+Enter inserts a newline. The reference s
 
 Storage schema 20 adds a nullable `remote_tasks.terminal_outcome`. New linked-computer receipts preserve completed, failed, and stopped identity so repeated matching receipts remain idempotent and conflicting terminal outcomes are rejected. Legacy rows retain a null outcome and their prior coarse state. Stopped remote child threads have status `stopped` (their own status, never `done` or `failed`), while their stored turn outcome remains `stopped` and their coarse remote state remains `failed`. A local side thread that was stopped (its own Stop, its lead's, `v2_stop_subagent` or `v2_stop_thread`) ends `stopped` too, and so does a top-level thread the person stops: a turn whose `exit` carries `termination: stopped` stores its thread `stopped` (`Store::record_event`, `record_run_event_id`), never `done`; a group member's stopped turn and a `seqd brief` run that was stopped do the same. A stopped thread is neither finished nor failed: Home's `recent` lists it as `stopped`, `done_today` and a workspace's `completed` do not count it (its spend and tokens still count), a merge it left waits in `merges`, a timed resume on it lapses (`turns_due`), and `seqd run` does not retry it. Its lead's `await` reads it as `stopped` (Delegation, "Stop"), and NovaV2's `v2_thread_detail` counts it as stopped, never done: each `subagents` row carries `stopped` and `failed`, and `subagent_counts { total, running, done, stopped, failed }` counts every subagent once, so the lead's header reads "3 agents, 2 done, 1 stopped".
 
+## Reply phase (`AgentEvent::Text.phase`)
+
+A text event may say what its words are to the turn, as the agent declares it: `phase` is `"commentary"` (narration
+mid-turn; more work may follow), `"partial_answer"` (answer text that stands, though more output or work may follow) or
+`"final_answer"` (the turn's answer). The field is omitted when nothing was declared; a reader treats a missing, null or
+unknown phase as undeclared (`sequence_core::TextPhase`). Sources:
+
+- Codex: `agentMessage.phase` on `item/started`, before the message's first delta; every
+  `item/agentMessage/delta` of that `itemId` carries it, and a whole message that did not stream carries its own. A
+  legacy model's `null` is undeclared.
+- Claude Code declares none; its response's shape does. Words in a response that goes on to call a tool are
+  `commentary`, said as the call's block starts (`content_block_start` of a `tool_use`; whole lines: the call's line in
+  the words' message); words in the response that ends the turn are `final_answer` (`message_delta` with `stop_reason`
+  `end_turn`; whole lines: the turn's successful `result`). Claude learns this after the words, so it sends a mark: a
+  text event with no words, `{"type":"text","delta":"","phase":"commentary"}`, which declares the words right before it.
+  A mark after any other event, or with no words since the turn began, marks nothing and is neither sent, shown nor
+  stored. A stopped or cut turn leaves its last words undeclared.
+- ACP and other agents: undeclared.
+
+One rule says which words are one reply (`TextPhase::continues`): text joins the reply before it unless both declare a
+phase and the two differ, so Codex's narration and the answer right after it are two replies with nothing between them.
+The run's pump stores each reply's pieces as rows that carry the phase, `{"type":"text","delta":"\n\nAll done.","phase":"final_answer"}`;
+the reply's fold keeps it, the binding triggers start a reply at a new phase (`memlayers::oplog::continues`), and each
+reply travels to the person's other computers as one `msg` with its phase, so a reloaded or synced thread splits as the
+live run did. Live watchers and `thread://event` get every piece with the phase it declared, marks included.
+
+The desktop decides by phase (`desktop/src/message.tsx`, `workLog`): `commentary` folds into the turn's work log (live
+from its first word; Claude's words move there when their mark comes), `partial_answer` and `final_answer` stay in the
+open wherever they fall among the steps. A reply with no phase follows T3 Code's rule: the turn's last reply stands, and
+a thin sign-off (at most 260 characters, no heading, fence or table, under two list items) keeps the one earlier reply
+in the open that is at least 180 characters and 1.5 times as long, is no short interim narration, and has at most one
+real call (400 characters at least then) and up to four housekeeping calls between them.
+
 ## Failover (cross-agent, v4)
 
 Per-project setting "Fail over to another agent", **default off**, stored in the harness store (`project_settings`). When it is on and the thread's current agent (for example Claude Code) runs out of plan usage, the turn continues on a *different* agent (for example Codex) in a new provider session that carries the packed context. Nothing changes when it is off: the limit is shown as before and no other agent is looked at.

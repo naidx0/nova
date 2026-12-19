@@ -3872,7 +3872,10 @@ mod tests {
         let again = a.take_runs();
         assert_eq!(again, first, "the same run, with the same prompt");
         // Its first event is stored at once, with no pump in between.
-        let hi = sequence_core::AgentEvent::Text { delta: "hi".into() };
+        let hi = sequence_core::AgentEvent::Text {
+            delta: "hi".into(),
+            phase: None,
+        };
         a.run_event("c2", &first[0].run, hi, T0 + 1_001);
         drop(a);
         let mut a = open(T0 + 2_000);
@@ -3931,7 +3934,12 @@ mod tests {
         for i in 0..6 {
             let delta = format!("part {i} ");
             let now = t.now;
-            t.a.run_event("c2", &r.run, sequence_core::AgentEvent::Text { delta }, now);
+            t.a.run_event(
+                "c2",
+                &r.run,
+                sequence_core::AgentEvent::Text { delta, phase: None },
+                now,
+            );
             t.run(30);
         }
         t.until("Bo sees the run working", |t| {
@@ -4172,6 +4180,7 @@ mod tests {
             &run,
             sequence_core::AgentEvent::Text {
                 delta: "The nightly build is green.".into(),
+                phase: None,
             },
             now,
         );
@@ -4469,7 +4478,10 @@ mod tests {
             m.run_event(
                 "c3",
                 run,
-                sequence_core::AgentEvent::Text { delta: big.clone() },
+                sequence_core::AgentEvent::Text {
+                    delta: big.clone(),
+                    phase: None,
+                },
                 now,
             );
             m.set_run_outcome(
@@ -4668,6 +4680,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4691,6 +4704,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4709,6 +4723,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "still gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4763,6 +4778,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4790,6 +4806,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4846,6 +4863,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4869,6 +4887,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -4961,6 +4980,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "half way".into(),
+                phase: None,
             },
             now,
         );
@@ -4988,6 +5008,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "gone".into(),
+                phase: None,
             },
             now,
         );
@@ -5131,6 +5152,7 @@ mod tests {
             &run.run,
             sequence_core::AgentEvent::Text {
                 delta: "checking".into(),
+                phase: None,
             },
             now,
         );
@@ -5222,6 +5244,7 @@ mod tests {
             &brun.run,
             sequence_core::AgentEvent::Text {
                 delta: "checking".into(),
+                phase: None,
             },
             now,
         );

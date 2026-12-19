@@ -197,6 +197,38 @@ pub enum ExitTermination {
     Stopped,
 }
 
+/// What a reply's words are to its turn, as the agent declares it: Codex's `agentMessage.phase` (on `item/started`, before
+/// its first delta), or Claude's response shape (words in a response that goes on to call a tool are commentary; words in
+/// the response that ends the turn are the final answer). A text event without one is undeclared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextPhase {
+    /// Narration mid-turn: more work may follow.
+    Commentary,
+    /// Answer text that stands, though more output or work may follow it.
+    PartialAnswer,
+    /// The turn's answer.
+    FinalAnswer,
+}
+
+impl TextPhase {
+    /// A phase as the wire names it; anything else (null, a phase a newer agent adds) is undeclared.
+    pub fn of_wire(v: &Value) -> Option<Self> {
+        serde_json::from_value(v.clone()).ok()
+    }
+
+    /// A stored or received phase: one this build cannot read is undeclared, and the words stay.
+    fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        Ok(Self::of_wire(&Value::deserialize(d)?))
+    }
+
+    /// Whether words declared `next` continue a reply declared `reply`: unless both are declared and differ. A reply's
+    /// phase is the one its pieces declare (the store, the live run and the page join pieces by this one rule).
+    pub fn continues(reply: Option<Self>, next: Option<Self>) -> bool {
+        reply.is_none() || next.is_none() || reply == next
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
@@ -277,6 +309,15 @@ pub enum AgentEvent {
     },
     Text {
         delta: String,
+        /// The phase the agent declared for the reply these words belong to ([`TextPhase`]); `None` when undeclared. A
+        /// piece with no words declares the phase of the words right before it (Claude's shows only once the response
+        /// calls a tool or ends the turn).
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "TextPhase::read"
+        )]
+        phase: Option<TextPhase>,
     },
     /// A tool call is waiting on the human (Allow / Reject / Always allow).
     Approval {
@@ -457,7 +498,7 @@ impl AgentEvent {
         match self {
             AgentEvent::Step { label, target, .. } if target.is_empty() => label.clone(),
             AgentEvent::Step { label, target, .. } => format!("{label} {target}"),
-            AgentEvent::Text { delta } => delta.clone(),
+            AgentEvent::Text { delta, .. } => delta.clone(),
             AgentEvent::Done { summary } => summary.clone(),
             AgentEvent::Error { message } => message.clone(),
             other => format!("{other:?}"),
@@ -499,6 +540,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
             }),
             "item/agentMessage/delta" => Some(AgentEvent::Text {
                 delta: s(params, "delta"),
+                phase: None,
             }),
             // The app-server reports a failed turn (usage limit, auth, ...) as an `error`
             // notification; one it is about to retry is not an error yet.
@@ -528,6 +570,7 @@ fn adapt_foreign(v: &Value) -> Option<AgentEvent> {
                     Some("text") => {
                         return Some(AgentEvent::Text {
                             delta: s(c, "text"),
+                            phase: None,
                         });
                     }
                     Some("thinking") => {
@@ -921,6 +964,7 @@ fn codex_item(item: &Value) -> Option<AgentEvent> {
     match item.get("type").and_then(Value::as_str)? {
         "agent_message" | "agentMessage" => Some(AgentEvent::Text {
             delta: s(item, "text"),
+            phase: item.get("phase").and_then(TextPhase::of_wire),
         }),
         "reasoning" => {
             // The app-server sends `summary` (what the model shows of its reasoning) and `content` (the raw reasoning,
@@ -2494,7 +2538,10 @@ mod tests {
         let l = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
         assert_eq!(
             AgentEvent::parse_line(l),
-            AgentEvent::Text { delta: "ok".into() }
+            AgentEvent::Text {
+                delta: "ok".into(),
+                phase: None
+            }
         );
     }
 

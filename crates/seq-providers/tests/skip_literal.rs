@@ -84,7 +84,7 @@ async fn a_skip_run_that_asks_permission_three_times_proceeds_with_no_approval_e
     while let Some(e) = rx.recv().await {
         match e {
             AgentEvent::Approval { .. } => panic!("an approval event reached the stream: {e:?}"),
-            AgentEvent::Text { delta } => said += &delta,
+            AgentEvent::Text { delta, .. } => said += &delta,
             _ => {}
         }
     }

@@ -522,6 +522,7 @@ async fn visible_progress_clears_the_repeated_failure_streak() {
     let mut script: Vec<AgentEvent> = (0..11).map(failed_tool).collect();
     script.push(AgentEvent::Text {
         delta: "I changed the command and made progress.".into(),
+        phase: None,
     });
     script.extend((11..22).map(failed_tool));
     script.push(AgentEvent::Done {
@@ -548,7 +549,7 @@ async fn visible_progress_clears_the_repeated_failure_streak() {
 fn texts(evs: &[AgentEvent]) -> String {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect()
@@ -875,6 +876,7 @@ async fn a_stalled_consumer_does_not_hold_the_drive_and_still_gets_done_then_exi
     let (session, _interrupted) = tool_session(vec![
         AgentEvent::Text {
             delta: "answer".into(),
+            phase: None,
         },
         AgentEvent::Done {
             summary: "finished".into(),
@@ -883,6 +885,7 @@ async fn a_stalled_consumer_does_not_hold_the_drive_and_still_gets_done_then_exi
     let (out, mut events) = mpsc::channel(1);
     out.send(AgentEvent::Text {
         delta: "queued before the turn".into(),
+        phase: None,
     })
     .await
     .unwrap();
@@ -906,11 +909,11 @@ async fn a_stalled_consumer_does_not_hold_the_drive_and_still_gets_done_then_exi
         got.push(ev);
     }
     assert!(
-        matches!(&got[0], AgentEvent::Text { delta } if delta == "queued before the turn"),
+        matches!(&got[0], AgentEvent::Text { delta, .. } if delta == "queued before the turn"),
         "{got:?}"
     );
     assert!(
-        matches!(&got[1], AgentEvent::Text { delta } if delta == "answer"),
+        matches!(&got[1], AgentEvent::Text { delta, .. } if delta == "answer"),
         "{got:?}"
     );
     assert!(

@@ -2220,7 +2220,7 @@ pub async fn run_reply_with(
     while let Some(e) = run.events.recv().await {
         on(&e);
         match e {
-            AgentEvent::Text { delta } => said.push_str(&delta),
+            AgentEvent::Text { delta, .. } => said.push_str(&delta),
             AgentEvent::Raw { line } if spec.plain => {
                 said.push_str(&line);
                 said.push('\n');
@@ -2475,7 +2475,7 @@ struct Words {
 impl Words {
     fn note(&mut self, e: &AgentEvent) {
         match e {
-            AgentEvent::Text { delta } => self.now.push_str(delta),
+            AgentEvent::Text { delta, .. } => self.now.push_str(delta),
             AgentEvent::Step { .. } if !self.now.trim().is_empty() => {
                 self.last = std::mem::take(&mut self.now)
             }
@@ -3006,6 +3006,7 @@ where
                 &m,
                 &AgentEvent::Text {
                     delta: body.clone(),
+                    phase: None,
                 },
             );
         }
@@ -3088,6 +3089,7 @@ where
                     m,
                     &AgentEvent::Text {
                         delta: said.clone(),
+                        phase: None,
                     },
                 );
                 out.push(Reply {
@@ -3172,6 +3174,7 @@ where
                 m,
                 &AgentEvent::Text {
                     delta: body.clone(),
+                    phase: None,
                 },
             );
         }
@@ -3294,6 +3297,7 @@ mod tests {
             .unwrap();
         let said = AgentEvent::Text {
             delta: "Checking the form first.".into(),
+            phase: None,
         };
         s.keep_event_by(t, &said, Some("mate:atlas")).unwrap();
         s.add_message_by(
@@ -3466,7 +3470,7 @@ mod tests {
                             .map_or_else(|| t.id.clone(), |m| m.id.clone());
                         s.keep_event_by(self.thread, ev, Some(&by)).unwrap();
                     }
-                    if let AgentEvent::Text { delta } = ev {
+                    if let AgentEvent::Text { delta, .. } = ev {
                         said.push_str(delta);
                     }
                     on(ev);
@@ -3486,7 +3490,10 @@ mod tests {
     /// steps before the marker. Control: a reply in words stays, as the row the run kept.
     #[tokio::test]
     async fn a_kept_run_that_only_reacts_leaves_no_message() {
-        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let text = |d: &str| AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        };
         let done = || AgentEvent::Done {
             summary: String::new(),
         };

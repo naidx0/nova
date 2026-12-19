@@ -60,7 +60,7 @@ async fn until(s: &mut dyn Session, stop: impl Fn(&AgentEvent) -> bool) -> Vec<A
 fn text(evs: &[AgentEvent]) -> String {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect()

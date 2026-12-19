@@ -186,8 +186,16 @@ fn two_machines_behind_a_relay_join_prompt_stream_and_resume() {
     for i in 0..120 {
         let w = format!("w{i} ");
         want.push_str(&w);
-        host.agent_event("r1", "claude", AgentEvent::Text { delta: w }, now())
-            .unwrap();
+        host.agent_event(
+            "r1",
+            "claude",
+            AgentEvent::Text {
+                delta: w,
+                phase: None,
+            },
+            now(),
+        )
+        .unwrap();
         host.pump(&mut hm.t, &mut hm.sink, now());
         ana.pump(&mut am.t, &mut am.sink, now());
     }

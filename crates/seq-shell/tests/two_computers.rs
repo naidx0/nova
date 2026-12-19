@@ -530,7 +530,15 @@ const AGENT: &str = "claude";
 /// The fake agent's whole run: `text`, then a clean finish.
 fn answer(m: &mut Machine, chat: &str, run: &str, text: &str) {
     let now = now_ms();
-    m.run_event(chat, run, AgentEvent::Text { delta: text.into() }, now);
+    m.run_event(
+        chat,
+        run,
+        AgentEvent::Text {
+            delta: text.into(),
+            phase: None,
+        },
+        now,
+    );
     m.run_event(
         chat,
         run,

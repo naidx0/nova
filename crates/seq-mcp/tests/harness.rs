@@ -2516,7 +2516,10 @@ impl seq_providers::Session for Gated {
         tokio::spawn(async move {
             gate.notified().await;
             let _ = tx
-                .send(seq_providers::AgentEvent::Text { delta: reply })
+                .send(seq_providers::AgentEvent::Text {
+                    delta: reply,
+                    phase: None,
+                })
                 .await;
             let _ = tx
                 .send(seq_providers::AgentEvent::Done {
@@ -2799,7 +2802,10 @@ impl seq_providers::Session for Spy {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let _ = tx
-                .send(seq_providers::AgentEvent::Text { delta: "ok".into() })
+                .send(seq_providers::AgentEvent::Text {
+                    delta: "ok".into(),
+                    phase: None,
+                })
                 .await;
             let _ = tx
                 .send(seq_providers::AgentEvent::Done {

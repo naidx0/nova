@@ -563,7 +563,8 @@ pub fn handoff(api: &Api, key: &str, thread: i64) -> R<Value> {
         for row in rows.into_iter().filter(|r| r.kind == "text") {
             match row.role.as_str() {
                 "agent" => {
-                    let AgentEvent::Text { delta } = crate::json_from_str(&row.body).map_err(e)?
+                    let AgentEvent::Text { delta, .. } =
+                        crate::json_from_str(&row.body).map_err(e)?
                     else {
                         return Err("Invalid agent text".into());
                     };

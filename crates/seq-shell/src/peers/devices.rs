@@ -6009,6 +6009,7 @@ mod tests {
             &r.run,
             AgentEvent::Text {
                 delta: "the tests pass on Home PC".into(),
+                phase: None,
             },
             at,
         );
@@ -6416,6 +6417,7 @@ mod tests {
             &request.run,
             sequence_core::AgentEvent::Text {
                 delta: "still working".into(),
+                phase: None,
             },
             now,
         );
@@ -8041,6 +8043,7 @@ mod tests {
             &run.run,
             &[AgentEvent::Text {
                 delta: "answer".into(),
+                phase: None,
             }],
             Some(&finished),
             true,
@@ -8059,6 +8062,7 @@ mod tests {
             &run.run,
             &[AgentEvent::Text {
                 delta: "changed".into(),
+                phase: None,
             }],
             Some(&failed),
             true,
@@ -8842,6 +8846,7 @@ mod tests {
             &run.run,
             &[AgentEvent::Text {
                 delta: "stale prefix".into(),
+                phase: None,
             }],
             None,
             false,
@@ -8857,6 +8862,7 @@ mod tests {
             &[
                 AgentEvent::Text {
                     delta: "whole answer".into(),
+                    phase: None,
                 },
                 AgentEvent::Exit {
                     code: Some(0),
@@ -9298,6 +9304,7 @@ mod tests {
             &run.run,
             AgentEvent::Text {
                 delta: "The nightly build is green.".into(),
+                phase: None,
             },
             now,
         );
@@ -9362,7 +9369,15 @@ mod tests {
 
     /// Home's fake agent: `text`, then a clean finish.
     fn finish(m: &mut Machine, chat: &str, run: &str, text: &str, now: i64) {
-        m.run_event(chat, run, AgentEvent::Text { delta: text.into() }, now);
+        m.run_event(
+            chat,
+            run,
+            AgentEvent::Text {
+                delta: text.into(),
+                phase: None,
+            },
+            now,
+        );
         m.run_event(
             chat,
             run,
@@ -10395,6 +10410,7 @@ mod tests {
             &run.run,
             AgentEvent::Text {
                 delta: "your screen".into(),
+                phase: None,
             },
             p.now,
         );
@@ -10433,6 +10449,7 @@ mod tests {
             &run.run,
             AgentEvent::Text {
                 delta: "partial answer must not be posted".into(),
+                phase: None,
             },
             p.now,
         );
@@ -14310,6 +14327,7 @@ mod tests {
             &r.run,
             AgentEvent::Text {
                 delta: "the release is green".into(),
+                phase: None,
             },
             at,
         );
@@ -14931,6 +14949,7 @@ mod tests {
             run,
             AgentEvent::Text {
                 delta: "partial".into(),
+                phase: None,
             },
             p.now,
         );
@@ -15008,6 +15027,7 @@ mod tests {
             &run,
             AgentEvent::Text {
                 delta: "answer".into(),
+                phase: None,
             },
             p.now,
         );

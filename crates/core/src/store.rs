@@ -1379,10 +1379,14 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if rows.len() < 2 {
         return Ok(());
     }
-    let mut delta = String::new();
+    // A reply's pieces never declare two phases ([`crate::memlayers::oplog::continues`]): the one they declare is its own.
+    let (mut delta, mut phase) = (String::new(), None);
     for (_, body, _) in rows {
         match crate::json_from_str(body) {
-            Ok(AgentEvent::Text { delta: d }) => delta.push_str(&d),
+            Ok(AgentEvent::Text { delta: d, phase: p }) => {
+                delta.push_str(&d);
+                phase = phase.or(p);
+            }
             _ => return Ok(()),
         }
     }
@@ -1398,7 +1402,7 @@ fn fold_rows(c: &Connection, thread_id: i64, rows: &[(i64, String, i64)]) -> rus
     if indexed >= first {
         crate::search::refold(c, thread_id, (first, last), indexed)?;
     }
-    let body = crate::json_to_string(&AgentEvent::Text { delta })
+    let body = crate::json_to_string(&AgentEvent::Text { delta, phase })
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     c.execute(
         "UPDATE messages SET body=?2, created_at=?3 WHERE id=?1",
@@ -3146,6 +3150,7 @@ impl Store {
             None,
             &AgentEvent::Text {
                 delta: text.to_string(),
+                phase: None,
             },
         );
     }
@@ -4700,6 +4705,7 @@ impl Store {
             for delta in deltas {
                 let body = crate::json_to_string(&AgentEvent::Text {
                     delta: delta.clone(),
+                    phase: None,
                 })
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 insert.execute(params![thread_id, body, t])?;
@@ -4760,6 +4766,7 @@ impl Store {
             for delta in deltas {
                 let body = crate::json_to_string(&AgentEvent::Text {
                     delta: delta.clone(),
+                    phase: None,
                 })
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                 insert.execute(params![thread_id, body, at])?;
@@ -7378,7 +7385,10 @@ mod tests {
         let t = w.create_thread("a", "claude", None).unwrap();
         let r = Store::open_read_only(&db).unwrap();
         assert_eq!(r.runlog_root(), w.runlog_root());
-        let said = AgentEvent::Text { delta: "hi".into() };
+        let said = AgentEvent::Text {
+            delta: "hi".into(),
+            phase: None,
+        };
         let _ = r.record_event(t, "claude", "d0", &said);
         let _ = r.prepare_continue(t, "codex", "other");
         let log = crate::runlog::RunLog::at(w.runlog_root().unwrap());
@@ -7789,6 +7799,7 @@ mod tests {
         };
         let answer = AgentEvent::Text {
             delta: "Ready.".into(),
+            phase: None,
         };
         s.record_run_event_id("run-a", t, "claude", "d0", &thought)
             .unwrap();
@@ -7846,7 +7857,10 @@ mod tests {
         let s = Store::memory_db().unwrap();
         let deltas: Vec<String> = (0..200).map(|i| format!("d{i} ")).collect();
         let whole = deltas.concat();
-        let text = |d: &String| AgentEvent::Text { delta: d.clone() };
+        let text = |d: &String| AgentEvent::Text {
+            delta: d.clone(),
+            phase: None,
+        };
         let ran = s.create_thread("run", "claude", None).unwrap();
         for d in &deltas[..100] {
             s.record_run_event_id("r", ran, "claude", "d0", &text(d))
@@ -7942,6 +7956,7 @@ mod tests {
         assert_eq!(s.reply_uid(t).unwrap(), None, "no reply yet");
         let text = AgentEvent::Text {
             delta: "Hello ".into(),
+            phase: None,
         };
         s.record_run_event_id("r", t, "claude", "d0", &text)
             .unwrap();
@@ -8035,7 +8050,7 @@ mod tests {
             .filter_map(|o| {
                 let m: serde_json::Value = serde_json::from_str(&o.body).unwrap();
                 match crate::json_from_str(m["body"].as_str()?).ok()? {
-                    AgentEvent::Text { delta } => Some((o.uid, delta)),
+                    AgentEvent::Text { delta, .. } => Some((o.uid, delta)),
                     _ => None,
                 }
             })
@@ -8067,7 +8082,10 @@ mod tests {
     }
 
     fn says(d: &str) -> AgentEvent {
-        AgentEvent::Text { delta: d.into() }
+        AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        }
     }
 
     /// A run and a Pilot answering in a group (its rows have an author and no run) stream into one thread at once, their
@@ -8578,7 +8596,10 @@ mod tests {
                 "what a reply is",
                 concat!("SELECT ", crate::memlayers::oplog::continues!("?1")).to_string(),
             ),
-            ("the binding trigger", trigger_when(&s, "messages_uid_bind")),
+            (
+                "the binding trigger",
+                trigger_when(&s, "messages_reply_bind"),
+            ),
             ("reply_uid_of", REPLY_UID_OF.to_string()),
         ] {
             let p = plan(&s, &sql);
@@ -8899,7 +8920,7 @@ mod tests {
         for i in 0..200 {
             let delta = format!("d{i} ");
             whole.push_str(&delta);
-            let body = crate::json_to_string(&AgentEvent::Text { delta }).unwrap();
+            let body = crate::json_to_string(&AgentEvent::Text { delta, phase: None }).unwrap();
             s.add_message(t, "agent", "text", &body).unwrap();
         }
         // Changed contract (one reply rule): rows this build writes start a reply at their first row, and the sweep folds
@@ -9182,7 +9203,10 @@ mod tests {
                 thread,
                 "claude",
                 "d0",
-                &AgentEvent::Text { delta: "B".into() },
+                &AgentEvent::Text {
+                    delta: "B".into(),
+                    phase: None,
+                },
             )
             .unwrap()
             .unwrap();
@@ -10042,7 +10066,10 @@ mod tests {
                 thread,
                 "claude",
                 "d0",
-                &AgentEvent::Text { delta: "A".into() },
+                &AgentEvent::Text {
+                    delta: "A".into(),
+                    phase: None,
+                },
             )
             .unwrap();
         }
@@ -10075,7 +10102,10 @@ mod tests {
             thread,
             "claude",
             "d0",
-            &AgentEvent::Text { delta: "A".into() },
+            &AgentEvent::Text {
+                delta: "A".into(),
+                phase: None,
+            },
         )
         .unwrap();
         assert!(s
@@ -10254,6 +10284,7 @@ mod tests {
             "d0",
             &AgentEvent::Text {
                 delta: "partial".into(),
+                phase: None,
             },
         )
         .unwrap();

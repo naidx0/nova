@@ -1790,6 +1790,7 @@ async fn hotswap_recovers_the_interrupted_request_on_the_same_provider() {
             "d1",
             &sequence_core::AgentEvent::Text {
                 delta: "navigation is complete".into(),
+                phase: None,
             },
         )
         .unwrap();

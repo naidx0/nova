@@ -20,7 +20,10 @@ async fn a_watched_runs_events_carry_the_uids_their_messages_travel_under() {
         thread,
         Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
     );
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
         "label": "Read", "target": "src/form.tsx", "status": "done", "id": "toolu_1"}))
     .unwrap();
@@ -157,7 +160,10 @@ async fn two_runs_streaming_into_one_thread_stamp_the_messages_the_log_carries()
     };
     let (a, run_a) = start("run-a");
     let (b, run_b) = start("run-b");
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     let done = || AgentEvent::Done {
         summary: String::new(),
     };
@@ -195,7 +201,7 @@ async fn two_runs_streaming_into_one_thread_stamp_the_messages_the_log_carries()
         .filter_map(|o| {
             let m: Value = serde_json::from_str(&o.body).unwrap();
             match serde_json::from_str(m["body"].as_str()?).ok()? {
-                AgentEvent::Text { delta } => Some((o.uid, delta)),
+                AgentEvent::Text { delta, .. } => Some((o.uid, delta)),
                 _ => None,
             }
         })
@@ -203,7 +209,7 @@ async fn two_runs_streaming_into_one_thread_stamp_the_messages_the_log_carries()
     // What the watcher was told, by uid: the words of the pieces stamped with it.
     let mut told: Vec<(String, String)> = vec![];
     for e in &seen {
-        let AgentEvent::Text { delta } = &e.ev else {
+        let AgentEvent::Text { delta, .. } = &e.ev else {
             continue;
         };
         let uid = e.uid.clone().expect("every piece carries a uid");
@@ -241,7 +247,10 @@ async fn a_message_written_mid_reply_leaves_every_stamp_matching_the_log() {
         thread,
         Arc::new(move |s: &Stamped| into.lock().unwrap().push(s.clone())),
     );
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     let (tx, rx) = mpsc::channel(16);
     let run = live.pump(thread, "claude".into(), rx, |_| true, |_| {});
     for ev in [text("Reading "), text("it.")] {
@@ -326,7 +335,10 @@ async fn a_batch_carries_the_uid_decided_with_its_write() {
             }
         }),
     );
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     let (tx, rx) = mpsc::channel(16);
     // Queued before the run reads them, so they are stored as one batch.
     for ev in [

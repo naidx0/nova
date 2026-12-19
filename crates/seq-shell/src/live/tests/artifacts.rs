@@ -850,7 +850,7 @@ async fn live_open_passes_seqd_mcp_to_acp_sessions() {
             .unwrap()
             .unwrap()
         {
-            AgentEvent::Text { delta } => text.push_str(&delta),
+            AgentEvent::Text { delta, .. } => text.push_str(&delta),
             AgentEvent::Done { .. } => break,
             _ => {}
         }

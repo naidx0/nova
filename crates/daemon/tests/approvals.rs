@@ -90,7 +90,7 @@ async fn run(
                     assert!(hub.respond(&id, answer));
                 }
                 AgentEvent::Step { target, .. } if target == cmd => o.ran = true,
-                AgentEvent::Text { delta } if delta.contains("permission denied") => {
+                AgentEvent::Text { delta, .. } if delta.contains("permission denied") => {
                     o.denied = true
                 }
                 AgentEvent::Exit {

@@ -159,8 +159,16 @@ fn chat(sealed: bool) -> Outcome {
     .unwrap();
     step(&mut host, &mut ana, &mut bo, &mut hsink, &mut now, 30);
     for w in ["striped ", "answer ", "from ", "claude"] {
-        host.agent_event("r1", "claude", AgentEvent::Text { delta: w.into() }, now)
-            .unwrap();
+        host.agent_event(
+            "r1",
+            "claude",
+            AgentEvent::Text {
+                delta: w.into(),
+                phase: None,
+            },
+            now,
+        )
+        .unwrap();
         step(&mut host, &mut ana, &mut bo, &mut hsink, &mut now, 2);
     }
     host.agent_done("r1");

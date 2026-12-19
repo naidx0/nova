@@ -787,7 +787,7 @@ impl LocalHarness {
                     event: ev.clone(),
                 });
                 match ev {
-                    AgentEvent::Text { delta } => text.push_str(&delta),
+                    AgentEvent::Text { delta, .. } => text.push_str(&delta),
                     AgentEvent::Approval {
                         id: aid,
                         label,

@@ -4347,7 +4347,7 @@ fn post_refused_outcome(why: &seq_peer::wire::Refusal) -> PeerOutcome {
 /// A run's answer so far: the text members were shown (already scrubbed), up to the size of one message.
 pub(crate) fn add_text(text: &mut String, shown: &[AgentEvent]) {
     for e in shown {
-        if let AgentEvent::Text { delta } = e {
+        if let AgentEvent::Text { delta, .. } = e {
             if text.len() < seq_peer::wire::MAX_TEXT_BYTES {
                 text.push_str(delta);
             }

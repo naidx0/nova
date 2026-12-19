@@ -60,6 +60,7 @@ fn events(rng: &mut Rng, n: usize) -> Vec<AgentEvent> {
                 delta: (0..len)
                     .map(|j| (b'a' + ((i + j) % 26) as u8) as char)
                     .collect(),
+                phase: None,
             }
         } else if k < 65 {
             AgentEvent::Thinking {
@@ -337,7 +338,13 @@ fn one_receiver_over_a_faulty_link_ends_with_the_senders_fold() {
 #[test]
 fn a_missed_batch_shows_as_a_fold_that_differs() {
     let mut s = Streamer::new("r", "a", StreamConfig::default());
-    s.push(AgentEvent::Text { delta: "a".into() }, 0);
+    s.push(
+        AgentEvent::Text {
+            delta: "a".into(),
+            phase: None,
+        },
+        0,
+    );
     s.tick(100);
     s.push(AgentEvent::Raw { line: "b".into() }, 200);
     s.finish();
@@ -360,6 +367,7 @@ fn a_catch_up_snapshot_is_cleaned_of_hidden_tag_characters() {
         s.push(
             AgentEvent::Text {
                 delta: format!("w{i}\u{E0001} "),
+                phase: None,
             },
             now,
         );
@@ -481,6 +489,7 @@ fn an_automatic_snapshot_never_serializes_past_its_cap() {
             s.push(
                 AgentEvent::Text {
                     delta: piece.repeat(1400),
+                    phase: None,
                 },
                 now,
             );

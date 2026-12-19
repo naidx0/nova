@@ -77,7 +77,7 @@ fn is_done(e: &AgentEvent) -> bool {
 fn text(evs: &[AgentEvent]) -> String {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect()

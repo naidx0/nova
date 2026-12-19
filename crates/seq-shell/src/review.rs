@@ -422,7 +422,7 @@ impl Live {
             session.prompt(&prompt).await.map_err(|_| NOT_FINISHED)?;
             while let Some(event) = session.events().recv().await {
                 match event {
-                    AgentEvent::Text { delta } => {
+                    AgentEvent::Text { delta, .. } => {
                         if text.len() + delta.len() > 1024 * 1024 {
                             return Err(NOT_FINISHED);
                         }

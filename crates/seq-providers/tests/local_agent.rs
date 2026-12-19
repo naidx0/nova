@@ -103,7 +103,7 @@ async fn a_local_agent_from_agents_json_runs_a_chat_turn_with_its_args_as_argv()
             .expect("an event within 30 s")
             .expect("events open");
         match ev {
-            AgentEvent::Text { delta } => text.push_str(&delta),
+            AgentEvent::Text { delta, .. } => text.push_str(&delta),
             AgentEvent::Done { .. } => break,
             AgentEvent::Exit { .. } => panic!("the agent exited; text so far: {text}"),
             _ => {}

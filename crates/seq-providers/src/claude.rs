@@ -15,7 +15,7 @@ use sequence_core::event::{
 };
 use sequence_core::failover::is_limit_message;
 use sequence_core::sync::Mutex;
-use sequence_core::{StepKind, StepStatus};
+use sequence_core::{StepKind, StepStatus, TextPhase};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -589,6 +589,8 @@ fn launch(
         tokio::pin!(gone);
         let mut dead = false;
         let mut held = Held::default();
+        // Whether the run's last event (or the held text) is words: a mark of what they were goes only right after them.
+        let mut words = false;
         // The held text's window: one timer, moved when a window opens, never built again per line.
         let window = tokio::time::sleep(TEXT_EVERY);
         tokio::pin!(window);
@@ -630,13 +632,34 @@ fn launch(
                     let _ = sid_tx.send(Some(session_id.clone()));
                 }
                 match ev {
-                    AgentEvent::Text { delta } if partial => {
+                    // A mark of what the words right before it were travels with them, held or sent. With another
+                    // event between, or no words since the turn began, there is nothing for it to mark.
+                    AgentEvent::Text {
+                        delta,
+                        phase: Some(phase),
+                    } if delta.is_empty() => {
+                        if !held.declare(phase)
+                            && words
+                            && tx
+                                .send(AgentEvent::Text {
+                                    delta,
+                                    phase: Some(phase),
+                                })
+                                .await
+                                .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    AgentEvent::Text { delta, .. } if partial => {
+                        words = true;
                         if let Some(due) = held.push(delta, tokio::time::Instant::now()) {
                             window.as_mut().reset(due);
                         }
                     }
                     // Text held back goes first: the reply's words never land after what followed them.
                     ev => {
+                        words = matches!(ev, AgentEvent::Text { .. });
                         if !held.send(&tx).await || tx.send(ev).await.is_err() {
                             return;
                         }
@@ -672,6 +695,8 @@ const TEXT_EVERY: Duration = Duration::from_millis(50);
 #[derive(Default)]
 struct Held {
     text: String,
+    /// What the held words were, once a mark said so before they went.
+    phase: Option<TextPhase>,
     /// When the window the first held delta opened closes.
     due: Option<tokio::time::Instant>,
 }
@@ -688,6 +713,15 @@ impl Held {
         opens
     }
 
+    /// A mark of what the held words are: they go with it. False when nothing is held.
+    fn declare(&mut self, phase: TextPhase) -> bool {
+        if self.text.is_empty() {
+            return false;
+        }
+        self.phase = self.phase.or(Some(phase));
+        true
+    }
+
     /// When the held text is due; none while nothing is held.
     fn due(&self) -> Option<tokio::time::Instant> {
         self.due.filter(|_| !self.text.is_empty())
@@ -699,10 +733,11 @@ impl Held {
         (!self.text.is_empty()).then(|| std::mem::take(&mut self.text))
     }
 
-    /// Sends everything held to the run, if anything is; false once the run has gone.
+    /// Sends everything held to the run, with what a mark said it was, if anything is; false once the run has gone.
     async fn send(&mut self, tx: &mpsc::Sender<AgentEvent>) -> bool {
+        let phase = self.phase.take();
         match self.take() {
-            Some(delta) => tx.send(AgentEvent::Text { delta }).await.is_ok(),
+            Some(delta) => tx.send(AgentEvent::Text { delta, phase }).await.is_ok(),
             None => true,
         }
     }
@@ -847,6 +882,22 @@ const USAGE_CALLS: &str = "usage:calls";
 /// the order they started, each with its `index`, the `text` its deltas carried, and whether its whole line has come
 /// (`whole`).
 const STREAMED: &str = "text:streamed";
+/// Where [`mark`] keeps the message whose last words were marked, so they are marked once.
+const PHASED: &str = "text:phased";
+
+/// A mark that the words message `id` said last were `phase` (Claude declares none; a response's shape does): one text
+/// event with no words, made when they are the turn's latest words and not marked yet. Words in a response that goes on
+/// to call a tool are commentary, marked as the call starts; words in the response that ends the turn are the answer.
+fn mark(p: &mut HashMap<String, Value>, id: &Value, phase: TextPhase) -> Vec<AgentEvent> {
+    if id.is_null() || p.get(SAID) != Some(id) || p.get(PHASED) == Some(id) {
+        return vec![];
+    }
+    p.insert(PHASED.into(), id.clone());
+    vec![AgentEvent::Text {
+        delta: String::new(),
+        phase: Some(phase),
+    }]
+}
 
 /// What the person reads when Claude Code is signed out: how to sign in, then the CLI's own words.
 fn signed_out_words(said: &str) -> String {
@@ -938,7 +989,17 @@ fn map_event(
         Some("assistant") => map_assistant(&v, pending),
         Some("user") => map_tool_results(&v, pending),
         Some("result") => {
+            // Words not marked yet when the turn ends well were its answer (whole lines say no more before this).
+            let ended = v["subtype"] == "success" && v["is_error"] != true;
+            let said = pending.lock().unwrap().get(SAID).cloned();
+            let marked = match said {
+                Some(id) if ended => {
+                    mark(&mut pending.lock().unwrap(), &id, TextPhase::FinalAnswer)
+                }
+                _ => vec![],
+            };
             pending.lock().unwrap().remove(SAID);
+            pending.lock().unwrap().remove(PHASED);
             pending.lock().unwrap().remove(STREAMED);
             let mut reported = pending.lock().unwrap().remove(USAGE_CALLS);
             let mut out = AgentEvent::parse_lines(line);
@@ -983,7 +1044,7 @@ fn map_event(
                     summary: v["result"].as_str().unwrap_or_default().into(),
                 });
             }
-            out
+            marked.into_iter().chain(out).collect()
         }
         _ => AgentEvent::parse_lines(line),
     }
@@ -1044,11 +1105,12 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
                     // Another message than the one shown before it in the turn (the words after a tool call): a
                     // paragraph of its own, never glued to the last one's full stop (as `codex::Streamed` does).
                     let said = pending.lock().unwrap().insert(SAID.into(), id.clone());
+                    pending.lock().unwrap().remove(PHASED);
                     let delta = match said {
                         Some(last) if last != id => format!("\n\n{t}"),
                         _ => t.into(),
                     };
-                    out.push(AgentEvent::Text { delta });
+                    out.push(AgentEvent::Text { delta, phase: None });
                 }
             }
             Some("thinking") if !sub_agent => {
@@ -1058,6 +1120,14 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
                 }
             }
             Some("tool_use") => {
+                if !sub_agent {
+                    let id = v.pointer("/message/id").cloned().unwrap_or(Value::Null);
+                    out.extend(mark(
+                        &mut pending.lock().unwrap(),
+                        &id,
+                        TextPhase::Commentary,
+                    ));
+                }
                 let name = c["name"].as_str().unwrap_or_default();
                 let input = c.get("input").cloned().unwrap_or(Value::Null);
                 let (kind, label, target) = tool_step(name, &input);
@@ -1136,6 +1206,21 @@ fn map_partial(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<AgentE
         Some("content_block_delta") if ev.pointer("/delta/type") == Some(&json!("text_delta")) => {
             said_in_block(&mut p, &ev["index"], text("/delta/text"))
         }
+        // The response goes on to a tool: its words so far were narration, known as the call starts.
+        Some("content_block_start")
+            if ev.pointer("/content_block/type") == Some(&json!("tool_use")) =>
+        {
+            let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
+            mark(&mut p, &id, TextPhase::Commentary)
+        }
+        Some("message_delta") => {
+            let id = p.get(STREAMED).map_or(Value::Null, |s| s["id"].clone());
+            match ev.pointer("/delta/stop_reason").and_then(Value::as_str) {
+                Some("tool_use") => mark(&mut p, &id, TextPhase::Commentary),
+                Some("end_turn" | "stop_sequence") => mark(&mut p, &id, TextPhase::FinalAnswer),
+                _ => vec![],
+            }
+        }
         _ => vec![],
     }
 }
@@ -1178,7 +1263,8 @@ fn said_in_block(p: &mut HashMap<String, Value>, index: &Value, t: &str) -> Vec<
         Some(last) if last != id => format!("\n\n{delta}"),
         _ => delta,
     };
-    vec![AgentEvent::Text { delta }]
+    p.remove(PHASED);
+    vec![AgentEvent::Text { delta, phase: None }]
 }
 
 /// What of whole text block `t` of message `id` its partial deltas did not show. Blocks come whole in the order they
@@ -2195,7 +2281,7 @@ mod tests {
             events
                 .iter()
                 .filter_map(|e| match e {
-                    AgentEvent::Text { delta } => Some(delta.as_str()),
+                    AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                     _ => None,
                 })
                 .collect()
@@ -2322,7 +2408,7 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                AgentEvent::Text { delta } => Some(delta.as_str()),
+                AgentEvent::Text { delta, .. } => Some(delta.as_str()),
                 _ => None,
             })
             .collect()
@@ -2797,7 +2883,7 @@ mod tests {
                 ("FAKE_PARTIAL_THINK", "1"),
             ],
             |ev| {
-                if let AgentEvent::Text { delta } = ev {
+                if let AgentEvent::Text { delta, .. } = ev {
                     said.push_str(delta);
                     if said == reply {
                         std::fs::write(&told, "").unwrap();
@@ -3104,7 +3190,7 @@ mod tests {
             .any(|s| s.0 == "Read" && s.1.ends_with("package.json")));
         assert!(evs
             .iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("solid-js"))));
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("solid-js"))));
         assert!(evs.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
         let window = evs.iter().find_map(|e| match e {
             AgentEvent::Usage { context_window, .. } => Some(*context_window),
@@ -3225,7 +3311,7 @@ mod tests {
         // The sub-agent's own commentary is not the answer.
         assert!(!evs
             .iter()
-            .any(|e| matches!(e, AgentEvent::Text { delta } if delta.contains("sub agent"))));
+            .any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("sub agent"))));
         // Edit counts come from the tool input and count only the lines that changed: the edit turns "a b" into "a b c d", so
         // two lines were added and none removed (this assertion first counted every line of both sides, +4 -2, before the
         // workbench lane's patch counts replaced that).

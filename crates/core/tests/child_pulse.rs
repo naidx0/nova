@@ -31,7 +31,14 @@ fn a_side_threads_steps_and_questions_become_a_state_and_a_last_step() {
     let mut pulse = ChildPulse::default();
     // Text and thinking say nothing new: no payload (negative control).
     assert_eq!(
-        pulse.after(1, 7, &AgentEvent::Text { delta: "hi".into() }),
+        pulse.after(
+            1,
+            7,
+            &AgentEvent::Text {
+                delta: "hi".into(),
+                phase: None
+            }
+        ),
         None
     );
     // An answer to a question nobody saw changes nothing either.

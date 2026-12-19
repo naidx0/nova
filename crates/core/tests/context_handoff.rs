@@ -87,7 +87,14 @@ fn edit(s: &Store, t: i64, id: &str, path: &str, added: u32, removed: u32) {
 }
 
 fn reply(s: &Store, t: i64, text: &str) {
-    ev(s, t, AgentEvent::Text { delta: text.into() });
+    ev(
+        s,
+        t,
+        AgentEvent::Text {
+            delta: text.into(),
+            phase: None,
+        },
+    );
     ev(
         s,
         t,

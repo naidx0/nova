@@ -162,7 +162,7 @@ async fn d_forwarder_keeps_order_and_exit() {
     let texts: Vec<String> = evs
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.trim().to_string()),
+            AgentEvent::Text { delta, .. } => Some(delta.trim().to_string()),
             _ => None,
         })
         .filter(|t| t.starts_with('t'))

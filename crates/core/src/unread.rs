@@ -772,7 +772,10 @@ mod tests {
     fn a_threads_last_answer_is_the_words_after_its_runs_last_step() {
         use crate::AgentEvent;
         let s = Store::memory_db().unwrap();
-        let text = |d: &str| AgentEvent::Text { delta: d.into() };
+        let text = |d: &str| AgentEvent::Text {
+            delta: d.into(),
+            phase: None,
+        };
         let step = |target: &str| -> AgentEvent {
             serde_json::from_value(serde_json::json!({
                 "type": "step", "kind": "read", "label": "Read", "target": target, "status": "done"

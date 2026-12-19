@@ -518,7 +518,15 @@ fn a_streamed_run_resumes_after_the_connection_drops() {
         let w = format!("w{i} ");
         expected.push_str(&w);
         host.s
-            .agent_event("r1", "claude", AgentEvent::Text { delta: w }, clock.now())
+            .agent_event(
+                "r1",
+                "claude",
+                AgentEvent::Text {
+                    delta: w,
+                    phase: None,
+                },
+                clock.now(),
+            )
             .unwrap();
         if i == 100 {
             // The connection drops in the middle of the run (both ends hear it).

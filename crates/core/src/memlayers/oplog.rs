@@ -504,10 +504,11 @@ macro_rules! piece {
 pub(crate) use piece;
 
 /// Whether row `$x` continues the reply before it: it is a streamed piece ([`piece`]) and so is the row before it in its
-/// thread, by the same writer, one author and one run. The one statement of what a reply is. The binding triggers below
-/// bind a row that does not continue one (a piece that starts a reply, and every other row), and every reader takes a
-/// reply as a bound piece and the unbound pieces right after it: `Store::reply_uid_of`, the fold at a reply's end, the
-/// sweep's fold of a reply another row ended and the sweep's hold on a reply still streaming.
+/// thread, by the same writer, one author and one run, and the two declare no different phases (`TextPhase::continues`:
+/// Codex's narration and the answer right after it are two replies). The one statement of what a reply is. The binding
+/// triggers below bind a row that does not continue one (a piece that starts a reply, and every other row), and every
+/// reader takes a reply as a bound piece and the unbound pieces right after it: `Store::reply_uid_of`, the fold at a
+/// reply's end, the sweep's fold of a reply another row ended and the sweep's hold on a reply still streaming.
 macro_rules! continues {
     ($x:literal) => {
         concat!(
@@ -518,6 +519,8 @@ macro_rules! continues {
             " AND p.author IS x.author
               AND (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=p.id)
                IS (SELECT MIN(r.run_id) FROM run_messages r WHERE r.msg_id=x.id)
+              AND NOT COALESCE(json_extract(CASE WHEN json_valid(x.body) THEN x.body END,'$.phase')
+                <> json_extract(CASE WHEN json_valid(p.body) THEN p.body END,'$.phase'), 0)
              FROM messages x JOIN messages p ON p.thread_id=x.thread_id AND p.id<x.id
              WHERE x.id=",
             $x,
@@ -546,8 +549,9 @@ DELETE FROM sync_uids WHERE kind='thread' AND NOT EXISTS(SELECT 1 FROM threads W
 /// again: the piece binds when it starts a reply and lets go when it continues one. An imported thread's messages never
 /// travel and bind none (each has a uid of its own from its import). A deleted row takes its binding with it (a reply's
 /// fold moves it onto the kept row first). Older binding triggers (`messages_msg_uid`, `run_messages_msg_uid`,
-/// `messages_msg_uid_author`, then `messages_bind_uid`, `run_messages_bind_uid`, `messages_author_bind_uid`) decided on
-/// part of the rule only and are dropped.
+/// `messages_msg_uid_author`, then `messages_bind_uid`, `run_messages_bind_uid`, `messages_author_bind_uid`, then
+/// `messages_uid_bind`, `run_messages_uid_bind`, `messages_author_uid_bind`, which joined two phases into one reply)
+/// decided on part of the rule only and are dropped.
 pub(crate) const THREADS_SCHEMA: &str = concat!(
     "
 CREATE TABLE IF NOT EXISTS sync_dm_alias(uid TEXT PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE);
@@ -575,7 +579,10 @@ DROP TRIGGER IF EXISTS messages_msg_uid_author;
 DROP TRIGGER IF EXISTS messages_bind_uid;
 DROP TRIGGER IF EXISTS run_messages_bind_uid;
 DROP TRIGGER IF EXISTS messages_author_bind_uid;
-CREATE TRIGGER IF NOT EXISTS messages_uid_bind AFTER INSERT ON messages
+DROP TRIGGER IF EXISTS messages_uid_bind;
+DROP TRIGGER IF EXISTS run_messages_uid_bind;
+DROP TRIGGER IF EXISTS messages_author_uid_bind;
+CREATE TRIGGER IF NOT EXISTS messages_reply_bind AFTER INSERT ON messages
 WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
   AND NOT ",
     continues!("NEW.id"),
@@ -583,7 +590,7 @@ WHEN NEW.uid IS NULL AND COALESCE((SELECT imported IS NULL FROM threads WHERE id
 BEGIN INSERT OR IGNORE INTO sync_msg_uid(msg_id,uid) VALUES(NEW.id, lower(hex(randomblob(16)))); END;
 CREATE TRIGGER IF NOT EXISTS messages_msg_uid_gone AFTER DELETE ON messages WHEN OLD.uid IS NULL
 BEGIN DELETE FROM sync_msg_uid WHERE msg_id=OLD.id; END;
-CREATE TRIGGER IF NOT EXISTS run_messages_uid_bind AFTER INSERT ON run_messages
+CREATE TRIGGER IF NOT EXISTS run_messages_reply_bind AFTER INSERT ON run_messages
 WHEN COALESCE((SELECT m.uid IS NULL AND m.role='agent' AND m.kind='text' FROM messages m WHERE m.id=NEW.msg_id), 0)
   AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
 BEGIN
@@ -594,7 +601,7 @@ BEGIN
     continues!("NEW.msg_id"),
     ";
 END;
-CREATE TRIGGER IF NOT EXISTS messages_author_uid_bind AFTER UPDATE OF author ON messages
+CREATE TRIGGER IF NOT EXISTS messages_author_reply_bind AFTER UPDATE OF author ON messages
 WHEN NEW.uid IS NULL AND NEW.role='agent' AND NEW.kind='text'
   AND COALESCE((SELECT imported IS NULL FROM threads WHERE id=NEW.thread_id), 0)
 BEGIN

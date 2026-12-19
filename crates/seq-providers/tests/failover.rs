@@ -176,7 +176,7 @@ fn errors(evs: &[AgentEvent]) -> Vec<&str> {
 fn texts(evs: &[AgentEvent]) -> String {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect()
@@ -633,13 +633,17 @@ async fn reasoning_never_reaches_the_prompt_of_the_agent_that_takes_over() {
         },
         AgentEvent::Text {
             delta: "visible partial".into(),
+            phase: None,
         },
         AgentEvent::Error {
             message: "API Error: 429 Rate limit reached for requests".into(),
         },
     ]);
     let (b, b_prompts) = scripted(vec![
-        AgentEvent::Text { delta: "ok".into() },
+        AgentEvent::Text {
+            delta: "ok".into(),
+            phase: None,
+        },
         AgentEvent::Done {
             summary: String::new(),
         },

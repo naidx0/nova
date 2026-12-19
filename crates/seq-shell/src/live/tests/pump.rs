@@ -18,6 +18,7 @@ async fn production_pump_associates_batched_text_and_artifact_with_the_run() {
     for delta in ["one", "two"] {
         tx.send(AgentEvent::Text {
             delta: delta.into(),
+            phase: None,
         })
         .await
         .unwrap();
@@ -99,6 +100,7 @@ async fn a_ten_thousand_event_stream_does_not_block_concurrent_chat_reads() {
     for _ in 0..10_000 {
         tx.send(AgentEvent::Text {
             delta: "x".repeat(100),
+            phase: None,
         })
         .await
         .unwrap();
@@ -187,6 +189,7 @@ async fn the_event_pump_stops_and_surfaces_a_store_write_failure() {
     let (tx, rx) = mpsc::channel(2);
     tx.send(AgentEvent::Text {
         delta: "unsaved".into(),
+        phase: None,
     })
     .await
     .unwrap();
@@ -970,7 +973,7 @@ fn text_rows(s: &Store, thread: i64) -> Vec<String> {
         .into_iter()
         .filter(|m| m.role == "agent" && m.kind == "text")
         .filter_map(|m| match serde_json::from_str(&m.body) {
-            Ok(AgentEvent::Text { delta }) => Some(delta),
+            Ok(AgentEvent::Text { delta, .. }) => Some(delta),
             _ => None,
         })
         .collect()
@@ -986,6 +989,7 @@ async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
     for (i, piece) in pieces.iter().enumerate() {
         tx.send(AgentEvent::Text {
             delta: piece.clone(),
+            phase: None,
         })
         .await
         .unwrap();
@@ -1015,7 +1019,7 @@ async fn a_streamed_reply_is_shown_per_piece_and_stored_per_window() {
     let words: String = shown
         .iter()
         .filter_map(|(ev, _)| match ev {
-            AgentEvent::Text { delta } => Some(delta.as_str()),
+            AgentEvent::Text { delta, .. } => Some(delta.as_str()),
             _ => None,
         })
         .collect();
@@ -1056,7 +1060,10 @@ async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
         Some(live.taps.clone()),
         None,
     ));
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     for piece in ["Before ", "the report."] {
         tx.send(text(piece)).await.unwrap();
         assert_eq!(view.recv().await.unwrap(), text(piece));
@@ -1099,7 +1106,10 @@ async fn a_child_report_cannot_split_the_leads_already_shown_reply() {
 /// The second piece has reached the window but its timer has not fired when the other writer arrives.
 async fn assert_write_follows_shown_text(kind: &str, write: impl FnOnce(&Store, i64, i64)) {
     let (store, thread, tx, shown, pump) = streamed_run();
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     for piece in ["Before ", "the write."] {
         tx.send(text(piece)).await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
@@ -1207,7 +1217,10 @@ async fn a_synced_dm_cannot_overtake_shown_text_on_first_contact() {
 #[tokio::test(start_paused = true)]
 async fn empty_pieces_count_toward_the_write_limit() {
     let (store, thread, tx, shown, pump) = streamed_run();
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     tx.send(text("first")).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     tx.send(text("second")).await.unwrap();
@@ -1230,7 +1243,10 @@ async fn empty_pieces_count_toward_the_write_limit() {
 #[tokio::test(start_paused = true)]
 async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
     let (store, thread, tx, shown, pump) = streamed_run();
-    let text = |d: &str| AgentEvent::Text { delta: d.into() };
+    let text = |d: &str| AgentEvent::Text {
+        delta: d.into(),
+        phase: None,
+    };
     let step: AgentEvent = serde_json::from_value(json!({"type": "step", "kind": "read",
         "label": "Read", "target": "src/a.rs", "status": "done", "id": "toolu_1"}))
     .unwrap();
@@ -1267,7 +1283,7 @@ async fn held_text_is_stored_before_any_other_event_and_when_the_run_ends() {
     let mut said = String::new();
     for (ev, stored) in shown.iter() {
         match ev {
-            AgentEvent::Text { delta } => said.push_str(delta),
+            AgentEvent::Text { delta, .. } => said.push_str(delta),
             other => assert_eq!(
                 stored.as_deref(),
                 Some(said.as_str()),
@@ -1355,6 +1371,7 @@ async fn a_pump_that_dies_mid_reply_loses_at_most_one_window() {
     for piece in &pieces {
         tx.send(AgentEvent::Text {
             delta: piece.clone(),
+            phase: None,
         })
         .await
         .unwrap();

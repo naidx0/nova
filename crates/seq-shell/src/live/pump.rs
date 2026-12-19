@@ -1,5 +1,6 @@
 //! The event pump: every event of a run stored, tapped and shown, its usage kept, and the failover host.
 use super::*;
+use sequence_core::TextPhase;
 
 impl Live {
     /// The end of a chat turn: its settlement ([`crate::settlement::settle`]) sent to the page as `thread://settlement`, with
@@ -588,6 +589,9 @@ pub(super) async fn pump_events_hiding_inner(
         shut_until: None,
     };
     let mut pending = None;
+    // Whether the last event was words: a mark of what they were (a text event with a phase and no words) marks
+    // nothing after any other event.
+    let mut said = false;
     loop {
         let next = match (pending.take(), held.due()) {
             (Some(ev), _) => Some(ev),
@@ -616,23 +620,32 @@ pub(super) async fn pump_events_hiding_inner(
         }
         // A piece of a reply is shown at once. It is stored at once with the pieces already queued behind it, unless
         // the last write's window is still open: then it waits with the others for that window's end.
-        if let AgentEvent::Text { delta } = ev {
+        if let AgentEvent::Text { delta, phase } = ev {
             let open = held
                 .shut_until
                 .is_none_or(|at| tokio::time::Instant::now() >= at);
-            let mut hold = |piece: String| -> Result<bool, String> {
+            let mut hold = |piece: String, phase: Option<TextPhase>| -> Result<bool, String> {
+                if piece.is_empty() && phase.is_some() && !said {
+                    return Ok(false);
+                }
+                said |= !piece.is_empty();
                 let full = held
-                    .push(&piece, &agent)
+                    .push(&piece, phase, &agent)
                     .map_err(|err| unsaved(&emit, err))?;
-                if viewer && !emit(AgentEvent::Text { delta: piece }) {
+                if viewer
+                    && !emit(AgentEvent::Text {
+                        delta: piece,
+                        phase,
+                    })
+                {
                     viewer = false;
                 }
                 Ok(full)
             };
-            let mut full = hold(delta)?;
+            let mut full = hold(delta, phase)?;
             while open && !full {
                 match rx.try_recv() {
-                    Ok(AgentEvent::Text { delta }) => full = hold(delta)?,
+                    Ok(AgentEvent::Text { delta, phase }) => full = hold(delta, phase)?,
                     other => {
                         pending = other.ok();
                         break;
@@ -645,6 +658,7 @@ pub(super) async fn pump_events_hiding_inner(
             continue;
         }
         // Any other event ends the window: the words before it are stored before it is.
+        said = false;
         held.keep().map_err(|err| unsaved(&emit, err))?;
         process_live_event(
             ev,
@@ -721,12 +735,13 @@ impl Held<'_> {
     }
 
     /// Only the first piece needs the store lock. A competing writer seals the batch under the same
-    /// lock as its own write. The next piece then starts a new reply.
-    fn push(&mut self, delta: &str, agent: &str) -> Result<bool, String> {
+    /// lock as its own write. The next piece then starts a new reply, as does one that declares another phase than the
+    /// batch's (stored as a reply of its own).
+    fn push(&mut self, delta: &str, phase: Option<TextPhase>, agent: &str) -> Result<bool, String> {
         if let Some(batch) = &self.batch {
             let mut parts = batch.parts.guard();
-            if parts.saved.is_none() {
-                return Ok(parts.push(delta));
+            if parts.saved.is_none() && TextPhase::continues(parts.phase, phase) {
+                return Ok(parts.push(delta, phase));
             }
         }
         self.keep()?;
@@ -737,7 +752,7 @@ impl Held<'_> {
             taps: self.taps.cloned(),
             parts: Mutex::default(),
         });
-        let full = batch.parts.guard().push(delta);
+        let full = batch.parts.guard().push(delta, phase);
         self.store
             .guard()
             .defer_text(self.thread_id, &batch)
@@ -762,11 +777,11 @@ impl Held<'_> {
         let mut parts = std::mem::take(&mut *batch.parts.guard());
         let uid = parts.saved.take().ok_or("missing streamed text write")??;
         self.shut_until = Some(tokio::time::Instant::now() + TEXT_WINDOW);
-        for delta in parts.pieces {
+        for (delta, phase) in parts.pieces {
             tap_out(
                 &parts.watchers,
                 self.thread_id,
-                &AgentEvent::Text { delta },
+                &AgentEvent::Text { delta, phase },
                 uid.clone(),
                 self.run_id,
             );
@@ -785,16 +800,20 @@ struct TextBatch {
 
 #[derive(Default)]
 struct Parts {
-    pieces: Vec<String>,
+    /// Each piece as it was shown: its words and the phase it declared.
+    pieces: Vec<(String, Option<TextPhase>)>,
+    /// The phase the batch's pieces declare, stored with their words.
+    phase: Option<TextPhase>,
     bytes: usize,
     watchers: Vec<Tap>,
     saved: Option<Result<Option<String>, String>>,
 }
 
 impl Parts {
-    fn push(&mut self, delta: &str) -> bool {
+    fn push(&mut self, delta: &str, phase: Option<TextPhase>) -> bool {
         self.bytes += delta.len();
-        self.pieces.push(delta.to_owned());
+        self.phase = self.phase.or(phase);
+        self.pieces.push((delta.to_owned(), phase));
         self.bytes >= TEXT_HELD_MAX || self.pieces.len() >= TEXT_PIECES_MAX
     }
 }
@@ -803,7 +822,8 @@ impl sequence_core::store::PendingText for TextBatch {
     fn write(&self, s: &Store, thread_id: i64) -> sequence_core::store::Result<()> {
         let mut parts = self.parts.guard();
         let joined = AgentEvent::Text {
-            delta: parts.pieces.concat(),
+            delta: parts.pieces.iter().map(|(d, _)| d.as_str()).collect(),
+            phase: parts.phase,
         };
         parts.watchers = self
             .taps

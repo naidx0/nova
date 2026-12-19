@@ -91,7 +91,7 @@ async fn drain_to_done(s: &mut dyn Session) {
 fn texts(evs: &[AgentEvent]) -> Vec<String> {
     evs.iter()
         .filter_map(|e| match e {
-            AgentEvent::Text { delta } => Some(delta.trim().to_string()),
+            AgentEvent::Text { delta, .. } => Some(delta.trim().to_string()),
             _ => None,
         })
         .filter(|t| t.starts_with('t'))

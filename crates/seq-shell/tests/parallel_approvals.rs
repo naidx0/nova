@@ -273,7 +273,7 @@ async fn run(provider: &str, mode: Mode) -> (Seen, Arc<Rec>) {
                 status,
                 ..
             } => seen.steps.push((id, target, label, status)),
-            AgentEvent::Text { delta } => seen.text.push_str(&delta),
+            AgentEvent::Text { delta, .. } => seen.text.push_str(&delta),
             AgentEvent::Done { .. } | AgentEvent::Exit { .. } => break,
             _ => {}
         }
