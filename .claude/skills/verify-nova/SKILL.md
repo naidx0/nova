@@ -14,6 +14,13 @@ Start in the repo root. Read [the feature map](features/README.md). Pick the beh
 3. For shared Rust or desktop work, run `node scripts/verify.mjs touched --base BASE` for the affected suites. Run the route proof below for changes to device identity, ownership, approvals, transport, RPCs or sign-in. Run heavy checks one at a time on memory-constrained machines.
 4. Record each actual command, OS, SHA, exit code and log location. Save full output before searching it. In PowerShell read `$LASTEXITCODE` immediately, in sh read `$?`. A timeout, empty selection or skipped platform is a gap. Inspect the first failing assertion before any cleanup errors. Reproduce once before treating a failure as intermittent.
 
+On Windows check the shell used by the script suite. The installer fixtures require Git for Windows' `sh`, `bash` and `shasum`. If `sh` is missing or `bash` resolves to the WSL launcher, use a fresh PowerShell process with this process-local path for the verification command. Adjust the Git installation folder as needed. Keep the fake utilities ahead of the system ones inside the test.
+
+```powershell
+$env:Path = "C:/Program Files/Git/usr/bin;C:/Program Files/Git/usr/bin/core_perl;C:/Program Files/Git/mingw64/bin;" + $env:Path
+node --test --test-concurrency=1 scripts/install-desktop.test.mjs scripts/release-local.test.mjs
+```
+
 ## Rust and Connect
 
 Use [Linked computers](features/computers.md) and [Pilots](features/pilots.md) to check both sides. Run these commands separately. Cargo nextest must be installed. Use the committed lockfile and fake agents. The device restart case also needs a Unix run to exercise the duplicate descriptor guard. A successful Windows run cannot cover it.
