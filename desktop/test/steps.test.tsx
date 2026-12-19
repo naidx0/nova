@@ -459,3 +459,22 @@ test("a finished turn with previews folds its commentary into the log, and shows
   assert.ok(!drawn.log.some((r) => typeof r !== "string" && r.text === fence));
   assert.ok(drawn.log.some((r) => typeof r !== "string" && r.text === "Looking."));
 });
+
+test("cleanup keeps every part of the final reply around a preview", () => {
+  const turn = [
+    { id: 1, role: "assistant", kind: "text", body: "Looking." },
+    stepRow(2, { kind: "term", label: "Ran", target: "ls", id: "a" }),
+    { id: 3, role: "assistant", kind: "text", body: "Part one." },
+    stepRow(4, { kind: "tool", label: "Previewed", target: "a.md", id: "b" }),
+    { id: 5, role: "assistant", kind: "widget", body: JSON.stringify({ type: "widget", kind: "file", data: { path: "a.md" } }) },
+    { id: 6, role: "assistant", kind: "text", body: "Part two." },
+    stepRow(7, { kind: "term", label: "Ran", target: "cleanup", id: "c" }),
+  ];
+  const done = workLog(turn, "");
+  assert.deepEqual(done.reply, ["Part one.", "Part two."]);
+  assert.deepEqual(done.visuals.map((v) => v.at), [1]);
+  assert.ok(done.log.some((r) => typeof r !== "string" && r.text === "Looking."));
+  const live = workLog(turn.slice(4), "", { active: true });
+  assert.deepEqual(live.reply, ["Part two."]);
+  assert.deepEqual(live.visuals.map((v) => v.at), [0]);
+});
