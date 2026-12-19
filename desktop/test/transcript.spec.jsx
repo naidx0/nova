@@ -6,7 +6,7 @@ import { Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
 import { PilotModel } from "../src/roster";
-import { blocks, createBlockParser } from "../src/markdown";
+import Reply, { blocks, createBlockParser } from "../src/markdown";
 
 vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: true }); });
 vi.mock("../src/file_preview", async (original) => {
@@ -259,6 +259,29 @@ test("a hundred turns keep a bounded window and the same live DOM at either end"
     expect(Array.from(pane.querySelectorAll("section .prompt")).at(-1).textContent).toBe("Prompt 99");
     expect(pane.querySelector(".streaming")).toBe(article);
   }
+});
+
+test.each(["", "\n\nSummary"])("a selection survives the second table settling before %j", async suffix => {
+  const tables = "## First\n\n| Item | Cost |\n|---|---|\n| Pencils | 3 |\n\n## Second\n\n| Item | Cost |\n|---|---|\n| Ink | 2 |";
+  const render = (text, streaming) => act(async () => root.render(<Reply text={text} streaming={streaming} inline />));
+  await render(tables, true);
+  expect(host.querySelector(".mdTables")).toBeNull();
+  const cell = host.querySelector("td").firstChild;
+  const range = document.createRange();
+  range.setStart(cell, 1);
+  range.setEnd(cell, 5);
+  const selection = window.getSelection();
+  selection.addRange(range);
+  expect(selection.toString()).toBe("enci");
+  if (suffix) {
+    await render(tables + suffix, true);
+    expect(selection.toString()).toBe("enci");
+  }
+  await render(tables + suffix, false);
+  expect(selection.toString()).toBe("enci");
+  expect(selection.anchorNode).toBe(cell);
+  selection.removeAllRanges();
+  expect(host.querySelectorAll(".mdTables > section > table")).toHaveLength(2);
 });
 
 test("a streaming parser agrees with a fresh split at every partial line and after edits", () => {
