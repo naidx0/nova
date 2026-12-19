@@ -690,7 +690,7 @@ async function threadPair(t: TestContext, delayDetail = false, working = false) 
       });
     }
     engine.startEngine(["1", "2"].map(id => ({
-      id, title: "Thread " + id, workspace: "Studio", branch: "main", status: working ? "Working" : "Idle",
+      id, thread_uid: "uid-" + id, machine_transport: "local", title: "Thread " + id, workspace: "Studio", branch: "main", status: working ? "Working" : "Idle",
     })));
   }, { delay: delayDetail, working });
   const visit = async (id: string) => {
@@ -859,6 +859,10 @@ test("a loading thread sends once on its own model and accepts an intentional re
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
   await page.locator(".composer .send[aria-busy=true]").waitFor();
   assert.equal(await box.inputValue(), "");
+  await box.fill("first");
+  await box.press("Enter");
+  await box.press("Enter");
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.thread_id, "1");
   assert.equal(payload.model, "two");
@@ -985,8 +989,49 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
   await box.fill("first");
   await page.getByTitle("Send", { exact: true }).click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
-  return { page, box, visit, finish, alerts };
+  return { app, page, box, visit, finish, alerts };
 }
+
+test("a late success keeps the thread selected on a return visit", async t => {
+  const { page, box, visit, finish } = await pendingSend(t, "1");
+  await visit("2");
+  await visit("1");
+  await box.fill("next draft @thr");
+  await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+  const chip = page.getByRole("button", { name: "Remove thread Thread 2" });
+  await chip.waitFor();
+  await finish(true);
+  await page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await box.inputValue(), "next draft ");
+  assert.equal(await chip.count(), 1);
+});
+
+for (const change of ["account switch", "disconnect"]) {
+  test("a late rejection cannot restore a sent draft after " + change, async t => {
+    const pair = await pendingSend(t, "1");
+    const { app, page, box, finish, alerts } = pair;
+    if (change === "account switch") await deliver(pair, switched);
+    else {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
+      await page.getByText(disconnected).waitFor();
+    }
+    await finish(false, false);
+    await page.locator(".composer .send[aria-busy=false]").waitFor();
+    assert.equal(await box.inputValue(), "");
+    assert.equal(await alerts(), 0);
+  });
+}
+
+test("a late success cannot open the previous account's new thread", async t => {
+  const pair = await pendingSend(t, "new");
+  const { page, box, finish } = pair;
+  await deliver(pair, switched);
+  await box.fill("new account draft");
+  await finish(true);
+  await page.locator(".composer .send[aria-busy=false]").waitFor();
+  assert.equal(await box.inputValue(), "new account draft");
+  assert.equal(await page.getByPlaceholder("What should we build?").count(), 1);
+});
 
 for (const ok of [true, false]) for (const replacement of ["next draft", ""]) {
   const outcome = ok ? "successful" : "failed";
@@ -1300,7 +1345,7 @@ test("side buttons and Mac swipes walk the same thread history as Back and Forwa
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
   await app.evaluate(() => (globalThis as any).startEngine(["1", "2", "3"].map(id => ({
-    id, title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
+    id, thread_uid: "uid-" + id, machine_transport: "local", title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
   }))));
   const at = (id: string) => page.locator("header").getByText("Thread " + id, { exact: true }).waitFor();
   for (const id of ["1", "2", "3"]) {
