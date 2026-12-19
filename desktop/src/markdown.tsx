@@ -370,24 +370,35 @@ function unitAt(list: string[], i: number) {
   const level = headingLine.exec(first[0] ?? "")?.[1].length;
   if (!level) return null;
   const size = first.length > 1 ? 1 : 2;
-  const ch = size === 1 ? shortTable(first.slice(1)) : i + 1 < list.length ? shortTable(filled(list[i + 1])) : null;
-  return ch === null ? null : { size, level, ch };
+  const rows = size === 1 ? first.slice(1) : filled(list[i + 1] ?? "");
+  // A pipe in a heading, list, quote or code block does not make it a table header.
+  if (!/^ {0,3}(?:[|\p{L}\p{N}_*\x60])[^\n]*\|/u.test(rows[0] ?? "") || !ruleRow.test(rows[1] ?? "")) return null;
+  return { size, level, ch: shortTable(rows) };
 }
 // Keep a growing table in its final section so selecting text survives the switch to a grid.
-type Part = { at: number; blocks: string[]; ch?: number; growing?: boolean };
+type Part = { at: number; blocks: string[]; ch?: number; growing?: boolean; fullLast?: boolean };
 function layout(list: string[], settled: number, startedLive: boolean): Part[] {
   const out: Part[] = [];
   for (let i = 0; i < list.length; ) {
     const run: string[][] = [];
-    let j = i, level = 0, ch = 0;
-    for (let unit; j < list.length && (unit = unitAt(list, j)) && (!run.length || unit.level === level); j += unit.size) {
+    let j = i, level = 0, ch = 0, fullLast = false;
+    while (j < list.length) {
+      const unit = unitAt(list, j);
+      if (!unit || (run.length && unit.level !== level)) break;
+      // A table that grows too long keeps the same parent, but takes a full row and ends this group.
+      if (unit.ch === null && !startedLive) break;
       run.push(list.slice(j, j + unit.size));
       level = unit.level;
-      if (j + unit.size <= settled) ch = Math.max(ch, unit.ch);
+      j += unit.size;
+      if (unit.ch === null || j > settled) {
+        fullLast = true;
+        break;
+      }
+      ch = Math.max(ch, unit.ch);
     }
-    const growing = j > settled;
     if (run.length > 1 || (startedLive && run.length === 1)) {
-      out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch: run.length > (growing ? 2 : 1) ? ch : 0, growing });
+      const grid = run.length > (fullLast ? 2 : 1);
+      out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch: grid ? ch : 0, growing: j > settled, fullLast });
       i = j;
     } else out.push({ at: i, blocks: [list[i++]] });
   }
@@ -406,8 +417,10 @@ export default memo(function Reply({ text, inline = false, streaming = false }: 
       <div key={"tables" + p.at} className={p.ch ? "mdTables" : undefined}
         style={p.ch ? { "--tables-min": p.ch + "ch" } as React.CSSProperties : undefined}>
         {p.blocks.map((b, k) => {
-          const live = !!p.growing && k === p.blocks.length - 1;
-          return <section key={k} style={live ? { gridColumn: "1 / -1" } : undefined}>{draw(b, 0, live)}</section>;
+          const last = k === p.blocks.length - 1;
+          return <section key={k} style={last && p.fullLast ? { gridColumn: "1 / -1" } : undefined}>
+            {draw(b, 0, last && !!p.growing)}
+          </section>;
         })}
       </div>
     ));
