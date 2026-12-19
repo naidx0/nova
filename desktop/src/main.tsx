@@ -1825,6 +1825,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 prefs: { ...prefs, theme },
                 rev,
                 changes: changes.data || [],
+                folder: rootOf(current),
+                turns: coding && !edits.error ? edits.data : undefined,
                 error: changes.error,
                 hidden: !!popup,
                 traces: messages,

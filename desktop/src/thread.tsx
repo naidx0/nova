@@ -253,7 +253,8 @@ const TurnSection = memo(function TurnSection({
       />
       {edits.has(first.id) && (
         <Suspense fallback={null}>
-          <Changed changes={edits.get(first.id)!} open={open} thread={thread} />
+          <Changed changes={edits.get(first.id)!} thread={thread}
+            open={(p) => open({ ...p, turn: { id: first.id, thread, folder: root } })} />
         </Suspense>
       )}
       {switches && <Switches turn={turn} all={shown} />}
