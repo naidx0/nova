@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "") {
+async function session(t, registry = "", traceClaude = false) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
@@ -27,6 +27,7 @@ async function session(t, registry = "") {
   );
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
+  if (traceClaude) env.FAKE_HOME_CAPTURE = join(world, "claude-started.json");
   const child = spawn(resolve("target/debug/seq-bridge"), [], {
     env,
     windowsHide: true,
@@ -90,6 +91,29 @@ test("discovering and refreshing models never adds providers to a fresh computer
   const { accounts } = await call("models");
   assert.equal(accounts[0].accounts.length, 1);
   assert.deepEqual((await call("settings")).hidden, ["removed:claude"]);
+});
+
+test("model refresh can narrow the providers added here but cannot enable another CLI", async (t) => {
+  const { call, env } = await session(t, "", true);
+  // The fake writes this on every invocation, even --version, before any model discovery.
+  async function refresh(params, expected) {
+    writeFileSync(env.FAKE_HOME_CAPTURE, "");
+    await call("models_refresh", { force: true, ...params });
+    const started = statSync(env.FAKE_HOME_CAPTURE).size > 0;
+    assert.equal(started, expected, "Claude started for " + JSON.stringify(params));
+  }
+  await refresh({}, false);
+  await refresh({ providers: ["claude"] }, false);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["claude"] } });
+  await refresh({}, true); // Hiding a picker row keeps the provider connected.
+  await refresh({ providers: [] }, false);
+  await refresh({ providers: ["codex"] }, false);
+  await call("account", { provider: "claude", label: "Studio", model: "default" });
+  await call("settings.save", { patch: { added: [], hidden: [] } });
+  await refresh({ providers: ["codex", "claude"] }, true);
+  await call("settings.save", { patch: { added: ["claude"], hidden: ["removed:claude"] } });
+  await refresh({ providers: ["claude"] }, false);
+  await refresh({}, false);
 });
 
 test("child sessions and thread detail name only the remote computer", async (t) => {
