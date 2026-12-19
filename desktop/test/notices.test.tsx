@@ -281,9 +281,9 @@ test("an error out of its place is the background notice, and the composer's own
   assert.match(main, /\{composerError && <p className="composerAlert" role="alert">\{composerError\}<\/p>\}/);
   // The composer's six: a picture it cannot take and a paste that failed at launch or after, said at once; and local
   // pictures to another computer, a switch it cannot make and a send that failed, said by the send only while the
-  // visit that sent is in front.
+  // visit that sent is in front and its session is still active. Logout can leave the same visit in front.
   assert.equal([...main.matchAll(/sayInComposer\((?!""|what\))/g)].length, 3);
-  assert.match(main, /const say = \(what: string\) => void \(place\.current\.visit === visit && sayInComposer\(what\)\);/);
+  assert.match(main, /const say = \(what: string\) => void \(!session\.aborted && place\.current\.visit === visit && sayInComposer\(what\)\);/);
   assert.equal([...main.matchAll(/\bsay\((?!what)/g)].length, 3);
   assert.match(main, /function editDraft\(\) \{[^}]*sayInComposer\(""\);/, "cleared on the next edit");
   const alert = sets('[role="alert"]');
