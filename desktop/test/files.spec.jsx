@@ -228,6 +228,34 @@ test("a quiet copy loses its folder when admission refreshes stop, even with a l
   }
 });
 
+test("returning to Files after Expand opens another PDF shows the first document again", async () => {
+  const { default: FilePreview } = await vi.importActual("../src/file_preview");
+  const bridge = window.nova;
+  onTestFinished(() => { window.nova = bridge; });
+  // The host keeps only the last private file it wrote.
+  const written = [];
+  const previewDocument = async (_, name) => `file:///doc-${written.push(name)}/${name}`;
+  const preview = vi.fn();
+  window.nova = { ...bridge, previewDocument, preview };
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(sync) { this.observe = sync; }
+    disconnect() {}
+  });
+  const render = (expanded) => act(async () => root.render(<>
+    <FilePreview path="first.pdf" scope={{}} text="%PDF-first" hidden={expanded} />
+    {expanded && <FilePreview path="second.pdf" scope={{}} text="%PDF-second" hidden={false} />}
+  </>));
+  const shown = () => preview.mock.lastCall[0]?.doc;
+  await render(false);
+  expect(shown()).toBe("file:///doc-1/first.pdf");
+  await render(true);
+  expect(shown()).toBe("file:///doc-2/second.pdf");
+  await render(true);
+  expect(written).toEqual(["first.pdf", "second.pdf"]);
+  await render(false);
+  expect(shown()).toBe("file:///doc-3/first.pdf");
+});
+
 test("a failed passkey handoff lets the person retry the original page and ignores late failures", async ({ onTestFinished }) => {
   const listeners = new Set();
   const openExternal = vi.fn().mockResolvedValue(undefined);
