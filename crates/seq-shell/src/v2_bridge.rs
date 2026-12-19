@@ -66,6 +66,9 @@ pub struct V2ThreadRow {
     pub elapsed_secs: u64,
     /// When its running turn began (ms since the epoch); `None` while nothing runs. A view counts its clock from it.
     pub started_at_ms: Option<i64>,
+    /// Stable host identity for matching that computer's provider offers.
+    #[serde(default)]
+    pub machine_key: Option<String>,
     pub machine_name: String,
     pub machine_transport: String,
     /// The agent the thread runs on now (`Store::thread_side`), for the row's provider mark.
@@ -1256,6 +1259,9 @@ impl Api {
                 status,
                 elapsed_secs,
                 started_at_ms,
+                machine_key: target
+                    .filter(|_| machine_transport != "local")
+                    .map(str::to_owned),
                 machine_name,
                 machine_transport,
                 agent: agents

@@ -502,6 +502,9 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
 
 ## The line under the chat box (`seq_shell::v2_bridge`, NovaV2)
 
+The workbench row's `machine_key` is the remote computer's key or null for local work. A controller matches
+provider offers by this key, never by the computer's display name. A missing or offline host cannot accept a send.
+
 `v2_thread_detail` carries what that line draws besides the computer (the workbench row's `machine_name`, or
 `machine_by_thread` for a side thread): `context_used` and `context_max`, the thread's context meter
 (`Store::thread_context`: the `context_tokens` and `context_window` of its last `usage` event that named both; with
