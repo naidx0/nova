@@ -146,7 +146,16 @@ before(async () => {
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
+      if (op === "devices_list") return { devices: [
+        { this: false, key: "birch", folder: "/other-project" }, { this: true, key: "local", folder: global.folder },
+      ] };
+      if (op === "devices_set_folder") {
+        global.folders.push(args);
+        if (args.folder === "/denied") throw Error("Folder denied");
+        global.folder = args.folder;
+        return null;
+      }
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", name: "Desk", online: true, running: [], queued: 0, providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
@@ -1008,6 +1017,65 @@ test("remote follow-ups use the thread host key even if the controller lacks tha
   assert.equal(payload.thread_id, "1");
   assert.equal(payload.provider, "claude");
   assert.equal(payload.model, "two");
+});
+
+test("a linked refusal after send succeeds stays with the sending thread", async t => {
+  const view = await remoteComposer(t);
+  const { app, page, box, model } = view;
+  const visit = (title: string) => page.locator(".threadLink").getByText(title, { exact: true }).click();
+  await visit("Remote");
+  await model.filter({ hasText: "Two" }).waitFor();
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ state: "detached" });
+  const topic = "peers://device_done";
+  const payload = { thread_id: 1, task_id: null, ok: false, text: "Birch has no work folder yet." };
+  await deliver(view, [{ topic, payload: { ...payload, ok: true } }, { topic, payload: { ...payload, task_id: "child" } }]);
+  const alert = page.locator(".composerAlert");
+  assert.equal(await alert.count(), 0);
+  await visit("Offline");
+  await deliver(view, [{ topic, payload }]);
+  assert.equal(await alert.count(), 0);
+  await visit("Remote");
+  await alert.getByText(payload.text, { exact: false }).waitFor({ timeout: 3000 });
+  assert.match(await alert.innerText(), /Machines/);
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  assert.equal(await alert.count(), 0);
+  await deliver(view, [{ topic, payload: { ...payload, text: "Outside the work folder." } }]);
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ state: "detached" });
+  assert.match(await alert.innerText(), /Outside the work folder/);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first", "first"]);
+});
+
+test("Machines changes only this computer's work folder after an explicit choice", async t => {
+  const { app, page } = await remoteComposer(t);
+  await app.evaluate(({ ipcMain }) => {
+    const engine = globalThis as any;
+    engine.folders = [];
+    engine.hosts.forEach((m: any) => Object.assign(m, { running: [], queued: 0 }));
+    const picks = [undefined, "/denied", "/studio"];
+    ipcMain.handle("folder", (_, project) => project === false ? picks.shift() : "/unexpected");
+  });
+  await page.getByTitle("Command Center", { exact: true }).click();
+  await page.getByRole("button", { name: "Machines", exact: true }).click();
+  const choose = page.getByRole("button", { name: "Choose work folder" });
+  await page.locator(".connectCard").first().waitFor();
+  assert.equal(await choose.count(), 1);
+  const local = page.locator(".connectCard").filter({ hasText: "This computer" });
+  assert.equal(await local.getByRole("button", { name: "Choose work folder" }).count(), 1);
+  assert.doesNotMatch(await local.innerText(), /other-project/);
+  await choose.click();
+  await choose.click();
+  await local.getByRole("alert").getByText("Folder denied").waitFor();
+  await choose.click();
+  await local.getByText("/studio", { exact: true }).waitFor();
+  assert.equal(await local.getByRole("alert").count(), 0);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).folders), [{ folder: "/denied" }, { folder: "/studio" }]);
 });
 
 test("unreported offers and a missing host never borrow local or namesake providers", async t => {
