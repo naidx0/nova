@@ -279,8 +279,9 @@ const TurnSection = memo(function TurnSection({
         <div className="artifactChipRow">
           {launchers.map(({ artifact: a, label, page }) => {
             const expanded = preview?.id === a.id;
-            const show = (path?: string) => void loadMarkdown().then((m) =>
-              m.openArtifact(a, path && thread ? readHtmlPage(thread, path) : call("artifact", { id: a.id, thread: a.thread }), open));
+            const show = (path?: string) => void loadMarkdown().then((m) => path && thread
+              ? m.openArtifact(a, readHtmlPage(thread, path), open)
+              : m.openArtifact(a, call("artifact", { id: a.id, thread: a.thread }), open));
             return (
               <OutputCard className="artifactChipGroup" key={a.id} name={label}
                 file={thread ? { thread, artifact_id: a.id } : undefined} openPage={page ? show : undefined}

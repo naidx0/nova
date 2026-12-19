@@ -59,7 +59,7 @@ function Actions({ file, at, close, preview, openPage, label }: {
   const [apps, list] = useState<OutputApp[]>();
   const [back, returning] = useState(false);
   const pending = useRef(0);
-  const [state, setState] = useState<string | { opens: boolean; path: string; stored?: boolean }>("Checking file…");
+  const [state, setState] = useState<string | { opens: boolean; path: string; stored?: boolean }>("checking");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     let live = true;
@@ -71,7 +71,6 @@ function Actions({ file, at, close, preview, openPage, label }: {
   }, []);
   const ready = typeof state !== "string";
   const canOpen = ready && state.opens;
-  const heading = ready ? state.stored && "Saved copy" : state;
   const mac = window.nova.platform === "darwin";
   const parent = () => { list(undefined); returning(true); };
   async function pick(action: OutputAction, id?: string) {
@@ -107,7 +106,8 @@ function Actions({ file, at, close, preview, openPage, label }: {
         <Item role="menuitem" icon={ArrowLeft} label="Back" onClick={parent}
           onKeyDown={(e) => { if (e.key === "ArrowLeft") parent(); }} />
       </> : <>
-        {heading && <div className="menu-h">{heading}</div>}
+        {!ready && <div className="menu-h">{state === "checking" ? "Checking file…" : state}</div>}
+        {ready && state.stored && <div className="menu-h">Saved copy</div>}
         {openPage ? (
           <Item role="menuitem" disabled={!ready} label="Open in Nova" onClick={() => {
             close();
