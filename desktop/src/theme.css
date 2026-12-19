@@ -40,8 +40,8 @@
   --add-text: #13753c;
   --del: #f2452e;
   --del-text: #c4311f;
-  --ok: var(--add-text);
-  --bad: var(--del-text);
+  --ok: #13753c;
+  --bad: #c4311f;
   --warn: #c2410c;
   --okw: rgba(19, 117, 60, 0.1);
   --badw: rgba(196, 49, 31, 0.09);
@@ -169,8 +169,8 @@
   --add-text: #1fb85c;
   --del: #f2452e;
   --del-text: #ff6b57;
-  --ok: var(--add-text);
-  --bad: var(--del-text);
+  --ok: #1fb85c;
+  --bad: #ff6b57;
   --warn: #fb923c;
   --okw: rgba(31, 184, 92, 0.13);
   --badw: rgba(255, 107, 87, 0.13);
