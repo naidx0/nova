@@ -998,7 +998,7 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
   return { app, page, box, visit, finish, alerts };
 }
 
-async function attachPicture({ page, box }: Awaited<ReturnType<typeof threadPair>>, name = "image.png") {
+async function attachPicture({ page, box }: Pick<Awaited<ReturnType<typeof open>>, "page" | "box">, name = "image.png") {
   await box.evaluate((el, filename) => {
     const data = new DataTransfer();
     data.items.add(new File(["image"], filename, { type: "image/png" }));
@@ -1165,7 +1165,7 @@ test("a picture pasted during the first send stays with the follow-up", async t 
   assert.equal(await pair.page.locator(".draftImages button").count(), 1);
 });
 
-test("a late channel rejection cannot restore text in another account", async t => {
+async function pendingPost(t: TestContext) {
   const pair = await open(t, "light");
   const { app, page, box, commit } = pair;
   await commit();
@@ -1179,11 +1179,27 @@ test("a late channel rejection cannot restore text in another account", async t 
   await page.getByText("Design", { exact: true }).first().click();
   await page.locator("header").getByText("Design", { exact: true }).waitFor();
   await box.fill("first");
+  await attachPicture(pair);
   await box.press("Enter");
   await page.getByTitle("Stop", { exact: true }).waitFor();
+  return pair;
+}
+
+test("a refused channel post keeps its draft and image in the same session", async t => {
+  const { app, page, box } = await pendingPost(t);
+  await app.evaluate(() => (globalThis as any).refusePost());
+  await page.locator(".composerAlert").getByText("Test refusal").waitFor();
+  assert.equal(await box.inputValue(), "first");
+  assert.equal(await page.locator(".draftImages button").count(), 1);
+});
+
+test("a late channel rejection cannot restore text in another account", async t => {
+  const pair = await pendingPost(t);
+  const { app, page, box } = pair;
   await deliver(pair, switched);
   await app.evaluate(() => (globalThis as any).refusePost());
   await page.getByTitle("Send", { exact: true }).waitFor();
+  assert.equal(await page.locator(".draftImages button").count(), 0);
   assert.equal(await box.inputValue(), "");
   assert.equal(await page.locator(".composerAlert").count(), 0);
 });
