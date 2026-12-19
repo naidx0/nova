@@ -301,7 +301,8 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
-summary:focus-visible {
+summary:focus-visible,
+article a:focus-visible {
   outline: 1.5px solid var(--plan);
   outline-offset: 2px;
 }

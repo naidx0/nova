@@ -463,6 +463,7 @@ Never recolour it with an accent, stretch it or add effects.
 | The host a link really opens | `article .linkHost` | `margin-left: var(--space-6)`, `font: var(--f12) var(--mono)`, `color: var(--warn)` |
 | A file link out of the project | `article .mdLink[aria-disabled="true"]` | `color: var(--t3)`, `text-decoration-style: dotted` |
 | The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
+| A reply link's focus ring | `article a:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
 | macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)`, `border-right: 0` |
 | macOS: the rail divider | `:root[data-platform="macos"] .rail::after` | `inset: var(--mac-bar) 0 0 auto`, `border-right: 1px solid var(--line)` |
 | macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `inset: 0 -1px auto 0`, `height: var(--mac-bar)`, `background: var(--bg2)`, `-webkit-app-region: drag` |
