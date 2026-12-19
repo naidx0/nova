@@ -1102,10 +1102,13 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
       if (text) log.push(stepInput(m, text));
     }
   });
-  const reply = words.filter((_, i) => !folded.has(i));
+  // Folding earlier narration must not remount a selected reply. Live and stored text share the same run index.
+  const replyKeys: number[] = [];
+  words.forEach((_, i) => { if (!folded.has(i)) replyKeys.push(i); });
+  const reply = replyKeys.map((i) => words[i]);
   // A visual drawn among folded runs sits before the first run still in the open.
   for (const v of visuals) v.at = runs.slice(0, v.at).filter((_, i) => !folded.has(i)).length;
-  return { rows, log, reply, visuals };
+  return { rows, log, reply, replyKeys, visuals };
 }
 
 // Tool starts and results share a call id, even when other calls finish in between.
