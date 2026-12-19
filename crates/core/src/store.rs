@@ -4363,11 +4363,11 @@ impl Store {
 
     /// The id of thread `thread_id`'s newest row, whoever wrote it (a batch still held is not written yet).
     pub fn newest_message_id(&self, thread_id: i64) -> Result<Option<i64>> {
-        Ok(self.conn.query_row(
+        self.conn.query_row(
             "SELECT MAX(id) FROM messages WHERE thread_id=?1",
             [thread_id],
             |r| r.get(0),
-        )?)
+        )
     }
 
     pub fn add_message(&self, thread_id: i64, role: &str, kind: &str, body: &str) -> Result<i64> {
