@@ -94,3 +94,21 @@ test("clicking the link of the file already open shows it again", async () => {
   expect(row("results/sweep.md").getAttribute("aria-current")).toBe("true");
   expect(scrolled).toContain("results/sweep.md");
 });
+
+test("a copy shows only the owner's folder as text and drops it offline", async () => {
+  const { Host } = await import("../src/message_base");
+  const path = String.raw`D:\Studio\worktrees\app`;
+  const render = (online) => act(async () => {
+    root.render(<Host.Provider value={{ thread: "77", online, folder: path }}>
+      <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={0} changes={[]} select={() => {}} hidden={false} />
+    </Host.Provider>);
+  });
+  await render(true);
+  expect(host.textContent).toContain(path);
+  expect(host.querySelector("svg")).toBeTruthy();
+  expect(host.querySelector("button, a")).toBeNull();
+  await render(false);
+  expect(host.textContent).not.toContain(path);
+  expect(host.textContent).toContain("Folder unavailable");
+  expect(window.nova.call).not.toHaveBeenCalled();
+});
