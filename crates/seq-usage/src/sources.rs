@@ -134,6 +134,10 @@ pub enum CodexOut {
     Limit(LimitSnapshot),
 }
 
+pub(super) fn codex_delta_prefix(account_id: &str) -> String {
+    format!("codex-delta:{}:{account_id}:", account_id.len())
+}
+
 /// Codex rollout: `token_count` events carry `last_token_usage` (the delta to count; the total is
 /// cumulative) and `rate_limits` (server-side 5 h and weekly percentages).
 pub fn codex_line(line: &str, st: &mut CodexState, account_id: &str) -> Vec<CodexOut> {
@@ -169,8 +173,10 @@ pub fn codex_line(line: &str, st: &mut CodexState, account_id: &str) -> Vec<Code
                 // Without a cumulative count we can recognize a replay, but have no call id.
                 let dedupe_key = if total == 0 {
                     format!(
-                        "codex-delta:{}:{account_id}:{}:{}:{model}:{ts}:{input}:{output}:{cached}:{reasoning}",
-                        account_id.len(), st.session.len(), st.session
+                        "{}{}:{}:{model}:{ts}:{input}:{output}:{cached}:{reasoning}",
+                        codex_delta_prefix(account_id),
+                        st.session.len(),
+                        st.session
                     )
                 } else {
                     format!("codex:{}:{total}", st.session)

@@ -2240,9 +2240,20 @@ impl Usage {
         let tx = self.db.unchecked_transaction()?;
         let mut moved = 0;
         for f in from.iter().filter(|f| **f != to) {
+            // A run can own the row while its paired key holds the log's original timestamp.
+            // Keep that key usable when a rotated file is scanned under the new account.
             moved += tx.execute(
-                "UPDATE usage_events SET account_id=?3 WHERE provider=?1 AND account_id=?2",
-                params![provider, f, to],
+                "UPDATE usage_events SET account_id=?3,
+                 paired_key=CASE WHEN provider='codex' AND instr(paired_key,?4)=1
+                    THEN ?5 || substr(paired_key,length(?4)+1) ELSE paired_key END
+                 WHERE provider=?1 AND account_id=?2",
+                params![
+                    provider,
+                    f,
+                    to,
+                    sources::codex_delta_prefix(f),
+                    sources::codex_delta_prefix(to)
+                ],
             )?;
             tx.execute(
                 "DELETE FROM daily_rollup WHERE provider=?1 AND account_id=?2",
