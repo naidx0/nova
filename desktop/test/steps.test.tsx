@@ -447,7 +447,7 @@ test("a finished turn with previews folds its commentary into the log, and shows
   assert.deepEqual(parts.reply, ["Part one.", "Part two."]);
   assert.deepEqual(parts.visuals.map((v) => v.at), [1]);
   // A visual the agent drew in its own words stays in the open, even with steps after it.
-  const fence = "```nova-ui\n<p>chart</p>\n```";
+  const fence = "```html-live\n<p>chart</p>\n```";
   const drawn = workLog([turn[0], said("Looking."), ran("ls"), said(fence), ran("pwd"), said("Done.")], "");
   assert.deepEqual(drawn.reply, [fence, "Done."]);
   assert.ok(!drawn.log.some((r) => typeof r !== "string" && r.text === fence));
