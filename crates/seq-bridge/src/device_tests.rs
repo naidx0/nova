@@ -1470,6 +1470,13 @@ fn desktop_profile_unreadable_on_upgrade_cannot_publish_a_private_name() {
     }
 }
 
+#[test]
+fn desktop_profile_invalid_strings_are_not_evidence_of_an_independent_peer_name() {
+    for name in ["", " A/B ", "A\nB"] {
+        unreadable_profile(&json!({"profile":{"name":name}}).to_string());
+    }
+}
+
 fn unreadable_profile(raw: &str) {
     let root = tempfile::tempdir().unwrap();
     let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
@@ -1551,6 +1558,7 @@ fn desktop_profile_upgrade_rename_before_peer_start_cannot_capture_a_private_fal
 #[test]
 fn desktop_profile_private_edit_cannot_erase_a_distinct_preexisting_peer_alias() {
     upgrade_peer(Some("A/B"), json!({"name":"C/D"}), "A/B");
+    upgrade_peer(Some("A/B"), json!({"name":"River"}), "A/B");
 }
 
 fn upgrade_peer(before: Option<&str>, profile: Value, fallback: &str) {
