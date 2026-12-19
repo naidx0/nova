@@ -62,6 +62,9 @@ function QrTile({ link }: { link: string }) {
   );
 }
 
+// What Allow unlocked, said on the computer that allowed.
+export const DONE_NEXT = "Its threads appear in your sidebar. New threads can run there.";
+
 const ENDED = {
   expired: "This code ended. Make a new one to add a device.",
   refused: "Nothing was added, and this code no longer works.",
@@ -91,15 +94,19 @@ export function AddDeviceView({ view, now, busy, error, copied, close, copy, all
         </div>
         {view.step === "starting" && !error && <p className="muted">Making a code…</p>}
         {view.step === "waiting" && <>
-          <p>On the new device, sign in with this account. Then scan this code, or paste the link there.</p>
-          <QrTile link={view.invite.link} />
+          <p>Open this link on the new computer, signed in to this account.</p>
+          <div className="inviteCopy">
+            <button type="button" className="sq solid" onClick={copy}>{copied ? "Copied" : "Copy link"}</button>
+          </div>
           <div className="inviteMeta">
             <span className="muted">{endsIn(view.invite.expires_at_ms, now)}</span>
             <button type="button" className="typeCode" onClick={close}>Type code instead</button>
           </div>
-          <div className="dialogFoot">
-            <button type="button" className="sq solid" onClick={copy}>{copied ? "Copied" : "Copy link"}</button>
-          </div>
+          {/* A camera on the new computer can read the same link: the other way, folded. */}
+          <details className="inviteQr">
+            <summary>Show as QR code</summary>
+            <QrTile link={view.invite.link} />
+          </details>
         </>}
         {view.step === "asking" && <>
           <p>{view.name} opened your link and is waiting. Allow it only if it is your device.</p>
@@ -110,6 +117,7 @@ export function AddDeviceView({ view, now, busy, error, copied, close, copy, all
         </>}
         {view.step === "done" && <>
           <p>{view.name} is in your account now.</p>
+          <p className="muted">{DONE_NEXT}</p>
           <div className="dialogFoot">
             <button type="button" className="sq solid" autoFocus onClick={close}>Done</button>
           </div>

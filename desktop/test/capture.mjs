@@ -1396,6 +1396,18 @@ try {
         await call("settings.save", { patch: { profile: stored } });
         await page.waitForFunction(() => document.querySelector(".profileName").value === "Ada Lovelace");
       }
+      if (name === "Computers & Mesh") {
+        // Signed out with nothing found: the door asks which computer this is, and the pairing code waits folded.
+        const sign = page.locator(".sheet .connectSign");
+        await sign.getByText("This is my first computer").waitFor();
+        assert.equal(await page.locator(".sheet input[name=code]:visible").count(), 0, "no pairing code until asked for");
+        await sign.getByText("Other ways to connect").click();
+        await page.locator(".sheet input[name=code]").waitFor();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(evidence, "shots", "computers-other-" + theme + ".png") });
+        await sign.getByText("Other ways to connect").click();
+        await page.locator(".sheet input[name=code]").waitFor({ state: "hidden" });
+      }
       if (name === "Providers") {
         const continuity = page.locator(".sheet .continuity");
         assert.match(await continuity.innerText(), /Auto-failover to another signed-in provider/);

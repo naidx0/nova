@@ -70,7 +70,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, ConnectContext, destinations, HandoffItem, menuSignIn, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
+import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -948,6 +948,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [handoff, offer] = useState<{ thread: string; at: Point }>();
   const [sending, transfer] = useState(false);
   const [dismissed, dismiss] = useState<string[]>([]);
+  const signIn = () => {
+    link.ask("github");
+    go("Machines");
+  };
   const pending = link.status?.bound && link.status.pending.find((m) =>
     !m.this && m.state === "Pending" && !dismissed.includes(m.key));
   function continueOn(id: string, at: Point) {
@@ -2177,14 +2181,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     </span>
                   </div>
                   <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
+                  {/* Each starts what Computers' own button starts (SignIn's one door), never only a page. */}
                   {!me.signedIn && !link.error && {
-                    github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect"
-                      onClick={() => {
-                        link.ask("github");
-                        go("Machines");
-                      }} />,
-                    open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={() => go("Machines")} />,
-                    setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={() => go("Machines")} />,
+                    github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect" onClick={signIn} />,
+                    open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={signIn} />,
+                    setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={signIn} />,
                   }[menuSignIn(signIns.error ? undefined : signIns.data?.auth)]}
                 </>
               );
@@ -3032,13 +3033,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
           <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
-          <p>Type the code {pending.name} shows</p>
+          <p>{pending.linked ? "It is already linked to this computer." : "Type the code " + pending.name + " shows"}</p>
           <div className="flex items-center gap-2">
             <button onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
             <Admit machine={pending} busy={link.busy} update={link.update} />
           </div>
         </section>
       )}
+      {link.joined && <JoinedNotice threads={arrived(home.workbench.threads)} close={link.seenJoined} />}
       {roomDialog && (
         <Suspense fallback={null}>
           <RoomInvite key={edit + roomLink} action={edit} initial={roomLink} channels={home.channels}

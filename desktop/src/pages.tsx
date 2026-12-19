@@ -5418,12 +5418,7 @@ export function Settings({
           {tab === "Providers" && (
             <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
-          {tab === "Computers & Mesh" && (
-            <>
-              <Pairing />
-              <ConnectPanel machines={machines} />
-            </>
-          )}
+          {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} />}
           {tab === "Pilots" && (
             <>
               <h3>Workspace Pilots</h3>
@@ -5545,7 +5540,7 @@ export function PairingView({ pair, waiting, confirm, code, offer, joining, busy
   return (
     <>
       <div className="line">
-        <h3>Computers</h3>
+        <p>Link a computer with a one-time code, no account needed.</p>
         <button className="pill" disabled={busy} onClick={on.make}>
           <Plus />
           Link computer
@@ -5661,9 +5656,8 @@ export function Headless() {
   </details>;
 }
 
-type Device = Extract<ConnectChallenge, { provider: "github" }>;
 // One click copies the code and opens GitHub's page for it, where the person pastes it.
-export function DeviceCode({ challenge }: { challenge: Device }) {
+export function DeviceCode({ challenge }: { challenge: Code }) {
   return <>
     <p>Paste this code on GitHub. Nova will check automatically.</p>
     <div className="connectActions">
@@ -5726,9 +5720,21 @@ export function connectAddress(typed: string): ConnectLink {
 export function ConnectFirst({ busy, connect, fail, error }: {
   busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
+  // Both parts hold no state: called in place, so the whole card is one tree.
   return <>
-    <div className="connectFirst" role="group" aria-label="Connect to it">
-      <p className="connectAsk">Already set up Nova Connect on another computer?</p>
+    {ConnectElsewhere({ busy, connect, fail, error })}
+    {FirstComputer({ fail })}
+  </>;
+}
+
+// The field that connects to a Nova Connect another computer runs. `quiet` when a sign-in leads above it (TwoDoors):
+// then it is the other way, not the primary.
+export function ConnectElsewhere({ busy, connect, fail, error, quiet = false }: {
+  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string; quiet?: boolean;
+}) {
+  return <div className="connectFirst" role="group" aria-label="Connect to it">
+      {quiet ? <p className="connectAsk">Or paste the link from Add a device</p>
+        : <p className="connectAsk">Already set up Nova Connect on another computer?</p>}
       <p>On that computer, open Settings / Computers &amp; Mesh, click Add a device, then Copy link. Paste the link
         here, or enter your Nova Connect address.</p>
       <form className="connectActions" onSubmit={(e) => {
@@ -5744,14 +5750,19 @@ export function ConnectFirst({ busy, connect, fail, error }: {
       }}>
         <input name="connect" required autoComplete="off" spellCheck={false} maxLength={300}
           placeholder="Link, address or subdomain" aria-label="Link from Add a device, or your Nova Connect address" />
-        <button className="sq solid" disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
+        <button className={quiet ? "sq" : "sq solid"} disabled={busy}>{busy ? "Checking…" : "Connect"}</button>
       </form>
       {error && <span className="red" role="status">{error}</span>}
       <p>Your address looks like <code>{CONNECT_SHAPE}</code> and the subdomain alone is enough. Or skip typing: in
         Cloudflare, open Workers &amp; Pages, then nova-connect, click Visit, then Open in Nova.</p>
-    </div>
-    <div className="connectFirst" role="group" aria-label="First computer">
-      <p className="connectAsk">First computer?</p>
+    </div>;
+}
+
+// The first computer deploys Nova Connect once, on the person's own Cloudflare account. `chosen` when the person said
+// so (TwoDoors): the question is already answered.
+export function FirstComputer({ fail, chosen = false }: { fail: (why: string) => void; chosen?: boolean }) {
+  return <div className="connectFirst" role="group" aria-label="First computer">
+      {!chosen && <p className="connectAsk">First computer?</p>}
       <p>Nova Connect runs on your own free Cloudflare account. Set it up once, then connect each computer to it.</p>
       <div className="connectActions">
         <button type="button" className="sq" onClick={() => window.nova.openExternal(DEPLOY_CONNECT).catch((e) => fail(reason(e)))}>
@@ -5760,8 +5771,100 @@ export function ConnectFirst({ busy, connect, fail, error }: {
       </div>
       <p>When Cloudflare finishes, click Visit (top right), then click Open in Nova. If Cloudflare says the name already
         exists, it is already set up: do not rename it. Connect to it above.</p>
+    </div>;
+}
+
+// No server here and none found: the person says which computer this is. Neither is pressed for them: a later
+// computer that deploys again only makes Cloudflare refuse the name, and a first one has nothing to find.
+// `connect` is ConnectFirst's (SignIn's useOffered); `found` reads account_url again once GitHub linked a computer.
+export function TwoDoors({ busy, connect, fail, error, found }: {
+  busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string; found: () => void;
+}) {
+  const [door, choose] = useState<"first" | "other">();
+  return <>
+    <div className="connectChoices" role="group" aria-label="Which computer is this">
+      <button type="button" className="sq" aria-pressed={door === "first"} onClick={() => choose("first")}>
+        This is my first computer
+      </button>
+      <button type="button" className="sq" aria-pressed={door === "other"} onClick={() => choose("other")}>
+        I already use Nova on another computer
+      </button>
     </div>
+    {door === "first" && <FirstComputer fail={fail} chosen />}
+    {door === "other" && <>
+      <FindByGitHub fail={fail} found={found} />
+      <ConnectElsewhere quiet busy={busy} connect={connect} fail={fail} error={error} />
+    </>}
   </>;
+}
+
+// How often a computer signed in to GitHub asks whether the account linked another one yet (github_link.rs reads the
+// account's list every 30 seconds).
+export const FIND_MS = 5000;
+
+// A later computer signs in to GitHub, the account its other computer uses: the engine links the two on that account
+// (github_link.rs) and learns the Nova Connect the other one uses, which account_url then offers as `found`.
+export function FindByGitHub({ fail, found }: { fail: (why: string) => void; found: () => void }) {
+  const [revision, again] = useState(0);
+  const signed = useQuery<boolean>("github_signed_in", {}, revision);
+  const [code, show] = useState<GitHubCode>();
+  const [busy, wait] = useState(false);
+  const live = useRef(true);
+  useEffect(() => () => {
+    live.current = false;
+    void rpc("github_sign_in_cancel").catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!signed.data) return;
+    const timer = setInterval(() => void rpc("account_url").then((s) => {
+      if ((s as ConnectServer).found) found();
+    }, () => {}), FIND_MS);
+    return () => clearInterval(timer);
+  }, [signed.data]);
+  async function signIn() {
+    wait(true);
+    try {
+      const next = await rpc("github_sign_in_start");
+      if (next && live.current) {
+        show(next);
+        await rpc("github_sign_in_wait");
+      }
+      if (live.current) again((n) => n + 1);
+    } catch (e) {
+      if (live.current) fail(reason(e));
+    } finally {
+      if (live.current) {
+        show(undefined);
+        wait(false);
+      }
+    }
+  }
+  if (signed.data) return <p role="status">Looking for your other computer. Sign in to the same GitHub account in Nova
+    there, and this page goes on by itself.</p>;
+  if (code) return <DeviceCode challenge={code} />;
+  return <div className="connectFirst" role="group" aria-label="Find it with GitHub">
+    <p>Sign in with the GitHub account you use on your other computer. Nova finds that computer and joins its Nova
+      Connect.</p>
+    <div className="connectActions">
+      <button type="button" className="sq solid" disabled={busy || signed.data === undefined} onClick={() => void signIn()}>
+        <GitHub />Sign in with GitHub
+      </button>
+    </div>
+  </div>;
+}
+
+// The other doors: a pairing code with no account, an account server of one's own, a headless server. Closed until
+// asked for, except while another computer's pairing ask waits for this person (`watch`).
+export function OtherWays({ open = false, watch = false, children }: {
+  open?: boolean; watch?: boolean; children: React.ReactNode;
+}) {
+  const lists = useQuery<DesktopRpc["devices_list"][1]>(watch ? "devices_list" : "");
+  const asked = (lists.data?.waiting?.length || 0) + (lists.data?.confirm?.length || 0) > 0;
+  const [shown, show] = useState(false);
+  return <details className="connectOther" open={shown || open || asked} onToggle={(e) => show(e.currentTarget.open)}>
+    <summary>Other ways to connect</summary>
+    {children}
+  </details>;
 }
 
 // An account server's address. Set, Save changes it and Clear removes it ("" to the bridge), so a mistyped one never
@@ -5798,22 +5901,27 @@ export function ServerSetup({ server, open, busy = false, toggle, beginSave, sav
 // sequence://connect/<host> asks first: nothing is saved until the person says yes and the Worker answers as Nova
 // Connect. Signed in, it is never asked (ConnectPanel): the change would cut that account off.
 // `note` says what comes after yes: the invite it carries, or the computer it was found on.
-export function ConnectOffer({ host, current, note, busy, use, dismiss }: {
+export function ConnectOffer({ host, current, note, busy, use, dismiss, yes = "Use it" }: {
   host: string; current?: string | null; note?: string; busy: boolean; use: () => void; dismiss: () => void;
+  yes?: React.ReactNode;
 }) {
   return <div className="connectOffer" role="group" aria-label="Use Nova Connect">
     <p className="connectAsk">Use Nova Connect at <b>{host}</b>?</p>
     {note && <p>{note}</p>}
     {current && <p>It replaces {current}.</p>}
     <div className="connectActions">
-      <button className="primary" disabled={busy} onClick={use}>Use it</button>
+      <button className="primary" disabled={busy} onClick={use}>{yes}</button>
       <button className="pill" disabled={busy} onClick={dismiss}>Not now</button>
     </div>
   </div>;
 }
 
 export const INVITE_NOTE = "After you sign in, allow this computer on your other one.";
-export const FOUND_NOTE = "Your other computer uses it.";
+// The joining computer, signed in and waiting: what lets it in.
+export const WAITING_ALLOW = "Waiting for Allow on your other computer";
+export const FOUND_NOTE = "Your other computer uses it. Sign in here, then allow this computer there.";
+// What Nova Connect is for, said once above every way in.
+export const CONNECT_LEAD = "Sign in once to connect to all your computers.";
 
 // Signed in and waiting on that very server: yes sends the invite the link carried (JoinDevice), and nothing else.
 export function JoinOffer({ host, join, dismiss }: { host: string; join: () => void; dismiss: () => void }) {
@@ -5860,8 +5968,10 @@ export function SetupStep({ check }: { check: () => Promise<unknown> }) {
 
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
-export function SignIn({ failed = false, server, auth, readError, reload = () => {} }: {
+// `other`: the pairing door Settings adds to Other ways to connect.
+export function SignIn({ failed = false, server, auth, readError, reload = () => {}, other }: {
   failed?: boolean; server?: ConnectServer; auth?: ConnectAuth["auth"]; readError?: string; reload?: () => void;
+  other?: React.ReactNode;
 }) {
   const link = useContext(ConnectContext);
   const [setup, showSetup] = useState(failed);
@@ -5937,18 +6047,26 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
     return () => { active = false; clearTimeout(timer); };
   }, [challenge, finishing, link?.changed]);
 
+  // The Nova Connect a linked computer of the person's uses, offered while none is set here, until Not now.
+  const found = !failed && !challenge && !email && (needsServer(server) || auth === "unset") && server?.from === "none"
+    && server.found !== passed ? server.found : undefined;
   // Keep one profile request through a save, setup or a failed status read. A second click during
-  // the same sign-in belongs to that attempt, never to the next one.
+  // the same sign-in belongs to that attempt, never to the next one. With a found Nova Connect, the request is the
+  // door's own one click (useOffered): adopt it, sign in, then this computer waits for the other one's Allow.
   useEffect(() => {
-    if (link?.asked !== "github" || busy || failed || unavailable || link.offered || !server?.url ||
-        auth === undefined || auth === "unset") return;
+    if (link?.asked !== "github" || busy || failed || unavailable || link.offered) return;
+    if (found) {
+      link.ask(undefined);
+      return void useOffered({ host: found });
+    }
+    if (!server?.url || auth === undefined || auth === "unset") return;
     if (challenge) return link.ask(undefined);
     if (auth?.length === 0) return;
     link.ask(undefined);
     enter(false);
     if (!offeredSignIns(auth).includes("github")) return fail("This server does not offer GitHub sign-in.");
     void submit({ provider: "github" });
-  }, [link?.asked, link?.offered, busy, failed, unavailable, server, auth, challenge]);
+  }, [link?.asked, link?.offered, busy, failed, unavailable, server, auth, challenge, found]);
   async function submit(start?: ConnectStart, code?: string) {
     if (busy) return;
     const id = ++generation.current;
@@ -6032,12 +6150,11 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
     {error && <span className="red" role="status">{error}</span>}
   </section>;
   const unset = needsServer(server) || auth === "unset";
-  const found = !failed && !challenge && !email && unset && server?.from === "none" && server.found !== passed
-    ? server.found : undefined;
   // ConnectFirst says its own refusals, under its field.
   const first = unset && !failed && !challenge && !email && !found;
   return <section className="connectSign">
     <b>Nova Connect</b>
+    {!failed && !challenge && <p>{CONNECT_LEAD}</p>}
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
     {failed ? null : finishing ? <p role="status">Finishing sign-in…</p>
       : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
@@ -6062,12 +6179,13 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
           placeholder={challenge ? "Code from email" : "Email address"} />
         <button disabled={busy} className="primary">{challenge ? "Verify code" : "Send code"}</button>
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
-        use={() => void useOffered({ host: found })} dismiss={() => pass(found)} />
-      : unset ? <ConnectFirst busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+        yes={<><GitHub />Sign in with GitHub</>} dismiss={() => pass(found)}
+        use={() => link ? link.ask("github") : void useOffered({ host: found })} />
+      : unset ? <TwoDoors busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)}
+        found={reload} />
       : !server || auth === undefined ? <p>Checking sign-in…</p>
       : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
-        <p>Sign in on each computer to share threads and open remote previews.</p>
         <div className="connectActions">
           {offeredSignIns(auth).map((method, i) => <button key={method} className={i ? "pill" : "primary"} disabled={busy}
             onClick={() => method === "email" ? enter(true) : submit({ provider: method })}>
@@ -6077,6 +6195,8 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       </>}
     {!finishing && (email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
+    <OtherWays open={setup} watch={!!other}>
+    {other}
     {!challenge && !found && server && <ServerSetup server={server} open={setup} busy={busy}
       toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {
         wait(true);
@@ -6093,6 +6213,8 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
         fail("");
         if (url) showSetup(false);
       }} />}
+    <Headless />
+    </OtherWays>
   </section>;
 }
 
@@ -6150,8 +6272,9 @@ function WorkFolder() {
   </div>;
 }
 
-function ConnectPanel({ machines, active }: {
-  machines: Data[]; active?: (run: Data) => React.ReactNode;
+// `pairing`: Settings' pairing-code door, kept under Other ways to connect.
+export function ConnectPanel({ machines, active, pairing }: {
+  machines: Data[]; active?: (run: Data) => React.ReactNode; pairing?: React.ReactNode;
 }) {
   const link = useContext(ConnectContext)!;
   const [saved, savedServer] = useState(0);
@@ -6179,11 +6302,13 @@ function ConnectPanel({ machines, active }: {
     {link.status?.signed_in ? <div className="connectActions">
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
-        ? "Access revoked" : "Waiting for admission"}</span>}
+        ? "Access revoked" : WAITING_ALLOW}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
-    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data}
+    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data} other={pairing}
       readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
+    {(link.status?.signed_in || !(link.status || link.error)) &&
+      <OtherWays watch={!!pairing}>{pairing}<Headless /></OtherWays>}
     {offer && use === "join" && <JoinOffer host={offer.host} dismiss={() => link.offer(undefined)} join={() => {
       link.hold(offer);
       link.offer(undefined);
@@ -6246,7 +6371,6 @@ function ConnectPanel({ machines, active }: {
         </>}
       </section>;
     })}
-    <Headless />
     {revoking && link.status?.bound && createPortal(<RevokeDialog machine={revoking} changed={link.changed}
       close={() => confirm(undefined)} />, document.body)}
     {adding && createPortal(<Suspense fallback={null}><AddDevice close={() => add(false)} changed={link.changed} />

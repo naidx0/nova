@@ -1,7 +1,7 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { register } from "node:module";
+import { createRequire, register } from "node:module";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ConnectMachine, SignInMethod } from "../src/api";
@@ -355,13 +355,14 @@ test("signed out with no server, a Connect another computer of the person's uses
   const found = draw({ ...none, found: HOST });
   assert.match(found, /Use \w+ Connect at <b>home-connect\.example\.workers\.dev<\/b>\?/);
   assert.match(found, /Your other computer uses it\./);
-  assert.match(found, />Use it<\/button>/);
+  // Its yes is the sign-in itself now: one click adopts the address, signs in and waits for the other's Allow.
+  assert.match(found, /<button class="primary">(<svg.*?<\/svg>)?Sign in with GitHub<\/button>/);
   assert.doesNotMatch(found, /Set up \w+ Connect/, "the offer stands in for the setup until Not now");
   // A server saved here, or one from the environment, is never second-guessed.
   for (const server of [{ ...onHost, found: HOST }, { url: "https://id.example.test", from: "env", found: HOST }])
     assert.doesNotMatch(draw(server), /Your other computer uses it/);
   assert.doesNotMatch(draw(none), /Your other computer uses it/, "control: nothing found, nothing offered");
-  assert.match(draw(none), /Set up \w+ Connect/);
+  assert.match(draw(none), /This is my first computer/);
 });
 
 // A second computer of a person who already runs Connect: no server is saved here and none was found, so the screen
@@ -518,24 +519,31 @@ test("with no server, Connect asks whether it is set up on another computer and 
     /<button class="sq solid" disabled="">Checking…<\/button>/);
 });
 
-test("signed out with no server and nothing found, SignIn shows ConnectFirst in place of a lone deploy button", () => {
+// No server and nothing found: the door asks which computer this is, two plain choices with neither pressed, before
+// any deploy or address field shows. A later computer that deploys again only makes Cloudflare refuse the name.
+test("signed out with no server and nothing found, SignIn asks which computer this is before any setup", () => {
   // `auth` null: a server from before /health named its sign-ins, so every one is offered.
   const link = { status: status(), offer() {}, hold() {}, ask() {}, refreshStatus: async () => {} };
   const draw = (server: any) => renderToStaticMarkup(<fleet.ConnectContext.Provider value={link as any}>
     <pages.SignIn server={server} auth={null} />
   </fleet.ConnectContext.Provider>);
   const unset = draw(none);
-  assert.match(unset, /Already set up \w+ Connect on another computer\?/);
-  assert.equal(unset.match(/Set up \w+ Connect</g)?.length, 1, "one deploy button, under First computer?");
-  assert.ok(unset.indexOf("on another computer?") < unset.indexOf("First computer?"));
+  assert.match(unset, new RegExp(pages.CONNECT_LEAD.replace(/\./g, "\\.")));
+  assert.match(unset, /<button type="button" class="sq" aria-pressed="false">This is my first computer<\/button>/);
+  assert.match(unset, /<button type="button" class="sq" aria-pressed="false">I already use \w+ on another computer<\/button>/);
+  assert.doesNotMatch(unset, /First computer\?|Set up \w+ Connect|name="connect"/, "nothing set up before the choice");
+  assert.doesNotMatch(unset, /class="(primary|sq solid)"/, "neither choice is pressed for the person");
+  // The other ways wait, closed, under the door.
+  assert.match(unset, /<details class="connectOther"><summary>Other ways to connect<\/summary>/);
   assert.match(unset, /<summary>Another account server<\/summary>/);
+  assert.match(unset, /<summary>Headless server<\/summary>/);
   assert.doesNotMatch(unset, /Sign in with GitHub/, "nothing to sign in to yet");
   // A saved server: sign in, and no question about setting one up.
   const set = draw(onHost);
-  assert.doesNotMatch(set, /on another computer\?|First computer\?/);
+  assert.doesNotMatch(set, /my first computer|First computer\?/);
   assert.match(set, /Sign in with GitHub/);
   // A Connect found on a linked computer is offered instead, until Not now.
-  assert.doesNotMatch(draw({ ...none, found: HOST }), /First computer\?/);
+  assert.doesNotMatch(draw({ ...none, found: HOST }), /my first computer/);
 });
 
 // A fresh Worker has no sign-in set up until GITHUB_CLIENT_ID is added: Connect offers only what the account server's
@@ -660,4 +668,212 @@ test("the address controls cannot start a second write while a server change is 
     saved={async () => {}} fail={assert.fail} />);
   for (const label of ["Save", "Clear"]) assert.match(html, new RegExp("<button[^>]*disabled[^>]*>" + label + "</button>"));
   assert.match(html, /<input[^>]*disabled/);
+});
+
+// The app's own panel in a document: the real SignIn, useConnect and JoinDevice, with the bridge faked.
+async function mount(t: any, render: () => React.ReactNode) {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const dom = new JSDOM("<main></main>", { url: "https://example.test" });
+  const host = dom.window.document.querySelector("main")!;
+  const previous = g.window;
+  g.window = Object.assign(dom.window, { nova: g.nova });
+  g.document = dom.window.document;
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(host);
+  await React.act(async () => root.render(render()));
+  t.after(async () => {
+    await React.act(async () => root.unmount());
+    dom.window.close();
+    g.window = previous;
+    delete g.document;
+    delete g.IS_REACT_ACT_ENVIRONMENT;
+  });
+  const until = async (ok: () => boolean, what: string) => {
+    for (let i = 0; i < 200 && !ok(); i++) await React.act(() => new Promise<void>((done) => setTimeout(done, 5)));
+    assert.ok(ok(), what + "\n" + host.textContent);
+  };
+  const button = (text: RegExp) => [...host.querySelectorAll("button")].find((b) => text.test(b.textContent || ""));
+  return { host, until, button, dom };
+}
+
+let captured!: ReturnType<typeof fleet.useConnect>;
+function Panel({ children }: { children: React.ReactNode }) {
+  captured = fleet.useConnect();
+  return <fleet.ConnectContext.Provider value={captured}>{children}</fleet.ConnectContext.Provider>;
+}
+
+/** A Nova Connect at HOST that a linked computer of the person's uses, and the calls the panel makes of it in order. */
+function registry(over: { check?: (host: string) => Promise<string>; found?: string } = {}) {
+  const calls: string[] = [];
+  const state = { url: null as string | null, signed: false };
+  const waits = status({ signed_in: true, machine: mine("Pending") });
+  g.nova.connectCheck = async (host: string) => {
+    calls.push("check " + host);
+    return over.check ? over.check(host) : "https://" + host;
+  };
+  bridge = async (method: string, params: any) => {
+    switch (method) {
+      case "account_url":
+        return state.url ? { url: state.url, from: "setting" } : { url: null, from: "none", found: over.found };
+      case "account_set_url":
+        calls.push("save " + params.url);
+        state.url = params.url || null;
+        return null;
+      case "connect.status": return state.signed ? waits : status();
+      case "connect.auth": return { auth: ["github"] };
+      case "connect.signin_start":
+        calls.push("sign in");
+        return { provider: "github", attempt: "a1", verification_uri: "https://github.com/login/device",
+          user_code: "ABCD-1234", interval: 0, expires_in: 900 };
+      case "connect.signin_poll":
+        if (params.phase === "prepare") return { pending: true, ready: true, interval: 0 };
+        calls.push("signed in");
+        state.signed = true;
+        return { pending: false, status: waits };
+      case "connect.invite_join":
+        calls.push("join " + params.link);
+        return { state: "sent", host: HOST };
+      case "devices_list": return { devices: [], waiting: [], confirm: [], ended: [] };
+      case "github_signed_in": return false;
+      default: return null;
+    }
+  };
+  return calls;
+}
+
+test("signed out with a found Nova Connect, one click adopts it, signs in and waits for the other computer's Allow", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; delete g.nova.connectCheck; });
+  const calls = registry({ found: HOST });
+  const { host, until, button } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
+  await until(() => !!button(/Sign in with GitHub/), "the found door");
+  // One primary on the door, and no pairing code until Other ways to connect is opened.
+  assert.equal(host.querySelectorAll(".connectSign button.primary, .connectSign button.sq.solid").length, 1);
+  assert.equal(host.querySelector("details.connectOther")!.hasAttribute("open"), false);
+  assert.match(host.textContent!, new RegExp(`Use \\w+ Connect at ${HOST.replace(/\./g, "\\.")}\\?`), "the consent sentence stays");
+  await React.act(async () => button(/Sign in with GitHub/)!.click());
+  await until(() => host.textContent!.includes(pages.WAITING_ALLOW), "waiting for Allow");
+  assert.deepEqual(calls, ["check " + HOST, "save https://" + HOST, "sign in", "signed in"]);
+});
+
+test("a pasted Add a device link adopts its server, signs in, then joins with its invite, in that order", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; delete g.nova.connectCheck; });
+  const calls = registry();
+  const { host, until, button, dom } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
+  await until(() => !!button(/I already use/), "the two choices");
+  await React.act(async () => button(/I already use/)!.click());
+  const field = host.querySelector("input[name=connect]") as HTMLInputElement;
+  field.value = `https://${HOST}/add#${INVITE}`;
+  await React.act(async () => {
+    field.form!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await until(() => calls.some((c) => c.startsWith("join ")), "the invite sent");
+  await until(() => host.textContent!.includes(pages.WAITING_ALLOW), "waiting for Allow");
+  assert.deepEqual(calls, ["check " + HOST, "save https://" + HOST, "sign in", "signed in", `join https://${HOST}/add#${INVITE}`]);
+});
+
+test("a found Nova Connect that fails its health check saves nothing and signs in to nothing", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; delete g.nova.connectCheck; });
+  const calls = registry({ found: HOST, check: async () => { throw Error(HOST + " is not a Nova Connect"); } });
+  const { host, until, button } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
+  await until(() => !!button(/Sign in with GitHub/), "the found door");
+  await React.act(async () => button(/Sign in with GitHub/)!.click());
+  await until(() => host.textContent!.includes("is not a Nova Connect"), "the refusal said");
+  assert.deepEqual(calls, ["check " + HOST], "nothing saved, no sign-in");
+});
+
+test("the profile menu's sign-in starts the very flow the door's button starts", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; delete g.nova.connectCheck; });
+  const flow = async (start: (b: ReturnType<typeof mount> extends Promise<infer M> ? M : never) => Promise<void>) => {
+    const calls = registry({ found: HOST });
+    const mounted = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} /></Panel>);
+    await mounted.until(() => !!mounted.button(/Sign in with GitHub/), "the found door");
+    await start(mounted);
+    await mounted.until(() => mounted.host.textContent!.includes(pages.WAITING_ALLOW), "waiting for Allow");
+    return calls;
+  };
+  const door = await flow(async ({ button }) => React.act(async () => button(/Sign in with GitHub/)!.click()));
+  // The menu's item asks Connect for its sign-in, then opens Computers (main.tsx `signIn`).
+  const menu = await flow(async () => React.act(async () => captured.ask("github")));
+  assert.deepEqual(menu, door);
+  const app = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
+  const items = app.slice(app.indexOf('<Menu label="Account"'), app.indexOf("</Menu>", app.indexOf('<Menu label="Account"')));
+  for (const label of ["Sign in with GitHub", "Sign in", "Finish \\w+ Connect setup"])
+    assert.match(items, new RegExp(`label="${label}"[^>]*onClick=\\{signIn\\}`), label);
+  assert.match(app, /const signIn = \(\) => \{\s*link\.ask\("github"\);\s*go\("Machines"\);/);
+});
+
+test("the joining computer says it joined once, on the Pending to Active edge, and never on a relaunch", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; });
+  const active = status({ signed_in: true, bound: true, machine: mine("Active") });
+  const reads = [waiting, waiting, active, active];
+  bridge = async (method: string) => method === "connect.status" ? reads.shift() ?? active
+    : method === "connect.machines" ? [] : null;
+  function Notice() {
+    captured = fleet.useConnect();
+    return captured.joined ? <fleet.JoinedNotice threads={2} close={captured.seenJoined} /> : null;
+  }
+  const { host, until, button } = await mount(t, () => <Notice />);
+  await until(() => captured.status?.machine?.state === "Pending", "waiting first");
+  assert.equal(host.querySelector(".connectToast"), null, "nothing while it waits");
+  await React.act(async () => { await captured.refreshStatus(); });
+  await React.act(async () => { await captured.refreshStatus(); });
+  await until(() => !!host.querySelector(".connectToast"), "the notice");
+  assert.match(host.textContent!, /This computer is in your account now/);
+  assert.match(host.textContent!, /2 threads from your other computers are in your sidebar\./);
+  // Read again while it shows: still one notice.
+  await React.act(async () => { await captured.refreshStatus(); });
+  assert.equal(host.querySelectorAll(".connectToast").length, 1);
+  await React.act(async () => button(/^OK$/)!.click());
+  assert.equal(host.querySelector(".connectToast"), null);
+  await React.act(async () => { await captured.refreshStatus(); });
+  assert.equal(host.querySelector(".connectToast"), null, "not said again");
+  // A relaunch that reads Active first is no join.
+  assert.equal(fleet.joinedEdge(undefined, active), false);
+  assert.equal(fleet.joinedEdge("Active", active), false);
+  assert.equal(fleet.joinedEdge("Pending", active), true);
+  assert.equal(fleet.joinedEdge("Pending", status({ signed_in: true, machine: mine("Revoked") })), false);
+  assert.equal(fleet.arrived([{ copy: true }, { machine_key: "k", machine_transport: "relay" },
+    { machine_key: "k", machine_transport: "local" }, {}]), 2);
+});
+
+test("a waiting computer this one already links is let in with one Allow; any other still needs its code", async (t) => {
+  const allow = t.mock.method(connect, "allow", async () => ({}));
+  const linked = fleet.Admit({ machine: { ...pending, linked: true }, busy: false, update: settle })!;
+  assert.match(renderToStaticMarkup(linked), /^<button class="sq solid">Allow<\/button>$/);
+  await linked.props.onClick();
+  assert.deepEqual(allow.mock.calls[0].arguments, [pending.key]);
+  const typed = renderToStaticMarkup(fleet.Admit({ machine: { ...pending, linked: false }, busy: false, update: settle })!);
+  assert.match(typed, /name="code"/, "control: an unlinked one asks for its code");
+  assert.doesNotMatch(typed, />Allow</);
+});
+
+test("Settings keeps the pairing code under a closed Other ways to connect, and opens it for an incoming ask", async (t) => {
+  const was = bridge;
+  t.after(() => { bridge = was; delete g.nova.connectCheck; });
+  registry();
+  const { host, until } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} pairing={<pages.Pairing />} /></Panel>);
+  await until(() => !!host.querySelector("details.connectOther input[name=code]"), "pairing inside the disclosure");
+  const other = host.querySelector("details.connectOther")!;
+  assert.equal(other.hasAttribute("open"), false, "closed until asked for");
+  assert.equal(host.querySelectorAll("input[name=code]").length, 1, "nowhere else");
+  for (const door of ["Link computer", "Another account server", "Headless server"])
+    assert.ok(other.textContent!.includes(door), door);
+  const settings = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
+  assert.match(settings, /tab === "Computers & Mesh" && <ConnectPanel machines=\{machines\} pairing=\{<Pairing \/>\} \/>/);
+  // Another computer typed this one's code: its ask must not hide in a closed fold.
+  const ask = { request: "q1", name: "Birch", pair_number: "1a2b 3c4d 5e6f 7a8b 9c0d 1e2f" };
+  const plain = bridge;
+  bridge = async (method: string, params: any) => method === "devices_list"
+    ? { devices: [], waiting: [ask], confirm: [], ended: [] } : plain(method, params);
+  // As the bridge's devices://changed does: the lists are read again.
+  queries.refresh(["devices_list"]);
+  const { host: asked, until: wait } = await mount(t, () => <Panel><pages.ConnectPanel machines={[]} pairing={<pages.Pairing />} /></Panel>);
+  await wait(() => asked.querySelector("details.connectOther")?.hasAttribute("open") === true, "opened for the ask");
+  assert.match(asked.textContent!, /Birch wants to link/);
 });
