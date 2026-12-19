@@ -490,6 +490,14 @@ test("a discovered effort reaches both the model preference and the launched CLI
     assert.ok(run, `the ${model} Pilot received the group ask`);
     assert.equal(flag(run.argv, "--effort"), pick.effort, "a group ask launches the Pilot at its saved effort");
   }
+  const text = "@Finch check this channel post";
+  const replies = await call("post", { thread: String(room), text });
+  assert.equal(replies.length, 1, JSON.stringify(replies));
+  assert.notEqual(replies[0].kind, "error", replies[0].body);
+  const recipients = new Set(lines(env.FAKE_PROMPT_LOG).filter(p => p.text.includes(text)).map(p => p.pid));
+  const member = lines(env.FAKE_SPAWN_LOG).find(s => recipients.has(s.pid) && flag(s.argv, "--model") === pick.model);
+  assert.ok(member, "the channel post reached Finch");
+  assert.equal(flag(member.argv, "--effort"), pick.effort, "the channel post uses Finch's exact effort");
 });
 
 test("a message sent while the turn runs steers it: the turn stops and the message runs next", { timeout: 40000 }, async (t) => {

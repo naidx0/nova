@@ -5275,6 +5275,21 @@ Signup form shipped; copy review open."
         );
     }
 
+    #[test]
+    fn a_defaulted_model_preserves_the_case_of_its_advertised_effort() {
+        let s = Store::memory_db().unwrap();
+        let mut reg = crate::providers::registry().clone();
+        let p = reg.providers.iter_mut().find(|p| p.id == "claude").unwrap();
+        let m = &mut p.models[0];
+        m.efforts = vec!["High".into(), "low".into()];
+        m.recommended = Some("low".into());
+        let v = serde_json::json!({ "default_model": { "provider": "claude", "model": m.id } });
+        s.app_settings_set(None, &v).unwrap();
+        let ask = |e| delegate_default_in(&reg, &s, None, "claude", None, Some(e), false).1;
+        assert_eq!(ask("High").as_deref(), Some("High"));
+        assert_eq!(ask("xhigh").as_deref(), Some("low"));
+    }
+
     /// A delegation that names no model but an effort the defaulted model does not list runs that model's recommended
     /// effort (a defaulted model is not the lead's ask, so its effort must fit it), and no effort for a model that lists
     /// none. A named model keeps the effort as asked, for `delegate_args` to judge.
