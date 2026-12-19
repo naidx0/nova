@@ -516,6 +516,51 @@ async function inlineFile(path) {
   return open;
 }
 
+test("expanding same-named files and published reports isolates Source and JSON folds across cards", async () => {
+  const { Workbench } = await import("../src/workbench");
+  const messages = [
+    { kind: "file", data: { path: "Report.json" } },
+    ...[2, 3].map(artifact_id => ({ kind: "artifact", data: { artifact_id, title: "Report", language: "json" } })),
+  ].map((widget, id) => ({ id: id + 1, role: "agent", kind: "widget", created_at: id,
+    body: JSON.stringify({ type: "widget", ...widget }) }));
+  let disk = 47;
+  window.nova.call.mockImplementation(async (method, params) => {
+    if (method === "artifact") return JSON.stringify({ sales: { published: params.id } });
+    if (method === "file_locate") return { path: params.path, size: 21, modified: disk, opens: true };
+    if (method === "thread_file") return { mime: "text/plain", data: btoa(JSON.stringify({ sales: { disk } })) };
+  });
+  function Scene({ rev }) {
+    const [panel, open] = React.useState();
+    return <>
+      <Transcript messages={messages} thread="7" working={false} live="" changes={[]} artifacts={[]} open={open} />
+      {panel && <Workbench scope={{ thread: "7" }} panel={panel} open={open} prefs={{}} changes={[]} traces={[]} rev={rev} />}
+    </>;
+  }
+  const draw = rev => act(async () => root.render(<Scene rev={rev} />));
+  await draw(0);
+  await act(() => vi.dynamicImportSettled());
+  const expand = i => act(async () => host.querySelectorAll(".inlineFile")[i].querySelector(".genuiHead button").click());
+  const branch = () => host.querySelector(".bench .jsonKids .jsonToggle");
+  await expand(0);
+  await act(() => vi.dynamicImportSettled());
+  await act(async () => branch().click());
+  expect(host.querySelector(".bench .jsonValue").textContent).toBe("47");
+  disk = 48;
+  await draw(1);
+  expect(host.querySelector(".bench .jsonValue").textContent).toBe("48");
+
+  await expand(1);
+  expect.soft(branch().getAttribute("aria-expanded")).toBe("false");
+  expect.soft(branch().textContent).toContain("published: 2");
+  await act(async () => host.querySelector(".bench .fileMode button:last-child").click());
+  expect(host.querySelector(".bench .fileSource").textContent).toContain('"published":2');
+  await expand(2);
+  expect.soft(host.querySelector(".bench .fileSource")).toBeNull();
+  expect.soft(branch()?.textContent).toContain("published: 3");
+  await expand(0);
+  expect.soft(branch()?.textContent).toContain("disk: 48");
+});
+
 test("oversized inline files offer neither a view toggle nor system actions", async () => {
   window.nova.call.mockResolvedValue({ path: "large.json", size: 10_000_000, opens: true });
   await inlineFile("large.json");
