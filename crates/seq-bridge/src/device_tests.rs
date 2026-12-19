@@ -1526,25 +1526,34 @@ fn unreadable_profile(raw: &str) {
 
 #[test]
 fn desktop_profile_upgrade_repairs_room_cards_before_the_first_invitation() {
-    upgrade_peer(None, json!({"name":"A/B","portrait":"black"}));
+    upgrade_peer(None, json!({"name":"A/B","portrait":"black"}), "Me");
 }
 
 #[test]
 fn desktop_profile_clear_before_upgrade_cannot_restore_the_old_private_name() {
     // A clear used to leave the old name on the peer. Check both the first invite and a later clear.
     for profile in [json!({}), json!({"portrait":"black"})] {
-        upgrade_peer(None, profile.clone());
-        upgrade_peer(Some("River"), profile.clone());
-        upgrade_peer(Some("C/D"), profile);
+        upgrade_peer(None, profile.clone(), "Me");
+        upgrade_peer(Some("River"), profile.clone(), "Me");
+        upgrade_peer(Some("C/D"), profile, "Me");
     }
 }
 
 #[test]
 fn desktop_profile_upgrade_rename_before_peer_start_cannot_capture_a_private_fallback() {
-    upgrade_peer(Some("River"), json!({"name":"A/B","portrait":"black"}));
+    upgrade_peer(
+        Some("River"),
+        json!({"name":"A/B","portrait":"black"}),
+        "Me",
+    );
 }
 
-fn upgrade_peer(before: Option<&str>, profile: Value) {
+#[test]
+fn desktop_profile_private_edit_cannot_erase_a_distinct_preexisting_peer_alias() {
+    upgrade_peer(Some("A/B"), json!({"name":"C/D"}), "A/B");
+}
+
+fn upgrade_peer(before: Option<&str>, profile: Value, fallback: &str) {
     let root = tempfile::tempdir().unwrap();
     let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
     let dir = root.path().join("a");
@@ -1581,10 +1590,19 @@ fn upgrade_peer(before: Option<&str>, profile: Value) {
     call(&a, "devices_pair", json!({})).unwrap();
     let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
     let thread = call(&a, "channel", json!({"name":"Planning"})).unwrap();
+    let first = if before == Some("River") {
+        "River"
+    } else {
+        fallback
+    };
+    assert_eq!(room_card_name(&a, &guest, &thread), first);
+    stop(a);
+    let a = boot();
+    call(&a, "devices_pair", json!({})).unwrap();
     let card = || room_card_name(&a, &guest, &thread);
     if before != Some("River") {
-        assert_eq!(card(), "Me");
-        persisted("Me");
+        assert_eq!(card(), fallback);
+        persisted(fallback);
         let settings = call(&a, "settings", json!({})).unwrap();
         assert_eq!(settings["profile"], expected);
         assert_eq!(settings["theme"], "dark");
@@ -1594,9 +1612,9 @@ fn upgrade_peer(before: Option<&str>, profile: Value) {
     save_name(&a, "Lake");
     assert_eq!(card(), "Lake");
     choices(&a, json!({"profile":{}}));
-    assert_eq!(card(), "Me");
+    assert_eq!(card(), fallback);
     stop(a);
-    persisted("Me");
+    persisted(fallback);
     stop(guest);
 }
 
