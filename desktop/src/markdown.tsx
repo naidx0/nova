@@ -365,17 +365,18 @@ function shortTable(rows: string[]) {
   const measure = (columns: number[]) => Math.ceil(columns.reduce((a, b) => a + b, 0) * glyph + (columns.length - 1) * between);
   return measure(width) <= roomFor ? measure(width.map((w) => Math.min(wrapAt, w))) : null;
 }
-const filled = (block: string) => block.split("\n").filter((l) => l.trim());
+// Blank lines inside a block can separate a table from a list or a paragraph starting with a digit.
+const linesOf = (block: string) => block.trimEnd().replace(/^(?:[ \t]*\r?\n)+/, "").split("\n");
 function unitAt(list: string[], i: number) {
   // Most blocks open with no heading, and a streaming reply asks again every frame.
   if (!headingLine.test(list[i].trimStart())) return null;
-  const first = filled(list[i]);
+  const first = linesOf(list[i]);
   const level = headingLine.exec(first[0] ?? "")?.[1].length;
   if (!level) return null;
   const size = first.length > 1 ? 1 : 2;
-  const rows = size === 1 ? first.slice(1) : filled(list[i + 1] ?? "");
+  const rows = size === 1 ? first.slice(1) : linesOf(list[i + 1] ?? "");
   // Reserve the heading before a streaming delimiter arrives. Unrelated prose stays in its own block.
-  if (!rows[0]?.includes("|") || !ruleRow.test(rows[1] ?? "")) return { size: 1, level, ch: null };
+  if (!rows[0]?.includes("|") || !rows[1]?.includes("|") || !ruleRow.test(rows[1])) return { size: 1, level, ch: null };
   return { size, level, ch: shortTable(rows) };
 }
 // Keep a growing table in its final section so selecting text survives the switch to a grid.

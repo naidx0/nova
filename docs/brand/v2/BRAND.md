@@ -193,7 +193,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 - Both fonts ship with the app and load with `font-display: block`, so text never flashes in a fallback face.
 - **Tables in a reply** read as rows: a hairline between rows, a stronger one under a 500 weight header, text from
   the column's edge, wrapping between words. Two or more short tables under headings of one level, one after another,
-  share a row while the reply gives each its reading width, and stack when it is narrower. Prose, a lone table and a
+  share a row in pairs while the reply gives each its reading width, and stack when it is narrower. Prose, a lone table and a
   table of 5 or more columns, more than 12 rows or long text keep the column.
 - **No middle dots (U+00B7)** in code, docs, CSS or copy. Separate with a gap; use `/` for a path.
   `crates/seq-guards/tests/no_middle_dot.rs` enforces it.
@@ -213,7 +213,7 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 | A table in a reply | `article table` | `max-width: 100%`, `overflow: auto`, `font-size: var(--f14)`, `line-height: 1.5` |
 | Its rows: hairlines, no grid | `article td` | `border-bottom: var(--hairline) solid var(--line)`, `vertical-align: top`, `overflow-wrap: break-word` |
 | Its header | `article th` | `font-weight: 500`, `color: var(--t2)`, `border-bottom-color: var(--line2)` |
-| Short tables under sibling headings | `article .mdTables` | `display: grid`, `grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--tables-min)), 1fr))` |
+| Short tables under sibling headings | `article .mdTables` | `display: grid`, `grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--tables-min), 50% - var(--space-16))), 1fr))` |
 
 ## Colour
 

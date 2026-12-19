@@ -1933,7 +1933,7 @@ article td code {
    at, --tables-min, and stack once it is narrower: a narrow pane or a larger zoom. */
 article .mdTables {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--tables-min)), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--tables-min), 50% - var(--space-16))), 1fr));
   gap: var(--space-16) calc(2 * var(--space-16));
   margin: var(--space-16) 0;
 }
