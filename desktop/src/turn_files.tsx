@@ -104,7 +104,7 @@ export async function openArtifact(a: TurnArtifact, content: Promise<string | nu
   }
   // Markdown and a page of blocks (JSON naming its blocks, drawn by blocks.tsx) stay documents.
   if (kind && kind !== "markdown" && !(kind === "json" && namesBlocks(page)))
-    return open({ tool: "Preview", name, path, source: page, ...from });
+    return open({ tool: "Preview", name, path, artifactId: a.id, source: page, ...from });
   open(
     a.kind === "html" || a.language === "html" || artifactGlyph(a) === ImageGlyph || a.path.endsWith(".html")
       ? { tool: "Browser", name, html: page, source: page, ...from }

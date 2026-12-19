@@ -1089,7 +1089,8 @@ export function Workbench({
       {artifact && tool === "Browser" && <Browser html={panel.html} hidden={hidden} />}
       {tool === "Preview" && panel.path != null && (
         <Suspense fallback={<small>Opening file...</small>}>
-          <FilePreview key={panel.path} path={panel.path} scope={panel.thread ? { thread: panel.thread } : scope} rev={rev}
+          <FilePreview key={JSON.stringify([panel.thread ?? scope.thread, scope.project, scope.session, panel.path, panel.artifactId])}
+            path={panel.path} scope={panel.thread ? { thread: panel.thread } : scope} rev={rev}
             hidden={hidden} text={panel.source} />
         </Suspense>
       )}
