@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "", traceClaude = false) {
+async function session(t, registry = "", traceClaude = false, withGit = false) {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
@@ -25,6 +25,13 @@ async function session(t, registry = "", traceClaude = false) {
     { env: [] },
     fileURLToPath(import.meta.url),
   );
+  if (withGit) {
+    const win = process.platform === "win32";
+    const git = execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0];
+    env.PATH += delimiter + dirname(git);
+    env.GIT_CONFIG_GLOBAL = win ? "NUL" : "/dev/null";
+    env.GIT_CONFIG_NOSYSTEM = "1";
+  }
   env.SEQUENCE_ID_URL = registry;
   env.FAKE_PROMPT_LOG = join(world, "prompts.jsonl");
   if (traceClaude) env.FAKE_HOME_CAPTURE = join(world, "claude-started.json");
@@ -431,12 +438,10 @@ test(
 );
 
 test("turn changes stay inside the active worktree folder", async (t) => {
-  const { call, project, env } = await session(t);
+  const { call, project, env } = await session(t, "", false, true);
   const tree = join(env.SEQUENCE_DEBUG_PROFILE, "linked");
   const folder = join(tree, "app");
   const outside = join(tree, ".config", "gh", "state.yml");
-  const win = process.platform === "win32";
-  env.PATH += delimiter + dirname(execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0]);
   const git = (...args) => execFileSync("git", args, { cwd: project, env });
   git("init", "-q");
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Start");
@@ -449,9 +454,12 @@ test("turn changes stay inside the active worktree folder", async (t) => {
   writeFileSync(join(folder, "unrelated.txt"), "already dirty\n");
   await call("project", { path: folder, name: "App" });
   const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
-  const paths = [outside, "../.config/gh/state.yml", join(project, "original.txt"), join(folder, ".editorconfig")];
+  const paths = [
+    outside, "../.config/gh/state.yml", "..\\.config\\gh\\state.yml", join(project, "original.txt"),
+    "./.gitignore", join(folder, ".editorconfig"),
+  ];
   const thread = await call("send", {
-    project: folder, provider: "claude", model: model.id, worktree: false,
+    project: folder, provider: "claude", model: model.id, effort: model.recommended || "", worktree: false,
     text: ["Apply edits", ...paths.map(file_path => "TOOL Edit " + JSON.stringify({ file_path, old_string: "a", new_string: "b" }))].join("\n"),
   });
   assert.deepEqual((await call("changes", { thread, project })).map(f => f.name).sort(), [".editorconfig", "unrelated.txt"]);
@@ -461,7 +469,7 @@ test("turn changes stay inside the active worktree folder", async (t) => {
     if (files.includes(".editorconfig")) break;
     await delay(100);
   }
-  assert.deepEqual(files, [".editorconfig"]);
+  assert.deepEqual(files.sort(), [".editorconfig", ".gitignore"]);
 });
 
 test("a Pilot can keep an internal provider without adding it to the model picker", async (t) => {
