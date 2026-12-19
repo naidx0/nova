@@ -133,7 +133,7 @@ impl Store {
             params![thread_id, text, last + 1, now(), who],
         )?;
         let id = self.conn.last_insert_rowid();
-        // A removed row's id is given out again: what it was queued for, and in, is not this one's.
+        // Older stores may still have metadata for an id removed before the upgrade.
         self.delete_kv(&queue_origin_key(id))?;
         self.delete_kv(&queue_mode_key(id))?;
         self.changed(Change::Queue { thread_id });

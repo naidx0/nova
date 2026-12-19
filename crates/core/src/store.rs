@@ -1188,7 +1188,8 @@ const HISTORY_COLS: &str =
 /// 58: a routine with no access only looks. One stored before `access` existed ran with its Pilot's own access; it now
 ///    only looks too (`access: "read"`), and its row says so (`notice`) until the person saves it. A routine run records
 ///    the version of what it does (`routine_runs.rev`, `teammates::routine_rev`).
-pub(crate) const SCHEMA_VERSION: i64 = 58;
+/// 59: a queued prompt's id cannot be reused while a window still holds it or a steer is retrying.
+pub(crate) const SCHEMA_VERSION: i64 = 59;
 
 /// Schema 54: indexes that bound per-page chat reads (`thread_products_in`, `thread_replies_in`,
 /// `thread_reactions_in`, `edited_files_for`, `card_picks_after`) to the page's range instead of scanning the whole
@@ -2384,6 +2385,19 @@ ALTER TABLE memory_v12 RENAME TO memory;"
                  WHERE CASE WHEN json_valid(profile) THEN json_type(profile,'$.routine')='object'
                    AND json_type(profile,'$.routine.access') IS NULL ELSE 0 END",
                 [crate::teammates::ACCESS_NOTICE],
+            )?;
+        }
+        if v < 59 {
+            // Keep existing ids: pending origins, permission modes and open windows refer to them.
+            conn.execute_batch(
+                "ALTER TABLE turn_queue RENAME TO turn_queue_old;
+                 CREATE TABLE turn_queue(
+                   id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+                   text TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, who TEXT);
+                 INSERT INTO turn_queue(id,thread_id,text,position,created_at,who)
+                   SELECT id,thread_id,text,position,created_at,who FROM turn_queue_old;
+                 DROP TABLE turn_queue_old;
+                 CREATE INDEX turn_queue_thread ON turn_queue(thread_id, position);",
             )?;
         }
         conn.execute_batch(&format!("PRAGMA user_version={SCHEMA_VERSION}"))?;
