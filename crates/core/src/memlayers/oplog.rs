@@ -545,6 +545,7 @@ END;"
 
 /// Set once every thread made here before thread state travelled was marked for its first `thread` op.
 const THREADS_BACKFILLED: &str = "sync.threads";
+const LINKED_CONVERSATIONS: &str = "sync.linked_conversations";
 
 /// `app_kv` flag written by [`crate::store::Store::set_auto_thread_backfill`]. Missing or anything but `"1"`
 /// means off, so a rebuild cannot dump every local thread when a device links.
@@ -715,8 +716,16 @@ pub(crate) fn thread_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .prepare_cached("SELECT value FROM app_kv WHERE key=?1")?
         .query_row([AUTO_THREAD_BACKFILL], |r| r.get(0))
         .optional()?;
-    // Missing key is off: a store that never opted in does not scan every thread into the log.
-    thread_pending_with(c, on.as_deref() == Some("1"))
+    if on.as_deref() == Some("1") {
+        return thread_pending_with(c, true);
+    }
+    // A fold may run between the sync worker's passes or while disconnected.
+    if c.prepare_cached("SELECT 1 FROM app_kv WHERE key=?1")?
+        .exists([LINKED_CONVERSATIONS])?
+    {
+        log_thread_changes(c, crate::store::linked_conversations(c)?)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn thread_pending_with(
@@ -748,21 +757,17 @@ fn mark_initial_threads(c: &rusqlite::Connection) -> rusqlite::Result<()> {
         .exists([THREADS_BACKFILLED])?;
     if !backfilled {
         let me = device(c)?;
-        // Threads whose messages only other computers logged came from them: the first to log one owns it.
-        let (mut mine, mut theirs) = (HashSet::new(), BTreeMap::new());
+        // A reply from this computer does not make it the author of an older conversation.
+        let mut authors = BTreeMap::new();
         let mut st = c.prepare(
-            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc",
+            "SELECT json_extract(body,'$.thread'), device FROM mem_ops WHERE kind='msg' AND device<>?1 ORDER BY hlc, device, seq",
         )?;
         let rows = st.query_map([LOCAL], |r| {
             Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {
             if let (Some(uid), by) = row? {
-                if by == me {
-                    mine.insert(uid);
-                } else {
-                    theirs.entry(uid).or_insert(by);
-                }
+                authors.entry(uid).or_insert(by);
             }
         }
         let threads: Vec<(i64, Option<String>)> = c
@@ -773,9 +778,7 @@ fn mark_initial_threads(c: &rusqlite::Connection) -> rusqlite::Result<()> {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         for (id, uid) in threads {
-            let came = uid
-                .filter(|u| !mine.contains(u))
-                .and_then(|u| theirs.get(&u));
+            let came = uid.and_then(|u| authors.get(&u)).filter(|by| *by != &me);
             match came {
                 // A Pilot's DM is every computer's own.
                 Some(_) if dm_pilot(c, id)?.is_some() => {}
@@ -2578,6 +2581,11 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         mark_initial_threads(&tx).map_err(db)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO app_kv(key,value) VALUES(?1,'1')",
+            [LINKED_CONVERSATIONS],
+        )
+        .map_err(db)?;
         let dirty = crate::store::linked_conversations(&tx).map_err(db)?;
         log_thread_changes(&tx, dirty).map_err(db)?;
         tx.commit().map_err(db)
@@ -2720,7 +2728,7 @@ impl Store {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
-        thread_pending_with(&tx, self.auto_thread_backfill).map_err(db)?;
+        thread_pending(&tx).map_err(db)?;
         let mut ops = ops.to_vec();
         crate::sort::by(&mut ops, &|a, b| {
             (&a.device, a.seq).cmp(&(&b.device, b.seq))

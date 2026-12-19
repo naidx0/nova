@@ -928,6 +928,41 @@ fn an_older_owner_table_gains_the_key_and_the_guess() {
     }
 }
 
+#[test]
+fn linked_profile_preserves_a_local_settlement_across_replay_before_the_next_wake() {
+    let s = Store::memory_db().unwrap();
+    let t = s.create_thread("Review", "codex", None).unwrap();
+    s.add_message(t, "user", "text", "check").unwrap();
+    s.log_linked_conversations().unwrap();
+    s.set_thread_settled(t, true, 1234).unwrap();
+    s.mem_rebuild().unwrap();
+    assert_eq!(s.thread_marks().unwrap()[&t].settled_at, Some(1234));
+}
+
+#[test]
+fn linked_profile_keeps_the_legacy_author_even_after_a_local_reply() {
+    let pc = Store::memory_db().unwrap();
+    let mac = Store::memory_db().unwrap();
+    let t = pc.create_thread("Review", "codex", None).unwrap();
+    pc.add_message(t, "user", "text", "check").unwrap();
+    sync(&pc, &mac);
+    let copy = titled(&mac, "Review");
+    mac.conn
+        .execute_batch("DELETE FROM sync_thread_owner")
+        .unwrap();
+    mac.add_message(copy, "user", "text", "reply").unwrap();
+    mac.log_linked_conversations().unwrap();
+    assert_eq!(
+        mac.thread_owner(copy).unwrap().map(|o| o.device),
+        Some(pc.mem_device().unwrap())
+    );
+    assert!(mac
+        .mem_ops_since(&mac.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .all(|op| op.kind != "thread"));
+}
+
 /// A Mac took the PC's threads before thread state travelled. A copy made from the PC's messages alone, and one the
 /// Mac held from then, are the PC's; the Mac logs no state of its own for them.
 #[test]
