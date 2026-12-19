@@ -128,7 +128,7 @@ before(async () => {
       if (op === "send") {
         global.payload = args;
         sends.push(args.text);
-        if (args.text === "first") return new Promise((resolve, reject) => {
+        if (global.holdSend || args.text === "first") return new Promise((resolve, reject) => {
           global.finish = (ok = true) => ok ? resolve(args.thread_id || "7") : reject(Error("Test refusal"));
         });
         throw Error("Test refusal");
@@ -996,6 +996,76 @@ async function pendingSend(t: TestContext, from: "1" | "new") {
   return { app, page, box, visit, finish, alerts };
 }
 
+async function attachPicture({ page, box }: Awaited<ReturnType<typeof threadPair>>) {
+  await box.evaluate(el => {
+    const data = new DataTransfer();
+    data.items.add(new File(["image"], "image.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Remove image.png" }).waitFor();
+}
+
+for (const ok of [true, false]) {
+  test("archiving another open thread preserves the pending " + (ok ? "success" : "rejection"), async t => {
+    const pair = await threadPair(t);
+    const { app, page, box, visit } = pair;
+    await visit("1");
+    await app.evaluate(() => { (globalThis as any).holdSend = true; });
+    await box.fill("first @thr");
+    await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+    await attachPicture(pair);
+    await box.press("Enter");
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".composer textarea")?.value === "");
+    await visit("2");
+    await deliver(pair, [{ topic: "thread://archived", payload: { thread_id: 2, archived: true } }]);
+    await page.getByTitle("Compose", { exact: true }).click();
+    await box.fill("other draft");
+    await app.evaluate((_, success) => (globalThis as any).finish(success), ok);
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "other draft");
+    await visit("1");
+    assert.equal(await box.inputValue(), ok ? "" : "first ");
+    assert.equal(await page.locator(".threadChips button").count(), ok ? 0 : 1);
+    assert.equal(await page.locator(".draftImages button").count(), ok ? 0 : 1);
+  });
+
+  test("a follow-up with a chip stays together after first send " + (ok ? "success" : "rejection"), async t => {
+    const { app, page, box, finish } = await pendingSend(t, "new");
+    await box.fill("next draft @thr");
+    await page.locator(".suggest").getByText("Thread 2", { exact: true }).click();
+    const chip = page.getByRole("button", { name: "Remove thread Thread 2" });
+    await chip.waitFor();
+    await finish(ok);
+    await page.locator(".composer .send:enabled").waitFor();
+    assert.equal(await box.inputValue(), "next draft ");
+    assert.equal(await chip.count(), 1);
+    await app.evaluate(() => { (globalThis as any).holdSend = true; });
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), [{ thread_uid: "uid-2" }]);
+    await app.evaluate(() => (globalThis as any).finish());
+    await page.getByPlaceholder("Send a follow-up…").waitFor();
+    await page.getByTitle("Compose", { exact: true }).click();
+    assert.equal(await chip.count(), 0);
+    assert.equal(await box.inputValue(), "");
+    await box.fill("unrelated");
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor();
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).payload.mentions), []);
+    await app.evaluate(() => (globalThis as any).finish());
+  });
+}
+
+test("a picture pasted during the first send stays with the follow-up", async t => {
+  const pair = await pendingSend(t, "new");
+  await pair.box.fill("next draft");
+  await attachPicture(pair);
+  await pair.finish(true);
+  await pair.page.locator(".composer .send:enabled").waitFor();
+  assert.equal(await pair.box.inputValue(), "next draft");
+  assert.equal(await pair.page.locator(".draftImages button").count(), 1);
+});
+
 test("a late channel rejection cannot restore text in another account", async t => {
   const pair = await open(t, "light");
   const { app, page, box, commit } = pair;
@@ -1033,11 +1103,12 @@ test("a late success keeps the thread selected on a return visit", async t => {
   assert.equal(await chip.count(), 1);
 });
 
-for (const change of ["account switch", "disconnect"]) {
+for (const change of ["account switch", "disconnect", "ancestor deletion"]) {
   test("a late rejection cannot restore a sent draft after " + change, async t => {
     const pair = await pendingSend(t, "1");
     const { app, page, box, finish, alerts } = pair;
     if (change === "account switch") await deliver(pair, switched);
+    else if (change === "ancestor deletion") await deliver(pair, [{ topic: "thread://deleted", payload: { thread_id: 2 } }]);
     else {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("offline"));
       await page.getByText(disconnected).waitFor();
