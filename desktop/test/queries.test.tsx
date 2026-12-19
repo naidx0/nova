@@ -560,6 +560,29 @@ test("a previous terminal read cannot clear identical opening words of a new cod
   assert.equal(live.getSnapshot()?.text, "ready");
 });
 
+test("Connect logout discards the old Home flight and allows fresh local reads", async () => {
+  const { store, answers } = delayed();
+  const home = store.query("home");
+  const seen: unknown[] = [];
+  home.subscribe(() => seen.push(home.getSnapshot()?.data));
+  const status = { bound: false, machine: null, pending: [], online_count: 0 };
+  store.observeConnectStatus({ ...status, signed_in: true, person: { id: "alice", email: "", created_at: 0 } });
+  store.observeConnectStatus({ ...status, signed_in: false, person: null });
+  home.refresh();
+  answers[0].resolve({ pending: [{ item: { id: "old", thread_id: 7 } }], projects: ["private"] });
+  await tick();
+  assert.deepEqual(seen, [undefined]);
+  assert.equal(answers.length, 2);
+  const local = { pending: [], projects: ["local"] };
+  answers[1].resolve(local);
+  await tick();
+  assert.deepEqual(home.getSnapshot(), { data: local });
+  home.refresh();
+  answers[2].resolve({ ...local, projects: ["updated"] });
+  await tick();
+  assert.deepEqual(home.getSnapshot()?.data.projects, ["updated"]);
+});
+
 test("a stale Home read cannot restore permissions across disconnect or sign-out", async () => {
   for (const topic of ["offline", "account://changed"]) {
     const { store, answers } = delayed();
@@ -575,8 +598,15 @@ test("a stale Home read cannot restore permissions across disconnect or sign-out
     answers[1].resolve({ pending });
     await tick();
     assert.equal(home.getSnapshot(), undefined);
+    // Unlike a disconnected bridge, a signed-out bridge serves local Home before sign-in.
+    if (topic === "account://changed") {
+      assert.equal(answers.length, 3);
+      answers[2].reject(Error("Local unavailable"));
+      await tick();
+      assert.deepEqual(home.getSnapshot(), { error: "Local unavailable" });
+    } else assert.equal(answers.length, 2);
     store.dispatch(topic === "offline" ? "online" : "account://changed", { signed_in: true });
-    answers[2].reject(Error("Unavailable"));
+    answers[topic === "offline" ? 2 : 3].reject(Error("Unavailable"));
     await tick();
     assert.equal(home.getSnapshot()?.error, "Unavailable");
     assert.equal(home.getSnapshot()?.data, undefined);
