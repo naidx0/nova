@@ -1476,6 +1476,21 @@ pub(crate) mod tests {
         let api = Arc::new(api_in(dir.path()));
         let path = app.to_string_lossy();
         let (own, copy) = mine_and_theirs(&api, &path);
+        let hosted = {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Hosted", "claude", None, "chat", Some(&path))
+                .unwrap();
+            s.resolve_or_create_room(
+                id,
+                None,
+                sequence_core::ids::RoomKind::CodeThread,
+                Some("another-host"),
+                None,
+            )
+            .unwrap();
+            id
+        };
         let side = {
             let s = api.store.lock().unwrap();
             let id = s
@@ -1497,7 +1512,7 @@ pub(crate) mod tests {
         pin("linked");
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
-        for id in [own, side, copy] {
+        for id in [hosted, own, side, copy] {
             let p = scope(id);
             for method in [
                 "actions.list",
