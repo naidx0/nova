@@ -1472,6 +1472,37 @@ pub(crate) mod tests {
         (own, copy)
     }
 
+    // The Windows shell starts with /d, so the test runs no user startup commands.
+    #[cfg(windows)]
+    #[test]
+    fn an_open_terminal_refuses_new_input_after_a_remote_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = Arc::new(api_in(dir.path()));
+        let (own, _) = mine_and_theirs(&api, &dir.path().to_string_lossy());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        let mut call = |method: &str, args| {
+            terminals.submit(1, method.into(), args).unwrap();
+            loop {
+                let msg = rx.blocking_recv().unwrap();
+                if msg["id"] == 1 {
+                    return msg["error"]["message"].clone();
+                }
+            }
+        };
+        let open = json!({"id":"t","thread":own.to_string(),"rows":25,"cols":80});
+        assert_eq!(call("terminal.open", open), Value::Null);
+        let input = json!({"id":"t","data":"\u{1b}[1;1R"});
+        assert_eq!(call("terminal.write", input.clone()), Value::Null);
+        api.store
+            .lock()
+            .unwrap()
+            .set_kv(&format!("run_on:{own}"), "linked")
+            .unwrap();
+        assert_eq!(call("terminal.write", input), NOT_LOCAL);
+        assert_eq!(call("terminal.close", json!({"id":"t"})), Value::Null);
+    }
+
     #[test]
     fn remote_placement_cannot_start_local_project_commands() {
         let dir = tempfile::tempdir().unwrap();
