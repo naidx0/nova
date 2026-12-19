@@ -773,7 +773,6 @@ fn claim_imports(
             .iter()
             .filter(|(_, path)| {
                 path == home
-                    || path == &account.home
                     || (cfg!(windows)
                         && seq_usage::same_folder(&path.to_string_lossy(), &home.to_string_lossy()))
             })
