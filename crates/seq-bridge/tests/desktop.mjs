@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -1322,7 +1322,10 @@ test("output_file dispatches HTML chip actions in a protected app profile", asyn
   const { outputAction } = createRequire(import.meta.url)("../../../desktop/preview.cjs");
   const file = join(project, "Site benchmark.html");
   writeFileSync(file, content);
-  for (const [name, path] of [["relative", "Site benchmark.html"], ["absolute", file], ["published", ""], ["retained", "gone.html"]]) {
+  const cases = [["relative", "Site benchmark.html"], ["absolute", file], ["published", ""], ["retained", "gone.html"]];
+  // The Rust publisher records the verbatim drive path returned by canonicalize on Windows.
+  if (process.platform === "win32") cases.push(["canonical drive", toNamespacedPath(file)]);
+  for (const [name, path] of cases) {
     await t.test(name, async () => {
       const ref = page(path);
       const found = await call("output_file", ref);
@@ -1351,6 +1354,7 @@ test("output_file dispatches HTML chip actions in a protected app profile", asyn
   for (const ref of [page("cut.html", true), page("bad.html", false, "a".repeat(64))])
     await assert.rejects(call("output_file", ref), /incomplete/);
   for (const path of ["../gone.html", join(project, "..", "gone.html"), ".ssh/gone.html", "gone.cmd",
+    "\\\\?\\UNC\\host\\share\\page.html", "\\\\?\\GLOBALROOT\\page.html", "\\\\.\\C:\\page.html",
     "C:relative.html", "page:ads.html", file + ":stream", "\\\\host\\share\\test.html", "//host/share/test.html"])
     await assert.rejects(call("output_file", page(path)));
   const elsewhere = join(project, "..", "elsewhere");

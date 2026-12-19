@@ -974,7 +974,17 @@ test.each(["", "gone.html", "live.html"])("HTML chip previews the resolved page 
   expect(window.nova.outputAction).toHaveBeenCalledWith({ thread: "7", artifact_id: 9 }, "look", undefined);
   await vi.waitFor(() => expect(host.querySelector(".inlineFile iframe")?.srcdoc).toContain(html));
   if (stored) expect(window.nova.call).toHaveBeenCalledWith("artifact", { thread: "7", id: 9 });
-  else expect(window.nova.call).toHaveBeenCalledWith("thread_file", { thread: "7", path });
+  else {
+    expect(window.nova.call).toHaveBeenCalledWith("thread_file", { thread: "7", path });
+    const fresh = Promise.withResolvers();
+    await menu();
+    window.nova.call.mockReturnValueOnce(fresh.promise);
+    await act(async () => document.querySelector('[aria-label="Quick Look"]').click());
+    expect.soft(host.querySelector(".inlineFile iframe")).toBeNull();
+    expect.soft(action("Expand").disabled).toBe(true);
+    await act(async () => fresh.resolve({ mime: "text/html", data: btoa("<h1>Updated</h1>") }));
+    await vi.waitFor(() => expect(host.querySelector(".inlineFile iframe")?.srcdoc).toContain("Updated"));
+  }
   delete window.nova.outputAction;
   delete window.nova.platform;
 });
