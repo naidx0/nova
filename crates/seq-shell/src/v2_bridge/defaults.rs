@@ -396,10 +396,11 @@ mod tests {
                 ("codex/gpt-6.1-sol".to_string(), "priority".to_string()),
             ])
         );
-        assert_eq!(speed_args(&s, &reg, "claude", "opus"), ["seq-speed:fast"]);
+        // The internal marker must contain a character no model id can use.
+        assert_eq!(speed_args(&s, &reg, "claude", "opus"), ["seq-speed=fast"]);
         assert_eq!(
             speed_args(&s, &reg, "codex", "gpt-6.1-sol"),
-            ["seq-speed:priority"]
+            ["seq-speed=priority"]
         );
         assert!(
             speed_args(&s, &reg, "claude", "sonnet").is_empty(),
