@@ -7919,6 +7919,44 @@ mod tests {
     }
 
     #[test]
+    fn a_withdrawn_provider_refuses_an_already_received_device_ask() {
+        use super::super::commands::{run_thread, PeersApp};
+
+        for reopen in [false, true] {
+            let net = MemNetwork::new();
+            let mut p = paired(&net, None);
+            let (_, mut req) = ask(&mut p, "check the report", Mode::Auto);
+            let offered = p.home.dev.agents.clone();
+            if reopen {
+                p.home.pump(p.now + 20).unwrap();
+                restart(&mut p.home, &net, p.now + 40);
+                req = p
+                    .home
+                    .take_runs()
+                    .into_iter()
+                    .find(|r| r.run == req.run)
+                    .unwrap();
+            }
+            // The request reached the host before removal. Its sender still sees the old roster.
+            p.home.set_withdrawn_agents(vec!["claude"]);
+            p.home.set_device_agents(vec![]);
+            let peers = std::sync::Arc::new(PeersApp::on(p.home));
+            let store = sequence_core::sync::Mutex::new(sequence_core::Store::memory_db().unwrap());
+            let open = || run_thread(&peers, &store, &req, "claude", p.dir.path());
+            assert!(open().is_err_and(|why| why.contains("no longer offers claude")));
+            assert!(store.lock().unwrap().threads().unwrap().is_empty());
+            peers
+                .with(|m| {
+                    m.set_withdrawn_agents(vec![]);
+                    m.set_device_agents(offered);
+                    Ok(())
+                })
+                .unwrap();
+            assert!(open().is_ok());
+        }
+    }
+
+    #[test]
     fn device_unlink_emits_failed_outcome() {
         let mut p = paired(&MemNetwork::new(), None);
         let (sent, run) = ask(&mut p, "unlink", Mode::Ask);
