@@ -1,8 +1,7 @@
 //! Provider status checks the person asks for, one provider at a time. A pick in Add provider, its Retry and an added
 //! row's Check again run the free probe (`seq_providers::probe::check`, after T3 Code's provider snapshot, MIT, T3
 //! Tools Inc.): installed and version, signed in or out with the fix, how it is signed in, and its models. No check
-//! spends a token or polls at idle; the one boot check is adoption's, of a CLI Nova holds no account for
-//! ([`Api::adopt_signed_in_clis`]).
+//! spends a token, polls at idle or registers an account.
 
 use crate::Api;
 use seq_providers::probe::ProbeResult;
@@ -14,8 +13,6 @@ use std::sync::LazyLock;
 
 /// The rows by data folder: one app has one set of providers, and test apps never share theirs.
 static BOOKS: LazyLock<Mutex<BTreeMap<PathBuf, Book>>> = LazyLock::new(Mutex::default);
-/// The `app_kv` key listing the providers [`Api::adopt_signed_in_clis`] has added, one per line.
-const ADOPTED_KEY: &str = "accounts.adopted";
 /// One check at a time: two presses never spawn the same CLI together.
 static CHECKING: Mutex<()> = Mutex::new(());
 
@@ -205,53 +202,6 @@ impl Api {
         self.live
             .get()
             .map_or_else(crate::live::data_dir, |live| live.data.clone())
-    }
-
-    /// Every agent CLI signed in at its own home joins the usage set once, as Use CLI account adds it. Usage lists the
-    /// accounts Nova holds, so a Claude Code signed in before Nova was (on a Mac its sign-in is in the Keychain, never
-    /// a file) did not show beside a Codex the person had added. Signed in is what the CLI's own check says; a provider
-    /// turned off, one already held and one adopted before (the person may have removed it since) are left alone.
-    /// The real app runs this once per launch, off the UI thread (seq-bridge `boot::start_services`).
-    pub fn adopt_signed_in_clis(&self) -> crate::R<Vec<seq_accounts::Account>> {
-        use crate::e;
-        let off = crate::limits_probe::providers_off(&self.status_book_key());
-        let before = self.store.lock().map_err(e)?.kv(ADOPTED_KEY).map_err(e)?;
-        let mut once: std::collections::BTreeSet<String> = before
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
-            .collect();
-        let db = crate::accounts::db(self)?;
-        let held: Vec<String> = db
-            .list()
-            .map_err(e)?
-            .into_iter()
-            .map(|a| a.provider)
-            .collect();
-        let mut adopted = Vec::new();
-        for kind in self.installed_ids() {
-            if held.contains(&kind)
-                || once.contains(&kind)
-                || off.contains(&kind)
-                || !sequence_core::providers::shown(&kind)
-            {
-                continue;
-            }
-            let st = self.provider_status_check_one(&kind);
-            if st.result.auth.status != seq_providers::probe::AuthStatus::Authenticated {
-                continue;
-            }
-            let label = st.result.auth.email.unwrap_or(st.name);
-            adopted.push(crate::accounts::use_default(&db, &kind, &label, "default")?);
-            once.insert(kind);
-            let list = once.iter().cloned().collect::<Vec<_>>().join("\n");
-            self.store
-                .lock()
-                .map_err(e)?
-                .set_kv(ADOPTED_KEY, &list)
-                .map_err(e)?;
-        }
-        Ok(adopted)
     }
 
     /// The environment a CLI's check runs with: the account a new chat runs on (its default home without one).
