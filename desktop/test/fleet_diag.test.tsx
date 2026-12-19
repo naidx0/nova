@@ -159,8 +159,16 @@ test("Copy diagnostics puts the computer, its state, its reason and the test res
     problem: "Studio is offline.", hint: "Open the app on Studio." };
   const text = diag.diagnostics({ name: "Studio", word: "Offline", reason: "Studio is asleep." }, report);
   for (const part of ["Studio", "State: Offline", "Studio is asleep.", "Reachable: no", "Path: No live link",
-    "Problem: Studio is offline.", "Hint: Open the app on Studio.", "Version: 1.2.3"])
+    "Version: 1.2.3", "OS: windows"])
     assert.ok(text.includes(part), part);
+  // A refusal or an exception can contain private connection details. Only show those in the app.
+  assert.doesNotMatch(text, /Problem:|Hint:|Studio is offline|Open the app on Studio/);
+  const unsafe = diag.diagnostics({ name: "Studio", word: "Online", reason: "" }, {
+    ...reachable, problem: "private error", hint: "private hint", version: "private version",
+    os: "private platform", providers: ["private provider"],
+  });
+  assert.doesNotMatch(unsafe, /private/);
+  assert.match(unsafe, /Reachable: yes/);
   const html = renderToStaticMarkup(<diag.PingReport report={report} about={{ name: "Studio", word: "Offline", reason: "" }} />);
   assert.match(html, /Copy diagnostics/);
   assert.doesNotMatch(renderToStaticMarkup(<diag.PingReport report={report} />), /Copy diagnostics/);

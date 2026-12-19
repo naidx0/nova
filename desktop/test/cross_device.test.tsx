@@ -112,7 +112,8 @@ test("a remote thread whose computer is off names it, says what still works and 
   const html = renderToStaticMarkup(banner(offline, "9:05 AM"));
   assert.match(html, /^<div class="hostOffline" role="status">/);
   assert.match(html, /<b>Pine is offline<\/b>/);
-  assert.match(html, /Last seen 9:05 AM\. You can read this thread\. Sending waits until Pine is back\./);
+  // Send is disabled offline. The draft stays here until the person sends it.
+  assert.match(html, /Last seen 9:05 AM\. You can read this thread\. Keep your draft and press Send when Pine is online\./);
   assert.match(html, />Check again</);
   assert.match(html, />Open Computers</);
   assert.doesNotMatch(renderToStaticMarkup(banner(offline)), /Last seen/);

@@ -4,6 +4,7 @@
 // below is a fixture. Shots land in target/proof/desktop/connect/shots/.
 //
 //   cd desktop && node test/connect_capture.mjs
+import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -51,11 +52,17 @@ writeFileSync(join(world, "main.cjs"), `
       machine_key: "birch", machine_name: "Birch", machine_transport: "relay", last_at_ms: now - hour },
     { id: "3", title: "Write the onboarding copy", workspace: "Studio", status: "Idle", last_at_ms: now - 5 * 60000 },
   ];
+  const status = () => ({ signed_in: true, bound: true, person: { id: "p", email: "sam@example.test", created_at: 1 },
+    machine: rows[0], pending: [rows[3]], online_count: rows.filter(m => m.online).length });
+  ipcMain.once("close-peer", () => {
+    rows[5] = row("oak", "Oak", "offline", "Active", false, { reason: "Oak is offline." });
+    BrowserWindow.getAllWindows()[0].webContents.send("event", { topic: "connect://status", payload: status() });
+  });
   ipcMain.handle("rpc", async (_, op, args) => {
     if (op === "first_run") return { done: true };
     if (op === "account_url") return { url: "https://id.example.test", from: "setting" };
-    if (op === "connect.status") return { signed_in: true, bound: true, person: { id: "p", email: "sam@example.test", created_at: 1 },
-      machine: rows[0], pending: [rows[3]], online_count: 3 };
+    if (op === "connect.status") return status();
+    if (op === "connect.ping") return { reachable: true, transport: "relay", rtt_ms: 38, providers: ["claude"] };
     if (op === "connect.machines") return rows;
     if (op === "machines") return { machines: rows.map(m => ({ key: m.key, name: m.name, this: m.this, online: m.online,
       running: [], queued: 0, form: m.key === "pine" ? "laptop" : "monitor" })) };
@@ -106,11 +113,34 @@ try {
       await page.waitForTimeout(400);
       await page.locator(".connectPanel").screenshot({ path: join(shots, "computers-" + theme + ".png") });
       await page.setViewportSize({ width: 1440, height: 940 });
+      const peer = page.locator(".connectCard").filter({ hasText: "Oak" });
+      await peer.getByText("Test connection").click();
+      await peer.getByText("Copy diagnostics").waitFor();
+      await app.evaluate(({ ipcMain }) => ipcMain.emit("close-peer"));
+      await peer.getByText("Offline", { exact: true }).waitFor();
+      assert.equal(await peer.getByText("Copy diagnostics").isVisible(), false, "drop the earlier online report");
       await page.getByTitle("Threads", { exact: true }).first().click();
       await page.locator(".threadLink").filter({ hasText: "Fix the login redirect" }).click();
       await page.locator(".hostOffline").waitFor();
       await page.waitForTimeout(400);
-      await page.screenshot({ path: join(shots, "thread-offline-" + theme + ".png") });
+      const draft = page.locator(".composer textarea");
+      await draft.fill("Check the redirect");
+      assert.ok(await page.locator(".composeBar .send").isDisabled());
+      await draft.press("Enter");
+      assert.equal(await draft.inputValue(), "Check the redirect");
+      const toast = page.locator(".connectToast");
+      await toast.waitFor();
+      for (const [width, height] of [[1024, 680], [1440, 940]]) {
+        await page.setViewportSize({ width, height });
+        await page.screenshot({ path: join(shots, "thread-offline-" + width + "-" + theme + ".png") });
+        const lines = await toast.locator("button").evaluateAll(buttons => buttons.map(button => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          return [button.textContent, range.getClientRects().length];
+        }));
+        assert.deepEqual(lines, [["Dismiss", 1], ["Admit", 1]], String(width));
+        assert.ok(await toast.evaluate(el => el.scrollWidth <= el.clientWidth));
+      }
     } finally {
       await app.close();
     }

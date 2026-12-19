@@ -560,6 +560,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_live_link_without_an_info_reply_only_confirms_the_link() {
+        let me = machine(0, MachineState::Active);
+        let other = machine(1, MachineState::Active);
+        let live = DeviceState {
+            key: other.key.to_hex(),
+            linked: true,
+            online: true,
+            ..Default::default()
+        };
+        // machines keeps this row unchanged when connect.info times out.
+        let v = row(&fleet(&me, &other, true, Some(live)), &other);
+        assert_eq!(v["status"], "online");
+        assert!(v["rtt_ms"].is_null());
+        assert_eq!(v["reason"], "Air is linked to this computer.");
+    }
+
+    #[test]
+    fn a_revoked_computer_cannot_sign_back_in_with_the_same_key() {
+        let me = machine(0, MachineState::Revoked);
+        let s = fleet(&me, &machine(1, MachineState::Active), false, None);
+        let v = row(&s, &me);
+        assert_eq!(v["status"], "removed");
+        assert_eq!(v["reason"], "This computer was removed from your account. Use another computer linked to your account.");
+    }
+
     /// Every combination of account state, device link, link liveness and version gives one state with a reason, and
     /// only a live link to an admitted computer reads online: anything else is never shown as online (fail closed).
     #[test]
@@ -649,6 +675,10 @@ mod tests {
         let v = row(&fleet(&me, &other, true, Some(gone)), &other);
         assert_eq!(v["status"], "offline", "{v}");
         assert!(v["reason"].as_str().unwrap().contains("Air"), "{v}");
+        assert_eq!(
+            v["reason"],
+            "You can read Air’s threads here. Keep your draft and press Send when Air is online."
+        );
         assert!(v["seen_at"].is_null(), "{v}");
     }
 }
