@@ -964,7 +964,7 @@ test("the live glyphs are dot-matrix reels: whole-pixel dots, distinct frames, a
 // gradient of neutral ink clipped to them, and the band glides through by the gradient's position.
 // The words happening now are the line to read: even at the band's lowest ink they stay at AAA contrast with room to
 // spare, in light and dark, and held still under reduced motion they take the full ink.
-test("the running line reads at 10:1 or more at every point of the sweep, in light and dark", () => {
+test("the running line reads at 10:1 and its faintest thought at 4.5:1 or more in light and dark", () => {
   const theme = (name: "light" | "dark") => {
     const at = name === "light" ? css.indexOf(":root {") : css.indexOf(':root[data-theme="dark"] {');
     const body = css.slice(at, css.indexOf("\n}", at));
@@ -980,11 +980,18 @@ test("the running line reads at 10:1 or more at every point of the sweep, in lig
   const ebb = block(".shimmer").match(/--ebb: color-mix\(in srgb, var\(--t1\) (\d+)%, var\(--t2\)\);/);
   assert.ok(ebb, "the low ink of the band is a mix of the two inks");
   const share = Number(ebb[1]) / 100;
+  const thought = block(".steps .liveThought");
+  assert.match(thought, /color: var\(--t2\);/);
+  const fade = thought.match(/mask-image: linear-gradient\(color-mix\(in srgb, currentColor (\d+)%, transparent\), currentColor 2lh\);/);
+  assert.ok(fade, "even the oldest visible thought starts with readable ink");
+  const alpha = Number(fade[1]) / 100;
   for (const name of ["light", "dark"] as const) {
     const ink = theme(name);
     const [t1, t2, bg] = ["--t1", "--t2", "--bg"].map((t) => rgb(ink(t)));
     const low = t1.map((v, i) => Math.round(v * share + t2[i] * (1 - share)));
     assert.ok(ratio(low, bg) >= 10, name + ": the lowest ink reads at " + ratio(low, bg).toFixed(1) + ":1");
+    const oldest = t2.map((v, i) => Math.round(v * alpha + bg[i] * (1 - alpha)));
+    assert.ok(ratio(oldest, bg) >= 4.5, name + ": oldest thought reads at " + ratio(oldest, bg).toFixed(1) + ":1");
     assert.ok(ratio(t1, bg) >= 15, name + ": the peak and the still words read at full ink");
   }
 });
@@ -1403,7 +1410,12 @@ test("a thought in the work log wears the brain, and a live thought's older line
   assert.doesNotMatch(done, brain, "the closed log draws no rows");
   const live = renderToStaticMarkup(<Steps rows={["Weighing the layout."]} seconds={1} active />);
   assert.match(live, /class="liveThought"/);
-  assert.match(block(".steps .liveThought"), /mask-image: linear-gradient\(transparent, color-mix\(in srgb, currentColor 30%, transparent\) 35%, currentColor 80%\)/);
+  // Scaling the fade to the paragraph washed out even a single line. Anchor it to the full window instead.
+  const thought = block(".steps .liveThought");
+  assert.match(thought, /--thought-height: 256px;/);
+  assert.match(thought, /max-height: var\(--thought-height\);/);
+  assert.match(thought, /mask-size: 100% var\(--thought-height\);/);
+  assert.match(thought, /mask-position: bottom;/);
 });
 // Changed contract: agents' access to the preview starts off, in the engine and on the switch, until the person turns it
 // on (fail closed). Was "... and shares with agents by default", which asserted the switch drawn on before the engine
