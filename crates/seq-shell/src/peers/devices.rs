@@ -13368,13 +13368,28 @@ mod tests {
     fn continue_on_owner(case: ReplyCase) {
         use super::super::commands::run_thread;
 
+        let mut pair = circled();
+        if matches!(case, ReplyCase::TimedPinned) {
+            pair.laptop.set_runner(true);
+            pair.laptop
+                .choose_device_folder(pair.dir.path().to_path_buf(), pair.now)
+                .unwrap();
+            pair.laptop.set_device_agents(vec![(
+                "claude".into(),
+                "Claude Code".into(),
+                "claude".into(),
+            )]);
+            pair.until("the new pin can actually run the reply", |p| {
+                !p.home.offered_agents(&p.laptop.key()).is_empty()
+            });
+        }
         let Pair {
             mut home,
             laptop,
             mut now,
             dir,
             ..
-        } = circled();
+        } = pair;
         // The V2 sender stamps the real clock, as in paired_on_the_real_clock.
         now = now.max(now_ms());
         let folder = home.work_folder().unwrap();
@@ -13492,10 +13507,12 @@ mod tests {
                         .set_kv(&run_on_key(original), &run.prompt.from_key.to_hex())
                         .unwrap();
                     assert!(matches!(desktop.run_route(original), RunRoute::Machine(_)));
+                    let before = store.lock().unwrap().threads().unwrap().len();
                     assert_eq!(
                         crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
                         0
                     );
+                    assert_eq!(store.lock().unwrap().threads().unwrap().len(), before);
                     return;
                 }
             }
