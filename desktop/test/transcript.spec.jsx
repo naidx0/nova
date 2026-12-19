@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { queries, useQuery } from "../src/api";
@@ -64,6 +65,21 @@ test("a form submit before the last step cannot send a partial answer", async ()
   host.querySelector("input").value = "Draft";
   await act(async () => submit());
   expect(window.nova.call).not.toHaveBeenCalled();
+});
+
+test("Next cannot submit an already filled last step", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }, { id: "branch" }] };
+  await act(async () => root.render(<Approval question={question} refresh={vi.fn()} />));
+  host.querySelector("input").value = "Studio";
+  await act(async () => action("Next").click());
+  host.querySelector('[name="branch"]').value = "main";
+  await act(async () => action("Back").click());
+  // Chromium commits the step change before the click's default action.
+  document.addEventListener("click", () => flushSync(() => {}), { once: true });
+  await act(async () => action("Next").click());
+  expect(window.nova.call).not.toHaveBeenCalled();
+  await act(async () => action("Send answers").click());
+  expect(window.nova.call).toHaveBeenCalledOnce();
 });
 
 test("a pending decline cannot advance past an empty required field", async () => {
