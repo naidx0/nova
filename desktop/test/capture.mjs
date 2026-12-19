@@ -1329,26 +1329,28 @@ try {
   // A live turn talking after a step keeps its run open: every word it said and every step, in order, reads grouped
   // under the request, and its newest words stream under the run. Done, the run folds to one Worked for line and the
   // answer shows once.
-  const hold = join(world, "narrate-hold");
-  await page.locator("textarea").fill("NARRATE UNTIL " + hold);
-  await click("Send");
-  await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
-  const run = page.locator(".transcript section").last().locator(".steps");
-  assert.equal(await run.getAttribute("class"), "steps live");
-  const said = await run.innerText();
-  assert.doesNotMatch(said, /Worked for|\d steps?\n/);
-  const order = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
-    "Confirmed. One more search"].map((words) => said.indexOf(words));
-  assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || n > order[i - 1]), "every step and word in order: " + order);
-  await snap("live-work");
-  writeFileSync(hold, "");
-  await page.locator(".working").waitFor({ state: "detached" });
-  const folded = page.locator(".transcript section").last().locator(".steps");
-  assert.equal(await folded.getAttribute("class"), "steps");
-  assert.match(await folded.locator(".head").innerText(), /^Worked for/);
-  const answer = "The research brief is ready: a native serving layer with a pluggable training step.";
-  assert.equal((await page.locator(".transcript section").last().innerText()).split(answer).length - 1, 1, "the answer shows once");
-  await snap("worked-for");
+  {
+    const hold = join(world, "narrate-hold");
+    await page.locator("textarea").fill("NARRATE UNTIL " + hold);
+    await click("Send");
+    await page.getByText("Nothing matched, so the brief starts from the notes alone.").waitFor();
+    const run = page.locator(".transcript section").last().locator(".steps");
+    assert.equal(await run.getAttribute("class"), "steps live");
+    const said = await run.innerText();
+    assert.doesNotMatch(said, /Worked for|\d steps?\n/);
+    const order = ["Let me look at the folder first.", "ls -la", "Found it: the folder is empty.", "NOTES.md",
+      "Confirmed. One more search"].map((words) => said.indexOf(words));
+    assert.ok(order.every((n) => n >= 0) && order.every((n, i) => !i || n > order[i - 1]), "every step and word in order: " + order);
+    await snap("live-work");
+    writeFileSync(hold, "");
+    await page.locator(".working").waitFor({ state: "detached" });
+    const folded = page.locator(".transcript section").last().locator(".steps");
+    assert.equal(await folded.getAttribute("class"), "steps");
+    assert.match(await folded.locator(".head").innerText(), /^Worked for/);
+    const brief = "The research brief is ready: a native serving layer with a pluggable training step.";
+    assert.equal((await page.locator(".transcript section").last().innerText()).split(brief).length - 1, 1, "the answer shows once");
+    await snap("worked-for");
+  }
   await page.locator("textarea").fill("NARRATE ASK");
   await click("Send");
   await page.getByText("Which runtime should the brief assume?").waitFor();
