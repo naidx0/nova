@@ -39,3 +39,45 @@ export function navGate(ms: number) {
     return true;
   };
 }
+
+// The transcript and other page scrollers allow a horizontal swipe. Nested scrollers and
+// horizontally pannable content own it even at their edges.
+function ownsSwipe(target: Element) {
+  if (target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox], " +
+      ".composer, .terminalHost, .xterm, .cm-editor, iframe, webview")) return true;
+  if (target.ownerDocument.querySelector(
+    ".menu, .mask, dialog[open], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [cmdk-dialog]"
+  )) return true;
+  for (let el: Element | null = target; el; el = el.parentElement) {
+    const wide = el.scrollWidth > el.clientWidth;
+    const tall = el.scrollHeight > el.clientHeight && !el.matches(".scroll:not(.scroll .scroll)");
+    if (!wide && !tall) continue;
+    const style = el.ownerDocument.defaultView!.getComputedStyle(el);
+    if ((wide && /auto|scroll/.test(style.overflowX || style.overflow)) ||
+        (tall && /auto|scroll/.test(style.overflowY || style.overflow))) return true;
+  }
+  return false;
+}
+
+// Chromium has no wheel end event. Keep extending the quiet period through momentum,
+// including after a native swipe or a gesture that began inside another control.
+export function swipeGate() {
+  const quietMs = 250, thresholdPx = 80;
+  let last = -Infinity, distance = 0, consumed = false;
+  return (now: number, input: WheelEvent | -1 | 1, target: Element | null): -1 | 0 | 1 => {
+    if (now - last > quietMs) {
+      distance = 0;
+      consumed = false;
+    }
+    last = now;
+    if (consumed) return 0;
+    consumed = true;
+    if (typeof input === "number") return target && !ownsSwipe(target) ? input : 0;
+    const { deltaX, deltaY } = input;
+    if (input.defaultPrevented || input.ctrlKey || input.shiftKey || input.altKey || input.metaKey ||
+        input.deltaMode !== 0 || Math.abs(deltaX) <= 2 * Math.abs(deltaY) || !target || ownsSwipe(target)) return 0;
+    distance = distance * deltaX < 0 ? deltaX : distance + deltaX;
+    consumed = Math.abs(distance) >= thresholdPx;
+    return consumed ? (distance < 0 ? -1 : 1) : 0;
+  };
+}
