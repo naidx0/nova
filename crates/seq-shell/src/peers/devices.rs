@@ -13147,6 +13147,143 @@ mod tests {
     }
 
     #[test]
+    fn signed_replies_use_each_owner_project_without_a_work_folder() {
+        let mut pair = circled();
+        let chat = pair.chat();
+        let mut meta = pair.home.chat_meta(&chat).unwrap().clone();
+        meta.project = None;
+        pair.home.set_chat_meta(&chat, meta);
+        pair.home.dev.folder = None;
+        pair.home.social.set_work_folder(None);
+        assert!(pair.home.work_folder().is_none());
+        let key = pair.home.key().to_hex();
+        let data = tempfile::tempdir().unwrap();
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "claude".into(),
+            path: laptop_claude(data.path()),
+        };
+        let (desktop, _) = session_app(pair.home, data.path(), vec![cli]);
+        let (api, heard) = session_app(pair.laptop, pair.dir.path(), vec![]);
+        let base = real_path(pair.dir.path()).unwrap();
+        let projects = [base.join("first"), base.join("second")];
+        let mut now = pair.now.max(now_ms());
+        let mut replies = vec![];
+        let mut make = |folder: &Path| {
+            let s = desktop.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Build", "claude", None, "chat", folder.to_str())
+                .unwrap();
+            s.add_message(id, "user", "text", "first prompt").unwrap();
+            s.log_linked_conversations().unwrap();
+            let uid = s.thread_uid(id).unwrap().unwrap();
+            replies.push((id, uid));
+            id
+        };
+        for folder in &projects {
+            std::fs::create_dir(folder).unwrap();
+            make(folder);
+        }
+        make(&base.join("missing"));
+        make(base.ancestors().last().unwrap());
+        make(&base);
+        make(
+            if cfg!(windows) {
+                Path::new(&std::env::var_os("SystemRoot").unwrap()).to_path_buf()
+            } else {
+                PathBuf::from("/etc")
+            }
+            .as_path(),
+        );
+        let fork = base.join("fork");
+        std::fs::create_dir_all(fork.join(".git")).unwrap();
+        let change = |user: &str| {
+            std::fs::write(
+                fork.join(".git/config"),
+                format!("[remote \"origin\"]\nurl = https://example.test/{user}/project.git\n"),
+            )
+            .unwrap()
+        };
+        change("original");
+        make(&fork);
+        change("different");
+        let remote = make(&projects[0]);
+        desktop
+            .store
+            .lock()
+            .unwrap()
+            .set_kv(&run_on_key(remote), &key)
+            .unwrap();
+        // A signed ask can name a synced copy the asking computer made. It cannot run here.
+        {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Elsewhere", "claude", None, "chat", projects[0].to_str())
+                .unwrap();
+            s.add_message(id, "user", "text", "other").unwrap();
+            s.log_linked_conversations().unwrap();
+            let owner = desktop.store.lock().unwrap();
+            owner
+                .mem_apply(&s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap())
+                .unwrap();
+            let uid = s.thread_uid(id).unwrap().unwrap();
+            let copy = owner.thread_with_uid(&uid).unwrap().unwrap();
+            assert!(owner.thread_owner(copy).unwrap().is_some());
+            replies.push((copy, uid));
+        }
+        desktop
+            .peers()
+            .unwrap()
+            .with(|m| {
+                m.set_home(Some(base));
+                Ok(())
+            })
+            .unwrap();
+        for (i, (id, uid)) in replies.into_iter().enumerate() {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    m.device_ask_routed(
+                        &key,
+                        "claude",
+                        "continue",
+                        Mode::Ask,
+                        None,
+                        None,
+                        None,
+                        DevicePlace {
+                            thread: Some(uid),
+                            ..Default::default()
+                        },
+                        DeviceTarget::Continue(id),
+                        now,
+                    )
+                })
+                .unwrap();
+            let done = || {
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(name, v)| name == "peers://device_done" && v["thread_id"] == id)
+                    .map(|(_, v)| v.clone())
+            };
+            assert!(pump_until(&api, &desktop, &mut now, || done().is_some()));
+            let result = done().unwrap();
+            assert_eq!(result["ok"], i < projects.len(), "{i}: {result}");
+            let log = std::fs::read_to_string(laptop_spawns(data.path())).unwrap();
+            let starts: Vec<_> = log
+                .lines()
+                .map(|l| {
+                    let event: Value = serde_json::from_str(l).unwrap();
+                    real_path(Path::new(event["cwd"].as_str().unwrap())).unwrap()
+                })
+                .collect();
+            assert_eq!(starts, &projects[..(i + 1).min(projects.len())]);
+        }
+    }
+
+    #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
         continue_on_owner(false);
     }
