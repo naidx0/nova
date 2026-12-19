@@ -492,6 +492,39 @@ fn headless_connect_keeps_detected_offers_without_desktop_settings() {
 }
 
 #[test]
+fn completing_a_managed_install_reoffers_an_already_selected_provider() {
+    let root = tempfile::tempdir().unwrap();
+    let app = start(root.path(), &MemNetwork::new(), Arc::default(), "Desk");
+    choices(&app, json!({"added":["codex"]}));
+    call(&app, "devices_pair", json!({})).unwrap();
+    assert_eq!(agents(&app, true), ["codex"]);
+    // The previously missing CLI is now detectable. No preference changed during reinstall.
+    let live = app.api.live.get().unwrap();
+    live.peers
+        .get()
+        .unwrap()
+        .with(|m| {
+            m.set_device_agents(vec![]);
+            Ok(())
+        })
+        .unwrap();
+    let progress = |phase: &str| {
+        let payload = json!({"provider":"codex","phase":phase});
+        let frame = crate::event_frame(
+            &app.api,
+            seq_shell::provider_install::INSTALL_PROGRESS_TOPIC,
+            payload.clone(),
+        );
+        assert_eq!(frame["params"]["payload"], payload);
+    };
+    progress("failed");
+    assert!(agents(&app, true).is_empty());
+    progress("succeeded");
+    wait(|| agents(&app, true) == ["codex"]);
+    stop(app);
+}
+
+#[test]
 fn linked_offers_follow_provider_choices_on_both_sides() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();

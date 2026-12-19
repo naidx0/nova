@@ -34,6 +34,10 @@ use tokio_tungstenite::{
     },
 };
 
+fn event_frame(_api: &seq_shell::Api, topic: &str, payload: Value) -> Value {
+    json!({"jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":payload}})
+}
+
 fn allowed(value: Option<&str>, origin: bool, expected: &str) -> bool {
     !origin && !expected.is_empty() && value == Some(expected)
 }
@@ -208,7 +212,7 @@ async fn run() -> R<()> {
         let out = tokio::select! {
             biased;
             _=parent.next_line()=>break,
-            Ok((topic,payload))=app.events.recv()=>json!({"jsonrpc":"2.0","method":"event","params":{"topic":topic,"payload":payload}}),
+            Ok((topic,payload))=app.events.recv()=>event_frame(&app.api, &topic, payload),
             Some(reply)=rx.recv()=>reply,
             packet=receive.next()=>{
                 let Some(Ok(frame))=packet else{break};
