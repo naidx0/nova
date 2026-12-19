@@ -338,7 +338,9 @@ opens **General** at your profile.
 | **Keybinds** | Keyboard shortcuts |
 
 A photo is a PNG, JPEG or WebP picture under 16 MB. Nova crops it to a square and keeps a small copy, so the file you
-picked is not stored. In **General > Profile**, choose **Purple** or **Black** for your pixel portrait on this computer.
+picked is not stored. In **General > Profile**, choose **Purple** or **Black** for your pixel portrait.
+Linked computers share your display name and portrait choice. Clearing your display name clears it on the other
+computers too. Your photo stays on the computer where you chose it.
 Your photo takes priority until you remove it. Without a photo or a choice, Nova shows your display name’s first
 letter or, if you have no display name, the purple portrait.
 

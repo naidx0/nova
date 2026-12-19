@@ -120,7 +120,7 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
                 }
             }
         }
-        db.set_kv(KEY, &serde_json::to_string(&prefs).map_err(e)?)
+        db.save_desktop_preferences(&Value::Object(prefs))
             .map_err(e)?;
         drop(db);
         if patch.contains_key("added") || patch.contains_key("hidden") {

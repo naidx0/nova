@@ -5057,7 +5057,8 @@ fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
     let a = Store::memory_db().unwrap();
     let b = Store::memory_db().unwrap();
     let device = a.mem_device().unwrap();
-    a.app_settings_set(None, &json!({"theme":"dark"})).unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"name":"River"}}))
+        .unwrap();
     let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
     let local = json!({"profile":{"name":"Ada","photo":"local"},"added":["mine"]});
     b.set_kv("desktop.preferences", &local.to_string()).unwrap();
@@ -5065,6 +5066,7 @@ fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
         json!({"name":"Other","photo":"data:image/png;base64,AAAA"}),
         json!({"portrait":"black","hidden":[],"added":[],"modes":{},"account":true,"devices_enabled":true}),
         json!({"name":{"photo":"nested"}}),
+        json!({"name":"River","private":true,"credentials":true,"path":"/local"}),
         json!({"portrait":"red"}),
         json!({"name":" Ada"}),
         json!({"name":"A\u{202e}B"}),
@@ -5078,9 +5080,34 @@ fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
             op.body = json!({"key":key,"patch":patch}).to_string();
             op.body_hash = crate::proof::sha256_hex(op.body.as_bytes());
             op.hash = super::oplog::op_hash(&op);
-            assert!(b.mem_apply(&[op.clone()]).is_err(), "{key} {patch}");
+            assert!(
+                b.mem_apply(std::slice::from_ref(&op)).is_err(),
+                "{key} {patch}"
+            );
             assert_eq!(kv_doc(&b, "desktop.preferences"), local);
             assert!(b.mem_ops_since(&device, 0).unwrap().is_empty());
         }
     }
+}
+
+#[test]
+fn first_desktop_profile_edit_never_offers_the_superseded_name() {
+    let a = Store::memory_db().unwrap();
+    let b = Store::memory_db().unwrap();
+    a.set_kv(
+        "desktop.preferences",
+        r#"{"profile":{"name":"Old","portrait":"purple"}}"#,
+    )
+    .unwrap();
+    a.save_desktop_preferences(&json!({"profile":{"portrait":"purple"}}))
+        .unwrap();
+    let ops = a.mem_ops_since(&a.mem_device().unwrap(), 0).unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(
+        crate::json_from_str::<serde_json::Value>(&ops[0].body).unwrap(),
+        json!({"key":"desktop.profile","patch":{"name":null,"portrait":"purple"}})
+    );
+    b.set_kv("desktop.preferences", "{").unwrap();
+    assert!(b.mem_apply(&ops).is_err());
+    assert_eq!(b.kv("desktop.preferences").unwrap().as_deref(), Some("{"));
 }

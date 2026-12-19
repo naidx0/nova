@@ -741,18 +741,23 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     // Only this machine's settings can enable a provider.
     added: undefined,
   }));
+  const profileRevision = useRef(0);
+  useEffect(() => {
+    localStorage.setItem("appearance", JSON.stringify(prefs));
+  }, [prefs]);
   function save(patch: Partial<Prefs>) {
-    const next = { ...prefs, ...patch };
-    setPrefs(next);
-    localStorage.setItem("appearance", JSON.stringify(next));
+    if (patch.profile) profileRevision.current++;
+    setPrefs((last) => ({ ...last, ...patch }));
     void call("settings.save", { patch });
   }
   useEffect(() => {
     let current = true;
+    const revision = profileRevision.current;
     call<Partial<Prefs>>("settings").then(
       (p) => {
         if (current) {
-          setPrefs((last) => ({ ...last, ...p }));
+          const fresh = revision === profileRevision.current;
+          setPrefs((last) => ({ ...last, ...p, profile: fresh ? p.profile : last.profile }));
           configure(true);
         }
       },
@@ -1295,6 +1300,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       return swipe(performance.now(), by, hovered[hovered.length - 1] ?? document.activeElement);
     };
     const unlisten = window.nova.listen(({ topic, payload }) => {
+      if (topic === "settings://changed") {
+        // Only refresh the profile. A later edit or read supersedes this reply.
+        const revision = ++profileRevision.current;
+        void call<Partial<Prefs>>("settings").then(({ profile }) => {
+          if (revision === profileRevision.current) setPrefs((last) => ({ ...last, profile }));
+        });
+      }
       if (topic === "room-link") return void restored.then(takeLink);
       if (topic === "connect-link") return void restored.then(takeConnect);
       if (topic === "peers://join_request" && !reviewingRoom.current && payload?.target?.into === "chat") {

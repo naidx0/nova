@@ -1435,6 +1435,8 @@ fn thread_of(c: &rusqlite::Connection, op: &str, m: &MsgBody) -> rusqlite::Resul
     home(c, &m.thread, &seed, dm.as_deref(), by.as_deref())
 }
 
+mod profile;
+
 /// The settings documents the log carries (`pref` ops), each with the fields one may hold: the person's
 /// preferences, not the machine's. Every `settings.main` key is classified portable or machine-bound
 /// ([`LOCAL_KEYS`]; a test keeps the split total over `settings::KEYS`). Everything else stays on this machine:
@@ -1503,7 +1505,11 @@ pub(crate) fn pref_logged(
     key: &str,
     patch: &serde_json::Value,
 ) -> rusqlite::Result<()> {
-    if SYNCED.iter().all(|(k, _)| *k != key) {
+    if key == profile::KEY {
+        if !profile::valid(patch) {
+            return Ok(());
+        }
+    } else if SYNCED.iter().all(|(k, _)| *k != key) {
         return Ok(());
     }
     let patch = match patch {
@@ -1537,6 +1543,7 @@ pub(crate) fn pref_logged(
 /// the log or imported — its current fields as the patch (the machine's own stripped). Like [`msg_pending`],
 /// inside the caller's transaction.
 pub(crate) fn pref_pending(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    profile::pending(c)?;
     for (key, _) in SYNCED {
         let logged = c
             .prepare_cached(
@@ -2079,6 +2086,9 @@ impl Fold {
         }
         if kind == "pref" {
             let p: PrefBody = crate::json_from_str(body).unwrap_or_default();
+            if p.key == profile::KEY {
+                return profile::fold(c, &p.patch);
+            }
             let Some(fields) = SYNCED.iter().find(|(k, _)| *k == p.key).map(|(_, f)| *f) else {
                 return Ok(());
             };
@@ -2622,6 +2632,7 @@ impl Store {
 
     /// The highest `seq` held of each device (the `local` chain is never offered).
     pub fn mem_vector(&self) -> Result<BTreeMap<String, i64>, String> {
+        profile::pending(&self.conn).map_err(db)?;
         // A thread changed here joins this device's chain first, so the vector offers it.
         thread_pending_with(&self.conn, self.auto_thread_backfill).map_err(db)?;
         let mut st = self
@@ -2758,6 +2769,7 @@ impl Store {
             .map_err(db)?;
         // A thread changed here is logged before another computer's state for it can land: the newer one wins.
         thread_pending(&tx).map_err(db)?;
+        profile::pending(&tx).map_err(db)?;
         let mut ops = ops.to_vec();
         crate::sort::by(&mut ops, &|a, b| {
             (&a.device, a.seq).cmp(&(&b.device, b.seq))
@@ -2833,6 +2845,9 @@ impl Store {
             };
             if before.as_deref() != Some(o.prev_hash.as_str()) {
                 return Err(say("does not follow the one before it"));
+            }
+            if o.kind == "pref" && !profile::accepts(&o.body) {
+                return Err(say("has an invalid preference"));
             }
             insert(&tx, o).map_err(db)?;
             added.push(o);

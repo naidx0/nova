@@ -1334,3 +1334,30 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
     stop(b);
     stop(a);
 }
+
+#[test]
+fn desktop_profile_changes_and_clears_wake_linked_windows() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    link(&a, &b);
+    let photo = "data:image/png;base64,AAAA";
+    choices(&b, json!({"profile":{"photo":photo}}));
+    let mut events = Vec::new();
+    heard(&b, &mut events);
+    events.clear();
+    choices(&a, json!({"profile":{"name":"River","portrait":"black"}}));
+    wait(|| {
+        call(&b, "settings", json!({})).unwrap()["profile"]
+            == json!({"name":"River","portrait":"black","photo":photo})
+    });
+    heard(&b, &mut events);
+    assert!(events
+        .iter()
+        .any(|(t, p)| t == "settings://changed" && p["kind"] == "settings"));
+    choices(&b, json!({"profile":{"photo":photo,"portrait":"purple"}}));
+    wait(|| call(&a, "settings", json!({})).unwrap()["profile"] == json!({"portrait":"purple"}));
+    stop(b);
+    stop(a);
+}
