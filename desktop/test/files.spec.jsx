@@ -3,9 +3,10 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-vi.hoisted(() => { window.nova = { call: vi.fn() }; window.matchMedia = () => ({ matches: false }); });
+vi.hoisted(() => { window.nova = { call: vi.fn(), listen: () => () => {} }; window.matchMedia = () => ({ matches: false }); });
 vi.mock("../src/editor", () => ({ default: () => null }));
 vi.mock("../src/file_preview", async (original) => ({ ...(await original()), default: () => null }));
+const { ActionsButton } = await import("../src/actions");
 const { Browser, Files } = await import("../src/workbench");
 
 let files, host, root, scrolled;
@@ -235,4 +236,46 @@ test("a failed passkey handoff lets the person retry the original page and ignor
   await act(async () => pending.reject(Error("old handoff")));
   expect(host.querySelector(".previewFailed")?.textContent).toContain("next.test");
   expect(host.querySelector(".previewNote")).toBeNull();
+});
+
+const projectActions = (name) => ({
+  folder: "/" + name, primary: name, runs: [],
+  actions: [{ name, command: name, kind: "dev", trusted: true }],
+});
+const showActions = (thread, open = vi.fn()) => act(async () => {
+  root.render(<ActionsButton scope={{ thread }} open={open} mac={false} />);
+});
+const shortcut = () => act(async () => {
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "B", ctrlKey: true, shiftKey: true }));
+});
+
+test.each(["resolve", "reject"])("a late Actions list cannot replace or erase the current shortcut (%s)", async (finish) => {
+  const old = Promise.withResolvers();
+  const run = vi.fn(async () => ({ approve: projectActions("Build").actions[0] }));
+  window.nova.call.mockImplementation((method, args) => method === "actions.run" ? run(args)
+    : args.thread === "1" ? old.promise : Promise.resolve(projectActions("Build")));
+  await showActions("1");
+  await showActions("2");
+  expect(host.querySelector(".actionsButton")).toBeTruthy();
+  await act(async () => old[finish](finish === "resolve" ? projectActions("Test") : Error("Offline")));
+  await shortcut();
+  expect(run.mock.calls).toEqual([[{ thread: "2", name: "Build" }]]);
+  expect(host.querySelector(".actionApprove")).toBeTruthy();
+  await showActions("3");
+  expect(host.querySelector(".actionApprove")).toBeNull();
+});
+
+test.each(["approval", "run"])("an old action's late %s cannot open over a different thread", async (reply) => {
+  const pending = Promise.withResolvers();
+  const open = vi.fn();
+  window.nova.call.mockImplementation((method) => method === "actions.run" ? pending.promise : Promise.resolve(projectActions("Test")));
+  await showActions("1", open);
+  await shortcut();
+  expect(window.nova.call).toHaveBeenCalledWith("actions.run", { thread: "1", name: "Test" });
+  await showActions("2", open);
+  await act(async () => pending.resolve(reply === "approval"
+    ? { approve: projectActions("Test").actions[0] }
+    : { id: 17, folder: "/Test", name: "Test", state: "running" }));
+  expect(host.querySelector(".actionApprove")).toBeNull();
+  expect(open).not.toHaveBeenCalled();
 });
