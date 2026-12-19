@@ -522,17 +522,31 @@ test("cleanup keeps every part of the final reply around a preview", () => {
   assert.deepEqual(live.visuals.map((v) => v.at), [0]);
 });
 
-test("a report before a later check stays an answer, while prose about the next step folds", () => {
-  const text = (body: string) => ({ role: "assistant", kind: "text", body });
+// Changed contract: the transcript guessed an answer from a reply's shape (over 700 characters, a heading, a fence, a
+// table or two list items), which hid a short plain summary and showed a bulleted progress plan as the answer. The split
+// now comes from the phase the agent declares (Codex's `agentMessage.phase`, Claude's response shape), so a report before
+// checks stays an answer when it is declared one. With none declared, T3 Code's rule decides: the last reply stands, and
+// one long answer a thin sign-off follows across a single call stands with it.
+test("a report before a later check stays an answer when declared one, while prose about the next step folds", () => {
+  const text = (body: string, phase?: string) =>
+    ({ role: "assistant", kind: "text", body: JSON.stringify(phase ? { type: "text", delta: body, phase } : { type: "text", delta: body }) });
   const ran = (id: number) => stepRow(id, { kind: "term", label: "Ran", target: "check " + id });
   const progress = "I checked the **first** draft. I’ll run the tests next.";
+  const lines = (log: ReturnType<typeof workLog>["log"]) => log.map(row => typeof row === "string" ? row : row.text);
+  const long = "A complete paragraph. ".repeat(40);
   for (const report of ["## Result\n\nUpdated the plan.", "| Part | Cost |\n|---|---|\n| Ink | 2 |",
-    "1. Order pencils.\n2. Order ink.", "A complete paragraph. ".repeat(40), "```js\nreturn total;\n```"]) {
-    const turn = [text(progress), ran(2), text(report), ran(4), text("Checks passed.")];
+    "1. Order pencils.\n2. Order ink.", long, "```js\nreturn total;\n```"]) {
+    const declared = [text(progress, "commentary"), ran(2), text(report, "partial_answer"), ran(4), text("Checks passed.", "final_answer")];
+    const undeclared = [text(progress), ran(2), text(report), ran(4), text("Checks passed.")];
     for (const active of [true, false]) {
-      const { log, reply } = workLog(turn, "", { active });
+      const { log, reply } = workLog(declared, "", { active });
       assert.deepEqual(reply, [report, "Checks passed."]);
-      assert.deepEqual(log.map(row => typeof row === "string" ? row : row.text), [progress, "Ran  check 2", "Ran  check 4"]);
+      assert.deepEqual(lines(log), [progress, "Ran  check 2", "Ran  check 4"]);
+      const kept = !active && report === long;
+      const guessed = workLog(undeclared, "", { active });
+      assert.deepEqual(guessed.reply, kept ? [report, "Checks passed."] : ["Checks passed."]);
+      assert.deepEqual(lines(guessed.log),
+        kept ? [progress, "Ran  check 2", "Ran  check 4"] : [progress, "Ran  check 2", report, "Ran  check 4"]);
     }
   }
 });
