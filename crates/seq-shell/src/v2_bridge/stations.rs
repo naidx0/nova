@@ -676,6 +676,71 @@ mod tests {
     }
 
     #[test]
+    fn usage_station_keeps_accounts_separate_across_rolling_ranges() {
+        let now = 1_800_000_000_000;
+        let row = |id: &str, age: i64, input, usd| {
+            let mut e = seq_usage::RunUsage {
+                provider: "claude".into(),
+                account_id: id.into(),
+                session_id: format!("{id}-{age}"),
+                project: String::new(),
+                model: "shared".into(),
+                ts: now - age,
+                input,
+                output: 0,
+                cache_write: 0,
+                cache_read: 0,
+                reasoning: 0,
+                request_id: None,
+                task_class: seq_usage::RunClass::ChatTurn,
+            }
+            .into_event();
+            e.cost_usd = usd;
+            e
+        };
+        let snap = V2UsageSnapshot::from_events(
+            vec![
+                row("a", DAY_MS, 10, Some(0.0)),
+                row("b", 0, 20, None),
+                row("a", 7 * DAY_MS, 30, None),
+                row("b", 30 * DAY_MS, 40, Some(2.0)),
+                row("a", 90 * DAY_MS, 50, Some(3.0)),
+                row("b", 90 * DAY_MS + 1, 100, Some(9.0)),
+                row("a", -1, 100, Some(9.0)),
+            ],
+            now,
+        );
+        assert_eq!(snap.daily_models[89]["shared"], 30);
+        assert_eq!(snap.d90.providers[0].tokens, 150);
+        assert_eq!(snap.d90.usd, Some(5.0));
+        let wire = serde_json::to_value(snap).unwrap();
+        let accounts = &wire["accounts"];
+        assert_eq!(accounts.as_array().map(Vec::len), Some(2));
+        let account = |id: &str| {
+            accounts
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["account_id"] == id)
+                .unwrap()
+        };
+        let (a, b) = (account("a"), account("b"));
+        assert_eq!(a["d1"]["tokens"], 10);
+        assert_eq!(a["d1"]["usd"], 0.0);
+        assert_eq!(b["d1"]["tokens"], 20);
+        assert_eq!(b["d1"]["usd"], serde_json::Value::Null);
+        assert_eq!(a["d7"]["tokens"], 40);
+        assert_eq!(a["d7"]["unpriced_tokens"], 30);
+        assert_eq!(b["d7"]["tokens"], 20);
+        assert_eq!(a["d30"]["tokens"], 40);
+        assert_eq!(b["d30"]["tokens"], 60);
+        assert_eq!(b["d30"]["usd"], 2.0);
+        assert_eq!(b["d30"]["unpriced_tokens"], 20);
+        assert_eq!(a["d90"]["tokens"], 90);
+        assert_eq!(b["d90"]["tokens"], 60);
+    }
+
+    #[test]
     fn memory_station_reads_notes_by_scope_and_docs() {
         let api = test_api();
         {
@@ -890,6 +955,35 @@ mod tests {
         );
         let sum = costs.iter().fold(0.0, |a, c| a + c);
         assert_eq!(second.d90.usd.map(f64::to_bits), Some(sum.to_bits()));
+        let wire = serde_json::to_value(second).unwrap();
+        let rows = wire["accounts"]
+            .as_array()
+            .expect("local account breakdown");
+        assert_eq!(rows.len(), 2);
+        for (id, label, tokens) in [(&work, "Work", 303), (&team, "Team", 221)] {
+            let row = rows.iter().find(|a| a["account_id"] == *id).unwrap();
+            assert_eq!(row["provider"], "claude");
+            assert_eq!(row["account_label"], label);
+            assert_eq!(row["d7"]["tokens"], tokens);
+        }
+        let db = seq_accounts::Accounts::open(&data, dir.join("home")).unwrap();
+        assert!(db.remove(&team).unwrap());
+        let remaining = api.v2_usage_snapshot().unwrap();
+        assert_eq!(remaining.d90.tokens, 303);
+        let wire = serde_json::to_value(remaining).unwrap();
+        assert_eq!(wire["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(wire["accounts"][0]["account_id"], work);
+        std::fs::write(
+            data.join("ui-settings.json"),
+            r#"{"providers.off":"claude"}"#,
+        )
+        .unwrap();
+        let off = api.v2_usage_snapshot().unwrap();
+        assert_eq!(off.d90.tokens, 0);
+        assert_eq!(
+            serde_json::to_value(off).unwrap()["accounts"],
+            serde_json::json!([])
+        );
     }
 
     /// A folder's repository is resolved once a minute, not by a `git` start on every read of the station; a refresh
