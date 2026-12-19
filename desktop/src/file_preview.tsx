@@ -448,7 +448,8 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     };
   }, [given, path, scope.thread, scope.project, scope.session, elsewhere, rev]);
   const now: Loaded | undefined = given ? { state: "ready", bytes: given } : loaded;
-  const toggle = !binaryKind(kind) && (
+  const local = compact ? undefined : now?.local;
+  const toggle = !binaryKind(kind) && (!compact || now?.state === "ready") && (
     <span className="seg fileMode" role="group" aria-label="View">
       <button type="button" aria-pressed={mode === "preview"} onClick={previewDraft}>Preview</button>
       <button type="button" aria-pressed={mode === "source"} onClick={() => { visit(true); choose("source"); }}>Source</button>
@@ -462,10 +463,10 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     </div>
   );
   if (mode === "source" && source) return <>{editor}</>;
-  const bar = (head || toggle || now?.local) && (
+  const bar = (head || toggle || local) && (
     <div className="fileBar">
       {lead}
-      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={now.local} icons />}
+      {now?.state === "ready" && <SystemActions scope={scope} path={path} local={local} icons />}
     </div>
   );
   let body: React.ReactNode;
@@ -473,7 +474,7 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
   else if (buffer) body = <View kind={kind} path={path} bytes={buffer} hidden={hidden} />;
   else if (!now) body = <small className="fileNote">Opening {nameOf(path)}...</small>;
   else if (now.state === "large")
-    body = <Card scope={scope} path={path} local={now.local} title="Too large to preview" detail={formatBytes(now.local.size) + ": Nova previews files up to " + formatBytes(PREVIEW_MAX) + "."} />;
+    body = <Card scope={scope} path={path} local={local} title="Too large to preview" detail={formatBytes(now.local.size) + ": Nova previews files up to " + formatBytes(PREVIEW_MAX) + "."} />;
   else if (now.state === "failed") body = <p className="fileNote">{now.error}</p>;
   else if (mode === "source") body = <pre className="fileSource scroll">{decode(now.bytes)}</pre>;
   else body = <View kind={kind} path={path} bytes={now.bytes} hidden={hidden} />;
@@ -481,14 +482,14 @@ export default function FilePreview({ path, scope, rev = 0, hidden, text, head, 
     <>
       {editor}
       <div className="filePreview" data-kind={kind}>
-        {!compact && bar}
+        {bar}
         {body}
       </div>
     </>
   );
 }
 
-// The same contents as Expand, without the pane's toolbars. A PDF's native view belongs beside the transcript.
+// The same contents as Expand, without system actions. A PDF's native view belongs beside the transcript.
 export function InlineFile({ data, thread, open }: { data: PreviewRef; thread: string; open: (p: Panel) => void }) {
   const host = useContext(Host);
   const offline = !!host && !host.online;

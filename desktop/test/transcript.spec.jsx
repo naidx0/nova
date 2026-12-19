@@ -468,6 +468,48 @@ test("a broken inline viewer leaves its sibling card and reply mounted", async (
   expect(host.textContent).toContain("Still here");
 });
 
+async function inlineFile(path) {
+  const messages = [{ id: 1, role: "agent", kind: "widget", created_at: 1, body: JSON.stringify({
+    type: "widget", kind: "file", data: { path },
+  }) }];
+  const open = vi.fn();
+  await act(async () => root.render(<Transcript messages={messages} thread="7" working={false}
+    live="" changes={[]} artifacts={[]} open={open} />));
+  await act(() => vi.dynamicImportSettled());
+  return open;
+}
+
+test("oversized inline files offer neither a view toggle nor system actions", async () => {
+  window.nova.call.mockResolvedValue({ path: "large.json", size: 10_000_000, opens: true });
+  await inlineFile("large.json");
+  await vi.waitFor(() => expect(host.textContent).toContain("Too large to preview"));
+  expect(host.querySelector(".inlineFile .fileActions, .inlineFile .fileMode")).toBeNull();
+  expect(window.nova.call.mock.calls.map(([method]) => method)).toEqual(["file_locate"]);
+});
+
+test("invalid inline JSON switches to literal source and back without reading again", async () => {
+  const path = "totals.json", text = '{"label":"<b>Orders</b>",}';
+  window.nova.call.mockImplementation(async (method) => {
+    if (method === "file_locate") return { path, size: text.length, opens: true };
+    if (method === "thread_file") return { mime: "text/plain", data: btoa(text) };
+  });
+  const open = await inlineFile(path);
+  await vi.waitFor(() => expect(host.querySelector(".inlineFile .fileNote")?.textContent).toContain("Not valid JSON"));
+  expect(action("Source")).toBeDefined();
+  expect(host.querySelector(".inlineFile .fileActions")).toBeNull();
+  await act(async () => action("Source").click());
+  expect(action("Source").getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector(".fileSource").textContent).toBe(text);
+  expect(host.querySelector(".fileSource b")).toBeNull();
+  await act(async () => action("Preview").click());
+  expect(action("Preview").getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector(".fileNote").textContent).toContain("Not valid JSON");
+  expect(window.nova.call.mock.calls.map(([method]) => method)).toEqual(["file_locate", "thread_file"]);
+  expect(open).not.toHaveBeenCalled();
+  await act(async () => action("Expand").click());
+  expect(open).toHaveBeenCalledWith({ tool: "Preview", path, name: path, thread: "7" });
+});
+
 test("more image blocks read from the host only when requested", async () => {
   const blocks = Array.from({ length: 55 }, (_, i) => ({ kind: "image", data: { path: "figure-" + i + ".png" } }));
   const reads = [];
