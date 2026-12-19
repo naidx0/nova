@@ -18,6 +18,7 @@ export type Imported = { provider: string; model: string; folder: string | null;
 export type ThreadMention = { thread_uid: string };
 export type Thread = {
   thread_uid?: string;
+  machine_key?: string | null;
   machine_transport?: string;
   imported?: boolean;
   id: string;
