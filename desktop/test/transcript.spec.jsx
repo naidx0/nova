@@ -449,6 +449,10 @@ test("a live turn keeps its steps and words open while it talks, and folds once 
   expect(run.textContent).toMatch(/cargo test/);
   expect(run.querySelector(".now")).toBeNull();
   expect(host.querySelector(".working")?.textContent).toMatch(/Writing/);
+  // Words still streaming, not yet stored after the step: the line under them says Writing, not the step's verb.
+  await act(async () => root.render(<Transcript {...props} messages={messages.slice(0, -1)} live="The test expects" working />));
+  expect(host.querySelector(".steps.live .now")).toBeNull();
+  expect(host.querySelector(".working")?.textContent).toMatch(/^Writing/);
   const done = [...messages, step("Edited", "src/build.rs"), said("Renamed it; the build is green.")];
   await act(async () => root.render(<Transcript {...props} messages={done} working={false} />));
   const folded = host.querySelector(".steps");

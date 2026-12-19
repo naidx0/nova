@@ -505,7 +505,8 @@ export const Transcript = memo(function Transcript({
             face={replied || live ? undefined : <Bot id={conversation.pilot.id} state={verb === "Thinking…" ? "thinking" : "working"} />}
           />
         ) : working && (writing || conversation || !groups.length) && (
-          <Working since={groups.at(-1)?.[0]?.created_at} verb={conversation ? "Working" : liveVerb(groups.at(-1) ?? [])} />
+          <Working since={groups.at(-1)?.[0]?.created_at}
+            verb={conversation ? "Working" : writing ? "Writing" : liveVerb(groups.at(-1) ?? [])} />
         )}
         {!working && !edits.has(groups.at(-1)?.[0]?.id) && (
           <Suspense fallback={null}>
