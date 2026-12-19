@@ -1328,17 +1328,27 @@ pub fn watch(api: &Api) -> Option<R<AccountStatus>> {
 
 /// Refresh Connect without blocking writes to the chat database during registry I/O.
 pub fn refresh(api: &Api) -> R<AccountStatus> {
-    let result = api.registry_read(|store| {
-        status(
-            store,
-            &*seq_vault::default_store(),
-            &crate::peers::vault::OsVault,
-            &CurlId,
-            api.account_peers().as_ref(),
-        )
-    });
+    let peers = api.account_peers();
+    refresh_with(peers.as_ref(), || {
+        api.registry_read(|store| {
+            status(
+                store,
+                &*seq_vault::default_store(),
+                &crate::peers::vault::OsVault,
+                &CurlId,
+                peers.as_ref(),
+            )
+        })
+    })
+}
+
+fn refresh_with(
+    peers: Option<&Peers>,
+    read: impl FnOnce() -> R<AccountStatus>,
+) -> R<AccountStatus> {
+    let result = read();
     if !matches!(&result,Ok(s) if s.bound) {
-        if let Some(p) = api.account_peers() {
+        if let Some(p) = peers {
             p.connect.update(&[]);
             let _ = p.with_quiet(|m| {
                 m.set_account_relay(None);
@@ -2239,7 +2249,8 @@ pub(crate) mod tests {
             body: Option<&serde_json::Value>,
         ) -> Result<(u16, String), String> {
             let answer = self.inner.call(method, url, token, body);
-            if self.path == "/v1/session/bind" && url.ends_with("/v1/session") {
+            if matches!(self.path, "/v1/session/bind" | "/v1/nonce") && url.ends_with("/v1/session")
+            {
                 // Make the old status take the bind path even though the fixture is already active.
                 let (code, body) = answer?;
                 let mut v: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -2257,7 +2268,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn refused_status(path: &'static str, replace: bool) {
+    fn delayed_status(path: &'static str, replace: bool, refuse: bool) {
         let x = admitted_pair();
         let store = Store::open(&x.db).unwrap();
         let http = TcpId(x.port);
@@ -2266,15 +2277,16 @@ pub(crate) mod tests {
         let (release, rx) = std::sync::mpsc::channel();
         let late = Late {
             path,
-            refuse: true,
+            refuse,
             inner: TcpId(x.port),
             reached: tx,
             release: Mutex::new(rx),
         };
         std::thread::scope(|scope| {
+            let resume = release;
             let read = scope.spawn(|| {
                 let db = Store::open_read_only(&x.db).unwrap();
-                status(&db, &x.sec2, &x.kv2, &late, peers)
+                refresh_with(peers, || status(&db, &x.sec2, &x.kv2, &late, peers))
             });
             reached
                 .recv_timeout(std::time::Duration::from_secs(10))
@@ -2296,7 +2308,7 @@ pub(crate) mod tests {
                 assert!(fresh.signed_in && fresh.bound);
             }
             let current = token(&x.sec2).unwrap();
-            release.send(()).unwrap();
+            resume.send(()).unwrap();
             let result = read.join().unwrap();
             if replace {
                 assert!(current != old);
@@ -2322,23 +2334,38 @@ pub(crate) mod tests {
 
     #[test]
     fn stale_session_401_preserves_the_new_login() {
-        refused_status("/v1/session", true);
+        delayed_status("/v1/session", true, true);
     }
 
     #[test]
     fn stale_machines_401_preserves_the_new_login() {
-        refused_status("/v1/machines", true);
+        delayed_status("/v1/machines", true, true);
     }
 
     #[test]
     fn stale_bind_401_preserves_the_new_login() {
-        refused_status("/v1/session/bind", true);
+        delayed_status("/v1/session/bind", true, true);
+    }
+
+    #[test]
+    fn stale_bind_nonce_401_preserves_the_new_login() {
+        delayed_status("/v1/nonce", true, true);
+    }
+
+    #[test]
+    fn stale_success_cannot_publish_the_old_session() {
+        delayed_status("/v1/machines", true, false);
     }
 
     #[test]
     fn current_401_ends_the_session_and_admission() {
-        for path in ["/v1/session", "/v1/machines", "/v1/session/bind"] {
-            refused_status(path, false);
+        for path in [
+            "/v1/session",
+            "/v1/machines",
+            "/v1/session/bind",
+            "/v1/nonce",
+        ] {
+            delayed_status(path, false, true);
         }
     }
 
