@@ -941,7 +941,8 @@ mod tests {
             // A cancelled steer must never claim an identical neighbour.
             assert!(app.api.queue_remove(queue[0].id).unwrap());
             let db = app.api.store.lock().unwrap();
-            db.set_status(tid, "idle").unwrap();
+            // A running turn finishes in Done before the steer retries.
+            db.set_status(tid, "done").unwrap();
             drop(db);
             let req = serde_json::from_value(request(tid)).unwrap();
             assert!(app.api.v2_try_send_queued(req, queue[0].id).unwrap());
