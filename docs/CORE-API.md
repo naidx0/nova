@@ -6460,6 +6460,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
 - `usage` includes the rolling summary and all account windows. Each `meters` row identifies one provider account,
   its plan, reading state, session and weekly windows. Missing values are null. Model-specific windows stay in
   `limits`. `search` returns matching thread titles, indexed hits, project file names, Pilots, commands and plan data.
+- `project_checkouts({})` returns `{ projects: [{ name: string, path: string, remote: string | null }] }` for this
+  computer's first 500 projects, oldest first. It uses the same lookup as a linked computer's `projects_list`.
+  The remote is `host/owner/repo` or null when unavailable. `home` reads project rows without looking up Git remotes.
 - `home` lists `channels` (each a `Chat`) and `pilots` (each a `Teammate`), and each carries `last`: the newest
   message of the channel's thread or the Pilot's DM, or null when nothing has been said there. `last` is
   `{thread_id, message_id, sender_name, preview, timestamp, unread}`: `message_id` is the thread's newest text or

@@ -289,13 +289,18 @@ test("a picture a step read resolves to a local file and never to a network shar
   assert.doesNotMatch(text, /<img/);
 });
 
-test("reads and searches in a row fold into one counted line; edits, commands and failures never fold", () => {
+// Completed commands have a separate disclosure from reads. Errors must still break either group.
+test("reads and commands have separate counted lines while edits and failures stand alone", () => {
   const steps = group(["Read  a.ts", "Searched  src", "Read  b.ts", "Read  c.ts", "Ran  npm test", "Ran  npm run build",
     "Edited  a.ts  +2 -1", "Edited  b.ts  +1 -0", "Read  d.ts"].map(parseStep));
   const items = batch(steps);
   assert.deepEqual(items.map((i) => ("steps" in i ? "fold " + i.steps.length : i.verb)),
-    ["fold 4", "Ran", "Ran", "Edited", "Edited", "Read"], "one read alone keeps its line");
+    ["fold 4", "fold 2", "Edited", "Edited", "Read"], "one read alone keeps its line");
   assert.equal(looked((items[0] as { steps: typeof steps }).steps), "Read 3 files and searched once");
+  assert.equal(looked((items[1] as { steps: typeof steps }).steps), "Ran 2 commands");
+  const commands = ["Ran  one", "Ran  two", "Ran  three"].map(parseStep);
+  commands[1].failed = true;
+  assert.deepEqual(batch(commands), commands);
   // A failed read stands alone, and splits the reads around it.
   const failed = batch(group([{ text: "Read  a.ts" }, { text: "Read  gone.ts", failed: true }, { text: "Read  b.ts" }]
     .map((r) => ({ ...parseStep(r.text), failed: r.failed }))));
@@ -1314,7 +1319,9 @@ test("what the agent says between its steps reads inside the work log, and only 
   assert.deepEqual(workLog(turn.slice(0, -1), "").reply, ["Build is clean. Running the site test suite."]);
   // A channel keeps every reply in the open.
   assert.equal(workLog(turn, "", { channel: true }).reply.length, 4);
-  assert.match(block(".steps .said"), /color: var\(--t2\)/);
+  // Narration should keep the same contrast as the reply, even inside the expanded fold.
+  assert.doesNotMatch(block(".steps .said"), /color:/);
+  assert.doesNotMatch(block(".steps .said article"), /color:|font-size:/);
 });
 
 test("a published drawing or page of blocks is stored as code, and still gets its launcher and glyph", async () => {

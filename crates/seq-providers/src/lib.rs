@@ -1088,10 +1088,7 @@ impl Session for Slotted {
         let mut lift = Unfence(Some(self.fork_fence.clone()));
         fence(&self.fork_fence, Fence::Begin).await;
         let renewed = match slot {
-            Some(s) => {
-                s.renew(0, sequence_core::threadtools::MAX_DEPTH as u32)
-                    .await
-            }
+            Some(s) => s.renew_for_fork().await,
             None => false,
         };
         let forked = self.inner.fork().await;
