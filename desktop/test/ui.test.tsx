@@ -1412,7 +1412,8 @@ test("a thought in the work log wears the brain, and a live thought's older line
   assert.match(live, /class="liveThought"/);
   // Scaling the fade to the paragraph washed out even a single line. Anchor it to the full window instead.
   const thought = block(".steps .liveThought");
-  assert.match(thought, /--thought-height: 256px;/);
+  // A fixed pixel cap sliced through the oldest visible line at the current line height.
+  assert.match(thought, /--thought-height: 12lh;/);
   assert.match(thought, /max-height: var\(--thought-height\);/);
   assert.match(thought, /mask-size: 100% var\(--thought-height\);/);
   assert.match(thought, /mask-position: bottom;/);
