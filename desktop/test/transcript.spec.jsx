@@ -104,6 +104,18 @@ test("an expired question refreshes and explains the disappearance even with the
   expect(host.querySelector("form")).toBeNull();
 });
 
+test("a run that ended stays closed even when the pending list is unavailable", async () => {
+  const explain = vi.spyOn(notice, "background").mockImplementation(() => {});
+  const refresh = vi.fn();
+  const ended = "That question is no longer open: its run ended.";
+  window.nova.call.mockRejectedValueOnce(Error(ended)).mockRejectedValue(Error("Offline"));
+  await act(async () => root.render(<Approval question={{ ...request, device: true }} refresh={refresh} />));
+  await act(async () => action("Approve").click());
+  expect(explain).toHaveBeenCalledWith("fail", ended);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(action("Decline").disabled).toBe(true);
+});
+
 test.each(["thread", "Control"])("an open device approval in %s retries only by hand and locks through refresh", async surface => {
   const question = { item: { ...request.item, id: "device:ask" }, device: true };
   const refresh = vi.fn(), retry = Promise.withResolvers();
@@ -117,6 +129,9 @@ test.each(["thread", "Control"])("an open device approval in %s retries only by 
   await act(async () => action("Approve").click());
   expect(host.querySelector('[role="alert"]').textContent).toContain("Try again when it is online");
   expect(action("Approve").disabled).toBe(false);
+  const repeat = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+  action("Approve").dispatchEvent(repeat);
+  expect(repeat.defaultPrevented).toBe(true);
   expect(bridge.mock.calls.map(([method]) => method)).toEqual(["answer", "home"]);
   await act(async () => { action("Approve").click(); deny.click(); });
   expect(deny.disabled).toBe(true);
