@@ -70,12 +70,12 @@ function destination(anchor: HTMLElement | null) {
     target.setAttribute("aria-describedby", tip.id);
     doc.body.append(tip);
     const box = target.getBoundingClientRect();
-    const gap = 8;
+    const inset = Number.parseFloat(view.getComputedStyle(tip).paddingInlineStart) || 0;
     const x = (box.left + box.right - tip.offsetWidth) / 2;
-    tip.style.left = Math.max(gap, Math.min(x, view.innerWidth - tip.offsetWidth - gap)) + "px";
-    const below = box.bottom + gap;
-    const top = below + tip.offsetHeight + gap > view.innerHeight ? box.top - tip.offsetHeight - gap : below;
-    tip.style.top = Math.max(gap, top) + "px";
+    tip.style.left = Math.max(inset, Math.min(x, view.innerWidth - tip.offsetWidth - inset)) + "px";
+    const below = box.bottom + inset;
+    const top = below + tip.offsetHeight + inset > view.innerHeight ? box.top - tip.offsetHeight - inset : below;
+    tip.style.top = Math.max(inset, top) + "px";
     const events = new view.AbortController();
     const { signal } = events;
     close = () => {
