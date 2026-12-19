@@ -21,6 +21,20 @@ pub struct Model {
     /// Short pill label when `name` is generic (for example "Opus 5.5" for the `default` alias).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The speeds the CLI advertises for this model, beyond its own default (Codex `model/list` `serviceTiers`, Claude
+    /// Code `supportsFastMode`). Empty: the CLI offers no choice, and a run never asks for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speeds: Vec<Speed>,
+}
+
+/// One speed a CLI advertises for a model, by its own id and name. Never a tier Nova made up.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Speed {
+    pub id: String,
+    pub name: String,
+    /// What it does and costs, in the CLI's words where it gives some.
+    #[serde(default)]
+    pub desc: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -332,6 +346,7 @@ impl LocalAgent {
                 efforts: vec![],
                 recommended: None,
                 label: None,
+                speeds: vec![],
             }],
             source: static_source(),
             version: None,
@@ -1411,6 +1426,7 @@ mod tests {
             efforts: vec![],
             recommended: None,
             label: None,
+            speeds: vec![],
         });
         let rows = reg.model_rows();
         let opus = rows

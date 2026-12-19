@@ -664,14 +664,15 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 
 ### Default model for new threads (`v2_bridge::defaults`)
 
-Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`): never in Settings' Main
-`default_model`, which joins the device log and keeps no effort. Every call runs off the UI thread and resolves against
+Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`, `v2.model_speeds`): never in Settings'
+Main `default_model`, which joins the device log and keeps no effort or speed. Every call runs off the UI thread and resolves against
 `Api::list_models()`, the list the picker shows.
 
 ```jsonc
 // V2ModelDefaults: v2_model_defaults() -> V2ModelDefaults
 { "default": { "provider": "claude", "model": "opus", "effort": "high" } | null,  // null: none made here
-  "efforts": { "claude/opus": "high", "codex/gpt-6-sol": "low" } }              // last effort per provider/model
+  "efforts": { "claude/opus": "high", "codex/gpt-6-sol": "low" },               // last effort per provider/model
+  "speeds": { "claude/opus": "fast" } }                                          // picked speed per provider/model
 ```
 
 - `v2_model_defaults()`: a kept default whose model the provider no longer offers reads as that provider's first model
@@ -682,6 +683,20 @@ Kept on this computer only, in `app_kv` (`v2.default_model`, `v2.model_efforts`)
   not name, or one the model does not list when it lists any, is `<model> has no effort called <effort>.`; nothing is
   written.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
+- `v2_set_model_speed(provider, model, speed, machine?, thread_id?) -> ()`: keeps `speed`, one of that model's `speeds` ids, for that model; a
+  blank `speed` removes the pick (the CLI's own default). A model the provider does not offer is `<provider> offers no
+  model called <model>.`, a speed it does not advertise `<model> has no speed called <speed>.`; nothing is written.
+  The composer supplies `machine: "local"` and, on follow-ups, the thread id. A remote machine or a missing, pinned,
+  remotely owned or remotely hosted thread refuses the write, even when offline. Remote pickers omit Speed.
+- `speeds` lists only picks whose model advertises them now. A pick whose model stopped advertising it stays kept (a CLI
+  not discovered yet lists none) and holds again when it does.
+- An ordinary local chat turn (`turn.rs`) on the selected model carries its still-advertised pick as
+  `seq-speed=<id>` in its session args (`seq_providers::SPEED_MARK`): Claude Code gets `"fastMode": true` in its one
+  `--settings` (never a friend's run, never written to the person's settings), Codex `serviceTier: <id>` on `thread/start`
+  and `thread/resume`. No CLI sees the ask as an argument.
+- All Pilot turns (DM, @-mention, aside, Home ticket and automation) use the CLI default. Pilot caps use Standard
+  pricing. Group members, side threads, reviews, linked computers, guest and background work, including the namer,
+  also receive no composer speed. A missing pick leaves the CLI default unchanged.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
   the one last remembered for it. An open thread naming no model keeps its own.
@@ -2274,8 +2289,11 @@ App commands (app shell, not `seqd`). Models are discovered from the installed C
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
 - `models_refresh { force?, providers? }` asks only installed CLIs added on this computer, including explicitly configured accounts. The bridge applies removals before any CLI version or model probe. Hiding a picker row leaves it connected. An optional `providers` list can narrow this set (all eligible if omitted, none for `[]`). It runs the checks (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
-  - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`. Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
-  - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`. More than five levels drop `ultra` first.
+  - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`, `supportsFastMode` (true: `speeds` is its one Fast,
+    `{id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate"}`). Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added when missing. These synthetic aliases have no speeds. An alias listed by the CLI keeps its own advertised speeds. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
+  - Codex: app-server `initialize`, then `model/list {limit, cursor, includeHidden:false}`; `data[]` has `model`, `displayName`, `description`, `hidden`, `defaultReasoningEffort`, `supportedReasoningEfforts[].reasoningEffort`, `serviceTiers[] {id, name,
+    description}` (the model's `speeds`; the deprecated `additionalSpeedTiers[]`, named by id, only when `serviceTiers` is
+    absent; an id that is not a safe value is dropped). More than five levels drop `ultra` first.
   - Pi: a short-lived `pi --mode rpc --no-session --offline` answers `get_state` and `get_available_models`. Slugs are Pi's `provider/model` ids; `default` means Pi's configured model. `reasoning` gates the effort levels, with `xhigh` and `max` only when the model's `thinkingLevelMap` opts in; the active model's `thinkingLevel` is the recommended one.
   - ACP agents (Gemini CLI `--experimental-acp`): `session/new` result `models.availableModels[]` (`modelId`, `name`, `description`). An agent that advertises none keeps its static list.
 - `Registry::model_rows()` is the model menu as rows, one per model of each shown runner, in registry
@@ -2285,6 +2303,9 @@ App commands (app shell, not `seqd`). Models are discovered from the installed C
   models with none, `hasLevels: false`, whose menu row reads "No reasoning levels"). The same model through two runners
   is two rows. A hidden provider (`providers::HIDDEN`, Gemini CLI) has no rows; it is also left out of provider status,
   accounts, the usage set, adoption and `first_run`, while runs still resolve it.
+- `Model.speeds` (omitted when empty) is `[{id, name, desc}]`, the speeds the CLI advertises for that model beyond its own
+  default, never a tier Nova names itself. Pi and the ACP agents advertise none (ACP has no speed category), so their
+  models have none.
 - `Model.label` (optional) is the short pill label when `name` is generic ("Opus 5.5" for `default`). `Provider.version` is the detected CLI version: it never shows on a tile, the UI compares it with `clis_latest` to offer an update. A `Provider` row also carries `bin` (the names the CLI installs on PATH), `acp` (the argv that starts it as an ACP server) and `login` (the headless sign-in argv); detection, ACP start and one-click sign-in read them (558). Vendor text with a middle dot is rewritten to commas.
 - `<data>/agents.json` (#1238) lists the agents the person added, read after the `providers.json` rows into the same
   `Registry` (`sequence_core::providers::with_local_agents`), each row a provider `local-<name>` with `local: true`, `bin`
@@ -3953,7 +3974,8 @@ The hub reads no shell command. Nova has no command classifier: no read, write o
 - **`ApprovalHub::set_run_root(run, folder)` records the run's folder (`run_root`) for the harness; the hub's decision no longer reads it.** A friend's run asks for a read inside the folder as it does for any call; the harness's thread tools check the folder for a friend's work (`friend_may_work_in`). Peer turns get none of the owner's memory notes. An unattended chat run is held (`set_run_held`, 10 minutes) instead of waiting for ever.
 - **A Pilot's `ask_before` words hold nothing.** `pilots::apply(hub, run, t)` calls `ApprovalHub::set_run_pilot(run, read_only, ask_before)`; a second call and a child's inherited limits (`inherit_run`) only add. Only `read_only` (`permission: read_only`, or a permission this build does not know) is read: it refuses as above. The words are kept on the run and nothing asks on them, since the table that keyed them (`approval::ASK_BEFORE_CALLS`) and the command classes it read are gone.
 - **A Pilot's connector call its profile says asks every time reaches the owner (`ApprovalHub::pilot_ask`).** `pilots::apply` also records the run's Pilot (`set_run_pilot_id`, read back by `run_pilot_id`; a child keeps its lead's). At the connector door (`AppHarness::approve_why`), after the stored row's grant allows the call, a Pilot run's call goes to `pilot_ask` instead of `request_why` when `connectors::pilot_tool_requires_approval(row, tool, pilot)` is true (a `send` scope call on a row that asks for sends, a merge tool when the Pilot asks before `merge`, a tool in the Pilot's `required_connectors[].always_ask_tools`), or when the Pilot cannot be read. `pilot_ask`: an unseated run is denied (`Refusal::Unseated`); a read only run is refused as any write (`only_reads`); full autonomy (`run_on_its_own`, or an effective `Skip`) is judged by `request_why` as any call (B15); `Seat::Unattended` is denied with `Refusal::ModeForbids(NobodyAtRun)`; every other seat gets one card whose yes covers this call only (`ONCE_WORD`; "Always allow" keeps no rule), and a `Declining` run is refused as it is for any ask. `docs/formal/Approvals.tla` models it as the `pilotSend` call (`PilotSendNeverRunsUnasked`, `PilotSendCardsWhenSomeoneCanAnswer`).
-- **A denial nobody answered says how to carry on.** `ApprovalHub::request_why(run, tool, input)` is `request` plus the text for the agent when a call is denied because nobody answered (a held run's question, a friend's ask or the agent's own question that waited out its hold, or one nobody could be asked): `Refusal::timed_out(label).message()`, which for a call named "this" is `approval::NOBODY_TO_ASK`, "Nobody can approve this now, so it did not run. Make file changes inside the project with your Edit or Write tools, run tests with the project's own test command, and carry on with the task." A no the person gave keeps no text. The failover driver asks `Host::approve_why` (default: `approve`, no text) and answers with `Session::respond_with(id, decision, message)` (default: `respond`); Claude sends the text as its permission answer's `message` instead of "Rejected by the user", and `seqd brief` supplies it. Codex and ACP answers carry no message, so they are unchanged. The text is sent only on that denial, never in a prompt or tool list.
+- **A denial nobody answered says how to carry on.** `ApprovalHub::request_why(run, tool, input)` is `request` plus the text for the agent when a call is denied because nobody answered (a held run's question, a friend's ask or the agent's own question that waited out its hold, or one nobody could be asked): `Refusal::timed_out(label).message()`, which for a call named "this" is `approval::NOBODY_TO_ASK`, "Nobody can approve this now, so it did not run. Make file changes inside the project with your Edit or Write tools, run tests with the project's own test command, and carry on with the task." A plain denial names the declined call.
+- **Each provider request has its own card.** Concurrent requests can have identical questions in one run. The bridge's `answer` uses the thread and card id. A `reply` returns the validated answers to that request. A `decline` saves the trimmed reason as the person's message and returns it only to that request's driver (`ApprovalHub::request_driver`). The driver answers the corresponding provider id via `Session::respond_with`. Claude uses the denial message and ACP permission replies use `_meta.reason`. Codex denials carry no text. Claude's `control_cancel_request` withdraws only its matching card. Late answers to withdrawn or resolved cards are refused.
 - **A setup's tool list (a teammate's `tools`) is passed to the CLI, never checked again by the hub.** `ApprovalHub::set_run_setup_tools(run, setup, tools)` keeps the list for the spawn: the agent's own permissions hold it to the list, so Nova adds no refusal of its own (no deny for a tool outside it, `browser` and `computer` in `request_tools` and the harness computer tool included); an absent or empty list is no limit of its own, and a list set over an inherited one (a child of a restricted lead) keeps only the tools in both, by case-insensitive name; lists with nothing in common allow no tool. At spawn the same list (`ApprovalHub::run_setup_tools`, `SessionSpec::setup_tools`) goes to the CLI: Claude gets `--disallowedTools` naming every built-in tool the list leaves out (never `--allowedTools`, which only skips a prompt), so Read, Grep and Glob cannot run unlisted; Codex runs in its `read-only` sandbox when the list names no tool that writes (`Bash`, `shell`, `exec`, `local_shell`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch`), where Codex itself refuses a write; a list that names one runs with the run's own sandbox, since Codex cannot let edits through and keep commands out. Under full auto the list does not hold a Claude run's MCP tools. The setup is applied on the delegated child spawn, the resume of a side thread, every turn in a teammate's side thread or direct message (`start_turn` finds the teammate from the thread). A thread with a `teammate` marker whose teammate cannot be loaded (deleted, or a profile this build cannot parse) fails closed: the run is held to the tool list `(no tool)`, never run with no list (`apply_thread_setup`); no card text names it. Not enforced on these paths: the tool list for a teammate on another computer (`ask_device` sends a mode only), `seqd brief` (BriefHost never sets a setup), and Codex `thread/fork` (it sends the thread id only, so the fork keeps the source thread's own settings).
 
 ## Tickets (software factory slice 1, schema 26, `sequence_core::tickets`)
@@ -4502,9 +4524,10 @@ fires `Change::Goal`, as every goal write does.
 
 ### Next-turn queue (`sequence_core::turnqueue`; 103 "Queued for next turn")
 
-What the person writes while a thread runs, kept in `turn_queue` (schema 36), so it survives a restart and every window
-sees one queue. It keeps the rule of the window's own queue (`app/ui/src/turnqueue.ts`, unchanged and still used by the
-current UI): nothing is taken while the thread runs. A paused goal holds it too.
+Messages queued during a turn live in `turn_queue` and survive a restart. All windows see the same queue.
+From schema 59, removing or sending a prompt retires its id. A delayed action on that id cannot affect a later
+prompt, even one with identical text. Existing rows keep their ids, requesters and order during the upgrade.
+A running thread or a paused goal holds the queue.
 
 ```jsonc
 // QueueItem: { id, thread_id, text, order, who }   // order 1 is the next to send; text is trimmed, 1 to 20000 characters

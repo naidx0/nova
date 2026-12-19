@@ -8,9 +8,7 @@ use crate::{
 use seq_clis::detect;
 use sequence_core::approval::{Decision, Mode};
 use sequence_core::detect::DetectedCli;
-use sequence_core::sync::Mutex;
 use sequence_core::Store;
-use std::sync::Arc;
 
 /// The Git repositories a git automation can watch: the work tree each project sits in (its top level), then every
 /// repository a workspace links that is a folder on this computer; once each, in that order.
@@ -863,19 +861,13 @@ mod driver_ask_tests {
             .unwrap()
             .id;
         assert!(matches!(events.try_recv(), Ok(AgentEvent::Approval { .. })));
-        assert!(DRIVER_ASKS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|ask| ask.run_id == run));
+        // The question's own channel now holds the decline, so cancelling must retire both ways to answer it.
+        assert_eq!(hub.pending_ids(), std::slice::from_ref(&id));
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         assert!(!hub.respond(&id, Decision::Allow));
-        assert!(!DRIVER_ASKS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|ask| ask.run_id == run));
+        assert!(!hub.decline_with_reason(&id, "too late"));
+        assert!(hub.pending_ids().is_empty());
         assert!(matches!(
             events.try_recv(),
             Ok(AgentEvent::ApprovalResolved { id: resolved, decision: Decision::Deny }) if resolved == id
@@ -949,19 +941,18 @@ impl Api {
     }
 
     pub fn respond_approval(&self, approval_id: String, decision: Decision) -> bool {
-        self.resolve_approval(&approval_id, decision, None)
+        self.resolve_approval(&approval_id, decision, None, || {
+            self.hub.respond(&approval_id, decision)
+        })
     }
 
     fn resolve_approval(
         &self,
         id: &str,
         decision: Decision,
-        answers: Option<(i64, &serde_json::Value)>,
+        answers: Option<&serde_json::Value>,
+        resolve: impl FnOnce() -> bool,
     ) -> bool {
-        let resolve = || match answers {
-            Some((thread, values)) => self.hub.answer_vendor(thread, id, values),
-            None => self.hub.respond(id, decision),
-        };
         let Some(q) = self.approvals_pending().into_iter().find(|q| q.id == id) else {
             return false;
         };
@@ -975,7 +966,7 @@ impl Api {
         let Some(thread) = q.thread_id else {
             return resolve();
         };
-        let Some(record) = pilot_form_record(&q.input, decision, answers.map(|(_, a)| a)) else {
+        let Some(record) = pilot_form_record(&q.input, decision, answers) else {
             return resolve();
         };
         // Hold the writer until the record is in place so the resumed run's reply follows it.
@@ -1020,25 +1011,11 @@ impl Api {
             r.id == question_id
                 && sequence_core::runs::thread_id_from_run_id(&r.run_id) == Some(thread_id)
         })?;
-        // Handed to the driver that asked this very question (none for the browser tool, a connector, computer use or
-        // a Ship card: they only take the Deny), under the lock, so a Deny that wins the race never reads it.
-        let asks = DRIVER_ASKS.lock().unwrap();
-        let ask = asks.iter().find(|a| {
-            a.run_id == q.run_id
-                && a.tool == q.tool
-                && a.input == q.input
-                && a.reason.lock().unwrap().is_none()
-        });
-        if let Some(a) = ask {
-            *a.reason.lock().unwrap() = Some(reason.to_string());
-        }
-        if !self.resolve_approval(&q.id, Decision::Deny, None) {
-            if let Some(a) = ask {
-                *a.reason.lock().unwrap() = None;
-            }
+        if !self.resolve_approval(&q.id, Decision::Deny, None, || {
+            self.hub.decline_with_reason(&q.id, reason)
+        }) {
             return None;
         }
-        drop(asks);
         if let Err(err) = self
             .store
             .lock()
@@ -1111,7 +1088,9 @@ impl Api {
         question_id: &str,
         answers: &serde_json::Value,
     ) -> bool {
-        self.resolve_approval(question_id, Decision::Allow, Some((thread_id, answers)))
+        self.resolve_approval(question_id, Decision::Allow, Some(answers), || {
+            self.hub.answer_vendor(thread_id, question_id, answers)
+        })
     }
 }
 
@@ -1148,29 +1127,6 @@ fn pilot_form_record(
     Some(json!({"fields":fields, "answers":answers}))
 }
 
-/// A run driver's question in flight (#1243): a typed decline of exactly this question hands its text here, and it goes
-/// when the question resolves either way, so it never rides a later Deny.
-struct DriverAsk {
-    run_id: String,
-    tool: String,
-    input: serde_json::Value,
-    reason: Mutex<Option<String>>,
-}
-
-static DRIVER_ASKS: std::sync::LazyLock<Mutex<Vec<Arc<DriverAsk>>>> =
-    std::sync::LazyLock::new(Default::default);
-
-struct DriverAskRegistration(Arc<DriverAsk>);
-
-impl Drop for DriverAskRegistration {
-    fn drop(&mut self) {
-        DRIVER_ASKS
-            .lock()
-            .unwrap()
-            .retain(|ask| !Arc::ptr_eq(ask, &self.0));
-    }
-}
-
 /// The driver of `run_id` asks the person about `tool` with `input`, and on a Deny is told the text a typed decline of
 /// this question gave (none when the person pressed Deny, allowed, or declined another question).
 pub(crate) async fn ask_as_driver(
@@ -1179,22 +1135,7 @@ pub(crate) async fn ask_as_driver(
     tool: &str,
     input: serde_json::Value,
 ) -> (Decision, Option<String>) {
-    let ask = Arc::new(DriverAsk {
-        run_id: run_id.into(),
-        tool: tool.into(),
-        input: input.clone(),
-        reason: Mutex::new(None),
-    });
-    DRIVER_ASKS.lock().unwrap().push(ask.clone());
-    let registration = DriverAskRegistration(ask.clone());
-    let (d, why) = hub.request_why_text(run_id, tool, input).await;
-    drop(registration);
-    let typed = ask.reason.lock().unwrap().take();
-    match d {
-        // A typed decline's own words go to the agent over the hub's kind message.
-        Decision::Deny => (d, typed.or(why)),
-        _ => (d, why),
-    }
+    hub.request_driver(run_id, tool, input).await
 }
 
 /// A question that is still waiting for the person, as the page needs it to draw the card again after a reload.
@@ -1862,8 +1803,17 @@ impl Api {
             None if !mentions.is_empty() => PromptOrigin::Composer(mentions),
             author => PromptOrigin::Other(author),
         };
-        crate::turn::start_bound_turn(self, turn, emit, None, None, source, origin, None, picked)
-            .await
+        // Only a direct local send can opt into a paid speed. Background and remote starts bypass this door.
+        let direct = !resumed
+            && who.is_none()
+            && !turn.unattended
+            && turn.role.is_none()
+            && turn.teammate.is_none()
+            && turn.model.is_some();
+        crate::turn::start_checked_turn(
+            self, turn, emit, None, None, source, origin, None, picked, None, direct,
+        )
+        .await
     }
 
     /// "Switch now" on a paused thread's status row: continue on the agent the notice named, through the normal switch.
@@ -2419,6 +2369,8 @@ mod cli_version_tests {
 mod worktree_start_tests {
     use super::*;
     use sequence_core::approval::ApprovalHub;
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
 
     fn api() -> Api {
         Api {
@@ -2639,6 +2591,8 @@ fn dirs_home() -> std::path::PathBuf {
 mod archive_source_tests {
     use super::*;
     use sequence_core::store::ArchiveSource;
+    use sequence_core::sync::Mutex;
+    use std::sync::Arc;
 
     struct Seen(Mutex<Vec<crate::Event>>);
     impl crate::Events for Seen {

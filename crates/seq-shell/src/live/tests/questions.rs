@@ -387,7 +387,7 @@ async fn rev1261_non_driver_question_leaves_no_stranded_reason() {
     live.hub.set_run_peer(run, Mode::Ask);
     let hub = live.hub.clone();
     let browser = tokio::spawn(async move {
-        hub.request(
+        hub.request_why(
             run,
             "browser",
             json!({"action": "submit", "url": "https://example.com/form"}),
@@ -402,7 +402,9 @@ async fn rev1261_non_driver_question_leaves_no_stranded_reason() {
         api.decline_pending(3, &q.id, "no, use curl instead"),
         Some(q.id.clone())
     );
-    assert_eq!(browser.await.unwrap(), Decision::Deny);
+    let (decision, refusal) = browser.await.unwrap();
+    assert_eq!(decision, Decision::Deny);
+    assert!(!refusal.unwrap().contains("use curl"));
     // The driver's next question on the run, denied on its card.
     let hub = live.hub.clone();
     let card = tokio::spawn(async move {

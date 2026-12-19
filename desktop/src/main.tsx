@@ -76,6 +76,7 @@ import {
   initial,
   rpc,
   reason,
+  keptSpeed,
   useQuery,
   useLive,
   queries,
@@ -1020,6 +1021,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const pilotProvider = pilot && assignedProvider(providers, pilot.agent, prefs.hidden);
   const work = page === "Activity" || page === "Pilots" || !!channel || !!pilot;
   const coding = starter && !work;
+  const speedModel = coding && !guest && !remote && (!thread || current?.machine_transport === "local")
+    ? model : undefined;
   const sidebar = work || coding;
   const notices = <Toasts theme={theme === "dark" ? "dark" : "light"} />;
   // The width the sidebar opens at, read only when it appears: a default that moved under a drag would re-snap it.
@@ -2534,6 +2537,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
+                    speed={speedModel ? keptSpeed(models.data?.defaults, provider, speedModel) : ""}
+                    pickSpeed={speedModel && ((speed) =>
+                      rpc("v2_set_model_speed", {
+                        provider: provider.id, model: speedModel.id, speed,
+                        machine: thread ? current?.machine_transport : machine, thread_id: thread,
+                      }).then(
+                        () => queries.refresh(["models"]),
+                        (e) => notice.background("fail", reason(e)),
+                      )
+                    )}
                     close={() => {
                       menu("");
                       showModes(false);
