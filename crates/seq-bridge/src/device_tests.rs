@@ -43,7 +43,9 @@ fn provider_choices_survive_restart_on_this_computer_only() {
         json!({"patch":{"added":["codex"],"hidden":["removed:claude"]}}),
     )
     .unwrap();
-    stop(a);
+    // No device operation started the peer service, so dropping the engine releases this profile.
+    assert!(!started(&a));
+    drop(a);
     let a = boot(root.path());
     assert_eq!(prefs(&a)["added"], json!(["codex"]));
     assert_eq!(prefs(&a)["hidden"], json!(["removed:claude"]));
@@ -51,8 +53,6 @@ fn provider_choices_survive_restart_on_this_computer_only() {
     let b = boot(other.path());
     assert!(prefs(&b)["added"].is_null());
     assert_eq!(models(&b)["configured"], json!([]));
-    stop(b);
-    stop(a);
 }
 
 fn devices(app: &crate::boot::Booted) -> Value {
