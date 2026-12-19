@@ -1455,6 +1455,13 @@ impl Api {
                 }
                 if live_app.is_some() && !working && reservation.is_none() {
                     let Ok(start) = self.runs.reserve_start(tid) else {
+                        // A concurrent retry can hold the slot even after this row was removed.
+                        if let Some(row) = queued {
+                            let items = s.queue_list(tid).map_err(|e| e.message)?;
+                            if !items.iter().any(|item| item.id == row) {
+                                return Ok(Some((tid, None)));
+                            }
+                        }
                         return Ok(None);
                     };
                     reservation = Some(start);
