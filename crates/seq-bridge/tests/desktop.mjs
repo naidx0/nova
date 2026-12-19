@@ -521,6 +521,7 @@ test("turn changes stay inside the active worktree folder", async (t) => {
   writeFileSync(join(folder, ".editorconfig"), "root = true\n");
   writeFileSync(join(folder, "unrelated.txt"), "already dirty\n");
   await call("project", { path: folder, name: "App" });
+  await call("settings.save", { patch: { added: ["claude"] } });
   const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
   const paths = [
     outside, "../.config/gh/state.yml", "..\\.config\\gh\\state.yml", join(project, "original.txt"),
