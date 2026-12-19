@@ -2106,15 +2106,15 @@ test("a folder hash only identifies a project on its own computer", () => {
 });
 
 test("a repository only on linked computers is one choice that starts on the first computer with it", () => {
-  const nova = (path: string) => ({ name: "nova", path, remote: "github.com/team/nova" });
+  const comet = (path: string) => ({ name: "comet", path, remote: "github.com/team/comet" });
   const choices = app.projectChoices([{ name: "Studio", path: "/studio", remote: null }], [
-    { key: "birch", name: "Birch", projects: [nova("D:/Work/nova"), nova("D:/Work/nova-2"), { name: "loose", path: "D:/loose", remote: null }] },
-    { key: "pine", name: "Pine", projects: [nova("/home/pine/nova")] },
+    { key: "birch", name: "Birch", projects: [comet("D:/Work/comet"), comet("D:/Work/comet-2"), { name: "loose", path: "D:/loose", remote: null }] },
+    { key: "pine", name: "Pine", projects: [comet("/home/pine/comet")] },
     { key: "slow", name: "Slow" },
   ]);
-  assert.deepEqual(choices.map(c => [c.label, c.hint]), [["Studio", undefined], ["nova", "Birch, Pine"]]);
-  assert.deepEqual(choices[1].hosts, [{ key: "birch", path: "D:/Work/nova" }, { key: "pine", path: "/home/pine/nova" }]);
-  assert.equal(choices[1].origin, "github.com/team/nova");
+  assert.deepEqual(choices.map(c => [c.label, c.hint]), [["Studio", undefined], ["comet", "Birch, Pine"]]);
+  assert.deepEqual(choices[1].hosts, [{ key: "birch", path: "D:/Work/comet" }, { key: "pine", path: "/home/pine/comet" }]);
+  assert.equal(choices[1].origin, "github.com/team/comet");
   assert.equal(choices[1].path, undefined, "no checkout here");
 });
 

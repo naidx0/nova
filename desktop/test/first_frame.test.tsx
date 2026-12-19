@@ -1079,17 +1079,17 @@ test("one project uses the selected computer's matching checkout even with a slo
 test("a repository only on a linked computer is offered once and starts in that computer's checkout", async t => {
   const { app, page, box } = await remoteComposer(t);
   await app.evaluate(() => {
-    const nova = { name: "nova", remote: "github.com/team/nova" };
-    (globalThis as any).clones = [{ ...nova, path: "D:/Work/nova" }, { ...nova, path: "D:/Work/nova-2" },
+    const comet = { name: "comet", remote: "github.com/team/comet" };
+    (globalThis as any).clones = [{ ...comet, path: "D:/Work/comet" }, { ...comet, path: "D:/Work/comet-2" },
       { name: "loose", remote: null, path: "D:/loose" }];
   });
   const setup = page.getByRole("group", { name: "Where it runs" });
   await setup.locator("button").first().click();
   const choices = page.locator('.menu[aria-label="Repository"] .item');
-  await choices.filter({ hasText: "nova" }).waitFor({ timeout: 3000 });
-  assert.deepEqual(await choices.filter({ hasText: /nova|loose|Studio/ }).allTextContents(), ["Studio", "novaBirch"]);
-  await choices.filter({ hasText: "nova" }).click();
-  await page.getByText("What should we build in nova?", { exact: true }).waitFor({ timeout: 3000 });
+  await choices.filter({ hasText: "comet" }).waitFor({ timeout: 3000 });
+  assert.deepEqual(await choices.filter({ hasText: /comet|loose|Studio/ }).allTextContents(), ["Studio", "cometBirch"]);
+  await choices.filter({ hasText: "comet" }).click();
+  await page.getByText("What should we build in comet?", { exact: true }).waitFor({ timeout: 3000 });
   assert.equal(await setup.locator("button").nth(1).innerText(), "Birch");
   await setup.locator("button").nth(1).click();
   const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
@@ -1106,7 +1106,7 @@ test("a repository only on a linked computer is offered once and starts in that 
   await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
   await app.evaluate(() => (globalThis as any).nextSend);
   const sent = await app.evaluate(() => (globalThis as any).payload);
-  assert.deepEqual([sent.machine, sent.project, sent.project_remote], ["birch", "D:/Work/nova", "github.com/team/nova"]);
+  assert.deepEqual([sent.machine, sent.project, sent.project_remote], ["birch", "D:/Work/comet", "github.com/team/comet"]);
 });
 
 test("a repository on both computers is one choice, and a fork elsewhere is named by its owner", async t => {

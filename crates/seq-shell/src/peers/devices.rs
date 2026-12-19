@@ -13846,7 +13846,7 @@ mod tests {
         }
         // The host's checkout path is, on this computer, a clone of an unrelated repository.
         let here = tempfile::tempdir().unwrap();
-        let folder = here.path().join("nova");
+        let folder = here.path().join("comet");
         std::fs::create_dir_all(folder.join(".git")).unwrap();
         std::fs::write(
             folder.join(".git/config"),
@@ -13867,7 +13867,7 @@ mod tests {
             worktree: false,
             permission_mode: None,
         };
-        let refused = api.v2_send_prompt(req("not a repository", Some("nova")));
+        let refused = api.v2_send_prompt(req("not a repository", Some("comet")));
         assert!(
             refused.is_err(),
             "a malformed repository was kept: {refused:?}"
@@ -13888,7 +13888,7 @@ mod tests {
         let (reported, unreported) = (row(&reported), row(&unreported));
         assert_eq!(
             (reported.repo.as_str(), reported.workspace.as_str()),
-            ("git:github.com/acme/nova", "nova"),
+            ("git:github.com/acme/comet", "comet"),
             "the host's repository, not this computer's reading of the host's path"
         );
         assert_eq!(reported.machine_key.as_deref(), Some(key.as_str()));
