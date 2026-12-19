@@ -27,6 +27,10 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 pub trait Host: Send + Sync {
     /// Open a session on `agent`'s CLI for this thread, on that provider's own account.
     async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String>;
+    /// Recheck the host's provider choice immediately before sending a prompt.
+    fn require_provider(&self, _agent: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Decide an approval request from the running session (mode and rules apply).
     async fn approve(&self, tool: &str, input: Value) -> Decision;
     /// [`approve`](Self::approve), with what the agent is told on a denial nobody could answer (a walk-away run's question
@@ -113,6 +117,8 @@ pub struct Failover {
 }
 
 enum End {
+    /// The host withdrew the provider while a continuation was being prepared.
+    Refused(String),
     /// The turn finished (done, stopped, or the session ended).
     Finished,
     /// The agent ran out of usage and `candidates` are the agents to try next (empty only when the host pauses).
@@ -509,7 +515,12 @@ async fn drive_inner(
     // several to stay ready).
     let service = tokio::select! {
         biased;
-        _ = &mut *stop => None,
+        _ = &mut *stop => {
+            *outcome = Outcome::Stopped;
+            session.close().await;
+            emit_exit(out, started, 0, true).await;
+            return text;
+        }
         s = host.service_start(&agent) => s,
     };
     let mut first = service
@@ -521,6 +532,11 @@ async fn drive_inner(
         });
     // Said once, on the switch that moves the start: "Starting on Claude" rather than "Continuing".
     let mut starting = first.is_some();
+    // Consent can change while the host checks connected services. A refusal is not a crash.
+    if let Err(message) = host.require_provider(&agent) {
+        *outcome = prompt_failed(&mut *session, message, stop, out, started).await;
+        return text;
+    }
     // A CLI that cannot take the prompt is a crash like any other: the thread moves on when it may.
     let initial_prompt = match first {
         Some(_) => Some(Ok(())),
@@ -565,22 +581,7 @@ async fn drive_inner(
             }
         }
         if first.is_none() {
-            session.close().await;
-            if stop_requested(stop) {
-                *outcome = Outcome::Stopped;
-                emit_exit(out, started, 0, true).await;
-                return text;
-            }
-            let stopped = tokio::select! {
-                _ = &mut *stop => true,
-                _ = out.send(AgentEvent::Error { message: e.to_string() }) => false,
-            };
-            if stopped || stop_requested(stop) {
-                *outcome = Outcome::Stopped;
-                emit_exit(out, started, 0, true).await;
-                return text;
-            }
-            emit_exit(out, started, 1, false).await;
+            *outcome = prompt_failed(&mut *session, e.to_string(), stop, out, started).await;
             return text;
         }
     }
@@ -610,6 +611,10 @@ async fn drive_inner(
         };
         let mut resumed = false;
         let (message, why, candidates) = match end {
+            End::Refused(message) => {
+                *outcome = prompt_failed(&mut *session, message, stop, out, started).await;
+                return text;
+            }
             End::Finished => break,
             End::Limit {
                 message,
@@ -690,6 +695,10 @@ async fn drive_inner(
                 Some(h) => h(&agent, &text),
                 None => prompt.to_string(),
             };
+            if let Err(message) = host.require_provider(&to) {
+                *outcome = prompt_failed(&mut *s, message, stop, out, started).await;
+                return text;
+            }
             let prompted = tokio::select! {
                 biased;
                 _ = &mut *stop => None,
@@ -781,7 +790,8 @@ async fn drive_inner(
     let mut open = None;
     if keep.is_some()
         && matches!(outcome, Outcome::Finished)
-        && agent == tried[0]
+        // Resuming after a pause resets the candidate list, not the original session key.
+        && !took_over
         && !stop_requested(stop)
     {
         open = Some(session);
@@ -898,6 +908,31 @@ async fn open_next(
         }
     }
     Next::None
+}
+
+/// Finish a failed prompt without a handoff. Stop still wins during shutdown.
+async fn prompt_failed(
+    session: &mut dyn Session,
+    message: String,
+    stop: &mut oneshot::Receiver<()>,
+    out: &mut Out<'_>,
+    started: Instant,
+) -> Outcome {
+    session.close().await;
+    if !stop_requested(stop) {
+        tokio::select! {
+            biased;
+            _ = &mut *stop => {}
+            _ = out.send(AgentEvent::Error { message: message.clone() }) => {}
+        }
+    }
+    if stop_requested(stop) {
+        emit_exit(out, started, 0, true).await;
+        Outcome::Stopped
+    } else {
+        emit_exit(out, started, 1, false).await;
+        Outcome::Failed(message)
+    }
 }
 
 /// Ask the agent to stop its turn, waiting at most [`INTERRUPT_GRACE`]: the caller ends the turn either way.
@@ -1225,6 +1260,9 @@ async fn turn(
                 }
                 if let Some(next) = next {
                     *continued += 1;
+                    if let Err(message) = host.require_provider(agent) {
+                        return End::Refused(message);
+                    }
                     let prompted = tokio::select! {
                         biased;
                         _ = &mut *stop => {
@@ -2139,7 +2177,7 @@ mod keep_tests {
     }
 
     async fn keep_turn(
-        host: &OneOther,
+        host: &dyn Host,
         s: Box<dyn Session>,
         prompt: &str,
         failover: Option<Failover>,
@@ -2406,6 +2444,123 @@ mod keep_tests {
                 .collect();
             assert_eq!(sent, said, "{ended:?}");
         }
+    }
+
+    struct Withdrawing {
+        other: OneOther,
+        removed: Mutex<Option<String>>,
+        stop: Mutex<Option<oneshot::Sender<()>>>,
+    }
+
+    #[async_trait]
+    impl Host for Withdrawing {
+        async fn service_start(&self, _agent: &str) -> Option<(String, Vec<Candidate>)> {
+            let stop = self.stop.lock().unwrap().take();
+            if let Some(stop) = stop {
+                stop.send(()).unwrap();
+                return std::future::pending().await;
+            }
+            None
+        }
+        fn require_provider(&self, agent: &str) -> Result<(), String> {
+            if self.removed.lock().unwrap().as_deref() == Some(agent) {
+                return Err(format!("removed {agent}"));
+            }
+            Ok(())
+        }
+        async fn open(&self, agent: &str, program: &Path) -> Result<Box<dyn Session>, String> {
+            let session = self.other.open(agent, program).await?;
+            *self.removed.lock().unwrap() = Some(agent.into());
+            Ok(session)
+        }
+        async fn approve(&self, _tool: &str, _input: Value) -> Decision {
+            Decision::Deny
+        }
+        fn account_id(&self, agent: &str) -> String {
+            self.other.account_id(agent)
+        }
+        async fn candidates(&self, current: &str) -> Vec<Candidate> {
+            self.other.candidates(current).await
+        }
+        async fn settle_open_tasks(&self) -> Option<Vec<Settled>> {
+            let mut removed = self.removed.lock().unwrap();
+            if removed.is_some() {
+                return None;
+            }
+            *removed = Some("claude".into());
+            Some(vec![Settled {
+                task_id: "child".into(),
+                status: sequence_core::runs::TaskStatus::Done,
+                result: "child result".into(),
+                receipt: None,
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_during_service_lookup_ends_without_a_prompt() {
+        let (s, probe) = scripted(vec![vec![done()]]);
+        let (tx, stop) = oneshot::channel();
+        let host = Withdrawing {
+            other: plain(),
+            removed: Mutex::new(None),
+            stop: Mutex::new(Some(tx)),
+        };
+        let (_, outcome, kept, _) = keep_turn(&host, s, "first", None, stop).await;
+        assert_eq!(outcome, Outcome::Stopped);
+        assert!(probe.prompts.lock().unwrap().is_empty());
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+    }
+
+    #[tokio::test]
+    async fn withdrawn_successor_never_receives_the_handoff() {
+        let (s, _) = scripted(vec![vec![AgentEvent::Error {
+            message: "Claude AI usage limit reached|1893456000".into(),
+        }]]);
+        let (next, probe) = scripted(vec![vec![done()]]);
+        let host = Withdrawing {
+            other: OneOther {
+                next: Mutex::new(Some(next)),
+            },
+            removed: Mutex::new(None),
+            stop: Mutex::new(None),
+        };
+        let (_tx, limits) = broadcast::channel(1);
+        let failover = Failover {
+            limits,
+            handoff: Box::new(|_, _| "private handoff".into()),
+            on_switch: None,
+        };
+        let (_, outcome, kept, events) =
+            keep_turn(&host, s, "first", Some(failover), no_stop()).await;
+        assert!(probe.prompts.lock().unwrap().is_empty());
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+        assert_eq!(outcome, Outcome::Failed("removed codex".into()));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::ProviderSwitch { .. })));
+    }
+
+    #[tokio::test]
+    async fn withdrawn_lead_never_receives_the_child_result() {
+        let (s, probe) = scripted(vec![vec![done()], vec![done()]]);
+        let host = Withdrawing {
+            other: plain(),
+            removed: Mutex::new(None),
+            stop: Mutex::new(None),
+        };
+        let (_, outcome, kept, events) = keep_turn(&host, s, "first", None, no_stop()).await;
+        assert_eq!(*probe.prompts.lock().unwrap(), ["first"]);
+        assert!(probe.closed.load(Ordering::SeqCst));
+        assert!(kept.is_none());
+        assert_eq!(outcome, Outcome::Failed("removed claude".into()));
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::Done { .. })));
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::Exit { code: Some(1), .. })
+        ));
     }
 
     #[tokio::test]
@@ -2717,6 +2872,32 @@ mod pause_tests {
         assert!(ran.waited < Duration::from_secs(60), "{:?}", ran.waited);
         assert_eq!(errors(&ran.events), 0, "{:?}", ran.events);
         assert_eq!(ran.outcome, Outcome::Finished);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_paused_turn_cannot_park_its_successor_under_the_original_provider() {
+        let host = PauseHost::new(
+            &["claude", "gemini"],
+            true,
+            vec![("gemini", vec![None, Some(finished("on gemini"))])],
+        );
+        host.press.store(true, Ordering::SeqCst);
+        let (fo, _limits) = failover();
+        let (tx, _rx) = mpsc::channel(64);
+        let (_stop_tx, mut stop) = oneshot::channel();
+        let (reply, outcome, kept) = drive_keep(
+            &host,
+            session(limit(4600)),
+            "claude",
+            "go",
+            Some(fo),
+            &tx,
+            &mut stop,
+        )
+        .await;
+        assert_eq!(outcome, Outcome::Finished);
+        assert_eq!(reply, "on gemini");
+        assert!(kept.is_none(), "Gemini would be reused as Claude");
     }
 
     /// No fallback, no action: the notice carries no switch target when every other agent already hit its limit or there

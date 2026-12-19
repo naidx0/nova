@@ -291,6 +291,10 @@ pub(super) struct LiveHost {
 
 #[async_trait]
 impl fo::Host for LiveHost {
+    fn require_provider(&self, agent: &str) -> Result<(), String> {
+        self.live.require_provider(agent)
+    }
+
     async fn open(
         &self,
         agent: &str,

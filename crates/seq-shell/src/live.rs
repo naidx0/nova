@@ -1035,7 +1035,7 @@ impl Live {
         extra: Vec<String>,
         project: Option<PathBuf>,
         how: Opening<'_>,
-        stop: Option<&mut oneshot::Receiver<()>>,
+        mut stop: Option<&mut oneshot::Receiver<()>>,
     ) -> Result<OpenedSession, String> {
         // Only a run a start seated opens: one the hub never seated would be judged at its default mode.
         if !self.hub.has_policy(run_id) {
@@ -1320,12 +1320,25 @@ impl Live {
         // folder; Skip, which the person chose: no sandbox). An unattended run is judged as Ask.
         let started = async {
             // The machine-wide agent slot (ticket 1054): idle warm CLIs give theirs up first, then the turn waits.
-            let slot = self.agent_slot(thread_id, depth, stop).await?;
+            let slot = self
+                .agent_slot(thread_id, depth, stop.as_deref_mut())
+                .await?;
             spec.keepalive.push(Arc::new(slot));
             // A run another of the person's computers placed in a folder here starts only in a folder this computer
             // still shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
             crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)?;
-            open_native_session(spec, Some(self)).await
+            let (mut session, resumed) = open_native_session(spec, Some(self)).await?;
+            // A provider removed during initialization must not receive the turn.
+            if let Err(error) = self.require_provider(agent) {
+                session.close().await;
+                if stop.is_some_and(|rx| {
+                    !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+                }) {
+                    return Err(OPEN_STOPPED.into());
+                }
+                return Err(error);
+            }
+            Ok((session, resumed))
         };
         let (session, resumed) = match started.await {
             Ok(opened) => opened,
