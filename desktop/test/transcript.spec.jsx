@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { queries, useQuery } from "../src/api";
 import { notice } from "../src/message_base";
 import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
@@ -63,6 +64,49 @@ test("a form submit before the last step cannot send a partial answer", async ()
   host.querySelector("input").value = "Draft";
   await act(async () => submit());
   expect(window.nova.call).not.toHaveBeenCalled();
+});
+
+test("a pending decline cannot advance past an empty required field", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }, { id: "branch" }] };
+  const decline = Promise.withResolvers();
+  window.nova.call.mockReturnValueOnce(decline.promise).mockResolvedValueOnce({ pending: [question] });
+  await act(async () => root.render(<Approval question={question} refresh={vi.fn()} />));
+  await act(async () => action("Decline").click());
+  const next = action("Next");
+  expect(next.disabled).toBe(true);
+  await act(async () => next.click());
+  await act(async () => decline.reject(Error("Decline failed")));
+  expect(host.querySelector("fieldset:not([hidden]) input").name).toBe("name");
+  expect(next.disabled).toBe(false);
+  host.querySelector("input").value = "Studio";
+  await act(async () => next.click());
+  expect(host.querySelector("fieldset:not([hidden]) input").name).toBe("branch");
+});
+
+test("failed reply and Home reads keep the draft until a manual retry succeeds", async () => {
+  const question = { ...request, vendor: true, fields: [{ id: "name" }] };
+  function Thread() {
+    const { data } = useQuery("home");
+    return data?.pending.map(q => <Approval key={q.item.id} question={q} refresh={() => queries.refresh(["home"])} />);
+  }
+  const bridge = window.nova.call.mockResolvedValueOnce({ pending: [question] })
+    .mockRejectedValueOnce(Error("Delivery failed")).mockRejectedValue(Error("Status unavailable"));
+  await act(async () => root.render(<Thread />));
+  const input = host.querySelector("input");
+  input.value = "Studio";
+  await act(async () => submit());
+  expect(bridge.mock.calls[2][0]).toBe("home");
+  expect(host.querySelector("input")).toBe(input);
+  await act(async () => queries.dispatch("peers://device_question"));
+  expect(queries.query("home").getSnapshot().error).toBe("Status unavailable");
+  expect(host.querySelector("input").value).toBe("Studio");
+  expect(host.querySelector('[role="alert"]').textContent).toBe("Delivery failed");
+  const answers = () => bridge.mock.calls.filter(([method]) => method === "answer");
+  expect(answers()).toHaveLength(1);
+  bridge.mockResolvedValueOnce(true).mockResolvedValueOnce({ pending: [] });
+  await act(async () => action("Send answers").click());
+  expect(answers()).toEqual(Array(2).fill(["answer", { thread: "7", id: "ask", decision: "reply", answers: { name: "Studio" } }]));
+  expect(host.querySelector("form")).toBeNull();
 });
 
 test("an incomplete answer keeps every field for correction", async () => {

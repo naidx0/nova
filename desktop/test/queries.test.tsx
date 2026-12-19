@@ -560,6 +560,29 @@ test("a previous terminal read cannot clear identical opening words of a new cod
   assert.equal(live.getSnapshot()?.text, "ready");
 });
 
+test("a stale Home read cannot restore permissions across disconnect or sign-out", async () => {
+  for (const topic of ["offline", "account://changed"]) {
+    const { store, answers } = delayed();
+    const home = store.query("home");
+    home.subscribe(listen);
+    const pending = [{ item: { id: "ask", thread_id: 7 } }];
+    answers[0].resolve({ pending });
+    await tick();
+    assert.deepEqual(home.getSnapshot()?.data.pending, pending);
+    home.refresh();
+    store.dispatch(topic, { signed_in: false });
+    assert.equal(home.getSnapshot(), undefined);
+    answers[1].resolve({ pending });
+    await tick();
+    assert.equal(home.getSnapshot(), undefined);
+    store.dispatch(topic === "offline" ? "online" : "account://changed", { signed_in: true });
+    answers[2].reject(Error("Unavailable"));
+    await tick();
+    assert.equal(home.getSnapshot()?.error, "Unavailable");
+    assert.equal(home.getSnapshot()?.data, undefined);
+  }
+});
+
 test("sign-out suspends detail reads until sign-in, across remount and reconnect", async () => {
   const { store, answers, detail } = delayed();
   const a = detail("1");
