@@ -3594,7 +3594,7 @@ impl Store {
             ] {
                 tx.execute("DELETE FROM app_kv WHERE key=?1", [key])?;
             }
-            // Its queued turns' modes, kept by queue id: the rows go with the thread, their ids are given out again.
+            // Its queued turns' modes, kept by queue id: the rows go with the thread.
             let queued: Vec<i64> = tx
                 .prepare_cached("SELECT id FROM turn_queue WHERE thread_id=?1")?
                 .query_map([g], |r| r.get(0))?
@@ -9360,10 +9360,8 @@ mod tests {
             );
         }
         let fresh = s.queue_add_as(kept, "next", None).unwrap();
-        assert!(
-            own.contains(&fresh.id),
-            "a freed queue id is given out again"
-        );
+        // Schema 59 retires even ids freed by a cascading thread deletion.
+        assert!(own.iter().all(|id| *id < fresh.id));
         assert_eq!(s.queue_take_next(kept).unwrap().unwrap().id, theirs.id);
         assert_eq!(
             s.take_next_mode(kept),
@@ -9399,8 +9397,7 @@ mod tests {
     }
 
     /// A queued turn sent for a run keeps that run's origin with its own row, so two wakes queued on one thread each
-    /// take their own (one slot per thread let one lead's wake run with another's seat); a person's message given a
-    /// removed row's id keeps none of it, nor its mode; a record that does not read back is held to the floor.
+    /// take their own. A person's message never inherits an old origin or mode, and a corrupt record fails closed.
     #[test]
     fn a_queued_turns_origin_goes_with_its_own_row_and_never_to_a_reused_id() {
         use crate::approval::{Mode, Origin};
@@ -9441,8 +9438,20 @@ mod tests {
             )
             .unwrap();
         assert!(s.queue_remove(gone.id).unwrap());
+        // Schema 59 retires the id. Plant pre-upgrade metadata at the next id to keep testing its cleanup.
+        let next = gone.id + 1;
+        s.set_kv(
+            &crate::turnqueue::queue_origin_key(next),
+            &serde_json::to_string(&friend).unwrap(),
+        )
+        .unwrap();
+        s.set_kv(
+            &crate::turnqueue::queue_mode_key(next),
+            &serde_json::to_string(&Mode::Skip).unwrap(),
+        )
+        .unwrap();
         let mine = s.queue_add_as(t, "mine", None).unwrap();
-        assert_eq!(mine.id, gone.id, "the removed row's id is given out again");
+        assert_eq!(mine.id, next);
         let (_, o) = s.queue_take_next_with_origin(t).unwrap().unwrap();
         assert_eq!(o, None, "the person's message is nobody else's");
         assert_eq!(s.take_next_mode(t), None, "nor in another's mode");
