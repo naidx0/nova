@@ -1487,6 +1487,79 @@ fn studio_thread_copied(laptop: &Pc, studio: &Pc) -> i64 {
         .id
 }
 
+#[test]
+fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
+    use crate::peers::thread_files::{self as files, HOST_OFFLINE, NOT_LOCAL};
+    let net = MemNetwork::new();
+    let (laptop, studio, writer) = (pc("Laptop", &net), pc("Studio", &net), pc("Writer", &net));
+    circle(&[&laptop, &studio, &writer]);
+    let theirs = studio_thread_copied(&writer, &studio);
+    let (uid, device, replies) = {
+        let w = writer.store.lock().unwrap();
+        w.add_message(theirs, "user", "text", "Review the page")
+            .unwrap();
+        let device = w.mem_device().unwrap();
+        let replies = w.mem_ops_since(&device, 0).unwrap();
+        (w.thread_uid(theirs).unwrap().unwrap(), device, replies)
+    };
+    let copy = {
+        let l = laptop.store.lock().unwrap();
+        assert!(l.mem_apply(&replies).unwrap() > 0);
+        let id = l.thread_with_uid(&uid).unwrap().unwrap();
+        for _ in 0..2 {
+            l.key_thread_owners(|d| (d == device).then(|| writer.key.to_hex()))
+                .unwrap();
+        }
+        let owner = l.thread_owner(id).unwrap().unwrap();
+        assert!(!owner.confirmed);
+        assert_eq!(owner.key, Some(writer.key.to_hex()));
+        assert_eq!(files::local_folder(&l, id).unwrap_err(), NOT_LOCAL);
+        id
+    };
+    let here = start(&laptop);
+    let _there = start(&studio);
+    let other = start(&writer);
+    laptop.peers.connect.update(&[writer.key, studio.key]);
+    for p in [&writer, &studio] {
+        p.peers.connect.update(&[laptop.key]);
+        here.call(p.key, "env_describe", json!({}), WAIT).unwrap();
+    }
+    let api = api_of(&laptop);
+    // A refusal at the receiving end would still disclose the thread id to the writer.
+    let before = other.served.load(SeqCst);
+    assert_eq!(before, 1);
+    assert_eq!(files::owner_folder(&api, copy, &writer.key.to_hex()), None);
+    assert_eq!(other.served.load(SeqCst), before);
+    assert_eq!(files::host_of(&api, copy).unwrap_err(), HOST_OFFLINE);
+
+    let (home, first) = {
+        let st = studio.store.lock().unwrap();
+        let home = st.mem_device().unwrap();
+        let first = st.mem_ops_since(&home, 0).unwrap();
+        (home, first)
+    };
+    {
+        let l = laptop.store.lock().unwrap();
+        assert!(l.mem_apply(&first).unwrap() > 0);
+        l.key_thread_owners(|d| (d == home).then(|| studio.key.to_hex()))
+            .unwrap();
+        assert_eq!(l.thread_with_uid(&uid).unwrap(), Some(copy));
+    }
+    let host = files::host_of(&api, copy).unwrap().unwrap();
+    assert_eq!(host.key, studio.key);
+    assert_eq!(
+        files::owner_folder(&api, copy, &studio.key.to_hex()),
+        Some(s(&studio.app))
+    );
+    let artifacts = files::thread_artifacts(&api, &host).unwrap();
+    let id = artifacts[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        files::thread_artifact(&api, &host, id).unwrap(),
+        "<h1>Artifact</h1>"
+    );
+    assert_eq!(other.served.load(SeqCst), before);
+}
+
 /// A thread that runs on the studio, open on the laptop: its picture, page and artifact come from the studio over
 /// Connect, never from the laptop's own disk. Only a file inside the thread's folder that is what its name says comes;
 /// each end refuses a computer it has not admitted; a studio that is off reads as the host being offline.
