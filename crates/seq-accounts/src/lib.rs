@@ -1103,12 +1103,14 @@ impl Accounts {
     }
 
     /// Only a CLI's own home can pass its existing logs on to a later import.
-    pub fn previous_imports(&self, home: &Path) -> Result<Vec<String>> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT id FROM retired_accounts WHERE imported_home=?1")?;
+    pub fn previous_imports(&self) -> Result<Vec<(String, PathBuf)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, imported_home FROM retired_accounts WHERE imported_home IS NOT NULL",
+        )?;
         let ids = stmt
-            .query_map([home.to_string_lossy()], |r| r.get(0))?
+            .query_map([], |r| {
+                Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(ids)
     }
