@@ -290,10 +290,10 @@ if "--settings" in a:
         subprocess.run(cmd, shell=True, input=json.dumps(sl), text=True, stdout=subprocess.DEVNULL)
 def _effort(l): return {"supportsEffort": True, "supportedEffortLevels": l}
 FAKE_MODELS = [
-    dict(value="default", resolvedModel="claude-opus-5-5", displayName="Default (recommended)", description="Opus 5.5 \u00b7 Best for everyday, complex tasks", **_effort(["low", "medium", "high", "xhigh", "max"])),
+    dict(value="default", resolvedModel="claude-opus-5-5", displayName="Default (recommended)", description="Opus 5.5 \u00b7 Best for everyday, complex tasks", **_effort(["low", "medium", "high", "xhigh", "max"]), supportsFastMode=True),
     dict(value="sonnet", resolvedModel="claude-sonnet-4-6", displayName="Sonnet", description="Sonnet 4.6 \u00b7 Efficient for routine tasks", **_effort(["low", "medium", "high", "max"])),
     dict(value="haiku", resolvedModel="claude-haiku-4-5", displayName="Haiku", description="Haiku 4.5 \u00b7 Fastest for quick answers", supportsEffort=False),
-    dict(value="opus", resolvedModel="claude-opus-5-5", displayName="Opus", description="Opus 5.5 \u00b7 Best for everyday, complex tasks \u00b7 ~2× usage vs Sonnet", **_effort(["low", "medium", "high", "xhigh", "max"])),
+    dict(value="opus", resolvedModel="claude-opus-5-5", displayName="Opus", description="Opus 5.5 \u00b7 Best for everyday, complex tasks \u00b7 ~2× usage vs Sonnet", **_effort(["low", "medium", "high", "xhigh", "max"]), supportsFastMode=True),
 ]
 inited = [False]
 def init():

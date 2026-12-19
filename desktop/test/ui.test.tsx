@@ -64,7 +64,7 @@ const app = await import("../src/main");
 const thread = await import("../src/thread");
 const picker = await import("../src/picker");
 const bench = await import("../src/workbench");
-const { said } = await import("../src/api");
+const { said, keptSpeed } = await import("../src/api");
 
 test("a stopped turn's exit ends its live reply, as done and error do", () => {
   // A Stop ends the turn with `exit` alone (no `done`): a live reply left open kept the thread Working and its Stop
@@ -452,6 +452,26 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
   assert.deepEqual([...slots.matchAll(/role="radio" data-kind="(\w+)" aria-checked="(\w+)"/g)].map((m) => m[1] + ":" + m[2]),
     ["ask:false", "plan:true", "full:false"]);
   assert.deepEqual([...slots.matchAll(/<span class="truncate">([^<]+)<\/span>/g)].map((m) => m[1]), ["Ask", "Plan", "Bypass"]);
+});
+
+test("speed offers Default and only the speeds the model's CLI advertises, each saying what it costs", () => {
+  const fast = { id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate" };
+  const rows = renderToStaticMarkup(<picker.Speeds speeds={[fast]} value="" pick={none} />);
+  assert.match(rows, /role="radiogroup" aria-label="Speed"/);
+  assert.deepEqual([...rows.matchAll(/role="radio" aria-checked="(true|false)"/g)].map((m) => m[1]), ["true", "false"]);
+  assert.match(rows, />Default<\/span>/);
+  assert.match(rows, />Fast<\/span><small class="truncate">Faster replies, billed at a higher rate<\/small>/);
+  const picked = renderToStaticMarkup(<picker.Speeds speeds={[fast]} value="fast" pick={none} />);
+  assert.deepEqual([...picked.matchAll(/aria-checked="(true|false)"/g)].map((m) => m[1]), ["false", "true"]);
+  // A pick is the model's own: another model, or one whose CLI stopped advertising it, reads as Default.
+  const opus = { id: "opus", name: "Opus", efforts: [], speeds: [fast] };
+  const sonnet = { id: "sonnet", name: "Sonnet", efforts: [] };
+  const claude = { id: "claude", name: "Claude Code", plan: "", models: [opus, sonnet] } as never;
+  const defaults = { default: null, efforts: {}, speeds: { "claude/opus": "fast", "claude/sonnet": "fast" } };
+  assert.equal(keptSpeed(defaults, claude, opus), "fast");
+  assert.equal(keptSpeed(defaults, claude, sonnet), "");
+  assert.equal(keptSpeed(undefined, claude, opus), "");
+  assert.ok(rule(".menu .speedSlots .item"), "speed rows are menu items");
 });
 
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {

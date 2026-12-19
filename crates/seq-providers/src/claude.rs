@@ -121,6 +121,14 @@ pub fn transport_args_for(
         }
         v["permissions"] = serde_json::json!({ "deny": deny });
         Some(v.to_string())
+    } else if crate::speed_ask(&spec.args) == Some("fast") {
+        // The person's pick for this model: fast mode for this session only, never written to their settings.
+        let mut v = (spec.settings.as_deref())
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        v["fastMode"] = Value::Bool(true);
+        Some(v.to_string())
     } else {
         spec.settings.clone()
     };
@@ -3873,6 +3881,30 @@ more"})
             Some(1),
             "{v}"
         );
+    }
+
+    /// Fast is the person's own pick for their own runs: it joins the run's statusline settings, and a friend's run
+    /// never spends the person's usage credits on it.
+    #[test]
+    fn fast_joins_the_persons_settings_and_never_a_friends_run() {
+        let settings = |a: &[String]| -> Value {
+            let i = a.iter().position(|x| x == "--settings").unwrap();
+            serde_json::from_str(&a[i + 1]).unwrap()
+        };
+        let mut spec = SessionSpec::new("claude", crate::AccountEnv::default());
+        spec.settings = Some(json!({"statusLine": {"type": "command"}}).to_string());
+        spec.args = vec![crate::speed_arg("fast")];
+        let own = settings(&transport_args_for(&spec, None, false, None));
+        assert_eq!(own["fastMode"], json!(true), "{own}");
+        assert_eq!(own["statusLine"]["type"], "command", "{own}");
+        spec.asks = true;
+        let friend = settings(&transport_args_for(&spec, None, false, None));
+        assert!(friend.get("fastMode").is_none(), "{friend}");
+        // A speed Claude Code does not take is no fast mode.
+        spec.asks = false;
+        spec.args = vec![crate::speed_arg("priority")];
+        let other = settings(&transport_args_for(&spec, None, false, None));
+        assert!(other.get("fastMode").is_none(), "{other}");
     }
 
     /// A path as a permission rule's absolute form: `//` and forward slashes, a Windows drive as `/c/`.

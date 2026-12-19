@@ -3415,6 +3415,26 @@ img.avatar {
 .modeSlots .itemText small {
   color: var(--t3);
 }
+/* The model's advertised speeds under the slider, one row each, as the modes are. */
+.speedSlots {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+}
+.menu .speedSlots .item {
+  min-height: 42px;
+  height: auto;
+  padding: 6px 10px;
+  gap: 10px;
+  border-radius: var(--r-ctl);
+}
+.menu .speedSlots .item[aria-checked="true"] {
+  background: var(--s1);
+}
+.speedSlots .itemText small {
+  color: var(--t3);
+}
 .pickTitle {
   display: flex;
   flex-direction: column;

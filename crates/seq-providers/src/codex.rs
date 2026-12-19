@@ -183,6 +183,10 @@ pub fn thread_start_params(spec: &SessionSpec) -> Value {
     let (policy, sandbox) = policy_for(spec);
     p["approvalPolicy"] = json!(policy);
     p["sandbox"] = json!(sandbox);
+    // The person's pick for this model, one of the tiers `model/list` advertised; none keeps Codex's own.
+    if let Some(tier) = crate::speed_ask(&spec.args) {
+        p["serviceTier"] = json!(tier);
+    }
     // Codex reads no MCP server instructions: the environment notice goes in its own developer message.
     if let Some(i) = spec
         .instructions
