@@ -1154,6 +1154,31 @@ async fn queued_review(a: &App, t: i64) -> Vec<sequence_core::agent_slots::Slot>
 }
 
 #[tokio::test]
+async fn a_review_rechecks_its_provider_after_resolving_the_account() {
+    let (a, t) = changed_app("provider-removed");
+    let held = queued_review(&a, t).await;
+    // The reviewer is still selected at program lookup, then removed during setup.
+    a.live
+        .provider_choices
+        .set(|api| {
+            let mark = api.live.get().unwrap().data.join("review-lookup");
+            if mark.exists() {
+                return Ok(vec![]);
+            }
+            std::fs::create_dir_all(mark).unwrap();
+            Ok(vec!["claude".into()])
+        })
+        .unwrap();
+    drop(held);
+    let end = a.reviewed(t).await;
+    assert!(
+        !a.dir.join("account.json").exists(),
+        "removed reviewer started"
+    );
+    assert_eq!(end.review.state, State::Failed);
+}
+
+#[tokio::test]
 async fn a_review_cancelled_while_queued_never_launches() {
     let (a, t) = changed_app("cancel");
     let held = queued_review(&a, t).await;
