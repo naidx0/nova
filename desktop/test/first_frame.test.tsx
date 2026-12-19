@@ -1187,6 +1187,38 @@ test("an import that adds nothing and fails on some says so in a notice", async 
   await page.locator("[data-sonner-toast]").filter({hasText:"Couldn’t import 1"}).waitFor();
 });
 
+test("an inline comparison follows the width of its frame and keeps the active control", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    const html = '<section class="grid2"><div><h4>Direct lookup</h4><p class="metric">276/276</p>' +
+      '<label>Examples <input type="range" name="n" min="1" max="10" value="4"/></label></div>' +
+      '<div><h4>Ranked lookup</h4><p class="metric">272/276</p><p>Four places needed a second choice.</p></div></section>';
+    engine.importedMessages = [
+      { id: 1, role: "user", body: "Compare the two runs" },
+      { id: 2, role: "agent", kind: "widget", body: JSON.stringify({ type: "widget", kind: "inline",
+        data: { v: 1, title: "First-choice accuracy", html } }) },
+    ];
+    engine.startEngine([{ id: "1", title: "Lookup", workspace: "Studio", folder: "/studio", status: "Idle", imported: true }]);
+  });
+  await page.locator(".threadLink").getByText("Lookup", { exact: true }).click();
+  const host = page.locator(".genui");
+  const frame = host.frameLocator("iframe");
+  const slider = frame.getByRole("slider");
+  await slider.press("ArrowRight");
+  for (const width of [680, 330, 680]) {
+    await host.evaluate((el, w) => { el.style.width = w + "px"; }, width);
+    const layout = await frame.locator(".grid2").evaluate(el => {
+      const [a, b] = Array.from(el.children, c => c.getBoundingClientRect());
+      return { across: a.top === b.top && a.right < b.left, stacked: a.bottom < b.top && a.left === b.left,
+        fits: el.scrollWidth <= el.clientWidth };
+    });
+    assert.deepEqual(layout, { across: width === 680, stacked: width === 330, fits: true });
+    assert.equal(await slider.inputValue(), "5");
+  }
+});
+
 test("Continue in a new thread quotes the last completed exchange and sends nothing", async t => {
   const { app, page, box, commit } = await open(t, "light");
   await commit();
