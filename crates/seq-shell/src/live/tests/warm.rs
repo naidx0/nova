@@ -690,6 +690,51 @@ async fn a_chat_turn_starts_codex_with_its_environment_variables() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+fn attach_api(live: &Arc<Live>, dir: &std::path::Path) -> Arc<crate::Api> {
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::from(live.clone()),
+    });
+    live.api.set(Arc::downgrade(&api)).ok();
+    api
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_provider_after_warm_checkout_keeps_the_follow_up_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = FakeLogs::new(dir.path());
+    let codex = fake_with_env(dir.path(), "fake-codex", &logs.env());
+    let app = live_app(dir.path(), vec![("codex", codex.clone())]);
+    let live = &app.live;
+    let _api = attach_api(live, dir.path());
+    let thread = thread_of(live, "codex");
+    let first = chat_turn(live, thread, "codex", &codex, "first ask", vec![]).await;
+    assert_eq!(first.outcome, fo::Outcome::Finished);
+    let withdraw = |_: &str| live.provider_choices.set(|_| Ok(vec![])).unwrap();
+    let second = chat_turn_with(
+        live,
+        thread,
+        "codex",
+        &codex,
+        "private follow-up",
+        vec![],
+        false,
+        Some(&withdraw),
+    )
+    .await;
+    let parked = live.sessions.len();
+    live.close_sessions();
+    assert!(second.warm);
+    assert_eq!(logs.prompts(), [first.prompt]);
+    assert!(matches!(second.outcome, fo::Outcome::Failed(e) if e.contains("Add codex")));
+    assert_eq!(parked, 0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_checks_the_warm_provider_even_if_the_original_is_still_selected() {
     let dir = scratch("fork-removed");
@@ -702,16 +747,7 @@ async fn a_fork_checks_the_warm_provider_even_if_the_original_is_still_selected(
     let first = chat_turn(live, thread, "codex", &codex, "follow-up", vec![]).await;
     assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
     assert_eq!(live.sessions.len(), 1);
-    let api = Arc::new(crate::Api {
-        store: live.store.clone(),
-        trace_db_path: None,
-        hub: live.hub.clone(),
-        socket: dir.join("approvals.sock"),
-        runs: live.run_ids.clone(),
-        events: Arc::new(crate::NoEvents),
-        live: std::sync::OnceLock::from(live.clone()),
-    });
-    live.api.set(Arc::downgrade(&api)).ok();
+    let _api = attach_api(live, &dir);
     live.provider_choices
         .set(|_| Ok(vec!["claude".into()]))
         .unwrap();
