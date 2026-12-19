@@ -13878,7 +13878,7 @@ mod tests {
         );
 
         let reported = api
-            .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Nova")))
+            .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Comet")))
             .unwrap();
         let unreported = api
             .v2_send_prompt(req("no repository reported", None))
