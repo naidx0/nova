@@ -329,7 +329,7 @@ Never recolour it with an accent, stretch it or add effects.
   moves is off, so the part tracks the pointer each frame; the eased landing runs on release.
 - **Loops are pure CSS.** The shimmer on the one line happening now is a CSS animation of a gradient's position,
   clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop. The band
-  peaks at `--t1` and ebbs only halfway to `--t2` (`--ebb`), so the running words read at 12:1 or more in light and
+  peaks at `--t1` and ebbs only halfway to `--t2` (an even mix of the two, set on `.shimmer`), so the running words read at 12:1 or more in light and
   dark, never fainter than the settled lines above them.
 - **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
   in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
