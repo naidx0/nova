@@ -1935,6 +1935,21 @@ fn linked_project_follows_folder_edits_without_rekeying_memory() {
     pc.set_thread_project(t, Some(folder)).unwrap();
     assert_eq!(send(), 1);
     assert_eq!(project(), Some(local.clone()));
+    // A rename reuses the assignment. Selecting the folder again refreshes it.
+    git(&[
+        "-C",
+        "first",
+        "remote",
+        "set-url",
+        "origin",
+        "git@example.org:team/new.git",
+    ]);
+    pc.rename_thread(t, "Revised").unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project(), Some(local));
+    pc.set_thread_project(t, Some(folder)).unwrap();
+    assert_eq!(send(), 1);
+    assert_eq!(project().as_deref(), Some("git:example.org/team/new"));
     assert_eq!(pc.sync_uid("project", folder).unwrap(), memory);
     assert_eq!(send(), 0);
 
@@ -1949,6 +1964,18 @@ fn linked_project_follows_folder_edits_without_rekeying_memory() {
     pc.set_thread_project(t, https.to_str()).unwrap();
     assert_eq!(send(), 1);
     assert_eq!(project().as_deref(), Some("git:example.org/team/other"));
+    pc.set_thread_project(t, dir.path().to_str()).unwrap();
+    assert_eq!(send(), 1);
+    let key = project().unwrap();
+    assert!(key.starts_with("path:"));
+    assert!(!key.contains(dir.path().to_str().unwrap()));
+    assert!(pc
+        .mem_ops_since(&pc.mem_device().unwrap(), 0)
+        .unwrap()
+        .iter()
+        .all(|op| !op
+            .body
+            .contains(dir.path().file_name().unwrap().to_str().unwrap())));
     pc.set_thread_project(t, None).unwrap();
     assert_eq!(send(), 1);
     assert_eq!(project(), None);
