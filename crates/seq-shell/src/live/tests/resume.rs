@@ -11,7 +11,7 @@ async fn rejected_codex_resume_falls_back_once_to_a_fresh_session() {
         },
     );
     spec.resume = Some("expired-thread-1".into());
-    let (mut session, resumed) = open_native_session(spec).await.unwrap();
+    let (mut session, resumed) = open_native_session(spec, None).await.unwrap();
     assert!(!resumed, "a rejected resume must replay packed history");
     session.prompt("fresh after rejected resume").await.unwrap();
     let (text, events) = turn(&mut session).await;
@@ -30,7 +30,7 @@ async fn codex_mismatched_resume_identity_is_rejected_before_fallback() {
         },
     );
     spec.resume = Some("mismatch-old-thread".into());
-    let (mut session, resumed) = open_native_session(spec).await.unwrap();
+    let (mut session, resumed) = open_native_session(spec, None).await.unwrap();
     assert!(
         !resumed,
         "a different returned thread must never receive history-free input"
@@ -54,7 +54,7 @@ async fn acp_resume_is_never_assumed_from_successful_session_start() {
         },
     );
     spec.resume = Some("old-acp-session".into());
-    let (mut session, resumed) = open_native_session(spec).await.unwrap();
+    let (mut session, resumed) = open_native_session(spec, None).await.unwrap();
     assert!(
         !resumed,
         "ACP starts a new session and does not confirm native resume"
@@ -92,7 +92,7 @@ async fn an_acp_agent_starts_with_the_providers_launch_arguments() {
     ));
     spec.args = vec!["--sequence-own".into()];
     spec.launch_args = vec!["--profile".into(), "work".into()];
-    let (mut session, _) = open_native_session(spec).await.unwrap();
+    let (mut session, _) = open_native_session(spec, None).await.unwrap();
     let argv: Vec<String> = std::fs::read_to_string(&capture)
         .unwrap()
         .lines()
@@ -191,7 +191,7 @@ async fn an_acp_agent_starts_with_the_providers_environment_variables() {
     ));
     provider_env_into(&mut spec, &store, &vault, "gemini");
     assert!(!format!("{spec:?}").contains("planted-acp-secret"));
-    let (mut session, _) = open_native_session(spec).await.unwrap();
+    let (mut session, _) = open_native_session(spec, None).await.unwrap();
     let seen: Value = crate::json_from_str(&std::fs::read_to_string(&capture).unwrap()).unwrap();
     assert_eq!(seen["GEMINI_BASE"], "https://g.example");
     assert_eq!(seen["GEMINI_API_KEY"], "planted-acp-secret");
@@ -205,7 +205,9 @@ async fn an_acp_agent_starts_with_the_providers_environment_variables() {
 
 #[tokio::test]
 async fn acp_resume_is_confirmed_by_a_successful_session_load_before_any_prompt() {
-    let (mut session, resumed) = open_native_session(acp_spec("acp-7", true)).await.unwrap();
+    let (mut session, resumed) = open_native_session(acp_spec("acp-7", true), None)
+        .await
+        .unwrap();
     assert!(resumed, "the agent loaded the session it was asked for");
     assert_eq!(session.id().as_deref(), Some("acp-7"));
     session.prompt("after load").await.unwrap();
@@ -216,7 +218,7 @@ async fn acp_resume_is_confirmed_by_a_successful_session_load_before_any_prompt(
 
 #[tokio::test]
 async fn a_rejected_acp_session_load_falls_back_once_to_a_fresh_session() {
-    let (mut session, resumed) = open_native_session(acp_spec("expired-acp", true))
+    let (mut session, resumed) = open_native_session(acp_spec("expired-acp", true), None)
         .await
         .unwrap();
     assert!(!resumed, "a rejected load must replay packed history");
@@ -235,7 +237,7 @@ async fn claude_resumes_only_a_session_its_own_transcript_shows_and_keeps_its_id
     let dir = home.join("projects").join(&slug);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("sess-1.jsonl"), "{}\n").unwrap();
-    let (mut session, resumed) = open_native_session(claude_spec(&home, &cwd, "sess-1"))
+    let (mut session, resumed) = open_native_session(claude_spec(&home, &cwd, "sess-1"), None)
         .await
         .unwrap();
     assert!(resumed, "the CLI's own transcript for that id is present");
@@ -254,7 +256,7 @@ async fn claude_resumes_only_a_session_its_own_transcript_shows_and_keeps_its_id
 async fn claude_without_the_sessions_transcript_starts_fresh_before_any_prompt() {
     let home = scratch("claude-noresume-home");
     let cwd = scratch("claude-noresume-cwd");
-    let (mut session, resumed) = open_native_session(claude_spec(&home, &cwd, "gone-1"))
+    let (mut session, resumed) = open_native_session(claude_spec(&home, &cwd, "gone-1"), None)
         .await
         .unwrap();
     assert!(

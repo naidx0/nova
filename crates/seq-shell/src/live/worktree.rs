@@ -784,7 +784,7 @@ impl Live {
             let ws = s.thread_workspace(tid).ok().flatten();
             sequence_core::settings::writing(&s, ws.as_deref())?
         };
-        let available: Vec<String> = (self.detect)().into_iter().map(|c| c.kind).collect();
+        let available: Vec<String> = self.run_agents();
         let (agent, args) = crate::naming::title_run(&available)?;
         let program = self.program_for(agent)?;
         let w = wt.clone();
@@ -795,7 +795,8 @@ impl Live {
         let prompt = sequence_core::writing::prompt(&instructions, title, &change);
         let account = self.account_for(tid, agent);
         let _active = ACTIVE.begin(agent);
-        let raw = crate::naming::ask_raw(program, account, args, &prompt, WRITE_WAIT).await?;
+        let raw =
+            crate::naming::ask_on(Some(self), program, account, args, &prompt, WRITE_WAIT).await?;
         sequence_core::writing::clean(&raw)
     }
 

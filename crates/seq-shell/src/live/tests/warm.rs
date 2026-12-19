@@ -690,6 +690,39 @@ async fn a_chat_turn_starts_codex_with_its_environment_variables() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_checks_the_warm_provider_even_if_the_original_is_still_selected() {
+    let dir = scratch("fork-removed");
+    native_resume(&dir, Some(true));
+    let logs = FakeLogs::new(&dir);
+    let codex = fake_with_env(&dir, "fake-codex", &logs.env());
+    let app = live_app(&dir, vec![("codex", codex.clone())]);
+    let live = &app.live;
+    let thread = thread_of(live, "claude");
+    let first = chat_turn(live, thread, "codex", &codex, "follow-up", vec![]).await;
+    assert_eq!(first.outcome, fo::Outcome::Finished, "{}", first.text);
+    assert_eq!(live.sessions.len(), 1);
+    let api = Arc::new(crate::Api {
+        store: live.store.clone(),
+        trace_db_path: None,
+        hub: live.hub.clone(),
+        socket: dir.join("approvals.sock"),
+        runs: live.run_ids.clone(),
+        events: Arc::new(crate::NoEvents),
+        live: std::sync::OnceLock::from(live.clone()),
+    });
+    live.api.set(Arc::downgrade(&api)).ok();
+    live.provider_choices
+        .set(|_| Ok(vec!["claude".into()]))
+        .unwrap();
+    let fork = live.fork_thread(thread).await;
+    assert_eq!(logs.requests("thread/fork"), 0);
+    assert!(fork.unwrap_err().contains("Add codex"));
+    assert_eq!(live.sessions.len(), 0);
+    live.close_sessions();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// `thread_fork` (PARITY-GATE "Branch / fork"): the thread's warm session forks at the vendor; the branch it
 /// continues on becomes a new stored thread, kept warm and resumable by its own session id, while the original
 /// keeps its old session id and still resumes it.

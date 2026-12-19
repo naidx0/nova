@@ -946,6 +946,7 @@ mod tests {
             std::sync::Arc::default(),
             "Aster",
         );
+        call(&app, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
         let writer = Store::open(app.paths.store.join("sequence.db")).unwrap();
         let words = "Same words";
         let threads = ["Draft", "Review"].map(|title| {

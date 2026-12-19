@@ -33,11 +33,29 @@ pub async fn ask_raw(
     prompt: &str,
     wait: Duration,
 ) -> Option<String> {
+    ask_on(None, program, account, args, prompt, wait).await
+}
+
+pub(crate) async fn ask_on(
+    live: Option<&crate::live::Live>,
+    program: PathBuf,
+    account: AccountEnv,
+    args: Vec<String>,
+    prompt: &str,
+    wait: Duration,
+) -> Option<String> {
     let dir = std::env::temp_dir().join("sequence-title");
     std::fs::create_dir_all(&dir).ok()?;
-    let mut s = seq_providers::open(title_spec(program, account, args, dir))
-        .await
-        .ok()?;
+    let mut spec = title_spec(program, account, args, dir);
+    if let Some(live) = live {
+        // A previous candidate or a busy computer may have kept the request waiting.
+        let slot = sequence_core::agent_slots::global()
+            .acquire_unthreaded()
+            .await;
+        live.require_provider(&spec.account.provider).ok()?;
+        spec.keepalive.push(std::sync::Arc::new(slot));
+    }
+    let mut s = seq_providers::open(spec).await.ok()?;
     if s.prompt(prompt).await.is_err() {
         s.close().await;
         return None;
@@ -250,7 +268,7 @@ pub(crate) async fn name_on(
         let _active = crate::live::ACTIVE.begin(agent);
         let raw = tokio::time::timeout_at(
             deadline,
-            ask_raw(program, account, args, &ask, TITLE_WAIT / 2),
+            ask_on(Some(lv), program, account, args, &ask, TITLE_WAIT / 2),
         )
         .await
         .ok()

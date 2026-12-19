@@ -599,6 +599,7 @@ fn a_linked_computers_question_reaches_home_and_is_answered_once() {
     std::fs::create_dir_all(&work).unwrap();
     call(&b, "devices_set_folder", json!({ "folder": work })).unwrap();
     assert!(remote_pending(&a).is_empty(), "control: nothing asked yet");
+    call(&b, "settings.save", json!({"patch":{"added":["gemini"]}})).unwrap();
     let tid = ask_remote(&a);
     // Control: the engine holds the question (`device_questions`); Home must show the same one.
     wait(|| {
@@ -705,6 +706,7 @@ fn unlinking_withdraws_a_linked_computers_question_from_home() {
     let work = root.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     call(&b, "devices_set_folder", json!({ "folder": work })).unwrap();
+    call(&b, "settings.save", json!({"patch":{"added":["gemini"]}})).unwrap();
     let tid = ask_remote(&a);
     wait(|| !remote_pending(&a).is_empty());
     let id = remote_pending(&a)[0]["item"]["id"]
@@ -795,6 +797,98 @@ fn turns_with(log: &std::path::Path, text: &str) -> Turns {
     seen
 }
 
+#[test]
+fn removing_a_provider_while_waiting_for_slots_stops_both_the_turn_and_its_namer() {
+    // Agent slots belong to the whole process. No parallel test may return a slot mid-assertion.
+    const CHILD: &str = "NOVA_TEST_ISOLATED_PROVIDER_SLOTS";
+    if std::env::var_os(CHILD).is_none() {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        sequence_core::process::hide_console(&mut cmd);
+        let out = cmd.args(["--exact", "device_tests::removing_a_provider_while_waiting_for_slots_stops_both_the_turn_and_its_namer"])
+            .env(CHILD, "1")
+            .output().unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && log.contains("1 passed"),
+            "{log}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (cli, log) = logged_codex(&root.path().join("bin"));
+    let app = start_with(
+        root.path(),
+        &MemNetwork::new(),
+        Arc::default(),
+        "Aster",
+        "codex",
+        cli,
+    );
+    let pick = |added: &[&str]| {
+        call(&app, "settings.save", json!({"patch":{"added":added}})).unwrap();
+    };
+    let send = |text: &str| -> i64 {
+        call(
+            &app,
+            "send",
+            json!({"project":root.path(),"model":"gpt-6-sol","effort":"high","text":text}),
+        )
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+    };
+    let status = |id| {
+        app.api
+            .store
+            .lock()
+            .unwrap()
+            .thread(id)
+            .unwrap()
+            .unwrap()
+            .status
+    };
+    pick(&["codex"]);
+    let pool = sequence_core::agent_slots::global();
+    let held: Vec<_> = std::iter::from_fn(|| pool.try_acquire(u32::MAX)).collect();
+    let denied = "Check spacing after removal";
+    let tid = send(denied);
+    // The turn waits under its thread id and the standalone title session under zero.
+    wait(|| pool.is_waiting(tid) && pool.is_waiting(0));
+    pick(&[]);
+    drop(held);
+    let mut events = Vec::new();
+    wait(|| {
+        heard(&app, &mut events);
+        matches!(status(tid).as_str(), "done" | "failed")
+            && events
+                .iter()
+                .any(|(topic, row)| topic == "thread://renamed" && row["thread_id"] == tid)
+    });
+    assert!(!log.exists(), "neither session received a prompt");
+    assert_eq!(status(tid), "failed");
+    pick(&["codex"]);
+    let allowed = "Check spacing after adding again";
+    let next = send(allowed);
+    wait(|| status(next) == "done" && turns_with(&log, allowed).naming == 1);
+    // A local turn can prepend packed context. The linked-run counter matches bare or peer-wrapped text only.
+    let prompts = std::fs::read_to_string(&log).unwrap();
+    let texts: Vec<Value> = prompts
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(
+        texts
+            .iter()
+            .filter(|p| p["text"].as_str().unwrap().ends_with(allowed))
+            .count(),
+        1,
+        "{texts:?}"
+    );
+}
+
 /// The composer's `send` with `machine` set (`v2_send_prompt` under it) starts a new thread's turn on that linked
 /// computer and nowhere else. An unknown key, a computer that does not offer the agent and an offline computer are
 /// refused with no thread made on either side and no turn run; a linked, online computer that offers it runs the turn
@@ -836,6 +930,14 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
             .unwrap();
     }
     link(&a, &b);
+    // Only the computer that executes the prompt needs a local provider.
+    call(&b, "settings.save", json!({"patch":{"added":["codex"]}})).unwrap();
+    call(
+        &a,
+        "settings.save",
+        json!({"patch":{"hidden":["removed:codex"]}}),
+    )
+    .unwrap();
     // Birch runs what its links send in a folder it picked: without one it holds the prompt.
     let work = root.join("b").join("work");
     std::fs::create_dir_all(&work).unwrap();

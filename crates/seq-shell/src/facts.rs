@@ -34,7 +34,15 @@ pub async fn learn(
     }
     let raw = {
         let _active = crate::live::ACTIVE.begin(&cheap.agent);
-        crate::naming::ask_raw(cheap.program, cheap.account, cheap.args, &ask.prompt, wait).await?
+        crate::naming::ask_on(
+            cheap.live.as_deref(),
+            cheap.program,
+            cheap.account,
+            cheap.args,
+            &ask.prompt,
+            wait,
+        )
+        .await?
     };
     match store.lock().unwrap().mem_facts_apply(&ask, &raw) {
         Ok(l) => Some(l),
@@ -60,6 +68,7 @@ mod tests {
 
     fn cheap(program: PathBuf) -> Cheap {
         Cheap {
+            live: None,
             agent: "claude".into(),
             label: "Haiku 5.5".into(),
             program,
