@@ -1,5 +1,5 @@
 import { fileKind } from "./file_kind";
-import { useAnswer } from "./answer";
+import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
 import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
@@ -367,7 +367,7 @@ const live = (j: RemoteJob) => !["completed", "blocked", "cancelled", "failed"].
 function Decide({ thread, id, done }: { thread: string; id: string; done: () => void }) {
   const { answer, busy, error } = useAnswer(thread, id, done);
   return (
-    <span className="decide">
+    <span className="decide" onKeyDown={preventRepeat}>
       {error && <small className="red" role="alert">{error}</small>}
       <button className="pill" disabled={busy} onClick={() => answer({ decision: "deny" })}>Deny</button>
       <button className="pill primary" disabled={busy} onClick={() => answer({ decision: "allow" })}>Approve</button>

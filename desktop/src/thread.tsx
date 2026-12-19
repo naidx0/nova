@@ -1,6 +1,6 @@
 // The open thread's transcript and the questions over its composer. Both draw what the bridge sends after the
 // first paint, so they are not in the launch chunk: main.tsx starts loading this module as the window opens.
-import { useAnswer } from "./answer";
+import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -84,9 +84,7 @@ export function Approval({
   return (
     <form
       className={fields ? "approval ask enter" : "approval"}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && e.repeat) e.preventDefault();
-      }}
+      onKeyDown={preventRepeat}
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || !last || (vendor && !fields)) return;
