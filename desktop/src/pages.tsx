@@ -4593,19 +4593,18 @@ export function CliUpdateRows({
   auto?: (on: boolean) => void;
 }) {
   const updating = busy === "Updating " + name;
+  const status = cli.available
+    ? "Version " + cli.latest + " is available."
+    : !cli.latest
+      ? "Checked for a new version at launch and every 6 hours."
+      : cli.version
+        ? "Up to date."
+        : "Latest is " + cli.latest + ".";
   return (
     <>
       <Row
         title={cli.version ? "Version " + cli.version : "Version unknown"}
-        note={
-          cli.available
-            ? "Version " + cli.latest + " is available."
-            : !cli.latest
-              ? "Checked for a new version at launch and every 6 hours."
-              : cli.version
-                ? "Up to date."
-                : "Latest is " + cli.latest + "."
-        }
+        note={cli.update_note ? status + " " + cli.update_note : status}
       >
         {cli.can_update && (
           <button className={cli.available ? "sq row solid" : "sq row"} disabled={!!busy} onClick={update}>

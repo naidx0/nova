@@ -74,6 +74,7 @@ export type CliUpdate = {
   available: boolean;
   auto: boolean;
   can_update: boolean;
+  update_note?: string | null;
 };
 export type Provider = {
   id: string;
