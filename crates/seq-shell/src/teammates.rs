@@ -1762,6 +1762,40 @@ mod overview_tests {
         assert_eq!(off[0].next_at, None);
     }
 
+    #[test]
+    fn routine_rows_report_the_local_placement_required_for_run_now() {
+        let api = api();
+        let routine = Routine {
+            prompt: "Check CI".into(),
+            enabled: true,
+            every_minutes: Some(30),
+            ..Default::default()
+        };
+        {
+            let s = api.store.lock().unwrap();
+            let mut defaults = s.pilot_defaults().unwrap();
+            defaults.sandbox = Some("auto".into());
+            s.set_pilot_defaults(&defaults).unwrap();
+            pilot(&s, "atlas", "Atlas", Some(routine.clone()));
+            let mut local = pilot(&s, "fern", "Fern", Some(routine.clone()));
+            local.pilot.sandbox = Some("This computer".into());
+            s.put_teammate(&local).unwrap();
+            let mut linked = pilot(&s, "tide", "Tide", Some(routine));
+            linked.pilot.sandbox = Some("local".into());
+            linked.device = Some(tm::Device {
+                key: "a".repeat(64),
+                name: "Desk".into(),
+            });
+            s.put_teammate(&linked).unwrap();
+        }
+        let rows = api.routines_overview(None).unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            let value = serde_json::to_value(&row).unwrap();
+            assert_eq!(value["pilot_local"], row.id == "fern", "{}", row.id);
+        }
+    }
+
     /// A row says what a run may really do: a routine saved to make changes only looks once its Pilot is Read only.
     #[test]
     fn a_read_only_pilots_routine_row_says_it_only_looks() {
