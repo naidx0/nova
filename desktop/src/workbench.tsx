@@ -234,12 +234,16 @@ export function LoadFailed({ failure, retry }: { failure: Failure; retry: () => 
 }
 // A sign-in page that wants a passkey: the preview has no passkey prompt, so it says so and offers the person's own
 // browser, opened on the page they came from (never the sign-in's address, which carries the login's one-time state).
-export function SignInNote({ signin, open }: { signin: { url: string; from: string }; open: (href: string) => void }) {
+type SignIn = { url: string; from: string; openFailed?: boolean };
+export function SignInNote({ signin, open }: { signin: SignIn; open: (href: string) => void }) {
   const href = signin.from || signin.url;
   return (
     <div className="previewNote" role="status">
       <span>
         {(URL.parse(signin.url)?.hostname || "This page") + " may ask for a passkey, which the preview cannot use. Sign in with your own browser instead."}
+        {signin.openFailed && (
+          <span role="alert"><br />Couldn’t open your browser. Check your default browser and try again.</span>
+        )}
       </span>
       <button type="button" onClick={() => open(href)}>
         <ExternalLink />
@@ -459,7 +463,18 @@ export function Browser({
   const [teaching, showTeach] = useState<boolean>();
   const [failed, fail] = useState<Failure>();
   // A sign-in page the preview cannot finish (a passkey needs the person's own browser), and the page it began on.
-  const [signin, askSignin] = useState<{ url: string; from: string }>();
+  const [signin, askSignin] = useState<SignIn>();
+  async function openBrowser(href: string) {
+    if (!signin) return;
+    // Each click and navigation replaces the attempt, even when the address stays the same.
+    const attempt = { ...signin, openFailed: false };
+    askSignin(attempt);
+    try {
+      await window.nova.openExternal(href);
+    } catch {
+      askSignin((current) => current === attempt ? { ...attempt, openFailed: true } : current);
+    }
+  }
   const width = useRef(viewport);
   width.current = viewport;
   const resync = useRef<() => void>(undefined);
@@ -473,7 +488,7 @@ export function Browser({
   useEffect(() => go(start), [start]);
   // Every load starts clear; the host says again if it fails.
   useEffect(() => fail(undefined), [html, url, trail.load]);
-  useEffect(() => askSignin(undefined), [html, trail.load]);
+  useEffect(() => askSignin(undefined), [html, url, trail.load]);
   useEffect(() => {
     if (hidden || (!url && !page)) return;
     const sync = () => {
@@ -586,7 +601,7 @@ export function Browser({
           }} />} />
       )}
       {!page && signin && (
-        <SignInNote signin={signin} open={(href) => void window.nova.openExternal(href).catch(() => {})} />
+        <SignInNote signin={signin} open={openBrowser} />
       )}
       <div className="viewport" ref={host} data-device={!page && viewport !== "desktop" ? viewport : undefined}>
         {!url && !page && <p className="muted">Open a page: type an address, run the preview, or click a link in the chat</p>}
