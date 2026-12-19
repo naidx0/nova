@@ -53,6 +53,7 @@ import {
   type ConnectStatus,
   type GitHubCode,
   type SignInMethod,
+  queries,
   reason,
   uninstall_plugin,
   type Plugin,
@@ -6109,6 +6110,41 @@ export function RevokeDialog({ machine, changed, close }: {
   </ActionDialog>;
 }
 
+function WorkFolder() {
+  const [revision, refresh] = useState(0);
+  const list = useQuery<DesktopRpc["devices_list"][1]>("devices_list", {}, revision);
+  const local = list.data?.devices.find(d => d.this);
+  const [busy, saving] = useState(false);
+  const [error, fail] = useState("");
+  async function choose() {
+    saving(true);
+    fail("");
+    try {
+      const session = queries.submissionSession;
+      const folder = await window.nova.folder(false);
+      if (!folder || session.aborted) return;
+      await rpc("devices_set_folder", { folder });
+      refresh(n => n + 1);
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      saving(false);
+    }
+  }
+  if (list.error) return <small className="red" role="alert">{list.error}</small>;
+  if (!local?.key) return null;
+  return <div className="connectActions col-span-full">
+    <div className="min-w-0 flex-1">
+      <b className="block truncate" title={local.folder}>{local.folder || "No work folder"}</b>
+      <p>All linked computers can see this path and request work here. Choose the thread’s original project folder.</p>
+    </div>
+    <button className="pill" disabled={busy} onClick={choose}>
+      {local.folder ? "Change work folder" : "Choose work folder"}
+    </button>
+    {error && <small role="alert" className="red">{error}</small>}
+  </div>;
+}
+
 function ConnectPanel({ machines, active }: {
   machines: Data[]; active?: (run: Data) => React.ReactNode;
 }) {
@@ -6192,6 +6228,7 @@ function ConnectPanel({ machines, active }: {
           </button>}
           {failed && <small className="red" role="alert">{failed}</small>}
         </div>
+        {active && m.this && <WorkFolder />}
         {!m.this && peer?.state === "Active" && <Suspense fallback={null}><TestConnection key={m.key} machine={m.key} /></Suspense>}
         {active && <>
           <div className="connectStats">
