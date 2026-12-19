@@ -596,8 +596,15 @@ main,
 }
 .rail .usageMeter {
   flex-direction: column;
+  width: 48px;
   gap: 2px;
-  font-size: 11px;
+  font-size: var(--f11);
+  color: var(--t2);
+  white-space: nowrap;
+}
+.rail .usageMeter .fig {
+  font-weight: 600;
+  color: var(--t1);
 }
 .rail .usageMeter .tooltip {
   display: none;
