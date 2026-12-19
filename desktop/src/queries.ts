@@ -378,6 +378,19 @@ export class QueryStore {
         this.finish(id);
         return id;
       }
+      // A resolution is authoritative even if the next Home read fails. Leave other forms mounted.
+      if (event?.type === "approval_resolved" && typeof event.id === "string") {
+        for (const entry of this.entries.values()) {
+          if (entry.method !== "home") continue;
+          const data = entry.snapshot?.data;
+          if (!data?.pending?.length) continue;
+          const pending = data.pending.filter(({ item }: Data) =>
+            String(item.thread_id) !== id || item.id !== event.id);
+          if (pending.length === data.pending.length) continue;
+          entry.snapshot = { ...entry.snapshot, data: { ...data, pending } };
+          entry.listeners.forEach((fn) => fn());
+        }
+      }
       if (event?.type === "approval" || event?.type === "approval_resolved") return this.refresh(threadState, id);
       if (event?.type === "step" || event?.type === "artifact" || event?.type === "widget")
         return this.refresh(["detail", "artifacts", ...metadata], id, 100);
