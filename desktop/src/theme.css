@@ -2276,7 +2276,7 @@ article .mdLink[aria-disabled="true"] {
 }
 /* Anchor the fade to the full window so short thoughts keep their ink. Even at the top, keep AA contrast. */
 .steps .liveThought {
-  --thought-height: 256px;
+  --thought-height: 12lh;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
