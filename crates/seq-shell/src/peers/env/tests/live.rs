@@ -130,6 +130,7 @@ fn thread_on(p: &Pc) -> (i64, String) {
     let s = p.store.lock().unwrap();
     let t = s.create_thread("Fix the form", "claude", None).unwrap();
     s.add_message(t, "user", "text", "fix the form").unwrap();
+    s.log_linked_conversations().unwrap();
     let uid = s.sync_uid("thread", &t.to_string()).unwrap();
     (t, uid)
 }
@@ -1297,6 +1298,160 @@ impl Serve for Refuses {
     fn call(&self, _: &str, _: &Value) -> Result<Value, Refusal> {
         Err(Refusal::new("unknown_command", "Nothing here."))
     }
+}
+
+/// Read the requests at their destination before the host can accept or refuse them.
+fn requests(p: &Pc, watcher: KeyId) -> impl FnMut() -> Vec<(String, Value)> {
+    let (_, mut ch, _) = p.peers.with_quiet(|m| m.env_channel()).unwrap();
+    let mut ep = Endpoint::new();
+    move || {
+        ep.pump(&mut *ch, &Refuses, &[watcher]);
+        ep.notes()
+            .into_iter()
+            .filter_map(|n| match n {
+                Note::Watch { method, args, .. } => Some((method, args)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_watch_waits_for_the_owner_even_when_the_writer_has_a_key() {
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    let (t, uid) = thread_on(&studio);
+    let (_, closed) = thread_on(&studio);
+    sync(&studio, &phone);
+    for u in [&uid, &closed] {
+        let copy = copy_of(&phone, u);
+        phone
+            .store
+            .lock()
+            .unwrap()
+            .add_message(copy, "user", "text", "check it")
+            .unwrap();
+    }
+    // The phone's replies arrive before the studio's thread records.
+    sync(&phone, &laptop);
+    let copy = copy_of(&laptop, &uid);
+    let provisional_cursor = {
+        let s = laptop.store.lock().unwrap();
+        let guess = s.thread_owner(copy).unwrap().unwrap();
+        assert!(!guess.confirmed);
+        assert_eq!(guess.key, Some(phone.key.to_hex()));
+        s.message_uid(s.messages(copy, 0, 1).unwrap()[0].id)
+            .unwrap()
+            .unwrap()
+    };
+    let mut writer = requests(&phone, laptop.key);
+    let mut owner = requests(&studio, laptop.key);
+    let here = start(&laptop);
+    window_of(&here);
+    let (mut phone_calls, mut studio_calls) = (vec![], vec![]);
+    until("both shells receive watches", || {
+        phone_calls.extend(writer());
+        studio_calls.extend(owner());
+        !phone_calls.is_empty() && !studio_calls.is_empty()
+    })
+    .await;
+    let _held = here.watch_thread(copy);
+    let dropped = here.watch_thread(copy_of(&laptop, &closed));
+    two_passes(&here).await;
+    let shell = [(SHELL_WATCH.to_string(), json!({}))];
+    phone_calls.extend(writer());
+    studio_calls.extend(owner());
+    assert_eq!(
+        phone_calls, shell,
+        "the writer must not get a thread UID or cursor"
+    );
+    assert_eq!(studio_calls, shell);
+    let reads = here.reads.load(SeqCst);
+    two_passes(&here).await;
+    assert_eq!(here.reads.load(SeqCst), reads, "no polling for ownership");
+    drop(dropped);
+    // The watch starts after the newest message at confirmation, including rows in that sync.
+    let cursor = {
+        let s = studio.store.lock().unwrap();
+        let id = s.add_message(t, "user", "text", "one more").unwrap();
+        s.message_uid(id).unwrap().unwrap()
+    };
+    assert_ne!(cursor, provisional_cursor);
+    sync(&studio, &laptop);
+    two_passes(&here).await;
+    assert_eq!(
+        owner(),
+        [(
+            THREAD_WATCH.to_string(),
+            json!({"thread": uid, "after": cursor})
+        )]
+    );
+    assert!(writer().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_watch_leaves_the_old_owner_and_waits_for_the_new_key() {
+    let net = MemNetwork::new();
+    let (laptop, studio, phone) = (pc("Laptop", &net), pc("Studio", &net), pc("Phone", &net));
+    circle(&[&laptop, &studio, &phone]);
+    studio.store.lock().unwrap().set_auto_thread_backfill(true);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let copy = copy_of(&laptop, &uid);
+    let there = start(&studio);
+    let live = engine(&studio, &there, t);
+    let mut next = requests(&phone, laptop.key);
+    let here = start(&laptop);
+    let window = window_of(&here);
+    let _held = here.watch_thread(copy);
+    until("the phone gets its shell watch", || !next().is_empty()).await;
+    until("the studio serves the watch", || {
+        there.watched.load(SeqCst) == 1
+    })
+    .await;
+    live.keep_member_event(t, "run-1", "mate:ada", &text("Reading."))
+        .unwrap();
+    until("the studio's run shows", || window.text(copy) == "Reading.").await;
+
+    // As in the core handover test, the owner's next thread op names its successor.
+    let device = phone.store.lock().unwrap().mem_device().unwrap();
+    rusqlite::Connection::open(studio._dir.path().join("sequence.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO sync_thread_owner(id,device) VALUES(?1,?2)",
+            rusqlite::params![t, device],
+        )
+        .unwrap();
+    studio
+        .store
+        .lock()
+        .unwrap()
+        .rename_thread(t, "Handed over")
+        .unwrap();
+    sync(&studio, &laptop);
+    let owner = laptop
+        .store
+        .lock()
+        .unwrap()
+        .thread_owner(copy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.device, device);
+    assert!(owner.confirmed && owner.key.is_none());
+    two_passes(&here).await;
+    assert!(window.ended(copy));
+    until("the studio stops serving", || {
+        there.watched.load(SeqCst) == 0
+    })
+    .await;
+    assert!(next().is_empty());
+    sync(&phone, &laptop);
+    two_passes(&here).await;
+    let calls = next();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, THREAD_WATCH);
+    assert_eq!(calls[0].1["thread"], uid);
 }
 
 /// The laptop restarts (its ids start again) and watches the studio's shell under the id the studio still feeds an old
