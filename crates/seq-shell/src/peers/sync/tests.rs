@@ -762,5 +762,6 @@ fn desktop_profile_upgrade_only_repairs_the_matching_peer_name() {
                 .unwrap();
             check(name);
         }
+        check(expected);
     }
 }
