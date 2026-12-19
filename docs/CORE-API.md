@@ -6311,6 +6311,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
   Bare picker hides leave offers intact. A `removed:<provider>` entry withdraws the offer even with an account.
   The running peer updates its offers when these settings or accounts change, including withdrawing all offers
   if the choices cannot be read. Saving a choice never starts peer services.
+  Headless `seq-bridge connect` and `seq-node` hosts still offer the supported CLIs they detect.
 - Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
   `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
   acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account

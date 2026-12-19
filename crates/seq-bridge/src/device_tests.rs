@@ -473,11 +473,15 @@ fn headless_connect_keeps_detected_offers_without_desktop_settings() {
     let net = MemNetwork::new();
     let server = start(&root.path().join("server"), &net, Arc::default(), "Server");
     let desktop = start(&root.path().join("desktop"), &net, Arc::default(), "Desk");
-    for app in [&server, &desktop] {
+    use crate::connect::Client;
+    for (app, mode) in [
+        (&server, Client::headless().mode),
+        (&desktop, Client::default().mode),
+    ] {
         crate::boot::start_peers(
             app.api.live.get().unwrap(),
             app.peer_start.clone().unwrap(),
-            true,
+            mode,
         )
         .unwrap();
     }

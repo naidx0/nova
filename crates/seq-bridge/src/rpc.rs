@@ -78,7 +78,11 @@ pub fn dispatch(
         let live = api.live.get().ok_or("No peer runtime")?;
         let consent = p["consent"] == true && start;
         if live.peers.get().is_none() && consent {
-            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+            crate::boot::start_peers(
+                live,
+                peer_start.clone().ok_or("No peer runtime")?,
+                crate::boot::PeerMode::Pairing,
+            )?;
         }
         let peers = live.peers.get().ok_or("Peer consent required")?;
         if !peers.with(|m| Ok(m.consented()))? {
@@ -95,7 +99,11 @@ pub fn dispatch(
     let device_peers = |consent: bool| {
         let live = api.live.get().ok_or("No peer runtime")?;
         if live.peers.get().is_none() {
-            crate::boot::start_peers(live, peer_start.clone().ok_or("No peer runtime")?, false)?;
+            crate::boot::start_peers(
+                live,
+                peer_start.clone().ok_or("No peer runtime")?,
+                crate::boot::PeerMode::Pairing,
+            )?;
         }
         let peers = live.peers.get().ok_or("No peer runtime")?;
         if consent && !peers.with(|m| Ok(m.consented()))? {
