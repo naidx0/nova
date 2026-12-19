@@ -1464,6 +1464,49 @@ fn room_card_name(b: &crate::boot::Booted, guest: &crate::boot::Booted, thread: 
 }
 
 #[test]
+fn desktop_profile_unreadable_on_upgrade_cannot_publish_a_private_name() {
+    let root = tempfile::tempdir().unwrap();
+    let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
+    let boot = || start(&root.path().join("a"), &net, vault.clone(), "Aster");
+    let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
+    let a = boot();
+    let thread = call(&a, "channel", json!({"name":"Planning"})).unwrap();
+    assert_eq!(room_card_name(&a, &guest, &thread), "Aster");
+    // An older desktop copied a local name before its preferences became unreadable.
+    let peers = a.api.live.get().unwrap().peers.get().unwrap();
+    peers.with(|m| m.set_name("A/B", 1)).unwrap();
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("desktop.preferences", "{")
+        .unwrap();
+    stop(a);
+
+    let a = boot();
+    assert!(!started(&a), "automatic startup exposed the legacy peer");
+    let result = call(
+        &a,
+        "room.invite.create",
+        json!({"thread":thread,"consent":true}),
+    );
+    assert!(
+        result.is_err(),
+        "a new invitation must wait for profile repair"
+    );
+    assert!(!started(&a));
+    {
+        let db = a.api.store.lock().unwrap();
+        assert_eq!(db.kv("desktop.preferences").unwrap().as_deref(), Some("{"));
+        db.set_kv("desktop.preferences", r#"{"profile":{"name":"A/B"}}"#)
+            .unwrap();
+    }
+    assert_eq!(room_card_name(&a, &guest, &thread), "Me");
+    stop(a);
+    stop(guest);
+}
+
+#[test]
 fn desktop_profile_upgrade_repairs_room_cards_before_the_first_invitation() {
     upgrade_peer(false);
 }
