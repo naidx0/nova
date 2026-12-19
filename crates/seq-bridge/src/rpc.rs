@@ -368,6 +368,8 @@ pub fn dispatch(
                 if seq_shell::peers::session::send_if_shared(api, tid, &req)? {
                     return Ok(json!(tid.to_string()));
                 }
+            } else {
+                return Ok(json!(api.v2_send_prompt(req)?));
             }
             let (tid, row) = api.v2_send_prompt_with_queue(req.clone())?;
             if let Some(row) = row {
