@@ -1396,7 +1396,8 @@ test("switching threads while creating a thread leaves the destination open", as
 });
 
 test("a catalog failure leaves first provider setup available after Refresh with no history", async t => {
-  const { app, page, commit } = await open(t, "dark");
+  // The dark fixture opens a room invitation instead of starting at New thread.
+  const { app, page, commit } = await open(t, "light");
   await commit();
   await app.evaluate(() => {
     const engine = globalThis as any;
