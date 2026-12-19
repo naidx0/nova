@@ -1004,13 +1004,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const remoteStart = newThread && remote;
   // A repository chosen from another computer's projects, with no checkout here.
   const [elsewhere, away] = useState<string>();
-  const localPath = elsewhere ? undefined : project || home.projects[0]?.path;
   const checkouts = useQuery<Checkouts>(newThread && home.projects.length ? "project_checkouts" : "", {}, rev,
     { workspace: JSON.stringify(home.projects.map(p => p.path)) });
   const checkoutByPath = useMemo(() => new Map(checkouts.data?.projects?.map(p => [p.path, p])), [checkouts.data]);
-  const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
-  const origin = elsewhere || localCheckout?.remote;
-  const projectTitle = origin ? projectName(origin) : "";
   // Each linked computer's projects, read once per visit and again when a picker opens.
   const linkedHosts = machines.filter(m => !m.this && m.online && (!m.connection || m.state === "Active"));
   const linked = useEach<Checkouts>(newThread ? "env_call" : "", linkedHosts.map(m => projectList(m.key)));
@@ -1025,6 +1021,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     home.projects.map(p => ({ ...p, remote: checkoutByPath.get(p.path)?.remote, used: used.get(p.path) })),
     linkedHosts.map((m, i) => ({ key: m.key, name: m.name, projects: linked.answers[i]?.data?.projects })),
   ), [home.projects, checkoutByPath, used, linked.answers, JSON.stringify(linkedHosts.map(m => [m.key, m.name]))]);
+  // Before any pick, the first repository here, in its most recent checkout.
+  const localPath = elsewhere ? undefined : project || projectOptions.find(p => p.path)?.path || home.projects[0]?.path;
+  const localCheckout = localPath ? checkoutByPath.get(localPath) : undefined;
+  const origin = elsewhere || localCheckout?.remote;
+  const projectTitle = origin ? projectName(origin) : "";
   // This computer's checkouts of the chosen repository, offered in the computer step when there are several.
   const localCheckouts = (localPath && projectOptions.find(p => p.paths.includes(localPath))?.paths) || [];
   const [destination, locate] = useState<{ key: string; origin: string; path: string }>();
