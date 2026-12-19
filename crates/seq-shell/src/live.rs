@@ -361,7 +361,8 @@ pub struct Live {
     /// The runs of each thread's chat turns whose task has not yet written what the thread's next turn reads
     /// ([`Live::turn_tail`]); `tails_done` wakes the turns waiting for them.
     tails: Mutex<HashMap<i64, Vec<String>>>,
-    tails_done: Notify,
+    pub(crate) tails_done: Notify,
+    pub(crate) steers: Mutex<crate::v2_bridge::Steers>,
     /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
     /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
@@ -703,6 +704,14 @@ impl Live {
         found
     }
 
+    /// A desktop steer can interrupt only the single chat turn it saw running.
+    pub(crate) fn steer_target(&self, thread: i64) -> Option<String> {
+        match self.tails.guard().get(&thread)?.as_slice() {
+            [run] => Some(run.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
         self.runs.guard().insert(run_id.into(), thread_id);
         self.notify_alwayson();
@@ -932,6 +941,7 @@ impl Live {
             resume_wake: Arc::new(Notify::new()),
             tails: Mutex::default(),
             tails_done: Notify::new(),
+            steers: Mutex::default(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
             pr_merges: Mutex::default(),

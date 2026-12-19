@@ -287,6 +287,8 @@ pub struct V2PromptRequest {
     pub permission_mode: Option<String>,
 }
 
+pub(crate) type Steers = HashMap<i64, std::collections::VecDeque<(i64, V2PromptRequest)>>;
+
 pub use seq_providers::modes::{ModeKind as V2PermissionKind, ModeOption as V2PermissionMode};
 
 /// The permission modes the composer offers for a thread: the modes of the agent its model runs on, in that CLI's own
@@ -1379,11 +1381,68 @@ impl Api {
         Ok(self.submit_prompt(req, Some(row), None)?.is_some())
     }
 
+    /// Desktop has no open chat to drain queued turns. Keep only its own receipts, in insertion order.
+    pub fn v2_send_desktop(&self, req: V2PromptRequest) -> R<String> {
+        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
+            .map(|(tid, _)| tid.to_string())
+            .ok_or_else(|| "A turn is already starting on this thread.".into())
+    }
+
+    async fn drain_steers(weak: std::sync::Weak<Api>, tid: i64) {
+        while let Some(api) = weak.upgrade() {
+            let live = api.live.get().unwrap();
+            let done = live.tails_done.notified();
+            tokio::pin!(done);
+            done.as_mut().enable();
+            let (row, req) = {
+                let mut steers = live.steers.lock().unwrap();
+                let Some(next) = steers.get(&tid).and_then(|q| q.front()).cloned() else {
+                    steers.remove(&tid);
+                    return;
+                };
+                next
+            };
+            match api.v2_try_send_queued(req, row) {
+                Ok(false) => {
+                    // Startup reservations and edits from another connection have no turn-tail signal.
+                    let _ = tokio::time::timeout(std::time::Duration::from_millis(250), done).await;
+                    continue;
+                }
+                Err(why) => {
+                    if let Ok(db) = api.store.lock() {
+                        let _ = db.add_message(tid, "agent", "error", &why);
+                    }
+                    api.events.emit(
+                        "thread://event",
+                        serde_json::json!({"thread_id":tid,"event":{"type":"error","message":why}}),
+                    );
+                }
+                Ok(true) => {}
+            }
+            live.steers
+                .lock()
+                .unwrap()
+                .get_mut(&tid)
+                .unwrap()
+                .pop_front();
+        }
+    }
+
     pub(crate) fn submit_prompt(
         &self,
         req: V2PromptRequest,
         queued: Option<i64>,
+        reservation: Option<sequence_core::runs::StartReservation>,
+    ) -> R<Option<(i64, Option<i64>)>> {
+        self.submit_prompt_inner(req, queued, reservation, None)
+    }
+
+    fn submit_prompt_inner(
+        &self,
+        req: V2PromptRequest,
+        queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
+        desktop: Option<V2PromptRequest>,
     ) -> R<Option<(i64, Option<i64>)>> {
         let text = req.text.trim();
         if text.is_empty() {
@@ -1433,6 +1492,7 @@ impl Api {
             );
         }
 
+        let mut target = None;
         let (tid, agent, resolved_project, is_working) = if let Some(raw_id) =
             req.thread_id.as_deref().filter(|s| !s.trim().is_empty())
         {
@@ -1450,18 +1510,28 @@ impl Api {
                 // A steer only adds a queue row. Reserve fresh starts under the same lock as the status read.
                 let working =
                     ThreadStatus::parse(&thread.status).is_some_and(ThreadStatus::is_working);
+                if let Some(row) = queued {
+                    let items = s.queue_list(tid).map_err(|e| e.message)?;
+                    if !items
+                        .iter()
+                        .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text)
+                    {
+                        return Ok(Some((tid, None)));
+                    }
+                }
+                let working = if let Some(live) = self.live.get().filter(|_| desktop.is_some()) {
+                    if working {
+                        target = live.steer_target(tid);
+                    }
+                    working || live.steers.lock().unwrap().contains_key(&tid)
+                } else {
+                    working
+                };
                 if working && (queued.is_some() || reservation.is_some()) {
                     return Ok(None);
                 }
                 if live_app.is_some() && !working && reservation.is_none() {
                     let Ok(start) = self.runs.reserve_start(tid) else {
-                        // A concurrent retry can hold the slot even after this row was removed.
-                        if let Some(row) = queued {
-                            let items = s.queue_list(tid).map_err(|e| e.message)?;
-                            if !items.iter().any(|item| item.id == row) {
-                                return Ok(Some((tid, None)));
-                            }
-                        }
                         return Ok(None);
                     };
                     reservation = Some(start);
@@ -1616,6 +1686,36 @@ impl Api {
             }
             (tid, agent, project, false)
         };
+        if let (true, Some(request), Some(app)) = (is_working, desktop, &live_app) {
+            let live = app.live.get().unwrap();
+            let s = self.store.lock().map_err(crate::e)?;
+            let mut steers = live.steers.lock().unwrap();
+            let row = s.queue_add(tid, text).map_err(|e| e.message)?.id;
+            let first = !steers.contains_key(&tid);
+            let pending = steers.entry(tid).or_default();
+            pending.push_back((row, request));
+            // Reordering is cosmetic. A concurrent writer can change the list, so always
+            // start the drain and recheck the exact receipt before claiming it.
+            if let Ok(items) = s.queue_list(tid) {
+                let mut ids: Vec<_> = items.iter().map(|q| q.id).collect();
+                ids.sort_by_key(|id| {
+                    pending
+                        .iter()
+                        .position(|(r, _)| r == id)
+                        .unwrap_or(usize::MAX)
+                });
+                if !ids.iter().copied().eq(items.iter().map(|q| q.id)) {
+                    let _ = s.queue_reorder(tid, &ids);
+                }
+            }
+            if let Some(run) = target {
+                self.runs.stop_run(&run);
+            }
+            if first {
+                crate::rt::spawn(Self::drain_steers(Arc::downgrade(app), tid));
+            }
+            return Ok(Some((tid, Some(row))));
+        }
         if queued.is_some() || picked_mode.is_some() {
             let s = self.store.lock().map_err(crate::e)?;
             if let Some(row) = queued {

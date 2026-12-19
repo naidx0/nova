@@ -27,36 +27,6 @@ fn thread_of(req: &seq_shell::v2_bridge::V2PromptRequest) -> Option<i64> {
     req.thread_id.as_deref()?.trim().parse().ok()
 }
 
-/// The desktop has no open chat to drain the queue when the turn ends. It steers the row returned by
-/// `v2_send_prompt_with_queue`: first in line, the running turn stopped
-/// (`queue_send_queued`), and, once that turn has ended, claimed and sent as the next turn with its live events.
-fn steer(api: &Arc<Api>, tid: i64, row: i64, req: seq_shell::v2_bridge::V2PromptRequest) -> R<()> {
-    use seq_shell::chat::SendVerb;
-    api.queue_send_queued(tid, row, SendVerb::Steer)
-        .map_err(|e| e.message)?;
-    let api = api.clone();
-    seq_shell::rt::spawn(async move {
-        // Competing steers wait for their own launch without removing or re-queuing each other's rows.
-        for _ in 0..600 {
-            match api.v2_try_send_queued(req.clone(), row) {
-                Ok(true) => return,
-                Ok(false) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
-                Err(why) => {
-                    if let Ok(db) = api.store.lock() {
-                        let _ = db.add_message(tid, "agent", "error", &why);
-                    }
-                    api.events.emit(
-                        "thread://event",
-                        json!({"thread_id":tid,"event":{"type":"error","message":why}}),
-                    );
-                    return;
-                }
-            }
-        }
-    });
-    Ok(())
-}
-
 pub fn dispatch(
     api: &Arc<Api>,
     login: CodeLogin,
@@ -399,12 +369,7 @@ pub fn dispatch(
             } else {
                 return Ok(json!(api.v2_send_prompt(req)?));
             }
-            let (tid, row) = api.v2_send_prompt_with_queue(req.clone())?;
-            if let Some(row) = row {
-                // The message is queued already, so the send stands: a row another sender took is sent by it.
-                let _ = steer(api, tid, row, req);
-            }
-            json!(tid.to_string())
+            json!(api.v2_send_desktop(req)?)
         }
         m if m.starts_with("preview.") => crate::preview::dispatch(api, m, &p)?,
         m if m.starts_with("actions.") => crate::actions::dispatch(api, m, &p)?,
