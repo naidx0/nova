@@ -1,4 +1,4 @@
-import { createContext, isValidElement, memo, useContext, useMemo, useRef, useState } from "react";
+import { createContext, isValidElement, memo, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform } from "react-markdown";
 import gfm from "remark-gfm";
 import { Check, Copy } from "./icons";
@@ -408,10 +408,49 @@ function layout(list: string[], settled: number, startedLive: boolean): Part[] {
   }
   return out;
 }
+// Spend at most a few frames on a burst of ordinary prose. Each new delivery
+// catches up to the previous one, so a fast provider never builds a playback queue.
+function proseStops(previous: string, text: string) {
+  const added = text.length - previous.length;
+  if (added < 5 || added > 512 || !text.startsWith(previous)) return [];
+  const tail = text.slice(previous.length);
+  if (!/^[\p{L}\p{M}\p{N} ,.!?'’“”]+$/u.test(tail) ||
+      typeof document === "undefined" || document.documentElement.dataset.motion === "low" ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches) return [];
+  const words = [...tail.matchAll(/\S+(?= +\S)/g)].map(m => previous.length + m.index + m[0].length);
+  const stride = Math.ceil((words.length + 1) / 5);
+  return words.filter((_, i) => (i + 1) % stride === 0);
+}
+
+function useLiveProse(text: string, streaming: boolean) {
+  const [batch, setBatch] = useState({ text, stops: [] as number[] });
+  const [step, setStep] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!batch.stops.length) return;
+    const start = performance.now();
+    let frame = requestAnimationFrame(advance);
+    function advance(now: number) {
+      const next = Math.min(batch.stops.length, Math.max(0, Math.floor((now - start) / 20)));
+      setStep(next);
+      if (next < batch.stops.length) frame = requestAnimationFrame(advance);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [batch]);
+  if (batch.text !== text || (!streaming && batch.stops.length)) {
+    const stops = streaming ? proseStops(batch.text, text) : [];
+    setBatch({ text, stops });
+    if (step) setStep(0);
+    return text.slice(0, stops[0]);
+  }
+  return text.slice(0, batch.stops[step]);
+}
+
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
   const parse = useMemo(createBlockParser, []);
   const [startedLive] = useState(streaming);
-  const list = streaming ? parse(text) : blocks(text);
+  const shown = useLiveProse(text, streaming);
+  const list = streaming ? parse(shown) : blocks(shown);
   const draw = (b: string, key: number, live: boolean) => inline
     ? <InlineBlock key={key} text={b} streaming={live} />
     : <Block key={key} text={b} />;
