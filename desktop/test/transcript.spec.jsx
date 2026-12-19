@@ -760,7 +760,7 @@ test("a report keeps its place and selection across commands, a short final repl
   const command = (target, status = "done") => row({ type: "step", kind: "term", label: "Ran", target, status });
   const messages = [
     { id: ++id, role: "user", kind: "text", body: "Compare costs", created_at: 0 },
-    row({ type: "thinking", delta: "Decide what to check" }),
+    row({ type: "thinking", text: "Decide what to check" }),
     command("list"), command("prices"),
     say(tables + "\n\n1. Order pencils\n2. Order ink"),
   ];
