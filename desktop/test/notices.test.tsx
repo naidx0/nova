@@ -442,7 +442,7 @@ async function inToaster(run: (w: {
   // The DOM's constructors too, as a browser has them: Sonner's focus handler asks `instanceof HTMLElement`.
   const constructors = ["HTMLElement", "Element", "Node"];
   const saved = { window: g.window, document: g.document, matchMedia: g.matchMedia, requestAnimationFrame: g.requestAnimationFrame,
-    ...Object.fromEntries(constructors.map((name) => [name, g[name]])) };
+    cancelAnimationFrame: g.cancelAnimationFrame, ...Object.fromEntries(constructors.map((name) => [name, g[name]])) };
   for (const name of constructors) g[name] = dom.window[name];
   // jsdom lays nothing out: the toaster is as wide as a wide window's title box gives it, so a notice reads as its
   // line. A test that narrows it stubs its own.
@@ -456,10 +456,16 @@ async function inToaster(run: (w: {
   g.document = dom.window.document;
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   // A busy window can still be waiting for a frame when a timer fires.
-  const frames: FrameRequestCallback[] = [];
-  g.requestAnimationFrame = (fn: FrameRequestCallback) => frames.push(fn);
+  const frames = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  g.requestAnimationFrame = (fn: FrameRequestCallback) => {
+    frames.set(++next, fn);
+    return next;
+  };
+  g.cancelAnimationFrame = (id: number) => frames.delete(id);
   const frame = () => {
-    for (const fn of frames.splice(0)) fn(dom.window.performance.now());
+    const now = dom.window.performance.now();
+    for (const [id, fn] of [...frames]) if (frames.delete(id)) fn(now);
   };
   g.IS_REACT_ACT_ENVIRONMENT = true;
   const { Toasts, loadToasts } = await import("../src/message_base");
@@ -468,23 +474,29 @@ async function inToaster(run: (w: {
   const root = createRoot(host);
   await loadToasts();
   await React.act(async () => root.render(<Toasts theme="light" />));
+  const settle = (ms = 0) => React.act(async () => {
+    // Wait behind the raise, then let Sonner's publication timer run.
+    await loadToasts();
+    await new Promise<void>((r) => setTimeout(r, ms));
+    frame(); // Sonner publishes the dismissal.
+    frame(); // Its subscriber marks the old toast for removal.
+  });
   // Sonner's store outlives a window: each test starts with none of the last one's notices.
   (await import("sonner")).toast.dismiss();
-  await React.act(() => new Promise<void>((r) => setTimeout(r, 120)));
+  await settle();
   try {
     await run({
       host, dom,
       shown: () => [...host.querySelectorAll("[data-sonner-toast]:not([data-removed=true])")].map((t) => t.textContent),
-      // Sonner applies a dismissal two animation frames later.
-      settle: (ms = 120) => React.act(() => new Promise<void>((r) => setTimeout(r, ms))),
+      settle,
       focus: (on) => void (focused = on),
     });
   } finally {
     // Sonner removes a dismissed notice a moment later: let it, while this window is still the one React reaches.
     (await import("sonner")).toast.dismiss();
-    await React.act(async () => { frame(); frame(); });
+    await settle();
     for (let i = 0; i < 40 && host.querySelector("[data-sonner-toast]"); i++)
-      await React.act(() => new Promise<void>((r) => setTimeout(r, 50)));
+      await settle(50);
     await React.act(() => root.unmount());
     dom.window.close();
     Object.assign(g, saved);
