@@ -1220,6 +1220,8 @@ test("the project picker shows one row per repository and the computer step pick
       status: "Idle", machine_name: "Desk", machine_transport: "local", last_at_ms: Date.now() }]);
   });
   const setup = page.getByRole("group", { name: "Where it runs" });
+  // Before any pick, the first repository starts in its most recent checkout too.
+  await setup.getByTitle("/work", { exact: true }).waitFor({ timeout: 3000 });
   await setup.getByText("atlas", { exact: true }).click({ timeout: 3000 });
   const choices = page.locator('.menu[aria-label="Repository"] .item');
   assert.deepEqual((await choices.allTextContents()).slice(0, 2), ["team/atlas", "fork/atlas"]);
