@@ -2199,3 +2199,114 @@ fn reconciliation_codex_no_total_calls_survive_reopen() {
         }
     }
 }
+
+fn codex_delta(second: u8, account: &str) -> UsageEvent {
+    use sources::{codex_line, CodexOut, CodexState};
+    let mut state = CodexState {
+        session: "s".into(),
+        model: "gpt-5".into(),
+        ..Default::default()
+    };
+    let line = serde_json::json!({"type":"event_msg","timestamp":format!("2026-10-21T12:00:{second:02}Z"),
+        "payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":50}}}});
+    let CodexOut::Usage(log) = codex_line(&line.to_string(), &mut state, account).remove(0) else {
+        panic!()
+    };
+    log
+}
+
+fn codex_run(ts: i64, id: Option<&str>) -> UsageEvent {
+    RunUsage {
+        provider: "codex".into(),
+        account_id: "a".into(),
+        model: "gpt-5".into(),
+        task_class: RunClass::Bot,
+        ..run_usage("s", ts, id)
+    }
+    .into_event()
+}
+
+#[test]
+fn reconciliation_pairs_equal_deltas_once_in_each_order() {
+    let logs = [codex_delta(0, "a"), codex_delta(1, "a")];
+    assert_ne!(logs[0].dedupe_key, logs[1].dedupe_key);
+    for identified in [true, false] {
+        let runs = [
+            codex_run(logs[0].ts, identified.then_some("codex:s:150")),
+            codex_run(logs[1].ts, identified.then_some("codex:s:300")),
+        ];
+        // Each prefix also exercises the uneven cases (one run and two logs, or vice versa).
+        for order in ["RLLR", "LRRL", "RRLL", "LLRR", "RLRL", "LRLR"] {
+            let path = tmp("equal-deltas").join("usage.db");
+            let mut seen = Vec::new();
+            let (mut r, mut l) = (0, 0);
+            for feed in order.chars() {
+                let event = if feed == 'R' {
+                    r += 1;
+                    &runs[r - 1]
+                } else {
+                    l += 1;
+                    &logs[l - 1]
+                };
+                let u = Usage::open(&path, UTC()).unwrap();
+                u.insert(event).unwrap();
+                seen.push(event);
+                drop(u);
+                let u = Usage::open(&path, UTC()).unwrap();
+                for replay in seen.iter().rev() {
+                    assert!(!u.insert(replay).unwrap(), "{order} {replay:?}");
+                }
+                let rows = u.events(0, None).unwrap();
+                assert_eq!(
+                    u.series(1, logs[1].ts, None).unwrap()[0].tokens,
+                    r.max(l) as u64 * 150,
+                    "{order} after {r} runs and {l} logs, identified {identified}"
+                );
+                assert_eq!(rows.len(), r.max(l));
+                assert_eq!(
+                    rows.iter()
+                        .filter(|e| e.task_class == RunClass::Bot)
+                        .count(),
+                    r
+                );
+                if identified {
+                    for run in &runs[..r] {
+                        assert!(rows.iter().any(|e| e.request_id == run.request_id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reconciliation_exact_pair_cannot_absorb_another_delta_or_run() {
+    let delta = codex_delta(0, "a");
+    let mut log = delta.clone();
+    log.request_id = "codex:s:150".into();
+    log.dedupe_key.clone_from(&log.request_id);
+    let run = codex_run(log.ts, Some(&log.request_id));
+    for pair in [[&run, &log], [&log, &run]] {
+        let path = tmp("exact-pair").join("usage.db");
+        let u = Usage::open(&path, UTC()).unwrap();
+        assert!(u.insert(pair[0]).unwrap());
+        assert!(!u.insert(pair[1]).unwrap());
+        drop(u);
+        let u = Usage::open(&path, UTC()).unwrap();
+        let other = if pair[0].source == Source::Run {
+            delta.clone()
+        } else {
+            codex_run(log.ts + 1000, None)
+        };
+        assert!(u.insert(&other).unwrap());
+        for replay in [pair[1], pair[0], &other] {
+            assert!(!u.insert(replay).unwrap());
+        }
+        assert!(u.insert(&codex_delta(0, "b")).unwrap());
+        let mut different = codex_run(log.ts, Some(&log.request_id));
+        different.provider = "claude".into();
+        different.dedupe_key = "run:claude:a:codex:s:150".into();
+        assert!(u.insert(&different).unwrap());
+        assert_eq!(u.series(1, log.ts, None).unwrap()[0].tokens, 600);
+    }
+}
