@@ -686,6 +686,9 @@ Main `default_model`, which joins the device log and keeps no effort or speed. E
   `--settings` (never a friend's run, never written to the person's settings), Codex `serviceTier: <id>` on `thread/start`
   and `thread/resume`. No CLI sees the ask as an argument. No pick, no ask: the CLI's own default, at no extra cost. A turn
   on a linked computer runs that computer's own picks.
+- A Pilot's own turn (a DM, an @-mention, an aside, a Home ticket, an automation) is such a chat turn: it runs on the
+  Pilot's model and takes the pick for that provider and model; a Pilot has no speed of its own. A Pilot's turn in a
+  group chat (`team.rs`, `open_member`) carries no ask and runs at the CLI's default, as do a review and the namer.
 - `v2_send_prompt`: a new thread whose `model` is blank starts on the default's provider and model, at its effort when
   `effort` is blank too; with no default kept the agent is picked as before. A blank `effort` with a named model runs at
   the one last remembered for it. An open thread naming no model keeps its own.

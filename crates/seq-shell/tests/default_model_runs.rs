@@ -232,3 +232,59 @@ async fn a_picked_speed_runs_that_models_turns_and_no_other() {
     assert!(api.v2_model_defaults().unwrap().speeds.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A Pilot's own turn (a DM, an @-mention, an automation) runs on the Pilot's model, so it takes the speed picked for
+/// that model on this computer: Ada on Opus runs fast, Bo on Sonnet (nothing picked) at the CLI's default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pilots_own_turn_runs_at_the_speed_picked_for_its_model() {
+    let dir = scratch("seq-speed-pilot");
+    discovered(&dir, true);
+    let (_live, api) = boot(&dir);
+    api.v2_set_model_speed("claude".into(), "opus".into(), "fast".into())
+        .unwrap();
+    for (id, model, want) in [("ada", "opus", Some(json!(true))), ("bo", "sonnet", None)] {
+        let t = {
+            let s = api.store.lock().unwrap();
+            let mate: sequence_core::teammates::Teammate = serde_json::from_value(
+                json!({ "id": id, "name": id, "agent": "claude", "model": model }),
+            )
+            .unwrap();
+            s.put_teammate(&mate).unwrap();
+            let folder = crate::context_handoff::project(&dir);
+            s.create_thread_as(id, "claude", None, "chat", Some(&folder))
+                .unwrap()
+        };
+        let turn = seq_shell::Turn {
+            thread_id: t,
+            prompt: "fix the alpha test".into(),
+            agent: "claude".into(),
+            mode: sequence_core::approval::Mode::Skip,
+            model: None,
+            effort: None,
+            project: Some(crate::context_handoff::project(&dir)),
+            unattended: false,
+            role: None,
+            peer: false,
+            device: false,
+            teammate: Some(id.into()),
+            class: seq_usage::RunClass::ChatTurn,
+        };
+        seq_shell::start_turn(&api, turn, std::sync::Arc::new(|_| false), None)
+            .await
+            .unwrap();
+        wait_for("the Pilot's turn to end", || {
+            (api.store.lock().unwrap().thread(t).unwrap()).is_some_and(|t| {
+                !sequence_core::threadstatus::ThreadStatus::parse(&t.status)
+                    .is_some_and(sequence_core::threadstatus::ThreadStatus::is_working)
+            })
+        })
+        .await;
+        assert_eq!(
+            last_model(&dir).as_deref(),
+            Some(model),
+            "{id} runs its own model"
+        );
+        assert_eq!(last_fast(&dir), (want, false), "{id} on {model}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
