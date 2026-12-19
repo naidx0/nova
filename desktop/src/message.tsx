@@ -1058,12 +1058,12 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   // the words around it stay in the open.
   const visuals: TurnVisual[] = [];
   const drawn = new Set<number>();
-  let runsSoFar = 0,
-    lastAuthor: string | undefined;
+  const starts: number[] = [];
+  let lastAuthor: string | undefined;
   for (const [i, m] of rows.entries()) {
     if (m.kind === "text" && m.role !== "user") {
       const author = m.author ?? m.role;
-      if (!(runsSoFar && author === lastAuthor)) runsSoFar++;
+      if (!starts.length || author !== lastAuthor) starts.push(i);
       lastAuthor = author;
       continue;
     }
@@ -1073,36 +1073,35 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     if (event?.type !== "widget") continue;
     const data = event.kind === "inline" ? inlineData(event.data) : previewRef(m.id, event.kind, event.data);
     if (!data) continue;
-    visuals.push({ at: runsSoFar, key: "w" + m.id, data });
+    visuals.push({ at: starts.length, key: "w" + m.id, data });
     drawn.add(i);
   }
+  // Ignore cleanup after the last spoken run. Its answer may span several parts around previews.
+  const words = runs.map(withoutDirectives);
+  const answer = active ? rows.length : starts[words.findLastIndex((r) => r.trim())] ?? rows.length;
   let end = -1;
-  if (!channel) rows.forEach((m, i) => work(m) && !drawn.has(i + 1) && (end = i));
+  if (!channel) rows.forEach((m, i) => {
+    if (i < answer && work(m) && !drawn.has(i + 1)) end = i;
+  });
   const log: StepInput[] = [];
-  // Runs read in the log; a run that draws a visual in its own words stays in the open.
   const folded = new Set<number>();
-  let run = -1,
-    lastSaid: [number, number] | undefined;
+  let run = 0;
+  // The live log renders before visuals. Keep subsequent words below the first visual until the turn ends.
+  let firstVisual = visuals[0]?.at ?? Infinity;
   rows.forEach((m, i) => {
-    const prior = rows[i - 1];
-    if (m.kind === "text" && m.role !== "user") {
-      if (prior?.kind === "text" && prior.role !== "user" && (prior.author ?? prior.role) === (m.author ?? m.role)) return;
-      run++;
-      if (i > end || visualFence.test(runs[run] ?? "")) return;
-      folded.add(run);
-      const said = withoutDirectives(runs[run] ?? "");
-      if (said.trim()) lastSaid = [log.push({ text: said, said: true }) - 1, run];
+    if (i === starts[run]) {
+      const at = run++;
+      if (visualFence.test(runs[at])) firstVisual = Math.min(firstVisual, at);
+      else if (i < end && (!active || at < firstVisual)) {
+        folded.add(at);
+        if (words[at].trim()) log.push({ text: words[at], said: true });
+      }
     } else if (work(m)) {
       const text = storedText(m);
       if (text) log.push(stepInput(m, text));
     }
   });
-  // A cleanup step can follow the answer even when an earlier visual is already visible.
-  if (!active && lastSaid && !runs.slice(lastSaid[1] + 1).some((r) => withoutDirectives(r).trim())) {
-    log.splice(lastSaid[0], 1);
-    folded.delete(lastSaid[1]);
-  }
-  const reply = runs.flatMap((r, i) => (folded.has(i) ? [] : [withoutDirectives(r)]));
+  const reply = words.filter((_, i) => !folded.has(i));
   // A visual drawn among folded runs sits before the first run still in the open.
   for (const v of visuals) v.at = runs.slice(0, v.at).filter((_, i) => !folded.has(i)).length;
   return { rows, log, reply, visuals };
