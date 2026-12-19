@@ -14,10 +14,12 @@ export function useOwnerFolder(thread: string | undefined, owner: ConnectMachine
       return;
     }
     let live = true;
+    // Connect sends fresh machine rows every 30 s. Failed admission checks can stop those updates entirely.
+    const expiry = window.setTimeout(() => { live = false; set(undefined); }, 60_000);
     void rpc("owner_folder", { thread, machine_key: owner.key }).then(path => {
       if (live) set(path ? { thread, owner, path } : undefined);
     }, () => { if (live) set(undefined); });
-    return () => { live = false; };
+    return () => { live = false; window.clearTimeout(expiry); };
   }, [thread, owner, online]);
   return online && reply && reply.thread === thread && reply.owner === owner ? reply.path : undefined;
 }

@@ -5975,7 +5975,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 
 | Desktop RPC | Params | Result |
 |---|---|---|
-| `owner_folder` | `{thread,machine_key}`, local copy id and expected owner key (a mismatch returns null) | The owner’s exact folder for display only, or null for local, unknown, absent, refused or offline. Only the open copy asks, by owner machine key and `Store::thread_uid`, never the row’s room uid. Never a project, local link root or system action. |
+| `owner_folder` | `{thread,machine_key}`, local copy id and expected owner key (a mismatch returns null) | The owner’s exact folder for display only, or null for local, unknown, absent, refused or offline. Only the open copy asks, by owner machine key and `Store::thread_uid`, never the row’s room uid. The desktop drops the path and ignores late replies after 60 seconds without a new owner refresh. Never a project, local link root or system action. |
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `output_handler_roots` | `{}` | Paths excluded from Open With, including projects, thread folders, worktrees and Nova stores. |
 | `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. Complete pathless documents get a private read-only copy beside the store and `stored: true`. If the copy changes, a new folder keeps the original without overwriting edits. |
