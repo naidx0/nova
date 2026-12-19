@@ -851,6 +851,7 @@ impl Api {
                 stop,
             }),
             false,
+            None,
         )
         .await?;
         reservation.launched();
@@ -1005,8 +1006,16 @@ pub(crate) async fn start_bound_turn(
         picked,
         None,
         false,
+        None,
     )
     .await
+}
+
+/// A desktop queue claim owns its stop handle until the turn takes it over.
+pub(crate) struct ClaimedTurn<'a> {
+    pub run_id: String,
+    pub stop: oneshot::Receiver<()>,
+    pub reservation: &'a mut sequence_core::runs::StartReservation,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1022,6 +1031,7 @@ pub(crate) async fn start_checked_turn(
     picked: Option<dm::Picked>,
     mut launch: Option<Continuation>,
     direct: bool,
+    claim: Option<ClaimedTurn<'_>>,
 ) -> R<()> {
     let turn_started = seq_accounts::now_ms();
     let who = source.author();
@@ -1332,7 +1342,11 @@ pub(crate) async fn start_checked_turn(
                 .into_owned(),
         );
     }
-    let run_id = supplied_run_id.unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let run_id = claim
+        .as_ref()
+        .map(|c| c.run_id.clone())
+        .or(supplied_run_id)
+        .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1504,6 +1518,9 @@ pub(crate) async fn start_checked_turn(
         effort: effort.clone(),
     };
     let mut continuation = None;
+    let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
+    let chat = app.live.get().cloned().zip(path_of(&agent));
+    let mut starting = None;
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
         if let Some(c) = resume {
@@ -1691,6 +1708,25 @@ pub(crate) async fn start_checked_turn(
         let on = launch.is_none()
             && s.failover_enabled(&project_key(project.clone()))
                 .unwrap_or(false);
+        // Publish the stop handle with the running status, before the version probe can yield.
+        if let Some((lv, _)) = chat
+            .as_ref()
+            .filter(|_| seq_providers::chat_runnable(&agent))
+        {
+            let stop = match (launch, claim) {
+                (Some(c), _) => (c.stop, Some(c.account)),
+                (_, Some(c)) => {
+                    c.reservation.launched();
+                    (c.stop, None)
+                }
+                (None, None) => {
+                    let (tx, rx) = oneshot::channel();
+                    app.runs.register(&run_id, thread_id, tx);
+                    (rx, None)
+                }
+            };
+            starting = Some((stop, lv.turn_tail(thread_id, &run_id)));
+        }
         // The workbench's "what this turn was given" is a convenience: if it cannot be stored the turn still runs.
         record_recall_best_effort(&s, thread_id, &recall.rows());
         // A memory source with "Also save" on gets the notes written since the last turn, in the background.
@@ -1754,7 +1790,6 @@ pub(crate) async fn start_checked_turn(
         fresh_prompt.push_str(&p.block);
     }
     let settlement_project = if peer { None } else { work.clone() };
-    let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
     // Use the same advertised effort IDs as the picker.
     let extra = model.as_deref().map_or_else(Vec::new, |m| {
         let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
@@ -1763,8 +1798,8 @@ pub(crate) async fn start_checked_turn(
             .unwrap_or_default()
     });
     // Real CLIs (Claude, Codex, and the ACP agents Sequence can start): provider sessions + harness MCP.
-    if let (Some(lv), Some(prog)) = (app.live.get().cloned(), path_of(&agent)) {
-        if seq_providers::chat_runnable(&agent) {
+    if let Some((lv, prog)) = chat {
+        if let Some(((mut krx, expected), tail)) = starting {
             let mut extra = extra;
             // A DM can resolve to a Pilot even when the sender supplied no teammate.
             if let Some(m) = model
@@ -1786,15 +1821,6 @@ pub(crate) async fn start_checked_turn(
             let active = live::ACTIVE.begin(&agent);
             // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
-            // Registered before the CLI opens, so a Stop reaches a turn still queued for the machine-wide slot.
-            let (mut krx, expected) = match launch {
-                Some(c) => (c.stop, Some(c.account)),
-                None => {
-                    let (ktx, krx) = oneshot::channel();
-                    app.runs.register(&run_id, thread_id, ktx);
-                    (krx, None)
-                }
-            };
             bind_stop(&run_id);
             let opened = match lv
                 .open_chat_stoppable(
@@ -2098,7 +2124,6 @@ pub(crate) async fn start_checked_turn(
             // Peer turns do not own the remote project's filesystem. Their claims can be
             // summarized, but local settle commands must never run against this machine's root.
             let runs = app.runs.clone();
-            let tail = lv.turn_tail(thread_id, &run_id);
             crate::rt::spawn(async move {
                 let run_guard = run_guard;
                 let id = run_id.clone();

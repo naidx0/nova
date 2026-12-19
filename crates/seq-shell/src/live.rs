@@ -361,7 +361,8 @@ pub struct Live {
     /// The runs of each thread's chat turns whose task has not yet written what the thread's next turn reads
     /// ([`Live::turn_tail`]); `tails_done` wakes the turns waiting for them.
     tails: Mutex<HashMap<i64, Vec<String>>>,
-    tails_done: Notify,
+    pub(crate) tails_done: Notify,
+    pub(crate) steers: Mutex<crate::v2_bridge::Steers>,
     /// A "Switch now" from the limit card, by thread: the agent it moves to, the account that agent was checked on, the
     /// binding's token and when it was made. The thread's next open of that agent runs on that account or not at all, as
     /// a take-over does; a binding older than [`SWITCH_BINDING_TTL`] has lapsed.
@@ -703,6 +704,14 @@ impl Live {
         found
     }
 
+    /// A desktop steer can interrupt only the single chat turn it saw running.
+    pub(crate) fn steer_target(&self, thread: i64) -> Option<String> {
+        match self.tails.guard().get(&thread)?.as_slice() {
+            [run] => Some(run.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn activate_run(&self, run_id: &str, thread_id: i64) -> bool {
         self.runs.guard().insert(run_id.into(), thread_id);
         self.notify_alwayson();
@@ -932,6 +941,7 @@ impl Live {
             resume_wake: Arc::new(Notify::new()),
             tails: Mutex::default(),
             tails_done: Notify::new(),
+            steers: Mutex::default(),
             switch_checked: Mutex::default(),
             pr_wake: Arc::new(Notify::new()),
             pr_merges: Mutex::default(),
@@ -1052,6 +1062,13 @@ impl Live {
         // opens reuse the existing fence and stay owned by their parent turn.
         let fresh_run = self.activate_run(run_id, thread_id);
         let open_guard = fresh_run.then(|| self.run_guard(run_id));
+        // Even a Stop during the version probe must revoke the run's policy and project.
+        if stop
+            .as_deref_mut()
+            .is_some_and(|rx| !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)))
+        {
+            return Err(OPEN_STOPPED.into());
+        }
         self.require_provider(agent)?;
         // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
         // thread's own chat runs and their take-overs; a Pilot's member run keeps its own, and a friend's run its

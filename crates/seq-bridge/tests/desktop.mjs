@@ -707,6 +707,130 @@ test("identical vendor questions take reverse replies, cancellation and a typed 
   assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
 });
 
+// Chat naming also runs the fake CLI and includes the original request in its input.
+function turnPrompts(env) {
+  return existsSync(env.FAKE_PROMPT_LOG)
+    ? readFileSync(env.FAKE_PROMPT_LOG, "utf8").trim().split("\n").filter(Boolean)
+      .map(line => JSON.parse(line).text).filter(text => !text.startsWith("Name this chat"))
+    : [];
+}
+
+test("rapid steers survive a long first follow-up in submission order", { timeout: 60000 }, async (t) => {
+  const { call, project, env } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const received = () => turnPrompts(env);
+  const waitFor = async (count) => {
+    for (let i = 0; i < 150 && received().length < count; i++) await delay(50);
+    assert.equal(received().length, count);
+  };
+  const thread = await send("STREAM 50 40");
+  await waitFor(1);
+  const release = join(project, "release");
+  const start = Date.now();
+  for (const label of ["first steer", "second steer"]) {
+    await send(`${label}\nSTREAM 500 100 UNTIL ${release}`, thread);
+  }
+  await waitFor(2);
+  t.diagnostic(`first follow-up reached stdin after ${Date.now() - start} ms`);
+  // Hold whichever steer won past the former 600 retries at 50 ms each.
+  await delay(35000);
+  writeFileSync(release, "");
+  await waitFor(3);
+  t.diagnostic(`second follow-up reached stdin after ${Date.now() - start} ms`);
+  assert.match(received()[1], /first steer/);
+  assert.match(received()[2], /second steer/);
+  assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), []);
+});
+
+async function blockedVersionProbe(t) {
+  const { call, project, env, events } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const cli = join(env.SEQUENCE_DEBUG_PROFILE, "bin", "claude");
+  const probe = join(project, "probing");
+  const release = join(project, "release");
+  renameSync(cli, cli + "-fake");
+  writeFileSync(cli, `#!/bin/sh
+if [ "$1" = --version ]; then
+  touch "${probe}"
+  while [ ! -f "${release}" ]; do sleep 0.02; done
+fi
+exec "${cli}-fake" "$@"
+`, { mode: 0o755 });
+  const thread = await send("STREAM 60 50");
+  for (let i = 0; i < 100 && !existsSync(probe); i++) await delay(20);
+  assert.ok(existsSync(probe));
+  assert.equal((await call("thread", { thread })).row.status, "running");
+  return { call, env, events, send, thread, release };
+}
+
+test("explicit Stop during the version probe cancels pending desktop steers", { timeout: 20000, skip: process.platform === "win32" }, async (t) => {
+  const { call, env, events, send, thread, release } = await blockedVersionProbe(t);
+  await send("do not run this", thread);
+  await send("draft", thread);
+  await send("remove", thread);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  const [, edited, removed] = await queue();
+  await call("queue_edit", { id: edited.id, text: "keep my edit" });
+  await call("queue_remove", { id: removed.id });
+  await call("stop", { thread });
+  writeFileSync(release, "");
+  const stopped = () => events.some(e => e.topic === "thread://event" && String(e.payload?.thread_id) === thread
+    && e.payload.event?.termination === "stopped");
+  for (let i = 0; i < 100 && !stopped(); i++) await delay(50);
+  assert.ok(stopped());
+  // Allow the worker to wake both on settlement and on its fallback timer.
+  await delay(1000);
+  assert.deepEqual(turnPrompts(env), []);
+  assert.deepEqual((await queue()).map(q => [q.id, q.text]), [[edited.id, "keep my edit"]]);
+});
+
+test("explicit Stop with a queued follow-up leaves the other thread running", { timeout: 30000 }, async (t) => {
+  const { call, project, env } = await chosenSession(t);
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const send = (text, thread_id) => call("send", {
+    project, provider: "claude", model: model.id, effort: model.recommended || "", text, thread_id,
+  });
+  const release = join(project, "release");
+  const thread = await send("first thread\nSTREAM 100 50 UNTIL " + release);
+  const other = await send("other thread\nSTREAM 100 50 UNTIL " + release);
+  for (let i = 0; i < 150 && turnPrompts(env).length < 2; i++) await delay(50);
+  assert.equal(turnPrompts(env).length, 2);
+  await send("cancel this steer", thread);
+  await send("keep this steer", other);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  assert.equal((await queue()).length, 1);
+  await call("stop", { thread });
+  writeFileSync(release, "");
+  for (let i = 0; i < 150 && !turnPrompts(env).some(p => p.includes("keep this steer")); i++) await delay(50);
+  assert.match(turnPrompts(env).join("\n"), /keep this steer/);
+  await delay(500);
+  assert.equal(turnPrompts(env).length, 3);
+  assert.deepEqual(await queue(), []);
+});
+
+test("a steer during the version probe stops only the starting turn", { timeout: 20000, skip: process.platform === "win32" }, async (t) => {
+  const { call, env, send, thread, release } = await blockedVersionProbe(t);
+  const start = Date.now();
+  await send("discard this edit", thread);
+  await send("cancel this row", thread);
+  const queue = () => call("queue_list", { thread_id: Number(thread) });
+  const [edited, removed] = await queue();
+  await call("queue_edit", { id: edited.id, text: "leave this queued" });
+  await call("queue_remove", { id: removed.id });
+  await send("use the blue button", thread);
+  writeFileSync(release, "");
+  for (let i = 0; i < 150 && !turnPrompts(env).length; i++) await delay(50);
+  t.diagnostic(`first stdin after steer in ${Date.now() - start} ms`);
+  assert.match(turnPrompts(env)[0], /use the blue button/);
+  assert.deepEqual((await queue()).map(q => [q.id, q.text]), [[edited.id, "leave this queued"]]);
+});
+
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
   const { call, project, env } = await chosenSession(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
