@@ -125,6 +125,47 @@ test("a copy shows only the owner's folder as text and drops it offline", async 
   expect(window.nova.call).not.toHaveBeenCalled();
 });
 
+test("Files shows only the current owner's dev action count and never guesses zero", async () => {
+  const { FileRefresh, Host } = await import("../src/message_base");
+  const { useOwnerFolder } = await import("../src/connect");
+  const stale = Promise.withResolvers();
+  const counts = [1, stale.promise, 0, null, 2];
+  window.nova.call.mockImplementation(async op => op === "owner_folder" ? "/app" : counts.shift());
+  function Copy({ machine, online }) {
+    const folder = useOwnerFolder("77", machine, online);
+    return <Host.Provider value={{ thread: "77", online, folder, owner: machine.key }}>
+      <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={0} changes={[]} select={() => {}} hidden={false} />
+    </Host.Provider>;
+  }
+  let machine;
+  const show = async (owner, rev, online = true) => {
+    const render = () => act(async () => root.render(<FileRefresh.Provider value={rev}>
+      <Copy machine={machine} online={online} />
+    </FileRefresh.Provider>));
+    // Refresh advances the file revision before Connect returns a new machine and rechecks its folder.
+    if (machine && machine.key === owner && online) await render();
+    machine = { key: owner };
+    await render();
+  };
+  await show("studio", 1);
+  expect(host.textContent).toContain("1 dev action running");
+  expect(window.nova.call).toHaveBeenCalledWith("owner_dev_actions", { thread: "77", machine_key: "studio", folder: "/app" });
+  await show("studio", 2);
+  expect(host.textContent).not.toContain("1 dev action running");
+  await show("desk", 3);
+  await act(async () => stale.resolve(9));
+  expect(host.textContent).toContain("No dev actions running");
+  await show("desk", 4);
+  expect(host.textContent).toContain("Dev actions unavailable");
+  await show("desk", 5);
+  expect(host.textContent).toContain("2 dev actions running");
+  await show("desk", 6, false);
+  expect(host.textContent).not.toContain("dev action");
+  expect(window.nova.call.mock.calls.filter(([op]) => op === "owner_dev_actions")).toHaveLength(5);
+  expect(window.nova.call.mock.calls.filter(([op]) => op === "owner_folder")).toHaveLength(5);
+  expect(window.nova.call).toHaveBeenCalledTimes(10);
+});
+
 test("only the open copy asks and a late answer cannot cross an unlink or a switch", async () => {
   const { useOwnerFolder } = await import("../src/connect");
   const replies = [];

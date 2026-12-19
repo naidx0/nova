@@ -402,6 +402,9 @@ fn start_peers_inner(
         if connect {
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
         }
+        if !matches!(mode, PeerMode::Headless) {
+            seq_shell::peers::connect::report_dev_actions(&p, crate::actions::running_dev_actions);
+        }
         if live.peers.set(p.clone()).is_ok() {
             match mode {
                 PeerMode::Headless => seq_shell::peers::commands::offer_detected_agents(live, &p),

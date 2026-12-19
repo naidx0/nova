@@ -29,9 +29,17 @@ const PREVIEWS_FRESH: Duration = Duration::from_secs(5);
 const PART: usize = 128 * 1024;
 const MAX_PARTS: usize = 64;
 
+type DevActions = fn(&std::path::Path) -> Option<usize>;
+
+/// The desktop supplies only a count. No command, output or process handle crosses the link.
+pub fn report_dev_actions(peers: &Peers, count: DevActions) {
+    let _ = peers.connect.dev_actions.set(count);
+}
+
 #[derive(Default)]
 pub(crate) struct Connect {
     state: Mutex<State>,
+    dev_actions: std::sync::OnceLock<DevActions>,
 }
 
 #[derive(Default)]
@@ -186,6 +194,20 @@ impl Connect {
     ) -> R<Value> {
         self.check(peers, from)?;
         super::check_remote_method(method)?;
+        if method == "connect.thread_dev_actions" {
+            use sequence_core::envapi::thread;
+            let uid = args["thread"].as_str().ok_or("Missing thread")?;
+            let folder =
+                thread::thread_folder(&*store.lock().map_err(e)?, uid).map_err(|e| e.message)?;
+            let Some(path) = thread::display_folder(&folder) else {
+                return Ok(Value::Null);
+            };
+            let Some(running) = self.dev_actions.get().and_then(|count| count(&folder)) else {
+                return Ok(Value::Null);
+            };
+            self.check(peers, from)?;
+            return Ok(json!({"folder":path, "running":running}));
+        }
         let attachments = self.state.lock().map_err(e)?.attachments.clone();
         if let Some(read) = super::thread_files::answer(store, attachments.as_deref(), method, args)
         {

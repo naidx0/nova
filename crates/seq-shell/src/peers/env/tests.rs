@@ -1700,6 +1700,50 @@ fn studio_thread_copied(laptop: &Pc, studio: &Pc) -> i64 {
 }
 
 #[test]
+fn linked_dev_actions_require_admission_and_a_reporting_host() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let copy = studio_thread_copied(&laptop, &studio);
+    let _there = start(&studio);
+    let here = start(&laptop);
+    let api = api_of(&laptop);
+    let host = crate::peers::thread_files::host_of(&api, copy)
+        .unwrap()
+        .unwrap();
+    laptop.peers.connect.update(&[studio.key]);
+    let read = || {
+        here.call(
+            studio.key,
+            "connect.thread_dev_actions",
+            json!({"thread":host.uid}),
+            WAIT,
+        )
+    };
+    assert!(read().unwrap_err().message.contains("admitted"));
+    studio.peers.connect.update(&[laptop.key]);
+    // A headless owner has no desktop action registry. Unknown must not look idle.
+    assert_eq!(read().unwrap(), Value::Null);
+    crate::peers::connect::report_dev_actions(&studio.peers, |_| Some(2));
+    let count = |key: &str, path: &str| {
+        crate::peers::thread_files::owner_dev_actions(&api, copy, key, path)
+    };
+    let key = studio.key.to_hex();
+    assert_eq!(
+        read().unwrap(),
+        json!({"folder":s(&studio.app),"running":2})
+    );
+    assert_eq!(count(&key, &s(&studio.app)), Some(2));
+    assert_eq!(count(&key, &s(&laptop.app)), None);
+    assert_eq!(count(&laptop.key.to_hex(), &s(&studio.app)), None);
+    studio.peers.connect.update(&[]);
+    assert_eq!(count(&key, &s(&studio.app)), None);
+    studio.peers.connect.update(&[laptop.key]);
+    laptop.peers.connect.update(&[]);
+    assert_eq!(count(&key, &s(&studio.app)), None);
+}
+
+#[test]
 fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     use crate::peers::thread_files::{self as files, HOST_OFFLINE, NOT_LOCAL};
     let net = MemNetwork::new();
@@ -1761,6 +1805,10 @@ fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     assert!(preview(copy, writer.key).is_err());
     assert!(preview(copy, studio.key).is_err());
     assert_eq!(files::owner_folder(&api, copy, &writer.key.to_hex()), None);
+    assert_eq!(
+        files::owner_dev_actions(&api, copy, &writer.key.to_hex(), &s(&studio.app)),
+        None
+    );
     assert_eq!(other.served.load(SeqCst), before);
     assert_eq!(files::host_of(&api, copy).unwrap_err(), HOST_OFFLINE);
 

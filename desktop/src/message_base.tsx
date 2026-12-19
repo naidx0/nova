@@ -86,7 +86,7 @@ export const ProjectFiles = createContext<ProjectFileList | null>(null);
 export const FileRefresh = createContext(0);
 // The open thread when another computer runs it: what its turns made comes from there (`thread_file`), never from a
 // file of the same name on this computer. `online`: that computer is linked now.
-export type ThreadHost = { thread: string; online: boolean; folder?: string };
+export type ThreadHost = { thread: string; online: boolean; folder?: string; owner?: string };
 export const Host = createContext<ThreadHost | null | undefined>(null);
 // At the top of a thread another computer runs while that computer cannot be reached: what it shows may be behind.
 export function OfflineBanner({ host }: { host?: ThreadHost | null }) {
