@@ -4502,9 +4502,10 @@ fires `Change::Goal`, as every goal write does.
 
 ### Next-turn queue (`sequence_core::turnqueue`; 103 "Queued for next turn")
 
-What the person writes while a thread runs, kept in `turn_queue` (schema 36), so it survives a restart and every window
-sees one queue. It keeps the rule of the window's own queue (`app/ui/src/turnqueue.ts`, unchanged and still used by the
-current UI): nothing is taken while the thread runs. A paused goal holds it too.
+Messages queued during a turn live in `turn_queue` and survive a restart. All windows see the same queue.
+From schema 59, removing or sending a prompt retires its id. A delayed action on that id cannot affect a later
+prompt, even one with identical text. Existing rows keep their ids, requesters and order during the upgrade.
+A running thread or a paused goal holds the queue.
 
 ```jsonc
 // QueueItem: { id, thread_id, text, order, who }   // order 1 is the next to send; text is trimmed, 1 to 20000 characters
