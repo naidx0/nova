@@ -41,6 +41,8 @@ before(async () => {
     ipcMain.handle("rpc", async (_, op, args) => {
       const threads = await engine;
       global.setupCalls?.push(op);
+      if (op === "settings" && global.waitSettings)
+        return new Promise(resolve => global.releaseSettings = () => resolve({}));
       if (op === "first_run") return { done: !!global.skipped };
       if (op === "first_run_set_done") { global.skipped = args.done; return null; }
       if (op === "history.batches") return global.batches || [];
@@ -111,7 +113,7 @@ before(async () => {
       if (op === "history.list" && global.longScan) return { items: Array.from({length:30}, (_, i) =>
         ({ key: "claude:"+i, file: String(i), path: "/studio/project-"+i, resolved: "/studio/project-"+i, at: 1000 })), more:false };
       if (op === "history.list") return { items: [{ key: "claude:a", file: "a", path: "/studio", resolved: "/studio", at: 1000 }], more: false };
-      if (op === "home") return { projects: global.fresh ? [] : [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
+      if (op === "home") return { projects: global.fresh ? [] : global.localProjects || [{ path: "/studio", name: "Studio" }, global.archivedImport].filter(Boolean), workbench: { threads: threads || [] },
         pilots: global.pilot ? [global.pilot] : [], spaces: [], channels: global.channels || [], pending: [] };
       if (op === "activity") return { status: [], outputs: {}, usage: {}, threads: [] };
       if (op === "dm") return { thread_id: "9" };
@@ -147,7 +149,7 @@ before(async () => {
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
-      if (op === "project_checkouts") return { projects: [{path: "/studio", name: "Studio", remote: global.origin || null}] };
+      if (op === "project_checkouts") return { projects: global.localProjects || [{path: "/studio", name: "Studio", remote: global.origin || null}] };
       if (op === "env_call" && args.command === "projects_list") {
         if (args.key !== "birch") return new Promise(() => {});
         return { projects: global.clones || [] };
@@ -1060,9 +1062,14 @@ test("one project uses the selected computer's matching checkout even with a slo
   await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
   assert.doesNotMatch(await setup.innerText(), /studio|checkout|other-project/i);
   // The fixture holds the first send so the in-flight state can be observed.
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
   await box.fill("first");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).nextSend);
   const sent = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(sent.machine, "birch");
   assert.equal(sent.project, "D:/Work/checkout");
@@ -1099,10 +1106,80 @@ test("one project offers each matching checkout and never offers an unrelated wo
   const bottom = await setup.evaluate(el => el.getBoundingClientRect().bottom);
   assert.ok(await menu.evaluate(el => el.getBoundingClientRect().top) >= bottom, "the menu leaves the heading and setup visible");
   await row.nth(1).click();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+  });
   await box.fill("first");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  await app.evaluate(() => (globalThis as any).nextSend);
   assert.equal(await app.evaluate(() => (globalThis as any).payload.project), "/work/second");
+});
+
+for (const change of ["computer", "project"]) {
+  test("a queued local draft requires a fresh Enter after changing " + change, async t => {
+    const { app, page, box, commit } = await open(t, "light");
+    await commit();
+    await app.evaluate(() => {
+      const engine = globalThis as any;
+      engine.waitSettings = true;
+      engine.skipped = true;
+      engine.localProjects = [
+        { name: "Studio", path: "/studio", remote: "github.com/team/atlas" },
+        { name: "Fork", path: "/fork", remote: "github.com/fork/atlas" },
+        { name: "Other", path: "/other", remote: "github.com/team/other" },
+      ];
+      engine.hosts = [{ key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] }];
+      engine.clones = [{ name: "work", remote: "github.com/team/atlas", path: "/work" }];
+      engine.catalog = { configured: ["claude"], providers: [
+        { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
+      ], defaults: {} };
+      engine.startEngine([]);
+    });
+    const setup = page.getByRole("group", { name: "Where it runs" });
+    await setup.getByText("atlas", { exact: true }).waitFor({ timeout: 3000 });
+    await app.evaluate(() => {
+      const engine = globalThis as any;
+      engine.nextSend = new Promise(resolve => engine.sendStarted = resolve);
+    });
+    await box.fill("first");
+    await box.press("Enter");
+    await setup.locator("button").nth(change === "computer" ? 1 : 0).click();
+    const target = change === "computer" ? "Birch" : "other";
+    await page.getByRole("button", { name: target, exact: true }).click({timeout: 3000});
+    await setup.getByText(target, { exact: true }).waitFor({ timeout: 3000 });
+    await app.evaluate(() => (globalThis as any).releaseSettings());
+    await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+    assert.equal(await box.inputValue(), "first");
+    assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+    await box.press("Enter");
+    await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+    await app.evaluate(() => (globalThis as any).nextSend);
+    const payload = await app.evaluate(() => (globalThis as any).payload);
+    assert.equal(payload.project, change === "computer" ? "/work" : "/other");
+  });
+}
+
+test("the project picker distinguishes local forks and duplicate checkouts", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.localProjects = [
+      { name: "Studio", path: "/studio", remote: "github.com/team/atlas" },
+      { name: "Fork", path: "/fork", remote: "github.com/fork/atlas" },
+      { name: "Work", path: "/work", remote: "github.com/team/atlas" },
+    ];
+    engine.startEngine([]);
+  });
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByText("atlas", { exact: true }).click({ timeout: 3000 });
+  const choices = page.locator('.menu[aria-label="Repository"] .item');
+  assert.deepEqual((await choices.allTextContents()).slice(0, 3), ["team/atlas/studio", "fork/atlas", "team/atlas/work"]);
+  await choices.nth(1).click();
+  await setup.getByTitle("/fork", { exact:true }).waitFor({ timeout: 3000 });
 });
 
 test("only a local picker can write a speed, including when a remote thread is offline", async t => {
