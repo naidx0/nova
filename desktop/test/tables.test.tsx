@@ -106,3 +106,11 @@ test("a heading containing a pipe is not a comparison table", () => {
   assert.match(html, /<h3>A \| B<\/h3>/);
   assert.equal(groups(html).length, 0, html);
 });
+
+test("a heading or list with a pipe after a table stays outside any comparison", () => {
+  for (const next of ["### Notes | References", "\n- Notes | References", "> Notes | References"]) {
+    const html = draw(decisions + "\n" + measurements + next);
+    assert.equal(html.match(/<table>/g)?.length, 2);
+    assert.equal(groups(html).length, 0, html);
+  }
+});

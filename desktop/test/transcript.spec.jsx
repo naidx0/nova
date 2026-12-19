@@ -313,6 +313,23 @@ test("a selection in cell two survives partial rows, then a table too long to gr
   selection.removeAllRanges();
 });
 
+test("a selection in a settled heading survives the table delimiter arriving", async () => {
+  const first = "## First\n\n| Item | Count |\n|---|---|\n| Pencils | 2 |";
+  const text = first + "\n\n## Second\n\n| Item | Cost |";
+  const render = (suffix, streaming) => act(async () => root.render(<Reply text={text + suffix} streaming={streaming} inline />));
+  await render("", true);
+  const heading = host.querySelectorAll("h2")[1];
+  const selection = window.getSelection();
+  selection.selectAllChildren(heading);
+  expect(selection.toString()).toBe("Second");
+  await render("\n|---|---|", true);
+  expect(selection.toString()).toBe("Second");
+  await render("\n|---|---|\n| Ink | 5 |", false);
+  expect(host.querySelectorAll(".mdTables h2")[1]).toBe(heading);
+  expect(selection.toString()).toBe("Second");
+  selection.removeAllRanges();
+});
+
 test("a streaming parser agrees with a fresh split at every partial line and after edits", () => {
   const parse = createBlockParser();
   const text = "# Head\n\nFirst\n\n- item\n\n1. next\n\n> quote\n\n| A | B |\n|---|---|\n|a|b|\n\n" +
