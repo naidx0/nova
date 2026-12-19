@@ -145,6 +145,11 @@ impl Slot {
         let inner = self.1.lock().unwrap().clone();
         *inner.dead.lock().unwrap() = Some(dead);
     }
+    /// A fork replaces the CLI at the same delegation depth, even after its old process exited.
+    pub async fn renew_for_fork(&self) -> bool {
+        let depth = self.1.lock().unwrap().depth;
+        self.renew(0, depth as u32).await
+    }
     /// Count this claim again after [`Slot::release`] (a dead session's CLI started anew: a fork), waiting for a slot at
     /// `depth` like [`AgentSlots::acquire`]; a claim still counted is left as it is. True when it was counted again.
     pub async fn renew(&self, thread: i64, depth: u32) -> bool {
