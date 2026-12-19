@@ -530,7 +530,7 @@ impl Api {
             let path = crate::control::project_dir(folder)?;
             sequence_core::runfolder::check(&path)?;
         }
-        let reg = Self::models_for(self.live.get().map(std::sync::Arc::as_ref));
+        let reg = Self::run_models_for(self.live.get().map(std::sync::Arc::as_ref));
         let t = {
             let s = self.store.lock().unwrap();
             let all = s.teammates().map_err(e)?;
@@ -850,7 +850,7 @@ impl Api {
         };
         // Auto asks the router outside the store's lock (item 4); none qualifies refuses before anything is made.
         let placed = crate::peers::commands::resolve_place(&lv, &t, placed, project.as_deref())?;
-        let reg = Self::models_for(Some(&lv));
+        let reg = Self::run_models_for(Some(&lv));
         let (t, on_device, run) = {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
             let on_device = placed

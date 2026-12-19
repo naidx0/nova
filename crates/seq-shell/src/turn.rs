@@ -1199,7 +1199,7 @@ pub(crate) async fn start_checked_turn(
     // A direct teammate turn runs on the teammate's own agent, model and effort, whatever the composer showed.
     let mate = match teammate.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         Some(id) => {
-            let reg = Api::models_for(app.live.get().map(Arc::as_ref));
+            let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
             Some(teammates::direct_turn_with(
                 &app.store.lock().unwrap(),
                 id,
@@ -1749,11 +1749,10 @@ pub(crate) async fn start_checked_turn(
     }
     let settlement_project = if peer { None } else { work.clone() };
     let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
-    // Use the same advertised effort IDs as the picker. Keep the built-in flags for unlisted agents.
+    // Use the same advertised effort IDs as the picker.
     let extra = model.as_deref().map_or_else(Vec::new, |m| {
-        let reg = Api::models_for(app.live.get().map(Arc::as_ref));
+        let reg = Api::run_models_for(app.live.get().map(Arc::as_ref));
         reg.provider(&agent)
-            .or_else(|| sequence_core::providers::registry().provider(&agent))
             .map(|p| p.args(m, effort.as_deref()))
             .unwrap_or_default()
     });

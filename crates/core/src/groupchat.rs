@@ -1482,7 +1482,6 @@ impl MemberModel {
 
     pub fn args_in(&self, reg: &crate::providers::Registry, agent: &str) -> Vec<String> {
         reg.provider(agent)
-            .or_else(|| crate::providers::registry().provider(agent))
             .map(|p| p.args(&self.model, self.effort.as_deref()))
             .unwrap_or_default()
     }

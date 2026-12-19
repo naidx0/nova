@@ -714,6 +714,11 @@ impl Api {
     }
 
     pub(crate) fn models_for(live: Option<&live::Live>) -> sequence_core::providers::Registry {
+        Self::run_models_for(live).shown()
+    }
+
+    // Existing Pilots can still run on internal providers absent from the picker.
+    pub(crate) fn run_models_for(live: Option<&live::Live>) -> sequence_core::providers::Registry {
         use sequence_core::sync::Mutex;
         use std::sync::OnceLock;
         type Stamp = Option<(std::time::SystemTime, u64)>;
@@ -741,8 +746,7 @@ impl Api {
             sequence_core::providers::registry(),
             &cache,
             &Default::default(),
-        )
-        .shown();
+        );
         if let Ok(mut guard) = slot.lock() {
             *guard = Some((path, stamp, reg.clone()));
         }
@@ -1693,7 +1697,7 @@ impl Api {
         }
         // Agents allowed (T76): a Pilot runs only where its sandbox lets it.
         if let Some(c) = &teammate {
-            let reg = Self::models_for(self.live.get().map(std::sync::Arc::as_ref));
+            let reg = Self::run_models_for(self.live.get().map(std::sync::Arc::as_ref));
             let mut direct = None;
             let placed = {
                 let found = {

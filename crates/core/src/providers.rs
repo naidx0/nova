@@ -599,7 +599,7 @@ impl Provider {
             return out;
         };
         let mut out = fill(&self.model_args, "{model}", &m.id);
-        if let Some(e) = effort.filter(|e| m.efforts.iter().any(|x| x == e)) {
+        if let Some(e) = effort.filter(|e| safe_model_id(e) && m.efforts.iter().any(|x| x == e)) {
             out.extend(fill(&self.effort_args, "{effort}", e));
         }
         out

@@ -1354,7 +1354,7 @@ impl Harness for AppHarness {
         }
         let asked_agent = !task.agent.trim().is_empty();
         // The models this computer's CLIs reported, read before any store lock.
-        let reg = crate::Api::models_for(Some(&live));
+        let reg = crate::Api::run_models_for(Some(&live));
         // No agent named (a Pilot on Codex got Claude Code): the caller's own agent, model and effort as
         // its turn was opened; a model named alone picks its own CLI.
         let own;
@@ -1812,7 +1812,7 @@ impl Harness for AppHarness {
             Ok(ask)
         })
         .await?;
-        let reg = crate::Api::models_for(Some(&live));
+        let reg = crate::Api::run_models_for(Some(&live));
         let (t, packed, resume_prompt, run, folder) = {
             let s = live.store.guard();
             let t =

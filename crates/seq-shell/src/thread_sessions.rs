@@ -52,7 +52,7 @@ impl Api {
             .filter(|d| !d.is_empty() && *d != sequence_core::sessions::RUNS_LOCAL)
         {
             None => {
-                let reg = Self::models_for(Some(&lv));
+                let reg = Self::run_models_for(Some(&lv));
                 let run = {
                     let s = self.store.lock().map_err(|e| e.to_string())?;
                     sequence_core::groupchat::spawn_run_in(&reg, &s, lead, agent, None)?

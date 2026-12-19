@@ -378,7 +378,7 @@ impl gc::MemberRunner for SessionRunner<'_> {
         }
         let chosen = turn_model(&self.api.store.lock().unwrap(), &self.chat, t);
         let extra = chosen
-            .map(|m| m.args_in(&Api::models_for(Some(&lv)), agent))
+            .map(|m| m.args_in(&Api::run_models_for(Some(&lv)), agent))
             .unwrap_or_default();
         let mate = crate::teammates::MateRun {
             teammate: t.id.clone(),

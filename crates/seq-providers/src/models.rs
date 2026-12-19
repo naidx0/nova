@@ -1280,6 +1280,11 @@ pub fn merged(base: &Registry, cache: &Cache, versions: &BTreeMap<String, String
             p.version = versions.get(&p.id).cloned();
             if let Some(e) = cache.providers.get(&p.id).filter(|e| !e.models.is_empty()) {
                 p.models = e.models.clone();
+                // Caches written before effort validation may contain internal driver markers.
+                for m in &mut p.models {
+                    m.efforts = effort_levels(std::mem::take(&mut m.efforts));
+                    m.recommended = m.recommended.take().filter(|id| m.efforts.contains(id));
+                }
                 p.source = "cli".into();
             }
             p

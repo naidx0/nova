@@ -381,7 +381,7 @@ impl Live {
             }
         }
         let extra = match (
-            Api::models_for(Some(self)).provider(agent),
+            Api::run_models_for(Some(self)).provider(agent),
             reviewer.model.as_deref(),
         ) {
             (Some(p), Some(m)) => p.args(m, reviewer.effort.as_deref()),

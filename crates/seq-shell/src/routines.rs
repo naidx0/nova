@@ -1715,7 +1715,7 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
                 return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
             }
         }
-        let reg = crate::Api::models_for(Some(live));
+        let reg = crate::Api::run_models_for(Some(live));
         let run = {
             let s = live.store.lock().map_err(|e| e.to_string())?;
             sequence_core::groupchat::spawn_run_in(&reg, &s, parent, &t.agent, Some(t))?

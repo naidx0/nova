@@ -688,7 +688,8 @@ Main `default_model`, which joins the device log and keeps no effort or speed. E
   this computer and follow-up messages to a local side thread. A local start with no model asked (`teammate_ask`, a
   lead's `delegate`, `agent_spawn`, a routine's Pilot run and a session started here) picks and checks its model and
   effort against the same list, so a Pilot saved on a discovered model, or on an effort only the CLI advertises,
-  launches as saved.
+  launches as saved. Internal providers remain available to saved Pilots but absent from the picker.
+  Cached effort IDs pass the same checks as newly discovered levels.
 - `v2_set_model_effort(provider, model, effort) -> ()`: remembers `effort` for that model, refused the same way.
 - `v2_set_model_speed(provider, model, speed, machine?, thread_id?) -> ()`: keeps `speed`, one of that model's `speeds` ids, for that model; a
   blank `speed` removes the pick (the CLI's own default). A model the provider does not offer is `<provider> offers no
