@@ -766,7 +766,7 @@ impl Api {
             .summary_run(thread_id)
             .ok_or("No agent is connected to write the summary.")?;
         if !roll_summary(
-            self.live.get().map(Arc::as_ref),
+            self.live.get().map(AsRef::as_ref),
             &self.store,
             thread_id,
             program,
