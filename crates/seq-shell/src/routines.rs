@@ -1710,6 +1710,17 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
             .hold_hours(),
     ) * 3_600_000;
     let started = place.and_then(|place| {
+        let auto = if place == sequence_core::sandboxes::AUTO {
+            let target = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
+            live.store
+                .lock()
+                .map_err(|e| e.to_string())?
+                .sandbox_allows_at(&t.id, &target)
+                .map_err(|e| e.message)?;
+            Some(target)
+        } else {
+            None
+        };
         let parent = home(live, t, r.project.as_deref())?;
         // A teammate on another computer: its routine's prompt runs there in the mode its owner set (ticket 311), and
         // its approvals come back here (docs/PEER-CHATS-PLAN.md 17d). Recorded above first, so a send that fails or
@@ -1724,15 +1735,11 @@ fn run_with(live: &Arc<Live>, t: &Teammate, why: &str, ask: Ask) -> Result<(), S
             )?;
             return Ok((parent, tid));
         }
-        // Auto (item 4): the router picks the computer for this run; none qualifies fails the run, never runs here.
-        if place == sequence_core::sandboxes::AUTO {
-            let p = crate::peers::commands::auto_place(live, t, r.project.as_deref())?;
-            if let Some(k) = p.strip_prefix("device:") {
-                if read_only {
-                    return Err(READ_ONLY_HERE.to_string());
-                }
-                return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
+        if let Some(k) = auto.as_deref().and_then(|p| p.strip_prefix("device:")) {
+            if read_only {
+                return Err(READ_ONLY_HERE.to_string());
             }
+            return Ok((parent, on_computer(live, parent, t, k, &r.prompt)?));
         }
         let reg = crate::Api::run_models_for(Some(live));
         let run = {
