@@ -153,6 +153,17 @@ test("a snapshot catching up with streaming keeps the same reply boundaries", ()
   assert.deepEqual(turnReply(rows, "OpeningPart"), turnReply(rows, ""));
 });
 
+test("partial snapshots and repeated steps never join or duplicate adjacent live answers", () => {
+  const text = (body: string) => ({ role: "agent", kind: "text", body });
+  const rows = [text("one"), { kind: "step" }, text("two"), { kind: "widget" }, text("three")];
+  for (let i = 0; i <= rows.length; i++) {
+    assert.deepEqual(turnReply(rows.slice(0, i), "onetwothree", [3, 6]), ["one", "two", "three"]);
+  }
+  assert.deepEqual(turnReply([text("o")], "onetwo", [3, 6]), ["one", "two"]);
+  assert.deepEqual(turnReply([], "one", [3]), ["one"]);
+  assert.deepEqual(turnReply([text("one")], "onetwo"), ["onetwo"]);
+});
+
 test("traces fold text deltas and leave the transport envelopes out", () => {
   const groups = traceGroups([
     { id: 7, role: "user", kind: "text", body: "Check it" },

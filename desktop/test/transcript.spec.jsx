@@ -668,6 +668,13 @@ test("more image blocks read from the host only when requested", async () => {
   expect(reads.at(-1)).toEqual({ thread: "7", path: "figure-8.png" });
 });
 
+test("live paragraphs stay separate before the first detail read", async () => {
+  await act(async () => root.render(<Transcript thread="7" messages={[]} working artifacts={[]} open={vi.fn()}
+    live="Checking.Done." breaks={[9]} />));
+  expect([...host.querySelectorAll("article")].map(a => a.textContent)).toEqual(["Checking.", "Done."]);
+  expect(host.querySelector("article.streaming").textContent).toBe("Done.");
+});
+
 test("only the last turn draws again while the composer and stream change", async () => {
   const render = thread(30);
   await render("first");
