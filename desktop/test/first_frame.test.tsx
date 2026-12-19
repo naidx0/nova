@@ -61,6 +61,28 @@ before(async () => {
       if (op === "history.import" && global.failImport) return new Promise((_, reject) => {
         global.completeImport = () => reject(Error("Cannot read transcript"));
       });
+      if (global.registry) {
+        const r = global.registry;
+        if (op === "connect.status") {
+          if (r.failed) throw Error("Cannot read account");
+          return { signed_in: false, bound: false, pending: [] };
+        }
+        if (op === "account_url") return { url: r.url, from: r.url ? "setting" : "none" };
+        if (op === "account_set_url") {
+          r.url = args.url;
+          if (r.slow) await new Promise(resolve => r.save = resolve);
+          return;
+        }
+        if (op === "connect.auth") {
+          if (r.offline) throw Error("Cannot reach the account server.");
+          return { auth: r.url ? r.auth : "unset" };
+        }
+        if (op === "connect.signin_start") {
+          r.starts.push(args.provider);
+          if (r.refuse) throw Error("Sign-in refused");
+          return { provider: "github", user_code: "ABCD-1234", interval: 60, expires_in: 900 };
+        }
+      }
       if (op === "connect.status" && global.paired) return {bound:true, pending:[]};
       if (op === "connect.machines" && global.paired) return [{key:"peer", name:"Other device", online:true, state:"Active"}];
       if (op === "history.import") return new Promise(resolve => global.completeImport = () => {
@@ -104,7 +126,7 @@ before(async () => {
       if (op === "changes") return [];
       if (op === "room.state") return { rooms: [], invites: [], notice: "Check invitation" };
       if (op === "files") return ["main.ts"];
-      if (op === "remote_jobs") return [];
+      if (op === "remote_jobs") return { jobs: [], available: false };
       if (op === "branch") return "main";
       if (op === "access") return null;
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
@@ -154,6 +176,70 @@ async function open(t: TestContext, theme: string) {
   };
   return { app, page, box, commit };
 }
+
+test("Connect retries a failed read and keeps one GitHub request through setup and a busy save", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: "https://id.example.test", auth: ["github"], offline: true, starts: [] };
+    engine.startEngine();
+  });
+  await commit();
+  const account = page.getByTitle("Account", { exact: true });
+  const menu = page.locator(".profileMenu");
+  const sign = page.locator(".connectSign");
+  const starts = () => app.evaluate(() => (globalThis as any).registry.starts);
+  await account.click();
+  await menu.getByText("Sign in", { exact: true }).click();
+  await sign.getByText(/Cannot reach the account server/).waitFor();
+  assert.equal(await sign.getByText(/Sign in with/).count(), 0);
+  await app.evaluate(() => { (globalThis as any).registry.offline = false; });
+  await sign.getByText("Retry").click();
+  const github = sign.getByText("Sign in with GitHub");
+  await github.waitFor();
+  await app.evaluate(() => { (globalThis as any).registry.offline = true; });
+  await github.click();
+  await sign.getByText(/Cannot reach the account server/).waitFor();
+  assert.equal(await github.count(), 0);
+  assert.deepEqual(await starts(), []);
+  await app.evaluate(() => { (globalThis as any).registry.offline = false; });
+  await sign.getByText("Retry").click();
+  await github.waitFor();
+  await sign.locator("summary").click();
+  await sign.getByText("Clear", { exact: true }).click();
+  await sign.getByText("First computer?").waitFor();
+  await app.evaluate(() => { (globalThis as any).registry.slow = true; });
+  await sign.locator('[name="server"]').fill("https://new.example.test");
+  await sign.getByText("Save", { exact: true }).click();
+  await sign.locator('button:disabled').filter({ hasText: /^Save$/ }).waitFor({ timeout: 3000 });
+  assert.ok(await sign.locator('[name="server"]').isDisabled());
+  // The profile gets its own fresh answer while the panel is waiting for the save to finish.
+  await account.click();
+  await menu.getByText("Sign in with GitHub").click();
+  assert.equal(await app.evaluate(() => (globalThis as any).registry.url), "https://new.example.test");
+  assert.deepEqual(await starts(), []);
+  await app.evaluate(() => {
+    const registry = (globalThis as any).registry;
+    registry.failed = true;
+    registry.save();
+  });
+  const retry = page.locator(".connectPanel").getByText("Retry");
+  await retry.waitFor();
+  assert.deepEqual(await starts(), []);
+  await app.evaluate(() => { (globalThis as any).registry.failed = false; });
+  await retry.click();
+  await sign.getByText("ABCD-1234").waitFor();
+  assert.deepEqual(await starts(), ["github"]);
+  await account.click();
+  await menu.getByText("Sign in with GitHub").click();
+  await sign.getByText("Cancel").click();
+  await github.waitFor();
+  await app.evaluate(() => { (globalThis as any).registry.refuse = true; });
+  await github.click();
+  await sign.getByText("Sign-in refused").waitFor();
+  assert.deepEqual(await starts(), ["github", "github"]);
+});
 
 test("the first light frame keeps the live input, selection, paste and IME through commit and sends once", async t => {
   const { app, page, box, commit } = await open(t, "light");

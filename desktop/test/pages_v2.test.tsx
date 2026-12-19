@@ -741,8 +741,11 @@ function find(node: any, match: (props: any) => boolean): any {
 }
 
 test("Connect offers three sign-ins, the headless command and a device challenge copied and opened in one click", async () => {
-  // `auth` null: a server from before /health named its sign-ins, so all three are offered.
-  const html = renderToStaticMarkup(<pages.SignIn auth={null} />);
+  // Only a configured legacy server offers all three. A pending server lookup offers none.
+  const pending = renderToStaticMarkup(<pages.SignIn auth={null} />);
+  assert.match(pending, /Checking sign-in/);
+  assert.doesNotMatch(pending, /Sign in with GitHub|Google|Email/);
+  const html = renderToStaticMarkup(<pages.SignIn server={{ url: "https://id.example.test", from: "env" }} auth={null} />);
   for (const name of ["Sign in with GitHub", "Google", "Email"])
     assert.ok(html.includes(name));
   const challenge = {

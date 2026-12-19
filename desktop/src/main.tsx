@@ -1176,6 +1176,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     search("");
     open(undefined);
     report("");
+    if (page !== "Machines") link.ask(undefined);
     if (page === "Machines") {
       void link.refreshStatus();
       queries.refresh(["machines", "remote_jobs"]);
@@ -2039,7 +2040,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       }} />,
                     open: <Item icon={Monitor} label="Sign in" hint="Nova Connect" onClick={() => go("Machines")} />,
                     setup: <Item icon={Monitor} label="Finish Nova Connect setup" onClick={() => go("Machines")} />,
-                  }[menuSignIn(signIns.error ? null : signIns.data?.auth)]}
+                  }[menuSignIn(signIns.error ? undefined : signIns.data?.auth)]}
                 </>
               );
             })()}
