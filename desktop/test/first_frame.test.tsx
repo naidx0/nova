@@ -1203,7 +1203,9 @@ for (const change of ["computer", "project"]) {
   });
 }
 
-test("the project picker distinguishes local forks and duplicate checkouts", async t => {
+// Contract change: the picker lists one row per repository, so two local checkouts of team/atlas are one choice
+// (earlier this test expected a row per checkout). The checkout is picked in the computer step, most recent first.
+test("the project picker shows one row per repository and the computer step picks this computer's checkout", async t => {
   const { app, page, commit } = await open(t, "light");
   await commit();
   await app.evaluate(() => {
@@ -1214,14 +1216,23 @@ test("the project picker distinguishes local forks and duplicate checkouts", asy
       { name: "Fork", path: "/fork", remote: "github.com/fork/atlas" },
       { name: "Work", path: "/work", remote: "github.com/team/atlas" },
     ];
-    engine.startEngine([]);
+    engine.startEngine([{ id: "1", title: "Recent", workspace: "atlas", repo: "git:github.com/team/atlas", folder: "/work",
+      status: "Idle", machine_name: "Desk", machine_transport: "local", last_at_ms: Date.now() }]);
   });
   const setup = page.getByRole("group", { name: "Where it runs" });
   await setup.getByText("atlas", { exact: true }).click({ timeout: 3000 });
   const choices = page.locator('.menu[aria-label="Repository"] .item');
-  assert.deepEqual((await choices.allTextContents()).slice(0, 3), ["team/atlas/studio", "fork/atlas", "team/atlas/work"]);
+  assert.deepEqual((await choices.allTextContents()).slice(0, 2), ["team/atlas", "fork/atlas"]);
   await choices.nth(1).click();
-  await setup.getByTitle("/fork", { exact:true }).waitFor({ timeout: 3000 });
+  await setup.getByTitle("/fork", { exact: true }).waitFor({ timeout: 3000 });
+  await setup.locator("button").first().click();
+  await choices.first().click();
+  await setup.getByTitle("/work", { exact: true }).waitFor({ timeout: 3000 });
+  await setup.locator("button").nth(1).click();
+  const here = page.locator('.menu[aria-label="Computer"] .item').filter({ hasText: "This computer" });
+  assert.deepEqual(await here.allTextContents(), ["This computer/studio", "This computer/work"]);
+  await here.first().click();
+  await setup.getByTitle("/studio", { exact: true }).waitFor({ timeout: 3000 });
 });
 
 test("only a local picker can write a speed, including when a remote thread is offline", async t => {

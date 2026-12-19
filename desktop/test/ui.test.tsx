@@ -2134,8 +2134,10 @@ test("a repository is labelled by its name, with its owner only beside another r
   const both = app.projectChoices([{ name: "x", path: "/x", remote: sub }],
     [{ key: "birch", name: "Birch", projects: [{ name: "y", path: "/y", remote: "github.com/team/atlas" }] }]);
   assert.deepEqual(both.map(c => c.label), ["group/sub/atlas", "team/atlas"]);
-  const two = app.projectChoices([{ name: "a", path: "/a", remote: sub }, { name: "b", path: "/b", remote: sub }], []);
-  assert.deepEqual(two.map(c => [c.label, c.hint]), [["atlas", "/a"], ["atlas", "/b"]], "two checkouts of one repository");
+  // Contract change: one row per repository. Two checkouts of it here are one choice that starts in the one used most
+  // recently (earlier this expected a row per checkout); the computer step offers the other.
+  const two = app.projectChoices([{ name: "a", path: "/a", remote: sub, used: 1 }, { name: "b", path: "/b", remote: sub, used: 2 }], []);
+  assert.deepEqual(two.map(c => [c.label, c.hint, c.path, c.paths]), [["atlas", undefined, "/b", ["/b", "/a"]]], "two checkouts of one repository");
 
   const row = (repo: string, extra = {}) => ({ workspace: "atlas", folder: "/w", repo, ...extra });
   assert.equal(app.groupLabels([row("git:" + sub)])(row("git:" + sub)), "atlas");
