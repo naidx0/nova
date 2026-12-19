@@ -903,7 +903,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const streaming = useLive(thread, stream => !!stream?.text);
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
-  const lands = pickScope(thread, page === "New thread");
+  const newThread = page === "New thread";
+  const lands = pickScope(thread, newThread);
   const fleet = useQuery<DesktopRpc["machines"][1]>("machines");
   const localForm = fleet.data?.machines?.find(m => m.this)?.form;
   const remoteForms = useMemo(() => new Map(
@@ -939,6 +940,14 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
   const remote = !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
   const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
+  const remoteStart = newThread && remote;
+  // Host paths are opaque here. Only the send RPC gets one, never local project tools.
+  const devices = useQuery<DesktopRpc["devices_list"][1]>(newThread && (remote || popup === "Machine") ? "devices_list" : "");
+  function workFolder(key: string): string | undefined {
+    const folder = devices.data?.devices.find(d => !d.this && d.key === key && d.pair_number == null && d.online)?.folder;
+    return folder?.trim() ? folder : undefined;
+  }
+  const hostFolder = remoteStart && chosen ? workFolder(chosen.key) : undefined;
   const pick = remote ? remotePick?.machine === machine ? remotePick.pick : undefined : localPick;
   const defaults =
     (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
@@ -982,7 +991,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // A guest of a shared coding thread has no folder here: its workbench reads the host's through the session.
   const guest = shared === "member";
-  const scope = { thread, project: guest || copied ? undefined : project || home.projects[0]?.path, session: guest || undefined };
+  const scope = remoteStart ? {} : { thread, project: guest || copied ? undefined : project || home.projects[0]?.path, session: guest || undefined };
   const head = useQuery<string | null>(
     !guest && (scope.project || thread) ? "branch" : "",
     scope,
@@ -1088,7 +1097,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         report(reason(e));
       });
   }
-  const newThread = page === "New thread";
   const starter = newThread || !!thread;
   const pilot = home.pilots.find((p) => p.id === detail.data?.pilot);
   const pilotFolder = useQuery(pilot ? "dm" : "", { id: pilot?.id || "" }).data?.project as string | undefined;
@@ -1532,13 +1540,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const unoffered = !remote ? undefined : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
+    : remoteStart && devices.error ? "Could not read the work folder on " + hostName + "."
+    : remoteStart && !devices.data ? "Checking the work folder on " + hostName + "…"
+    : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
   const ready = !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
   const failed = snapshots.error || (!channel && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
-  const canQueue = writable && !ready && !failed && (hasDraft || !!pendingPastes);
+  const canQueue = writable && !remoteStart && !ready && !failed && (hasDraft || !!pendingPastes);
   const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
@@ -1576,8 +1587,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     const say = (what: string) => void (!session.aborted && place.current.visit === visit && sayInComposer(what));
     working(visit);
     try {
-      let path: string | undefined = scope.project;
-      if (!thread && !path) {
+      let path = remoteStart ? hostFolder : scope.project;
+      if (!thread && !remoteStart && !path) {
         path = await window.nova.folder(true);
         if (!path || session.aborted) return;
         repo(path);
@@ -2561,7 +2572,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       : providers.length ? "Turn on a provider or model in Settings > Providers."
                       : "Go to Settings > Providers > Add provider."}</p>
                   ) : (
-                    <p>Pick a repo and computer, or just describe the change.</p>
+                    <p>{remote ? "This thread runs in the work folder on " + hostName + "." : "Pick a repo and computer, or just describe the change."}</p>
                   )}
                 </div>
               ) : (
@@ -2595,13 +2606,20 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               <div className="measure composerArea">
                 {newThread && (
                   <div className="setup" role="group" aria-label="Where it runs">
-                    <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
-                      {scope.project ? <ProjectMark {...markOf(scope.project).mark} /> : <Repo />}
-                      <span className="truncate">
-                        {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
-                      </span>
-                      <ChevronDown />
-                    </button>
+                    {remoteStart ? (
+                      <button disabled title={hostFolder}>
+                        <FolderOpen />
+                        <span className="truncate font-(family-name:--mono)">{hostFolder || "Work folder"}</span>
+                      </button>
+                    ) : (
+                      <button data-trigger aria-expanded={popup === "Project"} onClick={() => menu("Project")}>
+                        {scope.project ? <ProjectMark {...markOf(scope.project).mark} /> : <Repo />}
+                        <span className="truncate">
+                          {home.projects.find((p) => p.path === scope.project)?.name || "Choose repo"}
+                        </span>
+                        <ChevronDown />
+                      </button>
+                    )}
                     <i aria-hidden />
                     <button data-trigger aria-expanded={popup === "Machine"} onClick={() => menu("Machine")}>
                       <Monitor />
@@ -2663,7 +2681,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                           key={m.key}
                           icon={Monitor}
                           label={m.name}
-                          hint={m.online ? undefined : "Offline"}
+                          hint={m.online ? workFolder(m.key) : "Offline"}
+                          title={m.online ? workFolder(m.key) : undefined}
                           disabled={!m.online}
                           current={machine === m.key}
                           onClick={() => {
@@ -2965,11 +2984,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     detail={thread ? detail.data?.detail : undefined}
                     open={() => menu(popup === "Plan" ? "" : "Plan")}
                   >
-                    <button className="branch" title={"Branch " + branchName} disabled={newThread}
+                    {!remoteStart && <button className="branch" title={"Branch " + branchName} disabled={newThread}
                       onClick={() => open({ tool: "Changes" })}>
                       <GitBranch />
                       <span className="truncate">{branchName}</span>
-                    </button>
+                    </button>}
                     {planMenu}
                   </Footer></Suspense>
                 )}
