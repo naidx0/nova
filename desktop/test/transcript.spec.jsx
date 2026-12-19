@@ -941,6 +941,54 @@ test.each(["Address these review comments:", "Review comments to address, each w
   await act(async () => toggle.click());
   expect(host.textContent).not.toContain("Fix the total");
 });
+test.each(["", "gone.html", "live.html"])("HTML chip previews the resolved page for path %s", async path => {
+  const stored = path !== "live.html";
+  window.nova.platform = "win32";
+  window.nova.outputAction = vi.fn(async () => stored ? { stored } : { path });
+  const html = "<h1>Benchmark</h1>";
+  window.nova.call.mockImplementation(async method => {
+    if (method === "output_file") return { opens: false, stored, path: stored ? "Site benchmark.html" : path };
+    if (method === "artifact") return stored ? html : "Old version";
+    if (method === "thread_file") return { mime: "text/html", data: btoa(html) };
+    throw Error(method);
+  });
+  const open = vi.fn();
+  const messages = [{ id: 1, role: "user", kind: "text", created_at: 1, body: "Compare" }];
+  const artifacts = [{ id: 9, turn_id: 1, title: "Site benchmark", kind: "html", language: "html", path }];
+  await act(async () => root.render(<Transcript messages={messages} thread="7" working={false}
+    live="" changes={[]} artifacts={artifacts} open={open} />));
+  const menu = () => act(async () => host.querySelector('.artifactChipGroup [aria-haspopup="menu"]').click());
+  await menu();
+  if (stored) expect(document.querySelector(".outputMenu").textContent).toContain("Saved copy");
+  else expect(document.querySelector(".outputMenu").textContent).not.toContain("Saved copy");
+  expect(document.querySelector('.outputMenu [aria-label="Open With"]:enabled')).toBeNull();
+  // product-copy: begin
+  await act(async () => document.querySelector('[aria-label="Open in Nova"]').click());
+  // product-copy: end
+  await act(() => vi.dynamicImportSettled());
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ tool: "Browser", html }));
+  expect(window.nova.outputAction).not.toHaveBeenCalled();
+  await menu();
+  await act(async () => document.querySelector('[aria-label="Quick Look"]').click());
+  await act(() => vi.dynamicImportSettled());
+  expect(window.nova.outputAction).toHaveBeenCalledWith({ thread: "7", artifact_id: 9 }, "look", undefined);
+  await vi.waitFor(() => expect(host.querySelector(".inlineFile iframe")?.srcdoc).toContain(html));
+  if (stored) expect(window.nova.call).toHaveBeenCalledWith("artifact", { thread: "7", id: 9 });
+  else {
+    expect(window.nova.call).toHaveBeenCalledWith("thread_file", { thread: "7", path });
+    const fresh = Promise.withResolvers();
+    await menu();
+    window.nova.call.mockReturnValueOnce(fresh.promise);
+    await act(async () => document.querySelector('[aria-label="Quick Look"]').click());
+    expect.soft(host.querySelector(".inlineFile iframe")).toBeNull();
+    expect.soft(action("Expand").disabled).toBe(true);
+    await act(async () => fresh.resolve({ mime: "text/html", data: btoa("<h1>Updated</h1>") }));
+    await vi.waitFor(() => expect(host.querySelector(".inlineFile iframe")?.srcdoc).toContain("Updated"));
+  }
+  delete window.nova.outputAction;
+  delete window.nova.platform;
+});
+
 test.each(["darwin", "win32"])("output menu on %s uses the card identity and keyboard kit", async platform => {
   window.nova.platform = platform;
   window.nova.outputAction = vi.fn(async (_, action) => action === "apps" ? [{ id: "reader", name: "Reader" }] : undefined);
@@ -1040,7 +1088,8 @@ test("dismissing Open With while handlers load cancels the chooser", async () =>
 });
 
 test.each([
-  ["missing", "File not found"], ["another computer", "On another computer"], ["script", ""],
+  ["File not found", "File not found"], ["another computer", "On another computer"], ["script", ""],
+  ["Stored output is incomplete", "Saved copy is incomplete"], ["That holds secrets", "Protected file"],
 ])("the output menu disables unavailable actions for %s", async (problem, message) => {
   window.nova.outputAction = vi.fn();
   window.nova.call.mockImplementation(async method => {

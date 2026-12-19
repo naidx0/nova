@@ -302,7 +302,8 @@ try {
         assert.deepEqual(status, ["File not found"]);
         assert.equal(await menu.locator("button:enabled").count(), 0);
       } else {
-        assert.equal(status.length, 0, `${scene} (${theme}): ${status.join(", ")}`);
+        // The forecast, notes and library cards here are published documents.
+        assert.deepEqual(status, ["Saved copy"], `${scene} (${theme}): ${status.join(", ")}`);
         await menu.getByRole("menuitem", { name: "Copy file", disabled: false }).waitFor();
         if (scene === "open-with-menu") {
           await menu.getByRole("menuitem", { name: "Open With" }).click();

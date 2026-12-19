@@ -2,13 +2,13 @@
 import { makeWorld } from "../../../.claude/skills/verify-nova/verify-nova.mjs";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -17,11 +17,11 @@ import assert from "node:assert/strict";
 const WebSocket = createRequire(
   new URL("../../../desktop/package.json", import.meta.url),
 )("ws");
-async function session(t, registry = "", traceClaude = false) {
+async function session(t, registry = "", traceClaude = false, profile = "") {
   const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-ws-")));
   const project = join(world, "Studio");
   const env = makeWorld(
-    { world, evidence: join(world, "proof") },
+    { world: join(world, profile), evidence: join(world, "proof") },
     { env: [] },
     fileURLToPath(import.meta.url),
   );
@@ -74,6 +74,7 @@ async function session(t, registry = "", traceClaude = false) {
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     });
   }
+  if (profile) mkdirSync(project);
   await call("project", { path: project, name: "Studio" });
   return { call, project, events, socket, unasked, env };
 }
@@ -1362,15 +1363,74 @@ test("project history undo removes one batch and only its new project, then perm
   assert.equal((await call("history.import",{items})).added,2);
 });
 
-async function databaseSession(t) {
+async function databaseSession(t, profile = "") {
   // Node runs after hooks in registration order. Windows cannot remove the world with SQLite still open.
   let db;
   t.after(() => db?.close());
-  const world = await session(t);
+  const world = await session(t, "", false, profile);
   const { DatabaseSync } = await import("node:sqlite");
   db = new DatabaseSync(join(world.env.SEQUENCE_DEBUG_PROFILE, "app", "sequence.db"));
   return { ...world, db };
 }
+
+test("output_file dispatches HTML chip actions in a protected app profile", async (t) => {
+  const { call, project, db } = await databaseSession(t, "app.sequence.next");
+  db.exec("PRAGMA busy_timeout=5000");
+  const thread = String(db.prepare(
+    "INSERT INTO threads(title,agent,project,created_at,updated_at) VALUES('Pages','claude',?,1,1)",
+  ).run(project).lastInsertRowid);
+  const content = "<!doctype html><h1>Benchmark</h1>";
+  const digest = createHash("sha256").update(content).digest("hex");
+  const page = (path, truncated = false, hash = digest) => ({
+    thread, artifact_id: db.prepare(
+      "INSERT INTO artifacts(thread_id,key,version,title,path,kind,language,content,size,sha256,truncated,created_at) VALUES(?,?,1,'Site benchmark',?,'html','html',?,?,?,?,1)",
+    ).run(thread, path, path, content, content.length, hash, Number(truncated)).lastInsertRowid,
+  });
+  const { outputAction } = createRequire(import.meta.url)("../../../desktop/preview.cjs");
+  const file = join(project, "Site benchmark.html");
+  writeFileSync(file, content);
+  const cases = [["relative", "Site benchmark.html"], ["absolute", file], ["published", ""], ["retained", "gone.html"]];
+  // The Rust publisher records the verbatim drive path returned by canonicalize on Windows.
+  if (process.platform === "win32") cases.push(["canonical drive", toNamespacedPath(file)]);
+  for (const [name, path] of cases) {
+    await t.test(name, async () => {
+      const ref = page(path);
+      const found = await call("output_file", ref);
+      const stored = !path || path === "gone.html";
+      assert.equal(!!found.stored, stored);
+      assert.equal(found.opens, false);
+      assert.equal(readFileSync(found.path, "utf8"), content);
+      if (!stored) assert.equal(found.path, file);
+      else {
+        assert.equal(statSync(found.path).mode & 0o222, 0);
+        await assert.rejects(call("file_locate", { thread, path: found.path }));
+      }
+      const sent = [];
+      const os = {
+        platform: "win32", shell: { showItemInFolder: p => sent.push(["show", p]) },
+        clipboard: { writeText: p => sent.push(["path", p]) }, copyFile: p => sent.push(["copy", p]),
+      };
+      const act = action => outputAction(ref, action, undefined, call, os);
+      assert.deepEqual(await act("look"), stored ? { stored: true } : { path: file });
+      assert.deepEqual(await act("apps"), []);
+      await assert.rejects(act("with"), /Cannot open/);
+      for (const action of ["show", "copy", "path"]) await act(action);
+      assert.deepEqual(sent, ["show", "copy", "path"].map(action => [action, found.path]));
+    });
+  }
+  for (const ref of [page("cut.html", true), page("bad.html", false, "a".repeat(64))])
+    await assert.rejects(call("output_file", ref), /incomplete/);
+  for (const path of ["../gone.html", join(project, "..", "gone.html"), ".ssh/gone.html", "gone.cmd",
+    "\\\\?\\UNC\\host\\share\\page.html", "\\\\?\\GLOBALROOT\\page.html", "\\\\.\\C:\\page.html",
+    "C:relative.html", "page:ads.html", file + ":stream", "\\\\host\\share\\test.html", "//host/share/test.html"])
+    await assert.rejects(call("output_file", page(path)));
+  const elsewhere = join(project, "..", "elsewhere");
+  mkdirSync(elsewhere);
+  symlinkSync(elsewhere, join(project, "redirect"), "junction");
+  await assert.rejects(call("output_file", page("redirect/gone.html")));
+  db.prepare("INSERT INTO sync_thread_owner(id,device) VALUES(?,?)").run(thread, "Studio");
+  await assert.rejects(call("output_file", page("remote.html")), /another computer/);
+});
 
 test("output_file resolves only this local thread's stored artifact or file widget", async (t) => {
   const { call, project, env, db } = await databaseSession(t);
