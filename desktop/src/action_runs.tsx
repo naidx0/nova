@@ -102,7 +102,7 @@ function ProjectTerminal({ scope, theme, run, open }: TerminalProps) {
   };
   const [pick, choose] = useState<number | "shell">(run ?? "shell");
   useEffect(() => {
-    if (scope.session) return;
+    if (scope.session || folder) return;
     let live = true;
     rpc("actions.list", scope).then(
       (l) => {
@@ -115,7 +115,7 @@ function ProjectTerminal({ scope, theme, run, open }: TerminalProps) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [run, folder]);
   useEffect(() => {
     if (run !== undefined) choose(run);
   }, [run]);
