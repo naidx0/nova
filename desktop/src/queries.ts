@@ -74,7 +74,7 @@ export class QueryStore {
   private authors = new Map<string, string>();
   private offline = false;
   private account?: string | false;
-  private session = Symbol();
+  private session = new AbortController();
 
   private answers = new Map<string, { busy: boolean; error: string }>();
   private answerListeners = new Set<Listener>();
@@ -108,11 +108,12 @@ export class QueryStore {
   }
 
   get submissionSession() {
-    return this.session;
+    return this.session.signal;
   }
 
   cancelSubmissions() {
-    this.session = Symbol();
+    this.session.abort();
+    this.session = new AbortController();
   }
 
   get speakers() {

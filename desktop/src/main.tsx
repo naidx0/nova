@@ -700,7 +700,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const draftVersion = useRef(0);
   const attachmentVersion = useRef(0);
   const archiveVersion = useRef(0);
-  const queued = useRef<symbol | undefined>(undefined);
+  const queued = useRef<AbortSignal | undefined>(undefined);
   function editDraft() {
     draftVersion.current++;
     queued.current = undefined;
@@ -1155,6 +1155,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }, [snapshots.data]);
 
   const [drafts] = useState(new Map<string, string>());
+  const session = queries.submissionSession;
   const [photos, setPhotos] = useState(new Map<string, File[]>());
   const draftKey = thread || "new";
   type Chip = ThreadMention & { id: string; title: string };
@@ -1181,7 +1182,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     });
   }
   function attach(files: File[]) {
-    if (!files.length) return;
+    if (session.aborted || !files.length) return;
     if (files.some((file) => file.size > 25 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif)$/.test(file.type))) {
       queued.current = undefined;
       sayInComposer("Choose PNG, JPEG, WebP or GIF images up to 25 MB each.");
@@ -1458,8 +1459,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     queued.current = undefined;
   }, [ready, failed, writable]);
   async function send() {
+    if (session.aborted) return;
     if (canQueue) {
-      queued.current = queries.submissionSession;
+      queued.current = session;
       return;
     }
     if (!canSend) return;
@@ -1472,18 +1474,22 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     const archive = archiveVersion.current;
     const attachments = attachmentVersion.current;
-    const session = queries.submissionSession;
-    const inSession = () => session === queries.submissionSession;
+    // A reply may never arrive. Retire only this send's attachments when its session ends.
+    const consume = () => {
+      if (selected.length) updateThreads(items => items.filter(item => !selected.includes(item)));
+      if (pictures.length) updatePictures(files => files.filter(file => !pictures.includes(file)));
+    };
+    session.addEventListener("abort", consume);
     const version = draftVersion.current;
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
-    const say = (what: string) => void (inSession() && place.current.visit === visit && sayInComposer(what));
+    const say = (what: string) => void (!session.aborted && place.current.visit === visit && sayInComposer(what));
     working(visit);
     try {
       let path: string | undefined = scope.project;
       if (!thread && !path) {
         path = await window.nova.folder(true);
-        if (!path) return;
+        if (!path || session.aborted) return;
         repo(path);
       }
       const location = thread ? (current as Data)?.machine_transport : machine;
@@ -1498,14 +1504,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
-      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
-      if (!inSession() || archiveVersion.current !== archive || place.current.visit !== visit) return;
+      const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, bytes => {
+        session.throwIfAborted();
+        return window.nova.saveImage(bytes);
+      });
+      if (session.aborted || archiveVersion.current !== archive || place.current.visit !== visit) return;
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
         // Sent: the box clears and the thread shows its run at once; the words come back if the send fails.
         type("");
-        updatePictures(() => []);
         const at = Date.now();
         ask((a) => ({ ...a, [id]: at }));
         try {
@@ -1516,12 +1524,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             text: prompt,
             pilot: detail.data?.pilot,
           });
+          if (!session.aborted) consume();
         } catch (err) {
           settle(id, at);
-          if (inSession()) giveBack(said, id, opened.current, drafts, type);
+          if (!session.aborted) giveBack(said, id, opened.current, drafts, type);
           throw err;
         } finally {
-          if (inSession()) refreshThread(id);
+          if (!session.aborted) refreshThread(id);
         }
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
@@ -1541,15 +1550,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
         permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
-        if (!inSession()) throw err;
+        if (session.aborted) throw err;
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
         throw err;
       });
-      if (!inSession()) return;
-      // A later draft can share this key. Consume only the attachments sent with this prompt.
-      if (selected.length) updateThreads(items => items.filter(item => !selected.includes(item)));
-      if (pictures.length) updatePictures(files => files.filter(file => !pictures.includes(file)));
+      if (session.aborted) return;
+      consume();
       // The new thread's stable UID may not be known yet. Keep an attached draft together in Compose.
       if (place.current.visit !== visit || (!thread && attachmentVersion.current !== attachments))
         return refreshThread(tid);
@@ -1565,7 +1572,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     } catch (err) {
       say(reason(err));
     } finally {
-      if (inSession() && draftVersion.current === version) setCaret(undefined);
+      session.removeEventListener("abort", consume);
+      if (!session.aborted && draftVersion.current === version) setCaret(undefined);
       working(undefined);
     }
   }
@@ -1928,6 +1936,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         countPastes(1);
         void Promise.all(launch.pastes.splice(0)).then(results => {
           for (const result of results) {
+            if (session.aborted) break;
             if (result.status === "fulfilled") attach(result.value);
             else {
               queued.current = undefined;
@@ -2704,6 +2713,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       else {
                         countPastes(n => n + 1);
                         void result.then(attach).catch(err => {
+                          if (session.aborted) return;
                           queued.current = undefined;
                           sayInComposer(reason(err));
                         }).finally(() => countPastes(n => n - 1));
