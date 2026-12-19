@@ -269,13 +269,14 @@ export type Step = {
   failed?: boolean;
   // Of a repeated step's runs, how many failed.
   failures?: number;
+  commandStatus?: string;
   // Words the agent said between its steps, read in the log as written.
   said?: boolean;
 };
 // A step as the transcript hands it over: its stored text, whether the agent reported it failed, and whether it is
 // words the agent said on the way.
 // `kind` is the step event's own kind: a row the agent ran as a step is a step, never prose, whatever its label says.
-export type StepInput = string | { text: string; failed?: boolean; said?: boolean; kind?: string; command?: string; detail?: string };
+export type StepInput = string | { text: string; failed?: boolean; said?: boolean; commandStatus?: string; kind?: string; command?: string; detail?: string };
 // Drivers write a step as "Label  target  detail" with a past-tense label; the
 // first word names the glyph and the present tense the live line says.
 const verbs: Record<string, [StepKind, string]> = {
@@ -377,6 +378,7 @@ const toStep = (row: StepInput): Step => {
     return { kind: "think", verb: "Said", now: "Writing", what: "", more: "", text: withoutDirectives(row.text), said: true };
   const step = asStep(row.text, row.kind);
   if (row.command !== undefined) {
+    step.commandStatus = row.commandStatus;
     step.what = row.command;
     step.more = row.detail ?? "";
   }
@@ -396,7 +398,8 @@ function stepInput(row: Data, text: string) {
   const base = { text, failed: failedRow(row), kind };
   const event = kind === "term" && parsedBody(row);
   return event && typeof event.target === "string"
-    ? { ...base, command: event.target, detail: typeof event.detail === "string" ? event.detail : "" }
+    ? { ...base, command: event.target, commandStatus: event.status,
+        detail: typeof event.detail === "string" ? event.detail : "" }
     : base;
 }
 // The steps of one turn, as Steps takes them: each tool call once, at its latest state.
@@ -412,7 +415,8 @@ export function group(steps: Step[]) {
     const p = out.at(-1);
     if (p && s.kind === "think" && p.kind === "think" && !s.failed && !p.failed && !s.said && !p.said)
       p.text += "\n\n" + s.text;
-    else if (p && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what) {
+    else if (p && s.kind !== "think" && p.kind === s.kind && p.verb === s.verb && p.what === s.what &&
+        p.commandStatus !== "running" && s.commandStatus !== "running") {
       p.n = (p.n ?? 1) + 1;
       p.more = s.more || p.more;
       p.failures = (p.failures ?? 0) + (s.failed ? 1 : 0) || undefined;
@@ -421,8 +425,8 @@ export function group(steps: Step[]) {
   }
   return out;
 }
-// Only looking folds: reads, searches and fetches change nothing, so two or more in a row read as one line that
-// opens to them. Edits, commands, tool calls, thoughts and anything that failed always keep a line of their own.
+// A failed or unfinished command breaks the batch so it keeps its own line.
+const completedCommand = (s: Step) => s.kind === "run" && !s.failed && s.commandStatus !== "running";
 const looks = (s: Step) => !s.failed && (s.kind === "read" || s.kind === "search" || s.kind === "web");
 type Batch = { kind: StepKind; steps: Step[] };
 type Item = Step | Batch;
@@ -430,8 +434,10 @@ export function batch(steps: Step[]): Item[] {
   const out: Item[] = [];
   for (let i = 0; i < steps.length; ) {
     let j = i;
-    while (j < steps.length && looks(steps[j])) j++;
-    if (j - i >= 2) {
+    const commands = completedCommand(steps[i]);
+    const matches = commands ? completedCommand : looks;
+    while (j < steps.length && matches(steps[j])) j++;
+    if (j - i >= 2 || (commands && (steps[i].n ?? 1) > 1)) {
       out.push({ kind: steps[i].kind, steps: steps.slice(i, j) });
       i = j;
     } else out.push(steps[i++]);
@@ -446,7 +452,7 @@ const counts: [StepKind, (n: number) => string][] = [
   ["web", (n) => `browsed ${n} ${n === 1 ? "page" : "pages"}`],
   ["tool", (n) => `used ${n} ${n === 1 ? "tool" : "tools"}`],
 ];
-// What a folded run of looking did, every count printed: "Read 4 files and searched 2 times".
+// What a group of steps did, every count printed: "Read 4 files and searched 2 times".
 export function looked(steps: Step[]) {
   const said = counts
     .map(([kind, say]) => [steps.filter((s) => s.kind === kind).reduce((n, s) => n + (s.n ?? 1), 0), say] as const)
@@ -565,7 +571,7 @@ function Stack({ item, root }: { item: Batch; root?: string }) {
       <button type="button" className="step" data-kind={item.kind} aria-expanded={open} onClick={() => set(!open)}>
         <Glyph />
         <span className="verb">{looked(item.steps)}</span>
-        <span className="what truncate">{item.steps.at(-1)!.what}</span>
+        {item.kind !== "run" && <span className="what truncate">{item.steps.at(-1)!.what}</span>}
         <ChevronRight className="caret" />
       </button>
       <div className="fold" data-open={open} inert={!open}>
@@ -642,7 +648,9 @@ const thinking: Step = { kind: "think", verb: "Thought", now: "Thinking", what: 
 // Live: every step and word so far stays in view, in order (reads in a row group as one line), then the one line
 // happening now. Done: one line, how long and what it did; it opens to every step. Folds stay mounted
 // once opened so closing animates instead of vanishing.
-export const Steps = memo(function Steps({ rows, seconds, active, writing, hideThinking, root, waiting }: {
+export const Steps = memo(function Steps({ rows, seconds, active, writing, hideThinking, root, waiting, shared }: {
+  // A report can split a turn's work. One disclosure controls the steps on both sides.
+  shared?: { open?: boolean; set: (open: boolean) => void; first: boolean; all: StepInput[] };
   rows: StepInput[];
   seconds: number;
   active?: boolean;
@@ -654,10 +662,12 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
   // The project folder a step's relative path is in.
   root?: string;
 }) {
-  const [open, set] = useState(false);
-  const [seen, see] = useState(false);
-  const clock = useClock(!!active && !hideThinking, seconds);
+  const [local, set] = useState<boolean>();
+  const state = shared ? shared.open : local;
+  const open = !!state;
+  const clock = useClock(!!active && !writing && !hideThinking, seconds);
   if (hideThinking || (!rows.length && (!active || writing))) return null;
+  if (!active && shared && !shared.first && !open) return null;
   const parsed = rows.map(toStep);
   const steps = group(parsed);
   const toggle = (
@@ -668,10 +678,7 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
       type="button"
       className="head"
       aria-expanded={open}
-      onClick={() => {
-        see(true);
-        set(!open);
-      }}
+      onClick={() => (shared?.set ?? set)(!open)}
     >
       <ChevronRight className="caret" />
       <span>{label}</span>
@@ -680,21 +687,23 @@ export const Steps = memo(function Steps({ rows, seconds, active, writing, hideT
   );
   const fold = (list: Step[]) => (
     <div className="fold" data-open={open} inert={!open}>
-      {seen ? <List steps={list} root={root} /> : <div className="stepList" />}
+      {state !== undefined ? <List steps={list} root={root} /> : <div className="stepList" />}
     </div>
   );
   if (active) {
-    const done = writing ? steps : steps.slice(0, -1);
+    const current = parsed.at(-1)?.commandStatus === "done" ? undefined : steps.at(-1);
+    const done = writing || !current ? steps : steps.slice(0, -1);
     return (
       <div className="steps live" aria-live="polite">
         {!!done.length && <List steps={done} root={root} />}
-        {waiting ?? (!writing && <Row key="now" step={steps.at(-1) ?? thinking} clock={clock} root={root} />)}
+        {waiting ?? (!writing && <Row key="now" step={current ?? thinking} clock={clock} root={root} />)}
       </div>
     );
   }
   return (
     <div className="steps">
-      {toggle(seconds > 0 ? "Worked for " + duration(seconds) : "Steps", tally(parsed))}
+      {(!shared || shared.first) && toggle(seconds > 0 ? "Worked for " + duration(seconds) : "Steps",
+        tally(shared && shared.all.length !== rows.length ? shared.all.map(toStep) : parsed))}
       {fold(steps)}
     </div>
   );
@@ -1048,9 +1057,12 @@ export function turnReply(rows: Record<string, any>[], live: string, breaks: num
   return items;
 }
 
-// A turn as its log and its reply. What the agent said before a later step is narration: it reads inside the log, in
-// its place among the steps, and only the words after the last step stand as the reply. A finished turn that ended on
-// a step keeps its last words as the reply. A channel's turns keep every reply in the open.
+// Text events carry no phase. Keep reports visible when the agent runs checks after giving its answer.
+// A short progress paragraph can contain emphasis or inline code without being a report.
+const report = (text: string) => text.length > 700 ||
+  /^ {0,3}(?:#{1,6}\s|`{3,}|~{3,}|\|?[ \t]*:?-{2,}:?[ \t]*\|)/m.test(text) ||
+  (text.match(/^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/gm)?.length ?? 0) >= 2;
+
 // A visual fence as an agent writes one: the opener alone on its line, at the start of the line.
 export const visualFence = /^(`{3,}|~{3,})(nova-ui|html-live)[ \t]*\r?$/m;
 // An inline visual in a turn: drawn before reply run `at` (after the last run when `at` is the run count).
@@ -1074,7 +1086,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
   // Each visual keeps its place among the runs. The call that drew one is how the reply shows it, not later work, so
   // the words around it stay in the open.
   const visuals: TurnVisual[] = [];
-  const drawn = new Set<number>();
+  const drawn = new Map<number, TurnVisual>();
   const starts: number[] = [];
   let lastAuthor: string | undefined;
   for (const [i, m] of rows.entries()) {
@@ -1090,8 +1102,7 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     if (event?.type !== "widget") continue;
     const data = event.kind === "inline" ? inlineData(event.data) : previewRef(m.id, event.kind, event.data);
     if (!data) continue;
-    visuals.push({ at: starts.length, key: "w" + m.id, data });
-    drawn.add(i);
+    drawn.set(i, { at: starts.length, key: "w" + m.id, data });
   }
   // Ignore cleanup after the last spoken run. Its answer may span several parts around previews.
   const words = runs.map(withoutDirectives);
@@ -1101,30 +1112,50 @@ export function workLog(turn: Data[], live: string, { active = false, channel = 
     if (i < answer && work(m) && !drawn.has(i + 1)) end = i;
   });
   const log: StepInput[] = [];
-  const folded = new Set<number>();
+  // Numbers index replies so a selected report stays mounted as work settles. Step ranges index the
+  // same log the duration line counts, so two command groups never join across a report.
+  const flow: (number | TurnVisual | { from: number; to: number })[] = [];
+  const reply: string[] = [], replyKeys: number[] = [];
+  const show = (at: number) => {
+    flow.push(reply.length);
+    reply.push(words[at]);
+    replyKeys.push(at);
+  };
   let run = 0;
-  // The live log renders before visuals. Keep subsequent words below the first visual until the turn ends.
-  let firstVisual = visuals[0]?.at ?? Infinity;
+  let afterVisual = false;
   rows.forEach((m, i) => {
+    const visual = drawn.get(i);
+    if (visual) {
+      afterVisual = true;
+      visual.at = reply.length;
+      visuals.push(visual);
+      flow.push(visual);
+      return;
+    }
+    let step: StepInput;
     if (i === starts[run]) {
       const at = run++;
-      if (visualFence.test(runs[at])) firstVisual = Math.min(firstVisual, at);
-      else if (i < end && (!active || at < firstVisual)) {
-        folded.add(at);
-        if (words[at].trim()) log.push({ text: words[at], said: true });
+      const text = words[at];
+      if (visualFence.test(text)) {
+        afterVisual = true;
+        return show(at);
       }
+      if (i >= end || report(text) || (active && afterVisual)) return show(at);
+      if (!text.trim()) return;
+      step = { text, said: true };
     } else if (work(m)) {
       const text = storedText(m);
-      if (text) log.push(stepInput(m, text));
-    }
+      if (!text) return;
+      step = stepInput(m, text);
+    } else return;
+    const previous = flow.at(-1);
+    if (typeof previous === "object" && "from" in previous) previous.to++;
+    else flow.push({ from: log.length, to: log.length + 1 });
+    log.push(step);
   });
-  // Folding earlier narration must not remount a selected reply. Live and stored text share the same run index.
-  const replyKeys: number[] = [];
-  words.forEach((_, i) => { if (!folded.has(i)) replyKeys.push(i); });
-  const reply = replyKeys.map((i) => words[i]);
-  // A visual drawn among folded runs sits before the first run still in the open.
-  for (const v of visuals) v.at = runs.slice(0, v.at).filter((_, i) => !folded.has(i)).length;
-  return { rows, log, reply, replyKeys, visuals };
+  while (run < words.length) show(run++);
+  const writing = typeof flow.at(-1) === "number";
+  return { rows, log, reply, replyKeys, visuals, flow, writing };
 }
 
 // Tool starts and results share a call id, even when other calls finish in between.

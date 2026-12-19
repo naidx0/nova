@@ -210,7 +210,8 @@ const TurnSection = memo(function TurnSection({
   agents = [], stopAgents, stopAgent, stopTurn,
 }: TurnProps) {
   const channel = !!conversation;
-  const { rows, log, reply, replyKeys, visuals } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const { rows, log, reply, replyKeys, visuals, flow, writing } = useMemo(() => parts ?? workLog(turn, "", { channel }), [parts, turn, channel]);
+  const [expanded, expand] = useState<boolean>();
   const [preview, select] = useState<{ id: number; path?: string; stored?: boolean; request?: number }>();
   const visual = ({ key, data }: TurnVisual) => "html" in data
     ? <Visual key={key} data={data} />
@@ -240,48 +241,50 @@ const TurnSection = memo(function TurnSection({
       (rows[i - 1].author ?? rows[i - 1].role) !== (m.author ?? m.role))
   ) : [];
   const bylines = reply.map((_, i) => byline(conversation, authors[i]?.author || conversation?.speaker));
+  const seconds = Math.max(0, Math.round((last.created_at - first.created_at) / 1000));
+  const steps = (from: number, to: number, current: boolean) => (
+    <Steps key={"steps" + from} rows={log.slice(from, to)} seconds={seconds}
+      root={root} active={active} writing={!current} hideThinking={channel}
+      shared={{ first: from === 0, all: log, open: expanded, set: expand }}
+      waiting={current && (waiting.length || command) ? (
+        <WaitingOn agents={waiting} command={command} details={details}
+          stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
+      ) : undefined} />
+  );
+  const lastWork = flow.findLastIndex(part => typeof part === "object" && "from" in part);
+  // The same keyed list holds streaming and stored words, even as a later command arrives.
+  const content = flow.map((part, index) => {
+    if (typeof part !== "number") return "from" in part
+      ? steps(part.from, part.to, index === lastWork && !writing)
+      : visual(part);
+    const i = part;
+    return (
+      <Message
+        key={replyKeys[i]}
+        {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
+        user={false}
+        inline={!conversation}
+        text={reply[i]}
+        streaming={active && writing && !!live && i === reply.length - 1}
+        rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
+      />
+    );
+  });
+  if (active && !writing && lastWork < 0 && !channel) content.push(steps(0, 0, true));
+  // Files and switches sit between the work and the final answer.
+  if (switches) content.splice(lastWork + 1, 0, <Switches key="switches" turn={turn} all={shown} />);
+  if (edits.has(first.id)) content.splice(lastWork + 1, 0,
+    <Suspense key="changes" fallback={null}>
+      <Changed changes={edits.get(first.id)!} thread={thread}
+        open={(p) => open({ ...p, turn: { id: first.id, thread, folder: root } })} />
+    </Suspense>,
+  );
   return (
     <>
       {first.role === "user" && (
         <Message user text={first.body} author={first.author} thread={thread} rise={arrived(first)} />
       )}
-      <Steps
-        rows={log}
-        hideThinking={!!conversation}
-        root={root}
-        active={active}
-        writing={!!reply.length}
-        waiting={waiting.length || command ? (
-          <WaitingOn agents={waiting} command={command} details={details}
-            stop={command ? stopTurn : stopAgents} stopThread={stopAgent} />
-        ) : undefined}
-        seconds={Math.max(
-          0,
-          Math.round((last.created_at - first.created_at) / 1000),
-        )}
-      />
-      {edits.has(first.id) && (
-        <Suspense fallback={null}>
-          <Changed changes={edits.get(first.id)!} thread={thread}
-            open={(p) => open({ ...p, turn: { id: first.id, thread, folder: root } })} />
-        </Suspense>
-      )}
-      {switches && <Switches turn={turn} all={shown} />}
-      {/* One keyed list: a visual keeps its frame when words arrive after it. Bubbles in a row from one
-          sender stack under its first byline. */}
-      {reply.flatMap((text, i) => [
-        ...visuals.filter((v) => v.at === i).map(visual),
-        <Message
-          key={replyKeys[i]}
-          {...(i && bylines[i].author === bylines[i - 1].author ? {} : bylines[i])}
-          user={false}
-          inline={!conversation}
-          text={text}
-          streaming={active && !!live && i === reply.length - 1}
-          rise={arrived(authors[i]) || (!!conversation && !authors[i] && active)}
-        />,
-      ])}
-      {visuals.filter((v) => v.at >= reply.length).map(visual)}
+      {content}
       {!!launchers?.length && (
         <div className="artifactChipRow">
           {launchers.map(({ artifact: a, label, page }) => {
@@ -478,7 +481,7 @@ export const Transcript = memo(function Transcript({
   const channel = !!conversation;
   const parts = useMemo(() => last && workLog(last, live, { active: working, channel, breaks }), [last, live, working, channel, breaks]);
   // While the turn is still on its steps, the live block carries the clock; once it is writing, the line below does.
-  const writing = !!parts?.reply.length;
+  const writing = channel ? !!parts?.reply.length : !!parts?.writing;
   // A Pilot's turn in flight: the last turn once the store has its message, nothing of it before then.
   const ours = sent === undefined || (last?.[0]?.role === "user" && last[0].created_at >= sent - SENT_SLACK_MS);
   const now = ours ? last ?? [] : [];

@@ -536,3 +536,16 @@ test("a report before a later check stays an answer, while prose about the next 
     }
   }
 });
+
+test("the last command joins its group as soon as it finishes, including repeat runs", () => {
+  const run = (id: number, status: string) => stepRow(id, { kind: "term", label: "Ran", target: "test", id: String(id), status });
+  const draw = (status: string) => renderToStaticMarkup(
+    <Steps rows={stepRows([run(1, "done"), run(2, "done"), run(3, status)])} seconds={6} active />);
+  const running = draw("running");
+  assert.match(running, />Ran 2 commands</);
+  assert.match(running, />Running</);
+  const done = draw("done");
+  assert.match(done, />Ran 3 commands</);
+  assert.doesNotMatch(done, />Running</);
+  assert.match(done, />Thinking</);
+});
