@@ -434,6 +434,17 @@ for (const surface of ["details", "DM", "editor"]) {
     });
 }
 
+test("a turn without edits never inherits the working diff", async () => {
+  const messages = ["Edit config", "Explain it"].map((body, id) => ({ id: id + 1, role: "user", body, created_at: id }));
+  const turns = [{ id: 1, files: [{ name: ".editorconfig", add: 1, del: 0 }] }];
+  await act(async () => root.render(<Transcript messages={messages} turns={turns} working={false} live=""
+    changes={[{ name: "unrelated.txt", add: 1, del: 0 }]} artifacts={[]} open={vi.fn()} />));
+  await act(() => vi.dynamicImportSettled());
+  expect(host.querySelector('[data-turn="1"] .changed')?.textContent).toContain(".editorconfig");
+  expect(host.querySelectorAll(".changed")).toHaveLength(1);
+  expect(host.textContent).not.toContain("unrelated.txt");
+});
+
 function thread(count) {
   const messages = Array.from({ length: count }, (_, id) => ({
     id, role: "user", body: "Prompt " + id, created_at: id,

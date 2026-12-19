@@ -1,6 +1,6 @@
 // Run after cargo build -p seq-bridge -p sequence-daemon and npm ci --prefix desktop.
 import { makeWorld } from "../../../.claude/skills/verify-nova/verify-nova.mjs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, statSync, renameSync, rmSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
@@ -429,6 +429,40 @@ test(
     assert.ok(rows.some((r) => r.files.some((f) => f.name === "footer.ts")));
   },
 );
+
+test("turn changes stay inside the active worktree folder", async (t) => {
+  const { call, project, env } = await session(t);
+  const tree = join(env.SEQUENCE_DEBUG_PROFILE, "linked");
+  const folder = join(tree, "app");
+  const outside = join(tree, ".config", "gh", "state.yml");
+  const win = process.platform === "win32";
+  env.PATH += delimiter + dirname(execFileSync(win ? "where.exe" : "which", ["git"], { encoding: "utf8" }).split(/\r?\n/)[0]);
+  const git = (...args) => execFileSync("git", args, { cwd: project, env });
+  git("init", "-q");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "Start");
+  git("worktree", "add", "-q", "--detach", tree);
+  mkdirSync(folder);
+  mkdirSync(dirname(outside), { recursive: true });
+  writeFileSync(outside, "fixture\n");
+  writeFileSync(join(project, "original.txt"), "original checkout\n");
+  writeFileSync(join(folder, ".editorconfig"), "root = true\n");
+  writeFileSync(join(folder, "unrelated.txt"), "already dirty\n");
+  await call("project", { path: folder, name: "App" });
+  const model = (await call("models")).providers.find(p => p.id === "claude").models[0];
+  const paths = [outside, "../.config/gh/state.yml", join(project, "original.txt"), join(folder, ".editorconfig")];
+  const thread = await call("send", {
+    project: folder, provider: "claude", model: model.id, worktree: false,
+    text: ["Apply edits", ...paths.map(file_path => "TOOL Edit " + JSON.stringify({ file_path, old_string: "a", new_string: "b" }))].join("\n"),
+  });
+  assert.deepEqual((await call("changes", { thread, project })).map(f => f.name).sort(), [".editorconfig", "unrelated.txt"]);
+  let files;
+  for (let i = 0; i < 100; i++) {
+    files = (await call("turnChanges", { thread })).flatMap(r => r.files.map(f => f.name));
+    if (files.includes(".editorconfig")) break;
+    await delay(100);
+  }
+  assert.deepEqual(files, [".editorconfig"]);
+});
 
 test("a Pilot can keep an internal provider without adding it to the model picker", async (t) => {
   const { call } = await session(t);
