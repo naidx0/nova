@@ -635,6 +635,53 @@ mod tests {
         );
     }
 
+    /// A thread started here on another computer's checkout is filed under the repository that computer reported, never
+    /// by what the same path holds here; with none reported, by the path's hash.
+    #[test]
+    fn a_thread_started_on_another_computers_checkout_is_filed_by_its_reported_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = repo(dir.path(), "comet", "git@github.com:else/other.git");
+        let store = Store::memory_db().unwrap();
+        let reported = store
+            .create_thread_on(
+                "Reported",
+                "claude",
+                "chat",
+                Some(&other),
+                "pc-key",
+                Some("git:github.com/acme/comet"),
+            )
+            .unwrap();
+        let unreported = store
+            .create_thread_on("Unreported", "claude", "chat", Some(&other), "pc-key", None)
+            .unwrap();
+        let api = api(store);
+        let got = api
+            .mesh_threads_with(vec![
+                machine("mac-key", "Mac", true, true, 0),
+                machine("pc-key", "PC", false, true, 0),
+            ])
+            .unwrap();
+        let project_of = |id: i64| {
+            got.projects
+                .iter()
+                .find(|p| p.threads.iter().any(|t| t.thread_id == id.to_string()))
+                .map(|p| p.id.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(project_of(reported), "git:github.com/acme/comet");
+        assert_eq!(
+            project_of(unreported),
+            sequence_core::memlayers::path_key(&other)
+        );
+        assert!(
+            got.projects
+                .iter()
+                .all(|p| p.id != "git:github.com/else/other"),
+            "this computer's reading of the path"
+        );
+    }
+
     #[test]
     fn unlink_after_sidebar_read_never_turns_a_copy_into_a_local_preview() {
         let mut pc = Store::memory_db().unwrap();
