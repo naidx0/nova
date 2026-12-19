@@ -598,6 +598,36 @@ fn github_disabled_fails_closed() {
 }
 
 #[test]
+fn github_device_flow_disabled_gives_the_server_owner_a_fix() {
+    use seq_idd::github::{GitHubClaims, GitHubHttp};
+    use serde_json::{json, Value};
+
+    struct Disabled(u16);
+    impl GitHubHttp for Disabled {
+        fn request(&self, _: &str, _: Option<Value>, _: Option<&str>) -> Result<Value, String> {
+            if self.0 != 200 {
+                return Err("GitHub sign-in failed".into());
+            }
+            Ok(json!({"error":"device_flow_disabled","error_description":"private details"}))
+        }
+    }
+
+    let mut replies = vec![];
+    for status in [200, 400] {
+        let github = GitHubClaims::new("test", Box::new(Disabled(status)));
+        let (port, _) = boot_providers(None, Some(github));
+        for (path, body) in [
+            ("/v1/signin/github/device", "{}"),
+            ("/v1/signin/github/poll", r#"{"device_code":"d"}"#),
+        ] {
+            replies.push(req(port, "POST", path, None, body));
+        }
+    }
+    let message = "Ask the server owner to enable Device Flow for the GitHub app.";
+    assert_eq!(replies, vec![(400, json!({"error":message})); 4]);
+}
+
+#[test]
 fn github_device_flow_shares_only_a_verified_email_and_no_code_route_exists() {
     use seq_idd::github::{GitHubClaims, GitHubHttp};
     use serde_json::{json, Value};
