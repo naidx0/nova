@@ -492,6 +492,59 @@ fn headless_connect_keeps_detected_offers_without_desktop_settings() {
 }
 
 #[test]
+fn a_slow_cli_scan_never_keeps_a_removed_provider_available() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let pause = Arc::new(AtomicBool::new(false));
+    let armed = pause.clone();
+    let (entered, scan) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = sequence_core::sync::Mutex::new(wait);
+    let app = crate::room_tests::start_detecting(
+        root.path(),
+        &MemNetwork::new(),
+        Arc::default(),
+        "Desk",
+        move || {
+            if armed.swap(false, Ordering::SeqCst) {
+                entered.send(()).unwrap();
+                wait.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+            }
+            vec![sequence_core::detect::DetectedCli {
+                kind: "codex".into(),
+                name: "codex".into(),
+                path: fake_bin("fake-codex"),
+            }]
+        },
+    );
+    choices(&app, json!({"added":["codex","claude"]}));
+    call(&app, "devices_pair", json!({})).unwrap();
+    assert_eq!(agents(&app, true), ["codex"]);
+    pause.store(true, Ordering::SeqCst);
+    let api = app.api.clone();
+    let removal = std::thread::spawn(move || {
+        crate::views::settings(&api, Some(&json!({"hidden":["removed:codex"]}))).unwrap();
+    });
+    scan.recv_timeout(Duration::from_secs(10)).unwrap();
+    let during = agents(&app, true);
+    release.send(()).unwrap();
+    removal.join().unwrap();
+    assert!(agents(&app, true).is_empty());
+    assert!(
+        during.is_empty(),
+        "still offered during detection: {during:?}"
+    );
+    stop(app);
+}
+
+#[test]
 fn completing_a_managed_install_reoffers_an_already_selected_provider() {
     let root = tempfile::tempdir().unwrap();
     let app = start(root.path(), &MemNetwork::new(), Arc::default(), "Desk");

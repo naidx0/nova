@@ -36,6 +36,22 @@ pub(crate) fn start_with(
     kind: &'static str,
     path: PathBuf,
 ) -> Booted {
+    start_detecting(dir, net, vault, name, move || {
+        vec![sequence_core::detect::DetectedCli {
+            kind: kind.into(),
+            name: kind.into(),
+            path: path.clone(),
+        }]
+    })
+}
+
+pub(crate) fn start_detecting(
+    dir: &Path,
+    net: &MemNetwork,
+    vault: Arc<MemVault>,
+    name: &'static str,
+    detect: impl Fn() -> Vec<sequence_core::detect::DetectedCli> + Send + Sync + 'static,
+) -> Booted {
     let net = net.clone();
     boot::boot_with(
         boot::open_store(Paths {
@@ -45,13 +61,7 @@ pub(crate) fn start_with(
             guard_id: None,
         })
         .unwrap(),
-        Some(Box::new(move || {
-            vec![sequence_core::detect::DetectedCli {
-                kind: kind.into(),
-                name: kind.into(),
-                path: path.clone(),
-            }]
-        })),
+        Some(Box::new(detect)),
         Arc::new(move |dir| {
             let net = net.clone();
             commands::start_with(
