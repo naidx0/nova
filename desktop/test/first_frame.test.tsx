@@ -1708,6 +1708,46 @@ test("an empty first frame offers local work once and Skip leaves the composer e
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });
 
+test("Run setup again preserves existing work and opens provider and permission settings", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.setupCalls = [];
+    engine.startEngine([{ id: "2", title: "Existing thread", workspace: "Studio", branch: "main", status: "Idle" }]);
+  });
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("keep this draft");
+  await page.getByTitle("Settings", { exact: true }).click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const general = () => button("General").click();
+  await general();
+  await button("Import projects").waitFor();
+  const rerun = button("Run setup again");
+  assert.ok(await rerun.isVisible());
+  await rerun.click();
+  const dialog = page.getByRole("dialog", { name: "Set up Nova" });
+  await dialog.getByText("Import 1 project").waitFor();
+  await page.keyboard.press("Escape");
+  await rerun.waitFor();
+  await app.evaluate(() => (globalThis as any).emptyScan = true);
+  await rerun.click();
+  await dialog.getByText("No local threads found.").waitFor();
+  await button("Skip").click();
+  await rerun.click();
+  await dialog.getByText("Manage providers").click();
+  await page.locator('.providerCard[data-provider="claude"]').waitFor();
+  await general();
+  await rerun.click();
+  await dialog.getByText("Review permissions").click();
+  await page.getByText("Thread access", { exact: true }).waitFor();
+  await page.getByTitle("Close settings").click();
+  assert.equal(await box.inputValue(), "keep this draft");
+  const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
+  assert.deepEqual(calls.filter(op => ["first_run_set_done", "history.import", "history.undo", "mode", "accounts_connect"].includes(op)), []);
+});
+
 test("a late history scan leaves typing alone and the offer reopens the same import", async t => {
   const { app, page, box, commit } = await open(t, "light");
   await commit();
