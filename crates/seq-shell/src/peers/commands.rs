@@ -219,13 +219,31 @@ pub fn start_with(
 /// A link's chat offers the agent CLIs `live` detected on this computer (17d), the list its runs start from: an engine
 /// given its CLIs (a test's fakes) offers those, never whatever else is on PATH.
 pub fn offer_detected_agents(live: &crate::live::Live, peers: &PeersApp) {
+    offer_allowed_agents(live, peers, None);
+}
+
+/// The desktop narrows detection to its saved choices. A headless node offers every supported CLI it detected.
+pub fn offer_allowed_agents(
+    live: &crate::live::Live,
+    peers: &PeersApp,
+    allowed: Option<&[String]>,
+) {
     let kinds = live.cli_kinds();
-    let agents = ["claude", "codex", "gemini", "opencode", "cursor"]
+    let (offered, withdrawn): (Vec<_>, Vec<_>) =
+        ["claude", "codex", "gemini", "opencode", "cursor"]
+            .into_iter()
+            .partition(|a| {
+                kinds.iter().any(|k| k == a)
+                    && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
+            });
+    let agents = offered
         .into_iter()
-        .filter(|a| kinds.iter().any(|k| k == a))
         .map(|a| (a.to_string(), a.to_string(), a.to_string()))
         .collect();
     let _ = peers.with(|m| {
+        if allowed.is_some() {
+            m.set_withdrawn_agents(withdrawn);
+        }
         m.set_device_agents(agents);
         Ok(())
     });

@@ -70,6 +70,20 @@ pub fn refresh_providers(api: &Api, requested: Option<Vec<String>>) -> R<Vec<Str
     Ok(allowed)
 }
 
+/// Serialize the read and publication so a slower refresh cannot undo a later removal.
+pub fn refresh_offers(live: &seq_shell::live::Live) {
+    let Some(peers) = live.peers.get() else {
+        return;
+    };
+    static REFRESH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = REFRESH.lock().unwrap_or_else(|e| e.into_inner());
+    let allowed = live
+        .api()
+        .and_then(|api| refresh_providers(&api, None).ok())
+        .unwrap_or_default();
+    seq_shell::peers::commands::offer_allowed_agents(live, peers, Some(&allowed));
+}
+
 pub fn models(api: &Api) -> R<Value> {
     let accounts = api.accounts_list()?;
     let configured = configured_providers(api, &accounts)?;
@@ -112,6 +126,11 @@ pub fn settings(api: &Api, patch: Option<&Value>) -> R<Value> {
         db.set_kv(KEY, &serde_json::to_string(&prefs).map_err(e)?)
             .map_err(e)?;
         drop(db);
+        if patch.contains_key("added") || patch.contains_key("hidden") {
+            if let Some(live) = api.live.get() {
+                refresh_offers(live);
+            }
+        }
         if patch.contains_key("profile") {
             if let Some(peers) = api.live.get().and_then(|l| l.peers.get()) {
                 name_peers(&api.store, peers)?;

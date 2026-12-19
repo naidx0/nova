@@ -356,11 +356,11 @@ pub fn start_peers(
     let _one = START.lock().map_err(seq_shell::e)?;
     if live.peers.get().is_none() {
         let p: Peers = Arc::new(peer_start(&live.data.join("peers")));
-        seq_shell::peers::commands::offer_detected_agents(live, &p);
         if connect {
             seq_shell::peers::commands::peer_acknowledge_by_account(&p)?;
         }
         if live.peers.set(p.clone()).is_ok() {
+            crate::views::refresh_offers(live);
             // A name peer chats refuse keeps the one they have; peer chats still start.
             if let Err(why) = crate::views::name_peers(&live.store, &p) {
                 eprintln!("Peer chats kept their name: {why}");

@@ -455,14 +455,78 @@ fn agents(app: &crate::boot::Booted, this: bool) -> Vec<String> {
         .unwrap()
         .iter()
         .find(|d| d["this"] == this)
-        .map_or(vec![], |d| {
-            d["agents"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|g| g["provider"].as_str().unwrap().to_string())
-                .collect()
-        })
+        .expect("the computer is still linked")["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["provider"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn choices(app: &crate::boot::Booted, patch: Value) {
+    call(app, "settings.save", json!({"patch":patch})).unwrap();
+}
+
+#[test]
+fn linked_offers_follow_provider_choices_on_both_sides() {
+    let root = tempfile::tempdir().unwrap();
+    let net = MemNetwork::new();
+    let a = start(&root.path().join("a"), &net, Arc::default(), "Aster");
+    let b = start(&root.path().join("b"), &net, Arc::default(), "Birch");
+    call(
+        &b,
+        "account",
+        json!({"provider":"codex","label":"CLI","model":"default"}),
+    )
+    .unwrap();
+    b.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("accounts.adopted", "codex")
+        .unwrap();
+    assert!(!started(&a) && !started(&b));
+    link(&a, &b);
+    for app in [&a, &b] {
+        assert!(agents(app, true).is_empty());
+    }
+    for (local, remote) in [(&a, &b), (&b, &a)] {
+        choices(local, json!({"added":["codex"],"hidden":["codex"]}));
+        wait(|| agents(remote, false) == ["codex"]);
+        choices(local, json!({"hidden":["removed:codex"]}));
+        assert!(agents(local, true).is_empty());
+        wait(|| agents(remote, false).is_empty());
+        choices(local, json!({"hidden":[]}));
+        wait(|| agents(remote, false) == ["codex"]);
+        choices(local, json!({"added":[]}));
+        wait(|| agents(remote, false).is_empty());
+    }
+    let account = call(
+        &a,
+        "accounts_add",
+        json!({"provider":"codex","label":"Work","kind":"cli"}),
+    )
+    .unwrap();
+    wait(|| agents(&b, false) == ["codex"]);
+    choices(&b, json!({"added":["codex"]}));
+    wait(|| agents(&a, false) == ["codex"]);
+    // Even with an explicit account, an unreadable removal list must withdraw the offer.
+    a.api
+        .store
+        .lock()
+        .unwrap()
+        .set_kv("desktop.preferences", r#"{"hidden":false}"#)
+        .unwrap();
+    choices(&a, json!({"added":[]}));
+    wait(|| agents(&b, false).is_empty());
+    assert_eq!(agents(&a, false), ["codex"]);
+    choices(&a, json!({"hidden":[]}));
+    wait(|| agents(&b, false) == ["codex"]);
+    call(&a, "accounts_remove", json!({"account_id":account["id"]})).unwrap();
+    wait(|| agents(&b, false).is_empty());
+    assert_eq!(agents(&a, false), ["codex"]);
+    stop(b);
+    stop(a);
 }
 
 /// A linked computer offers the agent CLIs its app detected (fakes here), never what the machine running it has on
@@ -482,6 +546,9 @@ fn a_linked_computer_offers_the_agents_its_app_detected() {
         ),
         start(&root.path().join("b"), &net, Arc::default(), "Birch"),
     );
+    for app in [&a, &b] {
+        choices(app, json!({"added":["codex","gemini"]}));
+    }
     link(&a, &b);
     assert_eq!(agents(&a, true), ["gemini"]);
     assert_eq!(agents(&b, true), ["codex"]);
@@ -592,6 +659,7 @@ fn a_linked_computers_question_reaches_home_and_is_answered_once() {
             fake_bin("fake-acp"),
         ),
     );
+    choices(&a, json!({"added":["gemini"]}));
     link(&a, &b);
     // `b` joined with `a`'s code, so `a` runs what `b` asks.
     let (a, b) = (b, a);
@@ -699,6 +767,7 @@ fn unlinking_withdraws_a_linked_computers_question_from_home() {
             fake_bin("fake-acp"),
         ),
     );
+    choices(&a, json!({"added":["gemini"]}));
     link(&a, &b);
     // `b` joined with `a`'s code, so `a` runs what `b` asks.
     let (a, b) = (b, a);
@@ -824,16 +893,8 @@ fn a_prompt_for_a_linked_computer_runs_there_or_is_refused_with_nothing_made() {
         "codex",
         codex_b,
     );
-    // What a computer offers its links comes from the CLIs on PATH: pin it to codex, never this machine's own.
     for app in [&a, &b] {
-        call(app, "devices_pair", json!({})).unwrap();
-        let peers = app.api.live.get().unwrap().peers.get().unwrap();
-        peers
-            .with(|m| {
-                m.set_device_agents(vec![("codex".into(), "codex".into(), "codex".into())]);
-                Ok(())
-            })
-            .unwrap();
+        choices(app, json!({"added":["codex"]}));
     }
     link(&a, &b);
     // Birch runs what its links send in a folder it picked: without one it holds the prompt.

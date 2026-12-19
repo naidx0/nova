@@ -103,7 +103,7 @@ pub fn dispatch(
         }
         Ok::<_, String>(peers)
     };
-    Ok(match method {
+    let result = match method {
         "devices_pair" => {
             device_peers(true)?;
             crate::engine::dispatch(api, method, &p)?
@@ -915,7 +915,24 @@ pub fn dispatch(
             }
             result
         }
-    })
+    };
+    if matches!(
+        method,
+        "account"
+            | "accounts_add"
+            | "accounts_remove"
+            | "accounts_adopt_login"
+            | "accounts_confirm_login"
+            | "accounts_recover"
+            | "oauth_finish"
+            | "provider_install_remove"
+            | "provider_program_set"
+    ) {
+        if let Some(live) = api.live.get() {
+            views::refresh_offers(live);
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
