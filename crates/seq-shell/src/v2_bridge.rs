@@ -56,6 +56,9 @@ pub struct V2ThreadRow {
     /// Its folder on this computer; empty for none and for a copy of another computer's thread.
     #[serde(default)]
     pub folder: String,
+    /// A synced copy, even before the owner key arrives.
+    #[serde(default)]
+    pub copy: bool,
     /// Its project's identity on every computer ([`sequence_core::memlayers::project_repo`]): `git:host/owner/repo`
     /// for any spelling of one remote, `path:<hash>` for a folder with no remote, empty for none. Rows group and match
     /// by it, so two repositories that share a name (`workspace`) stay apart.
@@ -1258,6 +1261,7 @@ impl Api {
                 id: t.id.to_string(),
                 workspace: workspace_for_thread(t, repo, &snap.thread_workspaces),
                 folder: folder.unwrap_or_default(),
+                copy: owner.is_some(),
                 repo: repo.unwrap_or_default().to_string(),
                 title,
                 status,

@@ -2030,19 +2030,21 @@ test("a failed handoff that was sent again draws neither its divider nor its mes
   assert.match(threadSource, /const shown = useMemo\(\(\) => dropResent\(messages\), \[messages\]\);/);
 });
 
-test("a copy of another computer's thread opens its file links in this computer's folder of the same repository", () => {
+test("a copied thread never borrows a local folder even for the same repository", () => {
   const row = (id: string, workspace: string, repo: string, folder = "") =>
     ({ id, workspace, repo, folder }) as Parameters<typeof app.rootOf>[0] & {};
   const mine = row("1", "atlas", "git:github.com/acme/atlas", "/work/atlas");
   const other = row("2", "atlas", "git:gitlab.com/else/atlas", "/work/else-atlas");
   const copy = row("3", "atlas", "git:github.com/acme/atlas");
   const stranger = row("4", "atlas", "git:example.com/third/atlas");
-  const rows = [other, mine, copy, stranger];
-  assert.equal(app.rootOf(mine, rows), "/work/atlas", "its own folder");
-  assert.equal(app.rootOf(copy, rows), "/work/atlas", "the same repository's, not the other atlas");
-  assert.equal(app.rootOf(stranger, rows), undefined, "a name alone never matches");
-  assert.equal(app.rootOf(undefined, rows), undefined);
-  assert.match(source, /root=\{current \? rootOf\(current, rows\) : scope\.project\}/);
+  copy.copy = true;
+  assert.equal(app.rootOf(other), "/work/else-atlas");
+  assert.equal(app.rootOf(mine), "/work/atlas", "its own folder");
+  // Repository identity groups rows but grants no local file access.
+  assert.equal(app.rootOf(copy), undefined, "even an identical repository is a local decoy");
+  assert.equal(app.rootOf(stranger), undefined, "a name alone never matches");
+  assert.equal(app.rootOf(undefined), undefined);
+  assert.match(source, /root=\{current \? rootOf\(current\) : scope\.project\}/);
 });
 
 test("a command a side thread runs can be stopped from its panel: every transcript gets a Stop for its turn", () => {

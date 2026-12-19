@@ -94,3 +94,83 @@ test("clicking the link of the file already open shows it again", async () => {
   expect(row("results/sweep.md").getAttribute("aria-current")).toBe("true");
   expect(scrolled).toContain("results/sweep.md");
 });
+
+test("a copy shows only the owner's folder as text and drops it offline", async () => {
+  const { Host } = await import("../src/message_base");
+  const path = String.raw`D:\Studio\worktrees\app`;
+  const render = (online) => act(async () => {
+    root.render(<Host.Provider value={{ thread: "77", online, folder: path }}>
+      <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={0} changes={[]} select={() => {}} hidden={false} />
+    </Host.Provider>);
+  });
+  await render(true);
+  expect(host.textContent).toContain(path);
+  expect(host.querySelector("svg")).toBeTruthy();
+  expect(host.querySelector("button, a")).toBeNull();
+  await render(false);
+  expect(host.textContent).not.toContain(path);
+  expect(host.textContent).toContain("Folder unavailable");
+  expect(window.nova.call).not.toHaveBeenCalled();
+});
+
+test("only the open copy asks and a late answer cannot cross an unlink or a switch", async () => {
+  const { useOwnerFolder } = await import("../src/connect");
+  const replies = [];
+  window.nova.call.mockImplementation(() => new Promise(resolve => replies.push(resolve)));
+  const studio = { key: "studio" };
+  function Label({ thread, owner }) {
+    return useOwnerFolder(thread, owner, true) || "unavailable";
+  }
+  const open = (thread, owner) => act(async () => root.render(<Label {...{ thread, owner }} />));
+  await open("7", undefined);
+  expect(replies).toHaveLength(0);
+  await open("7", studio);
+  await open("7", studio);
+  expect(window.nova.call.mock.calls).toEqual([["owner_folder", { thread: "7", machine_key: "studio" }]]);
+  await open("8", studio);
+  await act(async () => replies[0]("/wrong"));
+  expect(host.textContent).toBe("unavailable");
+  await act(async () => replies[1]("/work/app"));
+  expect(host.textContent).toBe("/work/app");
+  await open("8", undefined);
+  expect(host.textContent).toBe("unavailable");
+  await open("8", { ...studio });
+  expect(host.textContent).toBe("unavailable");
+  await act(async () => replies[2]("/work/new"));
+  expect(host.textContent).toBe("/work/new");
+});
+
+test("a quiet copy loses its folder when admission refreshes stop, even with a late reply", async () => {
+  const { useOwnerFolder } = await import("../src/connect");
+  const { Host } = await import("../src/message_base");
+  const studio = { key: "studio" };
+  function Copy({ owner }) {
+    const folder = useOwnerFolder("77", owner, true);
+    return <Host.Provider value={{ thread: "77", online: true, folder }}>
+      <span>{folder}</span>
+      <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={0} changes={[]} select={() => {}} hidden={false} />
+    </Host.Provider>;
+  }
+  const refresh = owner => act(async () => root.render(<Copy owner={owner} />));
+  const expire = () => act(async () => vi.advanceTimersByTimeAsync(60_000));
+  vi.useFakeTimers();
+  try {
+    window.nova.call.mockResolvedValue("/work/app");
+    await refresh(studio);
+    expect(host.textContent.match(/\/work\/app/g)).toHaveLength(2);
+    await expire();
+    expect(host.textContent).not.toContain("/work/app");
+    expect(host.textContent).toContain("Folder unavailable");
+    let finish;
+    window.nova.call.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await refresh({ ...studio });
+    await expire();
+    await act(async () => finish("/stale"));
+    expect(host.textContent).not.toContain("/stale");
+    await refresh({ ...studio });
+    expect(host.textContent.match(/\/work\/app/g)).toHaveLength(2);
+    expect(window.nova.call).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});

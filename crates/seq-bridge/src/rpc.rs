@@ -877,6 +877,11 @@ pub fn dispatch(
             Some(h) => files::read_remote(api, &h, &s("name")?)?,
             None => files::read(&folder()?, &s("name")?)?,
         },
+        "owner_folder" => json!(seq_shell::peers::thread_files::owner_folder(
+            api,
+            id()?,
+            &s("machine_key")?
+        )),
         "thread_file" => files::thread_file(api, &p)?,
         "file_locate" => files::locate(api, &p)?,
         "output_file" => files::output(api, &p)?,

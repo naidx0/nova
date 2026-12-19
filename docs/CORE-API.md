@@ -502,6 +502,7 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
 
 ## The line under the chat box (`seq_shell::v2_bridge`, NovaV2)
 
+The workbench row's `copy` is true for a synced copy, including one with no known owner key yet. Its `folder` stays empty.
 The workbench row's `machine_key` is the remote computer's key or null for local work. A controller matches
 provider offers by this key, never by the computer's display name. A missing or offline host cannot accept a send.
 
@@ -5997,6 +5998,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 
 | Desktop RPC | Params | Result |
 |---|---|---|
+| `owner_folder` | `{thread,machine_key}`, local copy id and expected owner key (a mismatch returns null) | The owner’s exact folder for display only, or null for local, unknown, absent, refused or offline. Only the open copy asks, by owner machine key and `Store::thread_uid`, never the row’s room uid. The desktop drops the path and ignores late replies after 60 seconds without a new owner refresh. Never a project, local link root or system action. |
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `output_handler_roots` | `{}` | Paths excluded from Open With, including projects, thread folders, worktrees and Nova stores. |
 | `output_file` | exactly `{thread,artifact_id}` or `{thread,message_id}` with a string thread id and a numeric row id | `file_locate` result plus canonical `root`. Only that local thread's artifact or non-user file widget, never a supplied path. Complete pathless documents get a private read-only copy beside the store and `stored: true`. If the copy changes, a new folder keeps the original without overwriting edits. |
@@ -6059,6 +6061,7 @@ path here is listed, run or written in its place.
 
 | Peer method (over the sealed `env` channel) | Args | Answer |
 |---|---|---|
+| `connect.thread_folder` | `{thread}`, portable uid | The owned, non-imported thread’s existing absolute worktree folder, else its project when there is no worktree. Missing or secret folders return null or refusal. Requires the same circle and admission as file reads. |
 | `connect.thread_file` | `{thread,path,offset}`, `thread` the portable uid | `{path,mime,offset,total,data}` |
 | `connect.artifacts` | `{thread}` | artifact rows with `turn`, newest kept within 256 KiB of JSON |
 | `connect.artifact` | `{thread,id,offset}` | a page as `connect.thread_file`'s; only an artifact of that thread |

@@ -90,6 +90,26 @@ fn ask_within(peers: &Peers, key: KeyId, method: &str, args: Value, wait: Durati
         })
 }
 
+/// Display only. Recheck ownership and admission after the round trip, never keeping a stale reply.
+pub fn owner_folder(api: &Api, id: i64, expected_key: &str) -> Option<String> {
+    let h = host_of(api, id).ok()??;
+    if h.key.to_hex() != expected_key {
+        return None;
+    }
+    let value = ask_within(
+        &peers_of(api).ok()?,
+        h.key,
+        "connect.thread_folder",
+        json!({"thread": h.uid}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    let Value::String(path) = value else {
+        return None;
+    };
+    (!path.is_empty() && host_of(api, id).ok()?? == h && online(api, &h)).then_some(path)
+}
+
 /// One page as the host sends it ([`page`]).
 #[derive(Deserialize)]
 pub(super) struct Wire {
@@ -285,7 +305,11 @@ pub(crate) fn answer(
 ) -> Option<R<Value>> {
     if !matches!(
         method,
-        "connect.thread_file" | "connect.artifacts" | "connect.artifact" | "connect.pasted"
+        "connect.thread_folder"
+            | "connect.thread_file"
+            | "connect.artifacts"
+            | "connect.artifact"
+            | "connect.pasted"
     ) {
         return None;
     }
@@ -294,6 +318,10 @@ pub(crate) fn answer(
         let uid = args["thread"].as_str().ok_or("Missing thread")?;
         let offset = || args["offset"].as_u64().ok_or("Missing offset");
         match method {
+            "connect.thread_folder" => {
+                let folder = host::thread_folder(&*store.lock().map_err(e)?, uid).map_err(api)?;
+                Ok(json!(host::display_folder(&folder)))
+            }
             "connect.thread_file" => {
                 let folder = host::thread_folder(&*store.lock().map_err(e)?, uid).map_err(api)?;
                 // Sequence's own folders stay out even when the thread's folder holds one.

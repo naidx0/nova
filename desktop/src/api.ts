@@ -27,6 +27,7 @@ export type Thread = {
   workspace: string;
   /** Its folder on this computer; empty for a copy of another computer's thread. */
   folder?: string;
+  copy?: boolean;
   /** Its project's identity on every computer: `git:host/owner/repo`, `path:<hash>` for a folder with no remote. */
   repo?: string;
   pinned: boolean;
@@ -1144,6 +1145,7 @@ export interface DesktopRpc {
   changes: [ProjectScope, Change[]];
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
+  owner_folder: [{ thread: string; machine_key: string }, string | null];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
   output_handler_roots: [NoArgs, string[]];
   output_file: [OutputRef, DesktopRpc["file_locate"][1] & { root: string; stored?: boolean }];

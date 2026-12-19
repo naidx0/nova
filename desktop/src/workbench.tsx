@@ -1,4 +1,4 @@
-import { useId, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
+import { useContext, useId, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
 import { openPage } from "./turn_files";
@@ -60,7 +60,7 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
-import { Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
+import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
 import { osNotice } from "./notice";
 import { fileKind } from "./file_kind";
 const DiffEditor = lazy(() => import("./editor"));
@@ -627,7 +627,9 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
   // The tab is out of sight: a PDF's view, drawn over the window, steps aside.
   hidden: boolean;
 }) {
-  const { data, error } = useQuery<string[]>(via("files", scope), scope, rev);
+  const host = useContext(Host);
+  const copy = host && host.thread === scope.thread && !scope.session;
+  const { data, error } = useQuery<string[]>(copy ? "" : via("files", scope), scope, rev);
   const [filter, search] = useState("");
   const [limit, show] = useState(300);
   const [folds, fold] = useState<Record<string, boolean>>({});
@@ -701,17 +703,26 @@ export function Files({ scope, prefs, rev, name, line, request, changes, select,
       <div className="flex h-full">
         <div className={"min-w-0 flex-col gap-2 @lg:flex @lg:w-58 @lg:border-r @lg:border-(--line) @lg:pr-2 " +
           (name ? "hidden" : "flex w-full")}>
-          <label className="flex items-center gap-2 rounded-lg bg-(--s1) px-2.5 text-(--t3) focus-within:ring-1 ring-(--line2)">
-            <Search />
-            <input className="w-full min-w-0 bg-transparent! border-0! py-1.5! px-0! text-xs outline-none!"
-              placeholder="Find a file" aria-label="Find a file" value={filter}
-              onChange={(e) => { search(e.target.value); show(300); fold({}); }} />
-          </label>
-          <div className="scroll">
-            {error ? <Offline error={error} /> : !data ? <small>Reading files…</small>
-              : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, shown)}
-            {items.length > shown && <button onClick={() => show(shown + 300)}>Show more</button>}
-          </div>
+          {copy ? (
+            <div className="flex items-start gap-2 text-xs text-(--t2)">
+              <FolderOpen className="shrink-0" />
+              {host.online && host.folder
+                ? <bdi className="font-(family-name:--mono) whitespace-pre-wrap wrap-anywhere">{host.folder}</bdi>
+                : "Folder unavailable"}
+            </div>
+          ) : <>
+            <label className="flex items-center gap-2 rounded-lg bg-(--s1) px-2.5 text-(--t3) focus-within:ring-1 ring-(--line2)">
+              <Search />
+              <input className="w-full min-w-0 bg-transparent! border-0! py-1.5! px-0! text-xs outline-none!"
+                placeholder="Find a file" aria-label="Find a file" value={filter}
+                onChange={(e) => { search(e.target.value); show(300); fold({}); }} />
+            </label>
+            <div className="scroll">
+              {error ? <Offline error={error} /> : !data ? <small>Reading files…</small>
+                : !items.length ? <p>{query ? "No matching files" : "No files yet"}</p> : items.slice(0, shown)}
+              {items.length > shown && <button onClick={() => show(shown + 300)}>Show more</button>}
+            </div>
+          </>}
         </div>
         {selected && (
           <div className={"min-w-0 flex-1 flex-col @lg:flex @lg:pl-2 " + (name ? "flex" : "hidden")}>
