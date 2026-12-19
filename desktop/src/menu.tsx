@@ -237,7 +237,8 @@ export function currentMode(
 }
 
 export function modeForSend(mode: Mode | undefined, kept: string | undefined) {
-  return mode?.id || kept;
+  // Until discovery finishes, let the engine validate the saved pick. A displayed fallback isn't a pick.
+  return mode && mode.id !== kept ? undefined : kept;
 }
 
 // The composer's corner: the mode in force as a glyph. It opens the provider's modes by their own names; a pick is

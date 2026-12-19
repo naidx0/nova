@@ -1353,22 +1353,22 @@ fn pick(
     d: Decision,
 ) -> Option<String> {
     let want: &[PermissionOptionKind] = match d {
-        Decision::Allow => &[
-            PermissionOptionKind::AllowOnce,
-            PermissionOptionKind::AllowAlways,
-        ],
+        Decision::Allow => &[PermissionOptionKind::AllowOnce],
         Decision::AllowAlways => &[
             PermissionOptionKind::AllowAlways,
             PermissionOptionKind::AllowOnce,
         ],
-        Decision::Deny => &[
-            PermissionOptionKind::RejectOnce,
-            PermissionOptionKind::RejectAlways,
-        ],
+        Decision::Deny => &[PermissionOptionKind::RejectOnce],
     };
-    want.iter()
-        .find_map(|k| options.iter().find(|o| o.kind == *k))
-        .map(|o| o.option_id.to_string())
+    let selected = want
+        .iter()
+        .find_map(|k| options.iter().find(|o| o.kind == *k))?;
+    // Only the ID goes back over ACP. A reused ID could also select a standing permission.
+    let id = &selected.option_id;
+    if id.0.trim().is_empty() || options.iter().filter(|o| o.option_id == *id).count() != 1 {
+        return None;
+    }
+    Some(id.to_string())
 }
 
 /// Sign in through an agent-handled method (ACP `authenticate`): start the agent, check the method is one it listed and

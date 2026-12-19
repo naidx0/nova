@@ -631,6 +631,9 @@ For Claude and Codex modes other than Bypass and Full access, and for an explici
 which actions need permission. Run restrictions can still deny the action before a card appears. A later harness
 check does not repeat the provider prompt. An unanswered request is denied when all delivery channels close,
 or at the deadline for a held request. With no pick, Bypass or Full access, ordinary owner calls still run immediately.
+Displaying the current ACP mode does not select it. Picking that same mode explicitly does.
+For one-call decisions ACP selects only `allow_once` or `reject_once` respectively. A missing match, blank ID
+or ambiguous ID cancels the request.
 
 | Agent | Modes, in cycle order (`id`: label) | Default | How a pick reaches the run |
 |---|---|---|---|
