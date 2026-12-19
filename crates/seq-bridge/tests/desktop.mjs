@@ -426,6 +426,47 @@ test("a message sent while the turn runs steers it: the turn stops and the messa
   assert.deepEqual(await call("queue_list", { thread_id: Number(thread) }), [], "nothing is left queued");
 });
 
+test("identical vendor questions take reverse replies, cancellation and a typed decline by id", { timeout: 40000 }, async (t) => {
+  const { call, project } = await session(t);
+  const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
+  const thread = await call("send", {
+    project, provider: "claude", model: model.id, text: "PARALLEL QUESTIONS",
+    effort: model.recommended || model.efforts[0] || "",
+  });
+  const pending = async (count) => {
+    for (let i = 0; i < 100; i++) {
+      const cards = (await call("home")).pending.filter((q) => String(q.item.thread_id) === thread);
+      if (cards.length === count || i === 99) {
+        assert.equal(cards.length, count, "simultaneous questions still waiting");
+        return cards.map((q) => q.item.id);
+      }
+      await delay(50);
+    }
+  };
+  const ids = await pending(5);
+  assert.equal(new Set(ids).size, 5);
+  const answer = (n, decision, more = {}) => call("answer", { thread, id: ids[n], decision, ...more });
+  await answer(4, "decline", { reason: "  use a scratch folder  " });
+  // The CLI withdraws ask-1 when it receives the first reply.
+  assert.deepEqual(await pending(3), [ids[0], ids[2], ids[3]]);
+  for (const n of [1, 4]) await assert.rejects(answer(n, "reply", { answers: { q0: "late" } }), /expired/i);
+  await answer(3, "deny");
+  await answer(2, "reply", { answers: { q0: "blue" } });
+  await answer(0, "reply", { answers: { q0: "green" } });
+  await pending(0);
+  const status = async () => (await call("thread", { thread })).row.status;
+  for (let i = 0; i < 100 && (await status()) !== "done"; i++) await delay(50);
+  assert.equal(await status(), "done");
+  const messages = (await call("detail", { thread })).messages;
+  const receipts = messages.filter((m) => m.role === "agent").map((m) => m.body).join("");
+  assert.match(receipts, /received ask-4 deny \[use a scratch folder\]/);
+  assert.match(receipts, /received ask-3 deny \[(?!use a scratch folder)[^\]]+\]/);
+  assert.match(receipts, /received ask-2 allow \[blue\]/);
+  assert.match(receipts, /received ask-0 allow \[green\]/);
+  assert.doesNotMatch(receipts, /received ask-1/);
+  assert.equal(messages.filter((m) => m.role === "user" && m.body === "use a scratch folder").length, 1);
+});
+
 test("two identical messages sent at once while the turn runs each run once", { timeout: 60000 }, async (t) => {
   const { call, project, env } = await session(t);
   const model = (await call("models")).providers.find((p) => p.id === "claude").models[0];
