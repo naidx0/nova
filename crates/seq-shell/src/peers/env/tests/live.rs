@@ -1446,7 +1446,37 @@ async fn a_thread_watch_leaves_the_old_owner_and_waits_for_the_new_key() {
     })
     .await;
     assert!(next().is_empty());
-    sync(&phone, &laptop);
+    // The phone's circle binding can arrive without a single new memory operation.
+    let entries = phone
+        .peers
+        .with_quiet(|m| {
+            assert!(m.sync_bind(&device));
+            Ok(m.social.circle().unwrap().entries().to_vec())
+        })
+        .unwrap();
+    laptop
+        .peers
+        .with_quiet(|m| {
+            assert!(m.social.set_circle(&entries));
+            Ok(())
+        })
+        .unwrap();
+    let mut pump = crate::peers::sync::Syncer::new(
+        laptop.store.clone(),
+        Arc::new(crate::NoEvents),
+        laptop.peers.clone(),
+        Default::default(),
+    );
+    pump.step().unwrap();
+    assert_eq!(pump.stats().ops_applied, 0);
+    let owner = laptop
+        .store
+        .lock()
+        .unwrap()
+        .thread_owner(copy)
+        .unwrap()
+        .unwrap();
+    assert_eq!(owner.key, Some(phone.key.to_hex()));
     two_passes(&here).await;
     let calls = next();
     assert_eq!(calls.len(), 1);
