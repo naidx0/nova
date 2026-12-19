@@ -964,7 +964,7 @@ async function remoteComposer(t: TestContext, fresh = false) {
   const { app, page, commit } = view;
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
-  await app.evaluate((fresh) => {
+  await app.evaluate((_, fresh) => {
     const engine = globalThis as any;
     engine.fresh = fresh;
     engine.hosts = [
@@ -1061,7 +1061,7 @@ test("a new remote thread waits for the selected host's work folder without a lo
   assert.equal(await page.locator(".composer .send").isDisabled(), true);
   assert.equal(await box.inputValue(), "first");
   const folder = "D:\\Work Files\\studio";
-  await app.evaluate(path => { (globalThis as any).remoteFolder = path; }, folder);
+  await app.evaluate((_, path) => { (globalThis as any).remoteFolder = path; }, folder);
   await deliver(view, [{ topic: "devices://changed", payload: {} }]);
   const setup = page.getByRole("group", { name: "Where it runs" });
   await setup.getByText(folder, { exact: true }).waitFor({ timeout: 3000 });
