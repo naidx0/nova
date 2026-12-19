@@ -1567,10 +1567,14 @@ try {
   // A finished turn that narrated between its steps and then showed previews folds every note into Worked for; the
   // previews and the answer stay in the open, the answer once.
   {
-    await page.locator("textarea").fill("NARRATE, then show the inputs and publish the forecast inline.");
+    const ask = "NARRATE, then show the inputs and publish the forecast inline.";
+    await page.locator("textarea").fill(ask);
     await click("Send");
+    // This request's own turn, once its answer is in and the run has ended.
+    const turn = page.locator(".transcript section[data-turn]").filter({ hasText: ask })
+      .filter({ hasText: "June has the highest projected revenue." });
+    await turn.waitFor();
     await page.locator(".working").waitFor({ state: "detached" });
-    const turn = page.locator(".transcript section[data-turn]").last();
     const run = turn.locator(".steps");
     assert.equal(await run.getAttribute("class"), "steps");
     assert.match(await run.locator(".head").innerText(), /^Worked for/);
