@@ -91,6 +91,7 @@ before(async () => {
       if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
+      if (op === "chat_members" || op === "chat_invites") return [];
       if (op === "post") { global.post = args; return null; }
       if (op === "send") {
         global.payload = args;
