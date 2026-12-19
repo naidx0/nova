@@ -1374,7 +1374,7 @@ impl Api {
     /// The desktop steers only the row this submission inserted locally. A start or a remote
     /// continuation has no such row. The public send reply remains the thread ID string.
     pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
-        self.submit_prompt_inner(req, None, None, true)?
+        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
@@ -1398,8 +1398,8 @@ impl Api {
                 };
                 next
             };
-            match api.submit_prompt_inner(req, Some(row), None, true) {
-                Ok(None) => {
+            match api.v2_try_send_queued(req, row) {
+                Ok(false) => {
                     // Startup reservations and edits from another connection have no turn-tail signal.
                     let _ = tokio::time::timeout(std::time::Duration::from_millis(250), done).await;
                     continue;
@@ -1413,7 +1413,7 @@ impl Api {
                         serde_json::json!({"thread_id":tid,"event":{"type":"error","message":why}}),
                     );
                 }
-                Ok(Some(_)) => {}
+                Ok(true) => {}
             }
             if let Some(queue) = live.steers.guard().get_mut(&tid) {
                 // Stop can clear this worker's receipts while a new send appends another.
@@ -1430,7 +1430,7 @@ impl Api {
         queued: Option<i64>,
         reservation: Option<sequence_core::runs::StartReservation>,
     ) -> R<Option<(i64, Option<i64>)>> {
-        self.submit_prompt_inner(req, queued, reservation, false)
+        self.submit_prompt_inner(req, queued, reservation, None)
     }
 
     fn submit_prompt_inner(
@@ -1438,9 +1438,8 @@ impl Api {
         req: V2PromptRequest,
         queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
-        desktop: bool,
+        desktop: Option<V2PromptRequest>,
     ) -> R<Option<(i64, Option<i64>)>> {
-        let submission = (desktop && queued.is_none()).then(|| req.clone());
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1516,7 +1515,7 @@ impl Api {
                         return Ok(Some((tid, None)));
                     }
                 }
-                let working = if let Some(live) = self.live.get().filter(|_| submission.is_some()) {
+                let working = if let Some(live) = self.live.get().filter(|_| desktop.is_some()) {
                     if working {
                         target = live.steer_target(tid);
                     }
@@ -1683,7 +1682,7 @@ impl Api {
             }
             (tid, agent, project, false)
         };
-        if let (true, Some(request), Some(app)) = (is_working, submission, &live_app) {
+        if let (true, Some(request), Some(app)) = (is_working, desktop, &live_app) {
             let live = app
                 .live
                 .get()
@@ -1720,15 +1719,13 @@ impl Api {
         if let Some(row) = queued {
             let s = self.store.lock().map_err(crate::e)?;
             // Stop may have cleared the FIFO after the worker copied its head.
-            if desktop
-                && !self.live.get().is_some_and(|live| {
-                    live.steers
-                        .guard()
-                        .get(&tid)
-                        .and_then(|q| q.front())
-                        .is_some_and(|(id, _)| *id == row)
-                })
-            {
+            if !self.live.get().is_some_and(|live| {
+                live.steers
+                    .guard()
+                    .get(&tid)
+                    .and_then(|q| q.front())
+                    .is_some_and(|(id, _)| *id == row)
+            }) {
                 return Ok(Some((tid, None)));
             }
             let start = reservation
