@@ -2339,3 +2339,26 @@ fn reconciliation_claim_keeps_the_original_delta_replay() {
     assert!(u.insert(&codex_delta(1, "a")).unwrap());
     assert_eq!(u.series(1, old.ts, Some("a")).unwrap()[0].tokens, 300);
 }
+
+#[test]
+fn reconciliation_claim_keeps_a_delta_paired_to_a_run() {
+    let path = tmp("claimed-pair").join("usage.db");
+    let log = codex_delta(0, "a");
+    // The log and run can report different times. Only the original log is a replay.
+    let run = codex_run(log.ts + 1000, Some("codex:s:150"));
+    let u = Usage::open(&path, UTC()).unwrap();
+    assert!(u.insert(&run).unwrap());
+    assert!(!u.insert(&log).unwrap());
+    assert_eq!(u.claim("codex", &["a"], "team").unwrap(), 1);
+    drop(u);
+
+    let u = Usage::open(&path, UTC()).unwrap();
+    let replay = codex_delta(0, "team");
+    let neighbor = codex_delta(1, "team");
+    assert!(!u.insert(&replay).unwrap());
+    assert_eq!(u.series(1, run.ts, Some("team")).unwrap()[0].tokens, 150);
+    assert!(u.insert(&neighbor).unwrap());
+    assert!(!u.insert(&replay).unwrap());
+    assert!(!u.insert(&neighbor).unwrap());
+    assert_eq!(u.series(1, run.ts, Some("team")).unwrap()[0].tokens, 300);
+}
