@@ -1380,7 +1380,7 @@ test.each([true, false])("finished stream flushes a pending paragraph with saved
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   // jsdom has no Web Animations for the Working indicator.
   const native = Element.prototype.animate;
-  Element.prototype.animate = () => ({ cancel() {} });
+  Element.prototype.animate = () => ({ startTime: 0, cancel() {} });
   onTestFinished(() => { Element.prototype.animate = native; });
   const messages = prompt ? [{ id: 1, role: "user", body: "Go", created_at: 0 }] : [];
   const render = (live, finished) => act(async () => root.render(<Transcript messages={messages}
