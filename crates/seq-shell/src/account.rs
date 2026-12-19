@@ -756,6 +756,20 @@ pub fn signin_finish(
     email: &str,
     code: &str,
 ) -> R<AccountStatus> {
+    signin_finish_with(store, secrets, keys, http, events, || peers, email, code)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn signin_finish_with<'a>(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    events: &dyn Events,
+    current_peers: impl Fn() -> Option<&'a Peers>,
+    email: &str,
+    code: &str,
+) -> R<AccountStatus> {
     let b = base(store)?;
     let v = match call(
         http,
@@ -768,7 +782,7 @@ pub fn signin_finish(
         Reply::Unauthorized => return Err("that code is done; ask for a new one".into()),
         Reply::Failed(why) => return Err(why),
     };
-    enroll(store, secrets, keys, http, events, peers, v)
+    enroll(store, secrets, keys, http, events, current_peers, v)
 }
 
 fn answered(reply: Reply) -> R<serde_json::Value> {
@@ -831,26 +845,26 @@ fn prepare_enrollment(
     Ok((plan, me))
 }
 
-fn enroll(
+fn enroll<'a>(
     store: &Store,
     secrets: &dyn seq_vault::Store,
     keys: &dyn KeyVault,
     http: &dyn IdHttp,
     events: &dyn Events,
-    peers: Option<&Peers>,
+    current_peers: impl Fn() -> Option<&'a Peers>,
     v: serde_json::Value,
 ) -> R<AccountStatus> {
     let prepared = prepare_enrollment(base(store)?, keys, http, v)?;
-    commit_enrollment(store, secrets, keys, http, events, peers, prepared)
+    commit_enrollment(store, secrets, keys, http, events, current_peers, prepared)
 }
 
-fn commit_enrollment(
+fn commit_enrollment<'a>(
     store: &Store,
     secrets: &dyn seq_vault::Store,
     keys: &dyn KeyVault,
     http: &dyn IdHttp,
     events: &dyn Events,
-    peers: Option<&Peers>,
+    current_peers: impl Fn() -> Option<&'a Peers>,
     (plan, me): (Enrollment, Identity),
 ) -> R<AccountStatus> {
     let b = plan.server;
@@ -885,9 +899,9 @@ fn commit_enrollment(
     {
         let _session = session_lock();
         save_token(secrets, t)?;
-        invalidate(peers);
+        invalidate(current_peers());
     }
-    let s = status(store, secrets, keys, http, peers)?;
+    let s = status_with(store, secrets, keys, http, current_peers)?;
     changed(events, &s);
     Ok(s)
 }
@@ -1072,7 +1086,11 @@ fn bound(store: &Store, secrets: &dyn seq_vault::Store) -> R<(String, String)> {
 impl Api {
     /// This machine's peer state when the app runs it: the account's device-circle work goes through it.
     pub(crate) fn account_peers(&self) -> Option<Peers> {
-        self.live.get().and_then(|l| l.peers.get().cloned())
+        self.current_peers().cloned()
+    }
+
+    fn current_peers(&self) -> Option<&Peers> {
+        self.live.get()?.peers.get()
     }
 
     /// The registry URL in effect and where it came from (`env`, `setting`, or `none`). With none, `found` is the host
@@ -1137,13 +1155,13 @@ impl Api {
     /// Run it off the UI thread (curl).
     pub fn account_signin_finish(&self, email: &str, code: &str) -> R<AccountStatus> {
         self.registry_read(|store| {
-            signin_finish(
+            signin_finish_with(
                 store,
                 &*seq_vault::default_store(),
                 &crate::peers::vault::OsVault,
                 &CurlId,
                 &*self.events,
-                self.account_peers().as_ref(),
+                || self.current_peers(),
                 email,
                 code,
             )
@@ -1400,7 +1418,7 @@ pub fn refresh(api: &Api) -> R<AccountStatus> {
                 &*seq_vault::default_store(),
                 &crate::peers::vault::OsVault,
                 &CurlId,
-                || api.live.get()?.peers.get(),
+                || api.current_peers(),
             )
         })
     })
@@ -1493,7 +1511,7 @@ impl Login {
                     keys,
                     &CurlId,
                     &*api.events,
-                    api.account_peers().as_ref(),
+                    || api.current_peers(),
                     v,
                 )
                 .map(Box::new)
@@ -1556,7 +1574,7 @@ impl Login {
                 keys,
                 &CurlId,
                 &*api.events,
-                api.account_peers().as_ref(),
+                || api.current_peers(),
                 (plan, me),
             )
             .map(Box::new)
@@ -2395,7 +2413,12 @@ pub(crate) mod tests {
         });
     }
 
-    fn delayed_before_peer_start(path: &'static str, refuse: bool) {
+    enum StartupRead {
+        Refresh,
+        Enrollment,
+    }
+
+    fn delayed_before_peer_start(read: StartupRead, path: &'static str, refuse: bool) {
         let x = admitted_pair();
         let slot = std::sync::OnceLock::<Peers>::new();
         let (tx, reached) = std::sync::mpsc::channel();
@@ -2415,7 +2438,38 @@ pub(crate) mod tests {
         };
         std::thread::scope(|scope| {
             let resume = release;
-            let read = scope.spawn(|| refresh(&late));
+            let read = scope.spawn(|| match read {
+                StartupRead::Refresh => refresh(&late),
+                StartupRead::Enrollment => {
+                    let db = Store::open_read_only(&x.db).unwrap();
+                    let server = base(&db).unwrap();
+                    let http = TcpId(x.port);
+                    let mut login = Challenge::default();
+                    login
+                        .start(
+                            &http,
+                            &server,
+                            "email",
+                            Some("rae@example.com"),
+                            seq_id::now(),
+                        )
+                        .unwrap();
+                    let reply = login
+                        .poll(&http, &server, Some(&code(&x.mail)), seq_id::now())
+                        .unwrap();
+                    // Only delay the status after saving, never the machines read during preparation.
+                    let prepared = prepare_enrollment(server, &x.kv2, &http, reply).unwrap();
+                    commit_enrollment(
+                        &db,
+                        &x.sec2,
+                        &x.kv2,
+                        &late,
+                        &NoEvents,
+                        || slot.get(),
+                        prepared,
+                    )
+                }
+            });
             reached
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .unwrap();
@@ -2446,13 +2500,25 @@ pub(crate) mod tests {
     #[test]
     fn current_401_before_peer_start_ends_admission() {
         for path in ["/v1/session", "/v1/machines"] {
-            delayed_before_peer_start(path, true);
+            delayed_before_peer_start(StartupRead::Refresh, path, true);
         }
     }
 
     #[test]
     fn stale_success_before_peer_start_cannot_publish() {
-        delayed_before_peer_start("/v1/machines", false);
+        delayed_before_peer_start(StartupRead::Refresh, "/v1/machines", false);
+    }
+
+    #[test]
+    fn enrollment_401_before_peer_start_ends_admission() {
+        for path in ["/v1/session", "/v1/machines"] {
+            delayed_before_peer_start(StartupRead::Enrollment, path, true);
+        }
+    }
+
+    #[test]
+    fn enrollment_success_before_peer_start_cannot_publish() {
+        delayed_before_peer_start(StartupRead::Enrollment, "/v1/machines", false);
     }
 
     #[test]
