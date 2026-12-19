@@ -845,6 +845,37 @@ mod tests {
         assert_eq!(s.last_answer(quiet).unwrap(), None);
     }
 
+    /// A thread's sidebar line is the answer its run declared, not the narration before it: Codex's commentary and the
+    /// answer right after it, with no step between, read as the answer alone. `last_reply` still joins the turn.
+    #[test]
+    fn a_threads_last_answer_is_its_declared_answer_not_the_narration_before_it() {
+        use crate::{AgentEvent, TextPhase};
+        let s = Store::memory_db().unwrap();
+        let t = s.create_thread("t", "codex", None).unwrap();
+        s.add_message(t, "user", "text", "fix the parser").unwrap();
+        for (delta, phase) in [
+            ("Looking at the parser.", TextPhase::Commentary),
+            ("\n\nThe parser is fixed.", TextPhase::FinalAnswer),
+        ] {
+            s.keep_event(
+                t,
+                &AgentEvent::Text {
+                    delta: delta.into(),
+                    phase: Some(phase),
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            s.last_answer(t).unwrap().as_deref().map(str::trim),
+            Some("The parser is fixed.")
+        );
+        assert_eq!(
+            s.last_reply(t).unwrap().as_deref(),
+            Some("Looking at the parser.\n\nThe parser is fixed.")
+        );
+    }
+
     /// A thread's last line is the newest message [`Store::said`] reads, whatever its tail: the person's own line, an
     /// agent's streamed rows back to a turn's end, another author or the person, turn ends after it, rows of another
     /// kind between them, a group chat's members (`assistant`, by author).
