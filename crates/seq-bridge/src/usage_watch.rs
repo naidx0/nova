@@ -59,11 +59,6 @@ fn usage_set(data: &Path, home: &Path) -> Option<Vec<seq_accounts::Account>> {
     Some(seq_shell::limits_probe::usage_accounts(data, list))
 }
 
-/// The folders whose logs are usage: the usage set's; `None` when accounts.db cannot be read.
-pub fn roots(data: &Path, home: &Path) -> Option<Vec<LogRoot>> {
-    Some(seq_shell::limits_probe::log_roots(&usage_set(data, home)?))
-}
-
 /// A re-read that fails keeps the last set: an open error is transient, and folding it to empty would stop the
 /// tail (or the store reads) until a change the stopped work cannot see arrives.
 fn or_last<T: Clone>(read: Option<Vec<T>>, last: &mut Vec<T>) -> Vec<T> {
@@ -714,21 +709,21 @@ pub fn start(data: PathBuf, home: PathBuf, events: std::sync::Arc<dyn seq_shell:
             let claimed = std::cell::RefCell::new(Vec::new());
             let last_roots = std::cell::RefCell::new(Vec::new());
             let roots_now = || {
-                let r = or_last(roots(&data, &home), &mut last_roots.borrow_mut());
-                if *claimed.borrow() != keys(&r) {
-                    let moved = claim_default_homes(
+                let read = usage_set(&data, &home).map(|set| {
+                    let moved = claim_imports(
                         &data,
                         &home,
-                        &r,
+                        &set,
+                        &mut claimed.borrow_mut(),
                         &seq_usage::habits::default_roots(&home),
                     );
                     if moved > 0 {
                         claim_events
                             .emit("usage://ingested", serde_json::json!({ "count": moved }));
                     }
-                    *claimed.borrow_mut() = keys(&r);
-                }
-                r
+                    seq_shell::limits_probe::log_roots(&set)
+                });
+                or_last(read, &mut last_roots.borrow_mut())
             };
             supervise(
                 &db,
@@ -750,9 +745,26 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     seq_usage::same_folder(&norm(a), &norm(b))
 }
 
-/// A file cursor stays at EOF across imports. Only history known to belong to this default
-/// home can follow it, since a removed private login can have logs for the same provider.
-fn claim_default_homes(data: &Path, home: &Path, roots: &[LogRoot], defaults: &[LogRoot]) -> usize {
+// Run events and SQLite stores have no transcript folder. Track the imports themselves.
+fn claim_imports(
+    data: &Path,
+    home: &Path,
+    set: &[seq_accounts::Account],
+    claimed: &mut Vec<String>,
+    defaults: &[LogRoot],
+) -> usize {
+    let ids: Vec<_> = set
+        .iter()
+        .filter(|a| a.imported)
+        .map(|a| a.id.clone())
+        .collect();
+    if *claimed == ids {
+        return 0;
+    }
+    if ids.is_empty() {
+        claimed.clear();
+        return 0;
+    }
     let Ok(accounts) = seq_accounts::Accounts::open(data, home) else {
         return 0;
     };
@@ -760,24 +772,30 @@ fn claim_default_homes(data: &Path, home: &Path, roots: &[LogRoot], defaults: &[
         return 0;
     };
     let mut moved = 0;
-    for r in roots.iter().filter(|r| {
-        defaults
-            .iter()
-            .any(|d| d.provider == r.provider && same_dir(&d.dir, &r.dir))
-    }) {
-        let Ok(account) = accounts.get(&r.account_id) else {
-            continue;
-        };
-        if !account.imported {
-            continue;
-        }
+    let mut complete = true;
+    for account in set.iter().filter(|a| a.imported) {
         let Ok(mut from) = accounts.previous_imports(&account.home) else {
+            complete = false;
             continue;
         };
-        from.push("default".into());
-        from.push(format!("default-{}", r.provider));
-        let ids: Vec<_> = from.iter().map(String::as_str).collect();
-        moved += u.claim(&r.provider, &ids, &r.account_id).unwrap_or(0);
+        // Legacy default log rows need a matching folder because the CLI can change its override.
+        let logs = seq_shell::limits_probe::log_roots(std::slice::from_ref(account));
+        if logs.iter().any(|r| {
+            defaults
+                .iter()
+                .any(|d| d.provider == r.provider && same_dir(&d.dir, &r.dir))
+        }) {
+            from.push("default".into());
+            from.push(format!("default-{}", account.provider));
+        }
+        let prior: Vec<_> = from.iter().map(String::as_str).collect();
+        match u.claim(&account.provider, &prior, &account.id) {
+            Ok(n) => moved += n,
+            Err(_) => complete = false,
+        }
+    }
+    if complete {
+        *claimed = ids;
     }
     moved
 }
@@ -865,10 +883,14 @@ fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
         assert!(accounts.remove(&a.id).unwrap());
     }
     let new = accounts.add("claude", "Personal", None, true).unwrap();
-    let roots = roots(&data, &home).unwrap();
+    let set = usage_set(&data, &home).unwrap();
+    let roots = seq_shell::limits_probe::log_roots(&set);
     assert_eq!(usage.scan(&roots[0]).unwrap(), 0, "cursor already at EOF");
     let defaults = [LogRoot::claude("default", &imported.home)];
-    assert_eq!(claim_default_homes(&data, &home, &roots, &defaults), 1);
+    assert_eq!(
+        claim_imports(&data, &home, &set, &mut Vec::new(), &defaults),
+        1
+    );
     assert_eq!(
         usage.events(0, Some(&new.id)).unwrap()[0].request_id,
         imported.id
@@ -908,14 +930,16 @@ fn reimport_recovers_usage_without_transcript_folders() {
         }
         let new = accounts.add(provider, "Default", None, true).unwrap();
         assert_ne!(new.id, imported.id);
-        let roots = roots(&data, &home).unwrap();
-        assert!(roots.is_empty());
+        let set = usage_set(&data, &home).unwrap();
+        assert!(seq_shell::limits_probe::log_roots(&set).is_empty());
+        let mut claimed = Vec::new();
         assert_eq!(
-            claim_default_homes(&data, &home, &roots, &[]),
+            claim_imports(&data, &home, &set, &mut claimed, &[]),
             1,
             "{provider}"
         );
-        assert_eq!(claim_default_homes(&data, &home, &roots, &[]), 0);
+        assert_eq!(claim_imports(&data, &home, &set, &mut claimed, &[]), 0);
+        assert_eq!(claim_imports(&data, &home, &set, &mut Vec::new(), &[]), 0);
         assert_eq!(
             usage.events(0, Some(&new.id)).unwrap()[0].session_id,
             imported.id
