@@ -27,36 +27,8 @@ fn thread_of(req: &seq_shell::v2_bridge::V2PromptRequest) -> Option<i64> {
     req.thread_id.as_deref()?.trim().parse().ok()
 }
 
-/// Bridge sends to an open thread go one at a time, so the queue row a send adds is the one row that is new since the
-/// queue as it stood just before: two equal messages never claim one row.
-static SENDING: sequence_core::sync::Mutex<()> = sequence_core::sync::Mutex::new(());
-
-/// Send `req`. When it was queued behind a running turn, also the id of its own queue row; `None` when it started a
-/// turn, or when another sender queued the same words at the same moment (then it stays queued, never misdirected).
-fn send(api: &Arc<Api>, req: seq_shell::v2_bridge::V2PromptRequest) -> R<(String, Option<i64>)> {
-    let Some(tid) = thread_of(&req) else {
-        return Ok((api.v2_send_prompt(req)?, None));
-    };
-    let _one = SENDING.lock().map_err(e)?;
-    let ids = |q: Vec<sequence_core::turnqueue::QueueItem>| q.into_iter().map(|q| q.id);
-    let before: Vec<i64> = ids(api.queue_list(tid).map_err(|e| e.message)?).collect();
-    let text = req.text.trim().to_owned();
-    let sent = api.v2_send_prompt(req)?;
-    // The send happened: a failed read after it leaves the message queued rather than failing a done write.
-    let new: Vec<i64> = api
-        .queue_list(tid)
-        .map(|q| {
-            q.into_iter()
-                .filter(|q| !before.contains(&q.id) && q.who.is_none() && q.text.trim() == text)
-                .map(|q| q.id)
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((sent, (new.len() == 1).then(|| new[0])))
-}
-
-/// A message sent while the thread's turn runs lands in its queue (`v2_send_prompt`), and the desktop has no open chat
-/// to send that queue when the turn ends. So it steers its own row `row`: first in line, the running turn stopped
+/// The desktop has no open chat to drain the queue when the turn ends. It steers the row returned by
+/// `v2_send_prompt_with_queue`: first in line, the running turn stopped
 /// (`queue_send_queued`), and, once that turn has ended, claimed and sent as the next turn with its live events.
 fn steer(api: &Arc<Api>, tid: i64, row: i64, req: seq_shell::v2_bridge::V2PromptRequest) -> R<()> {
     use seq_shell::chat::SendVerb;
@@ -396,13 +368,15 @@ pub fn dispatch(
                 if seq_shell::peers::session::send_if_shared(api, tid, &req)? {
                     return Ok(json!(tid.to_string()));
                 }
+            } else {
+                return Ok(json!(api.v2_send_prompt(req)?));
             }
-            let (tid, row) = send(api, req.clone())?;
-            if let (Some(t), Some(row)) = (thread_of(&req), row) {
+            let (tid, row) = api.v2_send_prompt_with_queue(req.clone())?;
+            if let Some(row) = row {
                 // The message is queued already, so the send stands: a row another sender took is sent by it.
-                let _ = steer(api, t, row, req);
+                let _ = steer(api, tid, row, req);
             }
-            json!(tid)
+            json!(tid.to_string())
         }
         m if m.starts_with("preview.") => crate::preview::dispatch(api, m, &p)?,
         m if m.starts_with("actions.") => crate::actions::dispatch(api, m, &p)?,
@@ -910,6 +884,77 @@ pub fn dispatch(
 mod tests {
     use seq_shell::sidebar::{LastMessage, SidebarSnapshot};
     use serde_json::json;
+
+    #[test]
+    fn send_steers_only_its_own_row_when_another_writer_queues_the_same_words() {
+        use crate::room_tests::{call, start};
+        use sequence_core::{changes::Change, store::Store};
+        let root = tempfile::tempdir().unwrap();
+        let app = start(
+            root.path(),
+            &seq_shell::peers::net::MemNetwork::new(),
+            std::sync::Arc::default(),
+            "Aster",
+        );
+        let writer = Store::open(app.paths.store.join("sequence.db")).unwrap();
+        let words = "Same words";
+        let threads = ["Draft", "Review"].map(|title| {
+            let tid = writer.create_thread(title, "codex", None).unwrap();
+            writer.set_status(tid, "running").unwrap();
+            writer.queue_add(tid, words).unwrap();
+            tid
+        });
+        // Interleave a second connection after the insert, before send gets its receipt.
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.api
+            .store
+            .lock()
+            .unwrap()
+            .set_change_hook(move |change| {
+                let Change::Queue { thread_id } = *change else {
+                    return;
+                };
+                let rows = writer.queue_list(thread_id).unwrap();
+                if let [first, ours] = rows.as_slice() {
+                    let theirs = writer.queue_add(thread_id, words).unwrap();
+                    tx.send((thread_id, [ours.id, first.id, theirs.id]))
+                        .unwrap();
+                }
+            });
+        let ready = std::sync::Barrier::new(threads.len());
+        let request = |tid: i64| json!({"thread_id":tid.to_string(), "project":root.path(), "model":"", "effort":"", "text":words});
+        let send = |tid: i64| {
+            ready.wait();
+            assert_eq!(call(&app, "send", request(tid)).unwrap(), tid.to_string());
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| send(threads[0]));
+            send(threads[1]);
+        });
+        app.api.store.lock().unwrap().set_change_hook(|_| {});
+        let expected: std::collections::HashMap<_, _> = rx.try_iter().collect();
+        for tid in threads {
+            let queue = app.api.queue_list(tid).unwrap();
+            assert_eq!(
+                queue.iter().map(|q| q.id).collect::<Vec<_>>(),
+                expected[&tid],
+                "only the bridge's own row moves to the front"
+            );
+            // A cancelled steer must never claim an identical neighbour.
+            assert!(app.api.queue_remove(queue[0].id).unwrap());
+            let db = app.api.store.lock().unwrap();
+            // A running turn finishes in Done before the steer retries.
+            db.set_status(tid, "done").unwrap();
+            drop(db);
+            let req = serde_json::from_value(request(tid)).unwrap();
+            assert!(app.api.v2_try_send_queued(req, queue[0].id).unwrap());
+            let left = app.api.queue_list(tid).unwrap();
+            assert_eq!(
+                left.iter().map(|q| q.id).collect::<Vec<_>>(),
+                &expected[&tid][1..]
+            );
+        }
+    }
 
     /// `home` gives each channel and Pilot its newest message, found by the channel's thread or the Pilot's DM.
     #[test]
