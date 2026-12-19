@@ -330,7 +330,13 @@ Never recolour it with an accent, stretch it or add effects.
 - **A drag runs at the display's rate** (120 fps on a 120 Hz screen): while a drag holds, every transition on what it
   moves is off, so the part tracks the pointer each frame; the eased landing runs on release.
 - **Loops are pure CSS.** The shimmer on the one line happening now is a CSS animation of a gradient's position,
-  clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop.
+  clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop. The band
+  peaks at `--t1` and ebbs only halfway to `--t2` (an even mix of the two, set on `.shimmer`), so the running words read at 12:1 or more in light and
+  dark, never fainter than the settled lines above them.
+- **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
+  in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
+  step stand as the reply under the run, and the line under them keeps the clock. When the turn ends the run folds to
+  one "Worked for" line that opens to all of it, and the last words show once, as the reply.
 - **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.
@@ -446,12 +452,23 @@ keeps the brand.
 - Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
-### Inline file chips
+### Inline file chips and links
 
 - Inline code that names a file the open project lists draws as a chip that opens the file in Files. At rest it is
-  exactly the inline code chip (`--s1`, 5 px corners, a `--line` edge, 0.86em Geist Mono); on hover it steps to
-  `--s2` with a `--plan` edge.
-- Anything the project does not list, anything outside it, a URI and an ambiguous name stay plain code.
+  the inline code chip (`--s1`, 5 px corners, a `--line` edge, 0.86em Geist Mono) with its file's format mark in `--t3`
+  before the name; on hover it steps to `--s2` with a `--plan` edge.
+- Anything the project does not list, anything outside it, a URI and an ambiguous name stay plain code. Code is never
+  a link: a command or an address inside it stays code.
+- A link in a reply that names something wears a 1em mark of what it opens before its words, in the link's colour: a
+  GitHub page (the GitHub mark), a file by its format (Markdown, code, picture, PDF, table, JSON, notebook, film,
+  sound or a plain file; Phosphor Regular) and a folder. Written as its own address it reads as the short name:
+  `PR #480`, `Issue #12`, a commit's seven characters, `owner/repo`, a file's name with its line. The whole target shows
+  on hover and on keyboard focus, and a copy gives back the address as written. Only the icon takes the format
+  colour. GitHub uses azure, Markdown jade, code cyan, tables moss, images violet and PDFs rose.
+- A link whose words name another host than the one it opens, with a name before `@`, or with a host in look-alike
+  letters shows the host it opens beside its words in Geist Mono `--warn`. Only `github.com` itself wears the GitHub
+  mark. Formatting the words as code or emphasis keeps the warning visible. The warning stays out of copied text.
+  Folders and files outside the project use `--t3` and a dotted underline while unavailable. A plain web link keeps no mark.
 
 ### Settings and live views
 
@@ -491,7 +508,12 @@ keeps the brand.
 | Antigravity's colour | `.quotaBar[data-provider="antigravity"]` | `--quota: var(--mark-cyan)` |
 | A file chip at rest | `article .fileRef` | `display: inline`, `border: 0`, `background: none`, `font: inherit` |
 | A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
+| A link's or a chip's mark | `article .linkMark` | `width: 1em`, `height: 1em`, `margin-right: 0.25em`, `vertical-align: -0.125em` |
+| A chip's mark ink | `article .chipMark` | `color: var(--format-ink, var(--mark-slate))` |
+| The host a link really opens | `article .linkHost` | `margin-left: var(--space-6)`, `font: var(--f12) var(--mono)`, `color: var(--warn)` |
+| A file link out of the project | `article .mdLink[aria-disabled="true"]` | `color: var(--t3)`, `text-decoration-style: dotted` |
 | The focus ring | `button:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
+| A reply link's focus ring | `article a:focus-visible` | `outline: 1.5px solid var(--plan)`, `outline-offset: 2px` |
 | macOS: the rail under the lights | `:root[data-platform="macos"] .rail` | `padding-top: var(--mac-bar)`, `border-right: 0` |
 | macOS: the rail divider | `:root[data-platform="macos"] .rail::after` | `inset: var(--mac-bar) 0 0 auto`, `border-right: 1px solid var(--line)` |
 | macOS: the strip that drags | `:root[data-platform="macos"] .rail::before` | `inset: 0 -1px auto 0`, `height: var(--mac-bar)`, `background: var(--bg2)`, `-webkit-app-region: drag` |

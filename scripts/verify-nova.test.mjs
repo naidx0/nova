@@ -177,11 +177,11 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "activity", "approvals", "artifact-chips", "artifact-chips-expanded", "artifacts", "artifacts-menu", "browser", "channel", "chat-file-link", "chip-menu", "coding", "commands", "computers-settings",
     // The inline-files scene covers the transcript separately from the Files pane.
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
-    "limit-paused", "machines", "memory", "mentions", "missing-file-menu",
+    "limit-paused", "live-work", "machines", "memory", "mentions", "missing-file-menu",
     "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picture", "pilots", "pilots-settings",
     "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-fixing", "review-idle",
     "review-long-text", "review-nothing-left", "review-offline", "review-running", "routines", "search", "settings", "skills",
-    "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d",
+    "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d", "worked-for",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src.replace('"chip-menu"', '"transcript-menu"')), /duplicate scene/);
@@ -228,17 +228,28 @@ test("a paired run counts only loopback as this machine", () => {
   }
 });
 
-test("a paired run's helper that listened keeps running past its start timeout", async () => {
+test("a paired run's helper that listened keeps running past its start timeout", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vn-helper-"));
-  const up = "console.log('listening http://127.0.0.1:9'); setInterval(() => {}, 1000)";
-  const { child, url } = await vn.helper(process.execPath, ["-e", up], path.join(dir, "h.log"), false, 200);
+  // Model a slow process launch independently of the parent timer that should be disarmed.
+  const up = "setTimeout(() => console.log('listening http://127.0.0.1:9'), 250); setInterval(() => {}, 1000)";
+  // Advance the deadline only once the child has listened. A real watchdog bounds a broken launch.
+  const stop = clearTimeout;
+  const watchdog = setTimeout(() => t.mock.timers.tick(200), 30000);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let child;
   try {
-    assert.equal(url, "http://127.0.0.1:9");
+    const ready = await vn.helper(process.execPath, ["-e", up], path.join(dir, "h.log"), false, 200);
+    child = ready.child;
+    assert.equal(ready.url, "http://127.0.0.1:9");
+    t.mock.timers.tick(600);
+    t.mock.timers.reset();
+    stop(watchdog);
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(child.exitCode, null, "the fake GitHub and the relay must outlive their start timeout");
     assert.equal(child.signalCode, null, "nothing stopped it");
   } finally {
-    child.kill();
+    stop(watchdog);
+    child?.kill();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

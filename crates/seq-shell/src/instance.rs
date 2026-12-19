@@ -13,6 +13,14 @@ pub struct Instance {
     _guard: Option<win::Guard>,
 }
 
+#[cfg(unix)]
+impl Drop for Instance {
+    fn drop(&mut self) {
+        // Closing this file alone leaves the lock held while a duplicate descriptor is open.
+        let _ = fs2::FileExt::unlock(&self._lock);
+    }
+}
+
 /// Claims `store_dir` for this process: `Ok(None)` when another app has it open. `guard_id` is the Tauri app's
 /// identifier when `store_dir` is the store that app opens (its guard is checked, and held on Windows so the Tauri app
 /// does not start on top of this one); `None` for any other store.
@@ -104,4 +112,23 @@ pub mod mac {
     pub fn app_running(id: &str) -> bool {
         std::os::unix::net::UnixStream::connect(socket(id)).is_ok()
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn dropping_an_instance_releases_the_lock_while_a_duplicate_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let take = || claim(dir.path(), None).unwrap();
+    let first = take().unwrap();
+    let duplicate = first._lock.try_clone().unwrap();
+    assert!(take().is_none(), "must exclude a second open while live");
+    drop(first);
+    let second = take().expect("must reopen on drop even with a duplicate");
+    drop(duplicate);
+    assert!(
+        take().is_none(),
+        "closing the old descriptor must leave the new lock held"
+    );
+    drop(second);
+    assert!(take().is_some());
 }

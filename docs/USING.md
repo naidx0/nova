@@ -73,6 +73,11 @@ A project file reflects its contents when you open the chat. A published documen
 For a document made of blocks, the preview shows the first 50 blocks and loads up to eight images automatically.
 Choose **Load image** to see any other image in the preview.
 
+Links in a reply show what they open. A GitHub pull request or issue reads as **PR #480** or **Issue #12** with the
+GitHub mark, and a project file or folder shows its type's icon and its name, at the line the link names. Hover over or
+tab to a link to see its whole address; copying the text gives back the address as the reply wrote it. A file outside
+the project is greyed out and opens nothing, and a link whose words name a different site also shows the site it opens.
+
 **Files** opens a file by its type, and so do a turn's changed files and its artifact chips: pictures (PNG, JPEG,
 GIF, WebP, AVIF, BMP, ICO) fitted or at **100%** over a checkerboard, SVG drawings, PDFs with their pages, zoom and
 search, films and sounds (MP4, WebM, MOV, MP3, WAV, Ogg, M4A) with their own controls, CSV and TSV tables, JSON as a
