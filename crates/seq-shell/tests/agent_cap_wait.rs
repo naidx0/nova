@@ -19,6 +19,11 @@ struct Captured(Mutex<Vec<(String, Value)>>);
 
 impl seq_shell::Events for Captured {
     fn emit(&self, topic: &str, payload: Value) {
+        let mut payload = payload;
+        if topic == "thread://agent_slot" {
+            let tid = payload["thread_id"].as_i64().unwrap();
+            payload["observed_wait"] = global().is_waiting(tid).into();
+        }
         self.0.lock().unwrap().push((topic.into(), payload));
     }
 }
@@ -158,6 +163,21 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
         .unwrap()
         .create_thread("first", "claude", None)
         .unwrap();
+    let waiting = |id: i64| {
+        let detail = api.v2_thread_detail(id.to_string()).unwrap();
+        serde_json::to_value(detail).unwrap()["waiting_for_agent_slot"].clone()
+    };
+    let queued_only = {
+        let store = api.store.lock().unwrap();
+        let id = store.create_thread("queued", "claude", None).unwrap();
+        store.set_status(id, "queued").unwrap();
+        id
+    };
+    assert_eq!(
+        waiting(queued_only),
+        false,
+        "queued alone is not a slot wait"
+    );
     let first_run = start(api.clone(), first, project.clone());
     let mut queued = false;
     for _ in 0..500 {
@@ -186,6 +206,8 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
     assert_eq!(notice["running"], pool.cap());
     assert_eq!(notice["cap"], pool.cap());
     assert!(pool.is_waiting(first));
+    assert_eq!(notice["observed_wait"], true);
+    assert_eq!(waiting(first), true);
     // A root turn leaves MAX_DEPTH slots in reserve, so freeing two is not always enough on a larger machine.
     while pool.running() + MAX_DEPTH + 1 > pool.cap() {
         drop(held.pop());
@@ -196,6 +218,11 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
         .unwrap()
         .unwrap();
     wait_status(&api, first, "done").await;
+    assert_eq!(
+        events.take("thread://agent_slot").unwrap()["observed_wait"],
+        false
+    );
+    assert_eq!(waiting(first), false);
 
     // Full again (the first CLI may now be one warm holder): a Stop before acquisition settles cleanly.
     held.extend(fill_cap());
@@ -208,6 +235,11 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
         .unwrap();
     let second_run = start(api.clone(), second, project.clone());
     wait_status(&api, second, "queued").await;
+    let notice = wait_event(&events, "thread://agent_slot").await;
+    assert_eq!(notice["thread_id"], second);
+    assert_eq!(notice["observed_wait"], true);
+    assert_eq!(waiting(second), true);
+    assert_eq!(waiting(first), false);
     api.stop_agent(second, None);
     tokio::time::timeout(Duration::from_secs(5), second_run)
         .await
@@ -216,6 +248,11 @@ async fn a_global_cap_wait_is_queued_then_acquired_or_stopped() {
         .unwrap();
     // Changed contract (lane K2): a thread the person stopped is stored `stopped`, no longer `done`.
     wait_status(&api, second, "stopped").await;
+    assert_eq!(
+        events.take("thread://agent_slot").unwrap()["observed_wait"],
+        false
+    );
+    assert_eq!(waiting(second), false);
     assert!(!pool.is_waiting(second), "the waiting guard unregisters");
     let messages = api.store.lock().unwrap().messages(second, 0, 100).unwrap();
     assert!(

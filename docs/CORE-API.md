@@ -2416,8 +2416,10 @@ when it is absent or not a folder (the same default as `project_failover_*`). Ta
 // before the first. Sent only when the state or the step changes (`threadstatus::ChildPulse`), for every side thread a
 // `delegate`, a teammate's ask or a routine runs; its end is `thread://report`, not a pulse. Not stored: the thread's own rows
 // are.
-// `thread://agent_slot` `{thread_id, running, cap}`: a chat turn is queued behind the machine-wide
-// agent-process cap. The thread's status becomes `queued`; acquiring or cancelling the wait restores its prior status.
+// `thread://agent_slot` `{thread_id, running, cap}` invalidates thread reads when a chat turn starts waiting
+// for a local agent process slot and again after acquisition or Stop restores its prior status. The desktop
+// `detail` response's `detail.waiting_for_agent_slot` boolean reads the live limiter for that thread.
+// A `queued` status alone or a running child does not imply a slot wait.
 // Not stored.
 // `thread://open` `{thread_id, surface, key, version}`: a Pilot's `artifact {open: true}` asks the thread's
 // pane to show what it just published; `surface` is a pane key (`preview` for a page, `outputs` for the rest). Not stored.

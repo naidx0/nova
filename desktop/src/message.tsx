@@ -911,7 +911,7 @@ export function WaitingOn({ agents = [], independent = false, command, details, 
 export function liveGlyph(verb: string) {
   if (verb === "Thinking") return <Wave />;
   if (verb === "Searching") return <Dots />;
-  if (verb === "Waiting") return <Ping />;
+  if (verb.startsWith("Waiting")) return <Ping />;
   return <Ring />;
 }
 // What a Pilot does now in its DM, from the newest row of its turn: thinking, the step it is on and what that step

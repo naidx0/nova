@@ -2555,6 +2555,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                     turns={coding ? edits.data : undefined}
                     artifacts={detail.data?.artifacts || []}
                     open={open}
+                    slotWaiting={coding && !remote && !guest && detail.data?.detail.waiting_for_agent_slot}
                     agents={children}
                     stopAgents={() => void Promise.all(children.filter((a) => a.running)
                       .map((a) => call("stopChild", { thread, id: a.id }))).then(() => refreshThread(thread), (e) => report(reason(e)))}
