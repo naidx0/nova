@@ -130,10 +130,14 @@ export function compactAt(provider?: string, max?: number, reported?: number) {
 const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 import { windowsOf, reportsLimit } from "./quota_windows";
 export { windowsOf, reportsLimit } from "./quota_windows";
-// What is left of the tightest window across `accounts`, the one that runs out first.
-function least(accounts: Data[]) {
-  const values = accounts.flatMap(windowsOf).map(leftOf);
-  return values.length ? Math.round(Math.min(...values)) : undefined;
+// Match the bridge's meters projection when the rail falls back to raw limits.
+// Model-specific windows belong in the Usage breakdown.
+function railAccount(a: Data) {
+  const unknown = a.state?.state === "unknown" || a.state?.why;
+  const windows = unknown ? [] : windowsOf(a).filter((w) =>
+    !w.id || w.id === "five_hour" || w.id === "weekly" || w.id === "weekly:all_models",
+  );
+  return { ...a, windows };
 }
 function describe(accounts: Data[]) {
   return (
@@ -165,36 +169,37 @@ function describe(accounts: Data[]) {
 }
 // The rail's bar for one plan: solid, filled to what is left, scaled from the left (theme.css .railBar), amber at a
 // fifth or less.
-function RailBar({ left }: { left?: number }) {
+function RailBar({ left }: { left: number }) {
   return (
-    <span className="railBar" style={{ "--v": (left ?? 0) / 100 } as React.CSSProperties} data-high={(left ?? 100) <= 20 || undefined}>
+    <span className="railBar" style={{ "--v": left / 100 } as React.CSSProperties} data-high={left <= 20 || undefined}>
       <i />
     </span>
   );
 }
 export function Quota({ limits, open }: Props) {
-  const plans = limits.filter((a) => windowsOf(a).length);
-  const left = least(plans);
-  const description = describe(limits);
+  const accounts = limits.map(railAccount);
+  const plans = accounts.flatMap(({ windows }) =>
+    windows.length ? [Math.round(Math.min(...windows.map(leftOf)))] : [],
+  );
+  // Keep the rail short even with many accounts. The popup still lists every plan.
+  const bars = plans.length > 3 ? plans.sort((a, b) => a - b).slice(0, 3) : plans;
+  const left = bars.length ? Math.min(...bars) : undefined;
+  const count = plans.length > 1 ? plans.length + " plans" : "";
+  const description = describe(accounts);
+  const summary = count ? "Lowest: " + left + "% left across " + count + ". " : "";
   return (
     <button
       className="usageMeter h-auto! shrink-0"
       title="Usage"
       onClick={open}
-      aria-label={"Usage " + description}
+      aria-label={"Usage " + summary + description}
     >
-      {plans.length > 1 ? (
-        <span className="flex flex-col gap-1 py-1">
-          {plans.map((a) => (
-            <span key={a.provider + "/" + a.account_id} aria-label={describe([a])}>
-              <RailBar left={least([a])} />
-            </span>
-          ))}
-        </span>
-      ) : (
+      {left === undefined ? "No data" : (
         <>
-          <RailBar left={left} />
-          {left === undefined ? "—" : <><Figure value={left} suffix="%" /><small className="railLeft">left</small></>}
+          {bars.map((value, i) => <RailBar key={i} left={value} />)}
+          <Figure value={left} suffix="%" />
+          <small className="railLeft">{count ? "min left" : "left"}</small>
+          {count && <span>{count}</span>}
         </>
       )}
       <span className="tooltip max-h-80 overflow-auto" role="tooltip">
