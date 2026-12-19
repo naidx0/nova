@@ -124,6 +124,33 @@ test("a copy shows only the owner's folder as text and drops it offline", async 
   expect(window.nova.call).not.toHaveBeenCalled();
 });
 
+test("Files shows only the current owner's dev action count and never guesses zero", async () => {
+  const { Host } = await import("../src/message_base");
+  const stale = Promise.withResolvers();
+  window.nova.call.mockResolvedValueOnce(1).mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(0).mockResolvedValueOnce(null).mockResolvedValueOnce(2);
+  const show = (owner, rev, online = true) => act(async () => {
+    root.render(<Host.Provider value={{ thread: "77", online, folder: "/app", owner }}>
+      <Files scope={{ thread: "77" }} prefs={{ theme: "light" }} rev={rev} changes={[]} select={() => {}} hidden={false} />
+    </Host.Provider>);
+  });
+  await show("studio", 1);
+  expect(host.textContent).toContain("1 dev action running");
+  expect(window.nova.call).toHaveBeenCalledWith("owner_dev_actions", { thread: "77", machine_key: "studio", folder: "/app" });
+  await show("studio", 2);
+  expect(host.textContent).not.toContain("1 dev action running");
+  await show("desk", 3);
+  await act(async () => stale.resolve(9));
+  expect(host.textContent).toContain("No dev actions running");
+  await show("desk", 4);
+  expect(host.textContent).toContain("Dev actions unavailable");
+  await show("desk", 5);
+  expect(host.textContent).toContain("2 dev actions running");
+  await show("desk", 6, false);
+  expect(host.textContent).not.toContain("dev action");
+  expect(window.nova.call).toHaveBeenCalledTimes(5);
+});
+
 test("only the open copy asks and a late answer cannot cross an unlink or a switch", async () => {
   const { useOwnerFolder } = await import("../src/connect");
   const replies = [];
