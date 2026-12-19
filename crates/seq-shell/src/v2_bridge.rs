@@ -1447,6 +1447,14 @@ impl Api {
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
             });
+            // With no pick in the send, the thread's own must hold for this agent: refused here, before anything is
+            // kept or queued, rather than when the run opens.
+            let saved = match &picked_mode {
+                Some(_) => None,
+                None => {
+                    crate::live::thread_mode(&*self.store.lock().map_err(crate::e)?, tid, &agent)?
+                }
+            };
             if owner.is_some()
                 || matches!(
                     self.run_route(tid),
@@ -1454,13 +1462,6 @@ impl Api {
                         | crate::peers::devices::RunRoute::Device(_)
                 )
             {
-                let saved = self
-                    .store
-                    .lock()
-                    .map_err(crate::e)?
-                    .thread_permission_mode(tid)
-                    .filter(|(p, _)| p == &agent)
-                    .map(|(_, m)| m);
                 crate::peers::commands::machine_mode(
                     &agent,
                     picked_mode.as_deref().or(saved.as_deref()),
@@ -2891,6 +2892,79 @@ mod tests {
         assert_eq!(
             api.store.lock().unwrap().thread_permission_mode(tid),
             Some(("claude".into(), "plan".into()))
+        );
+    }
+
+    /// A thread's pick belongs to the agent it was made for. Sent on another agent with no pick of its own, a narrower
+    /// mode is refused before anything is kept, never run as that agent's full auto; another agent's full auto carries
+    /// as the new agent's own default. A pick its own agent no longer offers is refused too, and a pick in the send
+    /// itself is checked against the agent it runs on and kept.
+    #[test]
+    fn a_threads_pick_never_reaches_another_agent_as_full_auto() {
+        let api = test_api();
+        let tid = api
+            .store
+            .lock()
+            .unwrap()
+            .create_thread("Fix the rail", "claude", None)
+            .unwrap();
+        let first = |p: &str| {
+            Api::models_for(None).provider(p).unwrap().models[0]
+                .id
+                .clone()
+        };
+        let (codex, claude) = (first("codex"), first("claude"));
+        let send = |provider: &str, model: &str, mode: Option<&str>| {
+            api.v2_send_prompt(V2PromptRequest {
+                mentions: vec![],
+                provider: Some(provider.into()),
+                thread_id: Some(tid.to_string()),
+                project: Some("/work/nova".into()),
+                machine: None,
+                model: model.into(),
+                effort: "high".into(),
+                text: "Go on".into(),
+                worktree: false,
+                permission_mode: mode.map(Into::into),
+            })
+        };
+        let said = |api: &Api| {
+            api.store
+                .lock()
+                .unwrap()
+                .messages(tid, 0, 100)
+                .unwrap()
+                .len()
+        };
+        let keep = |p: &str, m: &str| {
+            api.store
+                .lock()
+                .unwrap()
+                .set_thread_permission_mode(tid, p, m)
+                .unwrap()
+        };
+
+        keep("claude", "plan");
+        let refused = send("codex", &codex, None).unwrap_err();
+        assert!(
+            refused.contains("Choose a permission mode for codex"),
+            "{refused}"
+        );
+        assert_eq!(said(&api), 0, "a refused send says nothing");
+
+        keep("claude", "dontAsk");
+        let stale = send("claude", &claude, None).unwrap_err();
+        assert!(stale.contains("Choose a permission mode"), "{stale}");
+        assert_eq!(said(&api), 0);
+
+        keep("claude", "bypassPermissions");
+        send("codex", &codex, None).expect("full auto carries as Codex's own default");
+
+        keep("claude", "plan");
+        send("codex", &codex, Some("read-only")).expect("a pick in the send is the new agent's");
+        assert_eq!(
+            api.store.lock().unwrap().thread_permission_mode(tid),
+            Some(("codex".into(), "read-only".into()))
         );
     }
 

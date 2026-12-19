@@ -164,8 +164,10 @@ enum Opening<'a> {
     Member(&'a str),
 }
 
-/// A restrictive provider mode has no implicit equivalent on another CLI.
-pub(crate) fn continuation_mode(
+/// The thread's kept pick as `agent` runs it. A restrictive provider mode has no implicit equivalent on another CLI,
+/// and a mode its own CLI no longer offers has none at all: either is refused, never run as the CLI's full auto. An ACP
+/// agent whose modes this process has not learned yet gets its pick as is; its session sets it or refuses to start.
+pub(crate) fn thread_mode(
     store: &sequence_core::Store,
     thread: i64,
     agent: &str,
@@ -177,10 +179,18 @@ pub(crate) fn continuation_mode(
     else {
         return Ok(None);
     };
-    let selected =
-        provider_modes(&provider).and_then(|p| p.modes.into_iter().find(|m| m.id == mode));
+    let offered = provider_modes(&provider);
+    let selected = offered
+        .as_ref()
+        .and_then(|p| p.modes.iter().find(|m| m.id == mode));
     match selected {
         Some(_) if provider == agent => Ok(Some(mode)),
+        None if provider == agent
+            && offered.is_none()
+            && seq_providers::transport_for(agent) == seq_providers::Transport::Acp =>
+        {
+            Ok(Some(mode))
+        }
         Some(m) if m.kind == ModeKind::Full => Ok(None),
         _ => Err(format!(
             "Choose a permission mode for {agent} before continuing."
@@ -1096,16 +1106,7 @@ impl Live {
         // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
         // thread's own chat runs; a Pilot's member run keeps its own, and a friend's run its asking mode.
         if chat && mate.is_none() {
-            let picked = if matches!(how, Opening::Continuation(_)) {
-                continuation_mode(&self.store.guard(), thread_id, agent)?
-            } else {
-                self.store
-                    .guard()
-                    .thread_permission_mode(thread_id)
-                    .filter(|(p, _)| p == agent)
-                    .map(|(_, m)| m)
-            };
-            if let Some(mode) = picked {
+            if let Some(mode) = thread_mode(&self.store.guard(), thread_id, agent)? {
                 seq_providers::modes::apply(&mut spec, &mode);
             }
         }

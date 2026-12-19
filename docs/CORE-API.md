@@ -616,7 +616,7 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 |---|---|---|---|
 | Claude Code | `default`: Ask, `acceptEdits`: Accept edits, `plan`: Plan, `auto`: Auto, `bypassPermissions`: Bypass | `bypassPermissions` | `--permission-mode <id>` |
 | Codex | `read-only`: Read only, `auto`: Auto, `full-access`: Full access | `full-access` | `thread/start` and `thread/resume` `approvalPolicy` and `sandbox` (`codex::policy_for`) |
-| An ACP agent | the `availableModes` its last `session/new` or `session/load` answer listed on this computer; before its first run, the list the models cache keeps for its CLI version (`models.json` `modes`, written by model discovery and by the probe), else one probe (`modes::probe_acp`: `initialize` and one `session/new`, no prompt, then the agent is stopped), asked at most once per agent per app process; none when its answer lists none | its `currentModeId` then | `session/set_mode` once its answer lists the mode |
+| An ACP agent | the `availableModes` its last `session/new` or `session/load` answer listed on this computer; before its first run, the list the models cache keeps for its CLI version (`models.json` `modes`, written by model discovery and by the probe), else one probe (`modes::probe_acp`: `initialize` and one `session/new`, no prompt, then the agent is stopped), asked at most once per agent per app process; none when its answer lists none | its `currentModeId` then | `session/set_mode` once its answer lists the mode; before this computer has learned its modes the pick goes as is, and a session that does not list it, or refuses the set, does not start (`This agent does not offer the <id> permission mode now. Choose a permission mode before continuing.`) |
 | Pi | none | | |
 
 ```jsonc
@@ -651,6 +651,11 @@ in the mode it started in, so a new pick opens a new one that resumes the same c
 - `v2_send_prompt`'s `V2PromptRequest.permission_mode: string | null` (default `null`): kept for the thread before its
   run starts, checked as above. A refused mode makes no thread. Linked computers accept only the provider's default
   permission mode. A non-default pick, including one saved for a pinned thread, refuses the send before dispatch.
+- A send that names no mode runs the thread's kept pick only on the agent it was kept for (`live::thread_mode`, also
+  every chat run and a continuation): another agent's full-auto mode carries as the new agent's own default, and
+  another agent's narrower mode, or a mode its own agent no longer offers, is `Choose a permission mode for <agent>
+  before continuing.` before anything is kept or queued, never that agent's full auto. A send that names a mode keeps
+  it for the agent it runs on.
 
 ### Default model for new threads (`v2_bridge::defaults`)
 
