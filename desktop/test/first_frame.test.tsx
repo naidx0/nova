@@ -160,7 +160,7 @@ before(async () => {
         { this: true, key: "local", name: "Desk", online: true, running: [], queued: 0 },
         { this: false, key: "birch", name: "Birch", online: true, running: [], queued: 0 },
       ] };
-      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }, ...(global.hosts || [])] };
+      if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", form: global.localForm, providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
@@ -924,6 +924,44 @@ async function loadingThread(t: TestContext, steer = false) {
   };
   return { ...pair, release };
 }
+
+test("one Git project spans computers by default while each thread keeps its own computer", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.catalog = { providers: [], configured: [], defaults: {} };
+    engine.localForm = "laptop";
+    engine.hosts = [{ key: "pc", name: "Desk", form: "desktop", online: true }];
+    const mac = { workspace: "nova", repo: "git:github.com/team/nova", status: "Idle",
+      machine_name: "Studio Mac", machine_transport: "local", folder: "/Users/test/code/checkout" };
+    const pc = { ...mac, folder: "", copy: true, machine_key: "pc", machine_name: "Desk", machine_transport: "direct" };
+    engine.startEngine([
+      { ...pc, id: "1", title: "Windows build" },
+      { ...mac, id: "2", title: "Mac review" },
+      { ...mac, id: "3", title: "Fork work", folder: "/work/fork", repo: "git:github.com/other/nova" },
+    ]);
+  });
+  const titles = page.locator(".threadLink .rowTitle");
+  await titles.last().waitFor();
+  const headers = page.locator(".projectGroup");
+  assert.deepEqual(await headers.allTextContents(), ["team/nova", "other/nova"]);
+  const group = page.locator("details").filter({ has: page.getByText("team/nova", { exact: true }) });
+  assert.deepEqual(await group.locator(".rowTitle").allTextContents(), ["Windows build", "Mac review"]);
+  const hosts = group.locator(".threadLink .rowMeta:last-child");
+  assert.deepEqual(await hosts.allTextContents(), ["Desk", "Studio Mac"]);
+  await hosts.last().locator('svg path[d^="M232,168h-8V72"]').waitFor();
+  assert.match(await hosts.first().locator("svg path").first().getAttribute("d") || "", /^M208,40H48A24/);
+  await headers.first().click();
+  assert.deepEqual(await page.locator(".threadLink:visible .rowTitle").allTextContents(), ["Fork work"]);
+  await headers.first().click();
+  await page.getByTitle("Thread options").click();
+  await page.getByText("Group by project", { exact: true }).click();
+  assert.equal(await headers.count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem("groupByProject")), "off");
+  assert.deepEqual(await titles.allTextContents(), ["Windows build", "Mac review", "Fork work"]);
+});
 
 test("linked sidebar rows use the owner's reported form by key, even offline", async t => {
   const { app, page, commit } = await open(t, "light");

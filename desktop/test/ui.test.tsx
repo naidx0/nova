@@ -2087,6 +2087,17 @@ test("project marks follow the origin and its copy, with an independent fork and
   assert.equal(copyOnly(atlas.folder).key, "folder:/a/atlas");
 });
 
+test("a folder hash only identifies a project on its own computer", () => {
+  const here = { ...atlas, repo: "path:abc" };
+  const there = { ...synced, repo: here.repo, machine_key: "desk" };
+  const third = { ...there, machine_key: "laptop" };
+  const mark = app.projectMarks([here, there, third], [], { [here.repo]: cube });
+  assert.notEqual(mark(here).key, mark(there).key);
+  assert.notEqual(mark(there).key, mark(third).key);
+  assert.equal(mark(there).key, mark({ ...there }).key);
+  assert.deepEqual(mark(here).mark, cube);
+});
+
 test("project marks read legacy names only for a single identity, including unthreaded projects", () => {
   const saved = Object.freeze({ atlas: cube });
   const unique = app.projectMarks([atlas, synced], [{ path: atlas.folder }], saved);
