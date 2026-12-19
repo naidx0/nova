@@ -26,6 +26,15 @@ test("a step row reads as a verb, a target and a glyph kind", () => {
   assert.equal(parseStep("Reading").kind, "think");
 });
 
+test("long commands leave room for the exit status and timer", () => {
+  const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const aside = css.match(/\.steps \.aside \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(aside, /flex:\s*none;/);
+  const target = css.match(/\.steps \.what \{([^}]*)\}/)?.[1] ?? "";
+  assert.match(target, /white-space:\s*nowrap;/);
+  assert.match(target, /text-overflow:\s*ellipsis;/);
+});
+
 // A click must never wrap the command or change the height of a live row.
 test("indented command text stays on one line, never beside the timer", () => {
   const command = "python3 -c 'if ready:\n    print(" + "value".repeat(160) + ")'";
