@@ -148,7 +148,7 @@ before(async () => {
       if (op === "account") return "work";
       if (op === "cli_updates") return [];
       if (op === "devices_list") return { devices: [
-        { this: false, key: "birch", folder: "/other-project" }, { this: true, key: "local", folder: global.folder },
+        { this: false, key: "birch", folder: global.remoteFolder ?? "/other-project" }, { this: true, key: "local", folder: global.folder },
       ] };
       if (op === "devices_set_folder") {
         global.folders.push(args);
@@ -959,13 +959,14 @@ test("linked sidebar rows use the owner's reported form by key, even offline", a
   assert.match(await row("Build").locator(".rowMeta").first().locator("svg path").first().getAttribute("d") || "", /^M216,72H130/, "folder");
 });
 
-async function remoteComposer(t: TestContext) {
+async function remoteComposer(t: TestContext, fresh = false) {
   const view = await open(t, "light");
   const { app, page, commit } = view;
   await page.setViewportSize({ width: 1440, height: 800 });
   await commit();
-  await app.evaluate(() => {
+  await app.evaluate((fresh) => {
     const engine = globalThis as any;
+    engine.fresh = fresh;
     engine.hosts = [
       { key: "pine", name: "Pine", online: false, providers: [{ id: "claude" }] },
       { key: "unreported", name: "Studio", online: true },
@@ -982,7 +983,7 @@ async function remoteComposer(t: TestContext) {
       { id: "1", title: "Remote", workspace: "Studio", status: "Idle", machine_transport: "direct", machine_key: "birch", machine_name: "Birch" },
       { id: "2", title: "Unlisted", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "gone", machine_name: "Birch" },
     ]);
-  });
+  }, fresh);
   const model = page.locator(".composeBar .model");
   await model.filter({ hasText: "Other" }).waitFor();
   const target = async (name: string) => {
@@ -1039,8 +1040,37 @@ test("new remote sends use only the host offers and leave local choices alone", 
   await page.locator(".composer .send[aria-busy=true]").waitFor();
   const payload = await app.evaluate(() => (globalThis as any).payload);
   assert.equal(payload.machine, "birch");
+  assert.equal(payload.project, "/other-project");
+  assert.equal(payload.worktree, false);
   assert.equal(payload.model, "three");
   assert.equal(payload.provider, "claude");
+});
+
+test("a new remote thread waits for the selected host's work folder without a local checkout", async t => {
+  const view = await remoteComposer(t, true);
+  const { app, page, box, target } = view;
+  await app.evaluate(({ ipcMain }) => {
+    const engine = globalThis as any;
+    engine.remoteFolder = " ";
+    ipcMain.handle("folder", () => { engine.picked = true; return "/local"; });
+  });
+  await target("Birch");
+  await box.fill("first");
+  await page.getByText(/choose a work folder.*Birch/i).waitFor({ timeout: 3000 });
+  await box.press("Enter");
+  assert.equal(await page.locator(".composer .send").isDisabled(), true);
+  assert.equal(await box.inputValue(), "first");
+  const folder = "D:\\Work Files\\studio";
+  await app.evaluate(path => { (globalThis as any).remoteFolder = path; }, folder);
+  await deliver(view, [{ topic: "devices://changed", payload: {} }]);
+  const setup = page.getByRole("group", { name: "Where it runs" });
+  await setup.getByText(folder, { exact: true }).waitFor({ timeout: 3000 });
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  assert.deepEqual(await app.evaluate(() => {
+    const engine = globalThis as any;
+    return [!!engine.picked, engine.sends, engine.payload.project, engine.payload.machine];
+  }), [false, ["first"], folder, "birch"]);
 });
 
 test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {
