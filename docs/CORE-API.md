@@ -6476,7 +6476,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   file a turn wrote or edited (kind `code` with a path, not a picture): Files changed lists it, and the thread's
   page still has it. `artifact({id})` reopens the content.
 - `terminal.open` takes a unique id, cols, rows and a stored project or thread. A thread's worktree wins.
-  `terminal.write` takes id and UTF-8 data. `terminal.resize` takes id, cols and rows. Each dimension is 1 to 1000.
+  `terminal.write` takes id and UTF-8 data. A thread terminal refuses new input when the thread runs elsewhere or
+  its working folder has changed. Close remains available. `terminal.resize` takes id, cols and rows. Each dimension is 1 to 1000.
   The client subscribes before opening, processes VT control sequences and replies to cursor queries.
   `terminal://data` streams id and data. `terminal://exit` identifies the ended session. `terminal.close` takes
   the id. Losing the authenticated socket or parent pipe closes all sessions. On Windows each shell runs in its own
