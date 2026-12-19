@@ -237,77 +237,90 @@ fn update_selected(
             program.display()
         )
     };
-    if matches!(
-        method,
-        Method::Npm | Method::Pnpm | Method::Volta | Method::Bun
-    ) {
-        let package = seq_clis::npm_package(tool).ok_or_else(manual)?;
-        if method == Method::Npm {
-            // A project dependency must never cause a global install. Bind npm to the selected prefix.
-            let suffix = if cfg!(windows) {
-                "node_modules"
+    // A manager name in the path says nothing about which global installation its
+    // default command would replace. Only npm can be scoped here for both install and rollback.
+    let exact = match method {
+        Method::Npm => {
+            let package = seq_clis::npm_package(tool).ok_or_else(manual)?;
+            let bin = program
+                .parent()
+                .ok_or_else(manual)?
+                .canonicalize()
+                .map_err(|_| manual())?;
+            let bin = seq_clis::strip_verbatim(&bin);
+            let (prefix, modules) = if cfg!(windows) {
+                (bin.as_path(), "node_modules")
             } else {
-                "lib/node_modules"
+                (
+                    bin.parent()
+                        .filter(|_| bin.ends_with("bin"))
+                        .ok_or_else(manual)?,
+                    "lib/node_modules",
+                )
             };
-            let prefix = real_path
-                .ancestors()
-                .find(|dir| real_path.starts_with(dir.join(suffix).join(package)))
-                .ok_or_else(manual)?;
-            if cfg!(windows) && program.parent() != Some(prefix) {
+            let entry = real_path.canonicalize().map_err(|_| manual())?;
+            let launcher = if cfg!(windows) {
+                program.file_stem()
+            } else {
+                program.file_name()
+            };
+            let entry = seq_clis::strip_verbatim(&entry);
+            let relative = entry
+                .strip_prefix(prefix.join(modules).join(package))
+                .map_err(|_| manual())?;
+            if launcher.and_then(|s| s.to_str()) != Some(tool)
+                || relative
+                    .iter()
+                    .chain(prefix.iter())
+                    .any(|part| part == "node_modules")
+            {
                 return Err(manual());
             }
-            env.push((
-                "NPM_CONFIG_PREFIX".into(),
-                prefix.to_string_lossy().into_owned(),
-            ));
+            let prefix = prefix.to_str().ok_or_else(manual)?;
+            env.push(("NPM_CONFIG_PREFIX".into(), prefix.into()));
+            env.push(("npm_config_prefix".into(), prefix.into()));
+            true
         }
-    }
-    let before = seq_clis::read_version_within(program, &env, timeout);
+        Method::Native | Method::Unknown if !matches!(tool, "codex" | "gemini") => {
+            method == Method::Native && matches!(tool, "claude" | "opencode")
+        }
+        _ => return Err(manual()),
+    };
+    let old = seq_clis::read_version_within(program, &env, timeout).ok_or_else(|| {
+        format!(
+            "Cannot verify the current {title} version. Check {} --version before updating.",
+            program.display()
+        )
+    })?;
     let latest = clis.latest_known(tool).map_err(|e| e.to_string())?;
-    let target = before
+    let target = latest
         .as_deref()
-        .zip(latest.as_deref())
-        .filter(|(old, new)| seq_clis::cmp_versions(new, old).is_gt());
+        .filter(|new| seq_clis::cmp_versions(new, &old).is_gt());
     if let Some(pin) = clis.pinned(tool).map_err(|e| e.to_string())? {
         return Err(format!(
             "{title} is pinned to {}. Run seqd clis unpin {tool} before updating.",
             pin.version
         ));
     }
-    let install = seq_clis::CliInstall {
-        tool: tool.into(),
-        path: program.into(),
-        real_path,
-        method,
-        version: before.clone(),
-        shadowed_by: None,
-        pinned: None,
-    };
-    let plan = seq_clis::plan(&install, target.map_or("latest", |(_, new)| new), vec![]);
-    if plan.needs_privilege {
-        return Err(format!(
-            "{title} is installed in a read-only folder. Use the original installer to update it."
-        ));
-    }
-    let self_update = matches!(method, Method::Unknown | Method::Native);
-    if method == Method::Winget && target.is_none() {
-        return Err(format!(
-            "Check for a newer {title} version with winget before updating."
-        ));
-    }
-    if plan.argv.is_empty() && (!self_update || matches!(name, "codex" | "gemini")) {
-        return Err(manual());
-    }
     crate::flows::when_idle(name, &*crate::live::ACTIVE)?;
-    // Only exact-version installers can verify the requested target and reinstall the old version.
-    let exact = plan.pinnable
-        && !plan.argv.is_empty()
-        && (method != Method::Native || matches!(tool, "claude" | "opencode"));
-    if let Some((old, to)) = target.filter(|_| exact) {
-        if seq_clis::parse_version(to).as_deref() != Some(to) {
-            return Err(format!(
-                "Cannot verify the latest {title} version. Try again after the next check."
-            ));
+    if exact {
+        let to = target
+            .filter(|to| seq_clis::parse_version(to).as_deref() == Some(*to))
+            .ok_or_else(|| {
+                format!("No verified newer {title} version. Try again after the next check.")
+            })?;
+        let install = seq_clis::CliInstall {
+            tool: tool.into(),
+            path: program.into(),
+            real_path,
+            method,
+            version: Some(old.clone()),
+            shadowed_by: None,
+            pinned: None,
+        };
+        let plan = seq_clis::plan(&install, to, vec![]);
+        if plan.needs_privilege || !plan.pinnable || plan.argv.is_empty() {
+            return Err(manual());
         }
         let outcome = clis
             .update(
@@ -331,10 +344,9 @@ fn update_selected(
         };
     }
 
-    // Self-updaters and latest-only package managers may install a newer release than the cached one.
-    let argv = if self_update { command } else { &plan.argv };
-    let (ok, output) = seq_clis::run_capture(argv, &env, std::time::Duration::from_secs(600))
-        .map_err(|e| format!("Could not start {}: {e}", argv[0]))?;
+    // Self-updaters may install a newer release than the cached one.
+    let (ok, output) = seq_clis::run_capture(command, &env, std::time::Duration::from_secs(600))
+        .map_err(|e| format!("Could not start {}: {e}", command[0]))?;
     if !ok {
         return Err(output
             .lines()
@@ -350,10 +362,8 @@ fn update_selected(
             program.display()
         )
     })?;
-    if before
-        .as_deref()
-        .is_some_and(|old| !seq_clis::cmp_versions(&version, old).is_gt())
-        || target.is_some_and(|(_, to)| seq_clis::cmp_versions(&version, to).is_lt())
+    if !seq_clis::cmp_versions(&version, &old).is_gt()
+        || target.is_some_and(|to| seq_clis::cmp_versions(&version, to).is_lt())
     {
         return Err(format!("{title} reports {version}. No update confirmed. Check the original installer for a newer version."));
     }
