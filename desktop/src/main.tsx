@@ -1159,9 +1159,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const [chips, setChips] = useState(new Map<string, Chip[]>());
   const chipKey = current?.thread_uid || draftKey;
   const selected = chips.get(chipKey) || [];
-  function pickThreads(next: Chip[]) {
+  function updateThreads(change: (chips: Chip[]) => Chip[]) {
     setChips(prev => {
       const map = new Map(prev);
+      const next = change(prev.get(chipKey) || []);
       if (next.length) map.set(chipKey, next);
       else map.delete(chipKey);
       return map;
@@ -1408,7 +1409,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       } else menu("Plan");
     } else if (t === "/clear") {
       updatePictures(() => []);
-      pickThreads([]);
+      updateThreads(() => []);
       go("New thread");
       drafts.delete(thread || "new");
     } else return false;
@@ -1417,7 +1418,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   function complete({ label, insert, chip }: Suggestion) {
     const start = before.slice(0, -token.length);
     let next = start;
-    if (chip) pickThreads([...selected, chip]);
+    if (chip) updateThreads(items => [...items, chip]);
     else if (insert) next += "@" + insert + " ";
     else if (label.startsWith("/")) {
       if (!localSlash(label)) next += label + " ";
@@ -1461,10 +1462,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       return;
     }
     const session = queries.submissionSession;
+    const inSession = () => session === queries.submissionSession;
     const version = draftVersion.current;
     const visit = place.current.visit;
     // What went wrong belongs under the composer of the visit that sent, and only while that visit is in front.
-    const say = (what: string) => void (place.current.visit === visit && sayInComposer(what));
+    const say = (what: string) => void (inSession() && place.current.visit === visit && sayInComposer(what));
     working(visit);
     try {
       let path: string | undefined = scope.project;
@@ -1486,7 +1488,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, window.nova.saveImage);
-      if (session !== queries.submissionSession || place.current.visit !== visit) return;
+      if (!inSession() || place.current.visit !== visit) return;
       if (channel || detail.data?.pilot) {
         const id = thread!;
         const said = text;
@@ -1505,10 +1507,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           });
         } catch (err) {
           settle(id, at);
-          giveBack(said, id, opened.current, drafts, type);
+          if (inSession()) giveBack(said, id, opened.current, drafts, type);
           throw err;
         } finally {
-          refreshThread(id);
+          if (inSession()) refreshThread(id);
         }
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
@@ -1528,12 +1530,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
         permission_mode: thread ? undefined : mode?.id || prefs.modes[provider.id],
       }).catch(err => {
+        if (!inSession()) throw err;
         if (place.current.visit !== visit) giveBack(text, draftKey, opened.current || "new", drafts, setText);
         else if (draftVersion.current === version) setText(text);
         throw err;
       });
-      pickThreads([]);
-      updatePictures(() => []);
+      if (!inSession()) return;
+      // A later draft can share this key. Consume only the attachments sent with this prompt.
+      if (selected.length) updateThreads(items => items.filter(item => !selected.includes(item)));
+      if (pictures.length) updatePictures(files => files.filter(file => !pictures.includes(file)));
       if (place.current.visit !== visit) return refreshThread(tid);
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
@@ -1547,7 +1552,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     } catch (err) {
       say(reason(err));
     } finally {
-      if (draftVersion.current === version) setCaret(undefined);
+      if (inSession() && draftVersion.current === version) setCaret(undefined);
       working(undefined);
     }
   }
@@ -2620,7 +2625,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <button key={c.thread_uid} disabled={busy} aria-label={"Remove thread " + c.title}
                         title={"Remove thread " + c.title} onClick={() => {
                           editDraft();
-                          pickThreads(selected.filter(item => item !== c));
+                          updateThreads(items => items.filter(item => item !== c));
                           input.current?.focus();
                         }}>
                         <MessageSquare /><span>{c.title}</span><X />
