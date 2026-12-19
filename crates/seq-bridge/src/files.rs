@@ -1463,6 +1463,66 @@ pub(crate) mod tests {
         (own, copy)
     }
 
+    #[test]
+    fn remote_placement_cannot_start_local_project_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        std::fs::create_dir_all(app.join(".nova")).unwrap();
+        std::fs::write(
+            app.join(".nova/actions.json"),
+            r#"{"actions":[{"name":"Seed","command":"echo seeded","kind":"other"}]}"#,
+        )
+        .unwrap();
+        let api = Arc::new(api_in(dir.path()));
+        let path = app.to_string_lossy();
+        let (own, copy) = mine_and_theirs(&api, &path);
+        let side = {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Side", "claude", Some(own), "chat", Some(&path))
+                .unwrap();
+            sequence_core::sessions::set_runs_on(&s, id, "Laptop").unwrap();
+            id
+        };
+        let pin = |key: &str| {
+            api.store
+                .lock()
+                .unwrap()
+                .set_kv(&format!("run_on:{own}"), key)
+                .unwrap()
+        };
+        let scope = |id: i64| json!({"thread": id.to_string(), "project": path, "name": "Seed", "id": "test"});
+        let ask = || crate::actions::dispatch(&api, "actions.run", &scope(own)).unwrap();
+        assert_eq!(ask()["approve"]["command"], "echo seeded");
+        pin("linked");
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        for id in [own, side, copy] {
+            let p = scope(id);
+            for method in [
+                "actions.list",
+                "actions.run",
+                "preview.detect",
+                "preview.run",
+            ] {
+                let result = crate::rpc::dispatch(
+                    &api,
+                    Default::default(),
+                    Default::default(),
+                    None,
+                    method,
+                    p.clone(),
+                );
+                assert_eq!(result.unwrap_err(), NOT_LOCAL, "{method} on {id}");
+            }
+            // Omit dimensions so even a regression cannot start a real shell.
+            terminals.submit(1, "terminal.open".into(), p).unwrap();
+            assert_eq!(rx.blocking_recv().unwrap()["error"]["message"], NOT_LOCAL);
+        }
+        pin("");
+        assert_eq!(ask()["approve"]["command"], "echo seeded");
+    }
+
     /// A thread this computer runs shows its own picture through the same reader another computer is answered with;
     /// a copy of another computer's thread never reads this computer's disk, even where the same file sits here, and
     /// with no link to its computer it reads as that computer being offline.
