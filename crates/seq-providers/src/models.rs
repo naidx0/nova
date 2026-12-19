@@ -1373,6 +1373,23 @@ mod tests {
     }
 
     #[test]
+    fn provider_levels_keep_their_order_and_only_a_valid_default() {
+        let models = parse_claude_models(&json!([{
+            "value":"example", "supportsEffort":true, "defaultEffortLevel":"deep",
+            "supportedEffortLevels":["brief","deep","brief","","--bad","not a flag","high"]
+        }]));
+        assert_eq!(models[0].efforts, ["brief", "deep", "high"]);
+        assert_eq!(models[0].recommended.as_deref(), Some("deep"));
+        let models = parse_acp_session(&json!({"configOptions":[
+            {"type":"select","category":"model","options":[{"value":"example"}]},
+            {"type":"select","category":"thought_level","currentValue":"retired",
+             "options":[{"value":"normal"},{"value":"deep"},{"value":"normal"}]}
+        ]}));
+        assert_eq!(models[0].efforts, ["normal", "deep"]);
+        assert_eq!(models[0].recommended, None);
+    }
+
+    #[test]
     fn claude_context_follows_the_docs() {
         assert_eq!(claude_context("claude-opus-5-5", "opus"), 1_000_000);
         assert_eq!(claude_context("claude-opus-4-7", "x"), 1_000_000);
