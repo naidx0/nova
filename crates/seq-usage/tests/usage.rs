@@ -2307,6 +2307,17 @@ fn reconciliation_exact_pair_cannot_absorb_another_delta_or_run() {
         different.provider = "claude".into();
         different.dedupe_key = "run:claude:a:codex:s:150".into();
         assert!(u.insert(&different).unwrap());
-        assert_eq!(u.series(1, log.ts, None).unwrap()[0].tokens, 600);
+        // The daily series groups by provider, so the first point covers only Claude.
+        let points = u.series(1, log.ts, None).unwrap();
+        assert_eq!(points.len(), 2);
+        assert_eq!(
+            (points[0].provider.as_str(), points[0].tokens),
+            ("claude", 150)
+        );
+        assert_eq!(
+            (points[1].provider.as_str(), points[1].tokens),
+            ("codex", 450)
+        );
+        assert_eq!(points.iter().map(|p| p.tokens).sum::<u64>(), 600);
     }
 }
