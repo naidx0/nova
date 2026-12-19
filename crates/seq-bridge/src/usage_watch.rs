@@ -883,10 +883,17 @@ fn reimport_claims_historical_cli_logs_but_not_removed_private_usage() {
         assert!(accounts.remove(&a.id).unwrap());
     }
     let new = accounts.add("claude", "Personal", None, true).unwrap();
-    let set = usage_set(&data, &home).unwrap();
+    let mut set = usage_set(&data, &home).unwrap();
+    set[0].home.push("");
     let roots = seq_shell::limits_probe::log_roots(&set);
     assert_eq!(usage.scan(&roots[0]).unwrap(), 0, "cursor already at EOF");
     let defaults = [LogRoot::claude("default", &imported.home)];
+    let mut other = set.clone();
+    other[0].home = home.join("different");
+    assert_eq!(
+        claim_imports(&data, &home, &other, &mut Vec::new(), &defaults),
+        0
+    );
     assert_eq!(
         claim_imports(&data, &home, &set, &mut Vec::new(), &defaults),
         1
@@ -948,4 +955,85 @@ fn reimport_recovers_usage_without_transcript_folders() {
         assert_eq!(usage.events(0, Some(&private.id)).unwrap().len(), 1);
         assert_eq!(usage.events(0, None).unwrap().len(), 2);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn private_antigravity_never_watches_the_default_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let home = dir.path().join("home");
+    let defaults = vec![home.join(".gemini/antigravity/conversations")];
+    std::fs::create_dir_all(&defaults[0]).unwrap();
+    let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+    let private = accounts.add("antigravity", "Work", None, false).unwrap();
+    let imported = accounts.add("antigravity", "Default", None, true).unwrap();
+    let watched = |id: String| antigravity_watch_set(&data, &home, &defaults, &[id]).dirs;
+    let default = defaults[0].canonicalize().unwrap();
+    assert!(watched(imported.id).contains(&default));
+    let own = watched(private.id);
+    assert!(own.contains(&private.home.canonicalize().unwrap()));
+    assert!(!own.contains(&default));
+}
+
+#[cfg(test)]
+#[test]
+fn reimport_includes_the_retiring_scanners_last_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let home = dir.path().join("home");
+    let accounts = seq_accounts::Accounts::open(&data, &home).unwrap();
+    let old = accounts.add("claude", "Default", None, true).unwrap();
+    let root = LogRoot::claude(&old.id, &old.home);
+    std::fs::create_dir_all(&root.dir).unwrap();
+    let log = root.dir.join("chat.jsonl");
+    let line = |id: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "timestamp":"2025-01-01T00:00:00Z","message":{"id":id,"usage":{"input_tokens":15}}
+            })
+        )
+    };
+    std::fs::write(&log, line("first")).unwrap();
+    let db = data.join("usage.db");
+    let (tx, rx) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let sent = std::sync::atomic::AtomicBool::new(false);
+    let old_db = db.clone();
+    // Hold a final scan until the supervisor has observed the new account.
+    let heard = Arc::new(move |_: usize| {
+        if sent.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        tx.send(Signal::Refresh).unwrap();
+        wait.lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        std::fs::write(&log, line("first") + &line("last")).unwrap();
+        let usage = seq_usage::Usage::open(&old_db, jiff::tz::TimeZone::UTC).unwrap();
+        assert_eq!(usage.scan(&root).unwrap(), 1);
+        tx.send(Signal::Stop).unwrap();
+    });
+    let first = std::cell::Cell::new(true);
+    let read = || {
+        let initial = first.replace(false);
+        if !initial {
+            accounts.remove(&old.id).unwrap();
+            accounts.add("claude", "Default", None, true).unwrap();
+        }
+        let set = usage_set(&data, &home).unwrap();
+        claim_imports(&data, &home, &set, &mut Vec::new(), &[]);
+        if !initial {
+            release.send(()).unwrap();
+        }
+        seq_shell::limits_probe::log_roots(&set)
+    };
+    supervise(&db, read, rx, &RealClock, heard);
+    let usage = seq_usage::Usage::open(&db, jiff::tz::TimeZone::UTC).unwrap();
+    let new = accounts.list().unwrap().pop().unwrap();
+    assert_eq!(usage.events(0, None).unwrap().len(), 2);
+    assert_eq!(usage.events(0, Some(&new.id)).unwrap().len(), 2);
 }
