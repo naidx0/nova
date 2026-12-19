@@ -1180,12 +1180,28 @@ fn withdraw_on_start(tag: &str, bin: &Path) -> (App, crate::live::FakeLogs) {
             let bin = cli.path.parent().unwrap();
             if FakeLogs::new(bin).requests("thread/start") > 0 && !bin.join("added-again").exists()
             {
+                if let Ok(id) = std::fs::read_to_string(bin.join("stop-thread")) {
+                    assert_eq!(api.runs.stop_thread(id.parse().unwrap()), 1);
+                }
                 return Ok(vec![]);
             }
             Ok(vec!["codex".into()])
         })
         .unwrap();
     (a, logs)
+}
+
+#[tokio::test]
+async fn stop_during_codex_startup_wins_over_removal() {
+    let bin = tempfile::tempdir().unwrap();
+    let (a, logs) = withdraw_on_start("chat-stop", bin.path());
+    let t = a.thread();
+    std::fs::write(bin.path().join("stop-thread"), t.to_string()).unwrap();
+    let stopped = turn_on(&a, t, "codex").await;
+    assert_eq!(logs.requests("thread/start"), 1);
+    assert!(logs.prompts().is_empty());
+    assert!(!a.working(t));
+    stopped.unwrap();
 }
 
 #[tokio::test]
