@@ -1742,16 +1742,19 @@ pub(crate) fn run_on(s: &sequence_core::store::Store, thread_id: i64) -> Option<
 /// Where thread `thread_id`'s asks run on the linked computer `key` ([`DevicePlace`]): a thread of its own there,
 /// named as it is here, and the folder it was started in there, when it was started there, with the repository that
 /// computer reported for it: every prompt carries it, so that computer refuses a folder that is no longer a checkout of it.
-pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> DevicePlace {
-    let there = (s.run_on_project(thread_id).ok().flatten()).filter(|p| p.device == key);
-    DevicePlace {
+pub fn device_place_of(s: &sequence_core::Store, thread_id: i64, key: &str) -> R<DevicePlace> {
+    let there = s
+        .run_on_project(thread_id)
+        .map_err(crate::e)?
+        .filter(|p| p.device == key);
+    Ok(DevicePlace {
         thread: s.sync_uid("thread", &thread_id.to_string()).ok(),
         title: s.thread(thread_id).ok().flatten().map(|t| t.title),
         repo: (there.as_ref())
             .and_then(|p| p.project.strip_prefix("git:"))
             .map(str::to_string),
         folder: there.map(|p| p.folder),
-    }
+    })
 }
 
 pub(crate) fn placement(
@@ -3911,6 +3914,9 @@ impl Machine {
     ) -> R<seq_peer::PilotEnvelope> {
         use sequence_core::groupchat::{default_model, ModelAsk, Pinned};
         // What of the place may travel: an id, one plain line, a one-line path (the envelope refuses anything else).
+        if let Some(repo) = &place.repo {
+            DevicePlace::check_checkout(place.folder.as_deref(), repo)?;
+        }
         let place = place.clone().checked();
         let provider = (self.offered_agents(k).into_iter())
             .find(|a| a.id == agent && !a.provider.is_empty())
@@ -13801,6 +13807,33 @@ mod tests {
         assert_eq!(logs.requests("turn/start"), 1);
     }
 
+    #[test]
+    fn checkout_binding_cannot_be_dropped_from_a_prompt() {
+        let mut pair = paired(&MemNetwork::new(), Some(Mode::Auto));
+        let key = pair.home.key().to_hex();
+        let ask = |pair: &mut Pair, repo: String| {
+            pair.laptop.device_ask_routed(
+                &key,
+                "claude",
+                "go",
+                Mode::Auto,
+                None,
+                None,
+                None,
+                DevicePlace {
+                    folder: Some("/srv/comet".into()),
+                    repo: Some(repo),
+                    ..Default::default()
+                },
+                DeviceTarget::Machine(None),
+                pair.now,
+            )
+        };
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(ask(&mut pair, long).is_err());
+        assert!(ask(&mut pair, "git.example.org/team/comet".into()).is_ok());
+    }
+
     /// A thread started here on a linked computer's checkout is filed under the repository that computer reported.
     /// The folder is a path there: this computer never reads it, even when the same path holds another repository here.
     #[test]
@@ -13861,6 +13894,9 @@ mod tests {
             "a refused send made a thread"
         );
 
+        let long = format!("git.example.org/{}comet", "subgroup/".repeat(24));
+        assert!(api.v2_send_prompt(req("too long", Some(&long))).is_err());
+        assert!(api.list_threads().unwrap().is_empty());
         let reported = api
             .v2_send_prompt(req("on the host's clone", Some("GitHub.com/Acme/Comet")))
             .unwrap();
