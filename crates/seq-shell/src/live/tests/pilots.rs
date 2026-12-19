@@ -664,27 +664,54 @@ async fn routine_set_over_mcp_requires_the_local_dm_lead_and_a_person() {
         let names: Vec<_> = tools.iter().map(|t| t.name.as_ref()).collect();
         let listed = |name| names.contains(&name);
         assert_eq!(listed("routine_set"), run == "local", "{run}: {names:?}");
+        let proposal = || {
+            CallToolRequestParams::new("routine_set").with_arguments(
+                json!({"prompt":"Check notes","every_minutes":7})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )
+        };
         let propose = || {
             let peer = client.peer().clone();
-            tokio::spawn(async move {
-                peer.call_tool(
-                    CallToolRequestParams::new("routine_set").with_arguments(
-                        json!({"prompt":"Check notes","every_minutes":7})
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                    ),
-                )
-                .await
-                .unwrap()
-                .is_error
-                    == Some(true)
-            })
+            tokio::spawn(
+                async move { peer.call_tool(proposal()).await.unwrap().is_error == Some(true) },
+            )
         };
         if run == "local" {
             for name in ["thread_post", "bot_create", "find_tools", "use_tool"] {
                 assert!(!listed(name));
             }
+            use rmcp::{
+                model::{ClientRequest, Request},
+                service::PeerRequestOptions,
+            };
+            let sibling = propose();
+            let (pending, _) = next_card(&mut cards).await;
+            let request = client
+                .send_cancellable_request(
+                    ClientRequest::CallToolRequest(Request::new(proposal())),
+                    PeerRequestOptions::no_options(),
+                )
+                .await
+                .unwrap();
+            let (cancelled, _) = next_card(&mut cards).await;
+            request.cancel(None).await.unwrap();
+            let retired =
+                tokio::time::timeout(std::time::Duration::from_secs(2), cards.recv()).await;
+            assert!(
+                !live.hub.respond(&cancelled, Decision::Allow),
+                "late Allow accepted"
+            );
+            assert!(matches!(
+                retired,
+                Ok(Some(AgentEvent::ApprovalResolved { id, decision: Decision::Deny })) if id == cancelled
+            ));
+            assert_eq!(live.hub.pending_ids(), [pending.clone()]);
+            assert!(live.hub.respond(&pending, Decision::Deny));
+            assert!(sibling.await.unwrap());
+            assert!(routine("atlas").is_none());
+
             for decision in [Decision::Deny, Decision::Allow] {
                 let call = propose();
                 let (id, input) = next_card(&mut cards).await;
