@@ -1526,24 +1526,25 @@ fn unreadable_profile(raw: &str) {
 
 #[test]
 fn desktop_profile_upgrade_repairs_room_cards_before_the_first_invitation() {
-    upgrade_peer(false, json!({"name":"A/B","portrait":"black"}));
+    upgrade_peer(None, json!({"name":"A/B","portrait":"black"}));
 }
 
 #[test]
 fn desktop_profile_clear_before_upgrade_cannot_restore_the_old_private_name() {
     // A clear used to leave the old name on the peer. Check both the first invite and a later clear.
     for profile in [json!({}), json!({"portrait":"black"})] {
-        upgrade_peer(false, profile.clone());
-        upgrade_peer(true, profile);
+        upgrade_peer(None, profile.clone());
+        upgrade_peer(Some("River"), profile.clone());
+        upgrade_peer(Some("C/D"), profile);
     }
 }
 
 #[test]
 fn desktop_profile_upgrade_rename_before_peer_start_cannot_capture_a_private_fallback() {
-    upgrade_peer(true, json!({"name":"A/B","portrait":"black"}));
+    upgrade_peer(Some("River"), json!({"name":"A/B","portrait":"black"}));
 }
 
-fn upgrade_peer(rename_first: bool, profile: Value) {
+fn upgrade_peer(before: Option<&str>, profile: Value) {
     let root = tempfile::tempdir().unwrap();
     let (net, vault) = (MemNetwork::new(), Arc::new(MemVault::default()));
     let dir = root.path().join("a");
@@ -1572,18 +1573,20 @@ fn upgrade_peer(rename_first: bool, profile: Value) {
     persisted("A/B");
     let a = boot();
     assert!(!started(&a));
-    if rename_first {
-        save_name(&a, "River");
+    let mut expected = prefs["profile"].clone();
+    if let Some(name) = before {
+        save_name(&a, name);
+        expected = json!({"name":name});
     }
     call(&a, "devices_pair", json!({})).unwrap();
     let guest = start(&root.path().join("guest"), &net, Arc::default(), "Cedar");
     let thread = call(&a, "channel", json!({"name":"Planning"})).unwrap();
     let card = || room_card_name(&a, &guest, &thread);
-    if !rename_first {
+    if before != Some("River") {
         assert_eq!(card(), "Me");
         persisted("Me");
         let settings = call(&a, "settings", json!({})).unwrap();
-        assert_eq!(settings["profile"], prefs["profile"]);
+        assert_eq!(settings["profile"], expected);
         assert_eq!(settings["theme"], "dark");
         save_name(&a, "River");
     }
