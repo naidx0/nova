@@ -518,6 +518,9 @@ fn shared_guest_named_me_cannot_send_owner_chips() {
             .owner_mentions_thread(tid, target)
             .unwrap()
     });
+    // The chip is stored before the owner turn even finishes starting its Git probes.
+    wait(|| call(&a, "session.snapshot", json!({"thread":thread})).unwrap()["run_id"].is_null());
+    seq_shell::rt::block_on(a.api.live.get().unwrap().close_thread_session(tid));
     let view = snapshot();
     assert!(view["run_id"].is_null(), "the owner turn is still running");
     assert!(view["messages"].as_array().unwrap().iter().any(|row| {
