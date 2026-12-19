@@ -84,7 +84,8 @@ before(async () => {
       if (op === "cli_updates") return [];
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", providers: global.catalog.providers }] };
       if (op === "models" && global.catalog) return global.catalog;
-      if (op === "models") return { providers: [{ id: "claude", name: "Test", models: [
+      // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
+      if (op === "models") return { configured: ["claude"], providers: [{ id: "claude", name: "Test", models: [
         { id: "one", name: "One", efforts: [] },
       ] }], defaults: {} };
       if (op === "send") {
@@ -243,6 +244,7 @@ async function hideDefault(t: TestContext) {
     const engine = globalThis as any;
     engine.pilot = { id: "scout", name: "Scout", role: "Reviews changes", agent: "codex", model: "two" };
     engine.catalog = {
+      configured: ["claude", "codex"],
       providers: [
         { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
         { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: ["low", "high"] }] },

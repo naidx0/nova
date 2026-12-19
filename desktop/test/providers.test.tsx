@@ -177,6 +177,9 @@ const accounts = [
   },
 ];
 
+// These grid fixtures have added all three providers. A catalog entry on its own no longer makes a card.
+const added = providers.map(p => p.id);
+
 // Settings > Providers is a two-column grid of provider cards, each readable at a glance: whether it can run, its default
 // account and plan, its default model, its CLI version. Pressing a card opens its detail across both columns, right
 // under that card's row; the narrow list on the left with one provider on the right was too cramped to scan.
@@ -194,7 +197,7 @@ const withEfforts = [
 
 test("Settings > Providers draws every provider as a card in a two-column grid, none open at first", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings
+    <pages.ProviderSettings added={added}
       providers={withEfforts}
       accounts={accounts}
       refresh={() => {}}
@@ -253,7 +256,7 @@ test("Remove from list survives a reload in Settings and both model pickers, the
   const root = createRoot(host);
   function Settings({ catalog = withEfforts }) {
     const [hidden, set] = React.useState<string[]>(load);
-    return <pages.ProviderSettings providers={catalog} accounts={accounts} refresh={() => {}} hidden={hidden}
+    return <pages.ProviderSettings added={added} providers={catalog} accounts={accounts} refresh={() => {}} hidden={hidden}
       hide={(hidden) => {
         localStorage.setItem("appearance", JSON.stringify({ hidden }));
         set(hidden);
@@ -306,7 +309,7 @@ test("a provider card's footer gives its CLI version and says when an update wai
 
 test("the open provider's detail spans the grid right under its card's row", () => {
   const html = (open: string) =>
-    renderToStaticMarkup(<pages.ProviderSettings providers={withEfforts} accounts={accounts} refresh={() => {}} startOpen={open} />);
+    renderToStaticMarkup(<pages.ProviderSettings added={added} providers={withEfforts} accounts={accounts} refresh={() => {}} startOpen={open} />);
   assert.deepEqual(grid(html("claude")), ["claude", "codex", "panel:claude", "kiro"], "first row: under Claude and Codex");
   assert.deepEqual(grid(html("codex")), ["claude", "codex", "panel:codex", "kiro"], "the same row for its neighbour");
   assert.deepEqual(grid(html("kiro")), ["claude", "codex", "kiro", "panel:kiro"], "second row: under Kiro");
@@ -330,7 +333,7 @@ test("pressing a card opens it, another card switches, and pressing it again clo
 
 test("an open provider's detail keeps its CLI, accounts and models", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} hidden={["codex"]} hide={() => {}} startOpen="claude" />,
+    <pages.ProviderSettings added={added} providers={providers} accounts={accounts} refresh={() => {}} hidden={["codex"]} hide={() => {}} startOpen="claude" />,
   );
   const detail = html.split('class="providerPanel"')[1];
   assert.ok(detail, "Claude's detail is open");
@@ -365,7 +368,7 @@ const rule = (selector: string) => {
 };
 test("a provider's detail gives every action the same squarish button, and Remove is labelled and red", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} startOpen="claude" />,
+    <pages.ProviderSettings added={added} providers={providers} accounts={accounts} refresh={() => {}} startOpen="claude" />,
   );
   const detail = html.split('class="providerPanel"')[1];
   assert.doesNotMatch(detail, /class="pill/, "no round pill left in the detail");
@@ -380,7 +383,7 @@ test("a provider's detail gives every action the same squarish button, and Remov
   assert.match(detail, /<button class="sq row danger"><svg[^]*?<\/svg>Remove Claude Code<\/button>/);
   assert.match(detail, /<button type="button" class="sq ghost" title="Close" aria-label="Close Claude Code">/);
   // A provider with no account has nothing to remove.
-  const empty = renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={accounts} refresh={() => {}} startOpen="codex" />);
+  const empty = renderToStaticMarkup(<pages.ProviderSettings added={added} providers={providers} accounts={accounts} refresh={() => {}} startOpen="codex" />);
   assert.doesNotMatch(empty.split('class="providerPanel"')[1], /Remove/);
   // Each confirmation keeps the same family: Cancel washed, Remove solid red, and Save on a rename solid.
   const src = text("src/pages.tsx");
@@ -418,14 +421,14 @@ test("a provider card's account count follows its accounts as they are removed",
   // A custom provider is listed by its accounts alone: with its last one removed, its card goes. The engine groups
   // accounts from their rows (crates/core/src/accounts.rs by_provider), so a provider with none sends no group at all.
   const lab = [{ provider: "custom:lab", accounts: [{ id: "acc_lab", provider: "custom:lab", name: "Lab", sign_in: "signed_in", connected_as: "api_key" }] }];
-  const listed = (groups: any[]) => grid(renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={groups} refresh={() => {}} />));
+  const listed = (groups: any[]) => grid(renderToStaticMarkup(<pages.ProviderSettings added={[...added, ...groups.map(g => g.provider)]} providers={providers} accounts={groups} refresh={() => {}} />));
   assert.deepEqual(listed(lab), ["claude", "codex", "custom:lab"]);
   assert.deepEqual(listed([]), ["claude", "codex"]);
 });
 
 test("a provider's detail names its default model and a hidden model is switched off", () => {
   const html = renderToStaticMarkup(
-    <pages.ProviderSettings
+    <pages.ProviderSettings added={added}
       providers={providers}
       accounts={accounts}
       refresh={() => {}}
@@ -450,7 +453,7 @@ test("a hidden model leaves the model picker, unless the thread already runs on 
 });
 
 test("choosing a provider to add lists each with its logo", () => {
-  const html = renderToStaticMarkup(<pages.ProviderSettings providers={providers} accounts={[]} refresh={() => {}} startAdding />);
+  const html = renderToStaticMarkup(<pages.ProviderSettings added={added} providers={providers} accounts={[]} refresh={() => {}} startAdding />);
   assert.match(html, /Choose a provider/);
   for (const id of ["claude", "codex", "kiro"]) assert.match(html, new RegExp('data-logo="' + id + '"'));
 });

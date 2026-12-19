@@ -325,6 +325,8 @@ try {
   const model = claude.models[0].id;
   await call("project", { path: project, name: "Studio" });
   await call("account", { provider: "claude", label: "Studio", model });
+  // The review and Pilot pickers exercise a second provider, which now requires a choice on this computer.
+  await call("account", { provider: "codex", label: "Review", model: providers.find(p => p.id === "codex").models[0].id });
   await call("pilot", {
     draft: { name: "Pico", role: "Design engineer", agent: "claude", model },
   });
