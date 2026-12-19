@@ -1062,6 +1062,13 @@ impl Live {
         // opens reuse the existing fence and stay owned by their parent turn.
         let fresh_run = self.activate_run(run_id, thread_id);
         let open_guard = fresh_run.then(|| self.run_guard(run_id));
+        // Even a Stop during the version probe must revoke the run's policy and project.
+        if stop
+            .as_deref_mut()
+            .is_some_and(|rx| !matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)))
+        {
+            return Err(OPEN_STOPPED.into());
+        }
         self.require_provider(agent)?;
         // The person's pick of this agent's own permission mode for the thread (the composer's mode pill), on the
         // thread's own chat runs and their take-overs; a Pilot's member run keeps its own, and a friend's run its

@@ -706,6 +706,118 @@ fn attach_api(live: &Arc<Live>, dir: &std::path::Path) -> Arc<crate::Api> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_when_queued_cancels_only_the_desktop_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = live_app(dir.path(), vec![("claude", fake_bin("fake-claude"))]);
+    let api = attach_api(&app.live, dir.path());
+    let tid = thread_of(&app.live, "claude");
+    api.store.guard().set_status(tid, "queued").unwrap();
+    let other = api.queue_add(tid, "same words").unwrap();
+    let req = serde_json::from_value(json!({
+        "thread_id": tid.to_string(), "project": dir.path(), "model": "", "effort": "", "text": "same words"
+    })).unwrap();
+    assert!(api.v2_send_prompt_with_queue(req).unwrap().1.is_some());
+    assert_eq!(api.queue_list(tid).unwrap().len(), 2);
+    api.v2_stop_thread(tid.to_string()).unwrap();
+    let rows = api.queue_list(tid).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, other.id);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_after_a_desktop_claim_before_registration_prevents_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = FakeLogs::new(dir.path());
+    let claude = fake_with_env(dir.path(), "fake-claude", &logs.env());
+    let app = live_app(dir.path(), vec![("claude", claude)]);
+    let api = attach_api(&app.live, dir.path());
+    let tid = thread_of(&app.live, "claude");
+    let tail = app.live.turn_tail(tid, "prior");
+    {
+        let s = api.store.guard();
+        s.add_run_message("prior", tid, "agent", "exit", "{}")
+            .unwrap();
+        s.set_status(tid, "queued").unwrap();
+    }
+    let req = serde_json::from_value(json!({
+        "thread_id": tid.to_string(), "project": dir.path(), "model": "", "effort": "", "text": "cancel me"
+    })).unwrap();
+    assert!(api.v2_send_prompt_with_queue(req).unwrap().1.is_some());
+    api.store.guard().set_status(tid, "done").unwrap();
+    // The prior turn's tail holds the next start between dequeue and registration.
+    for _ in 0..200 {
+        if api.queue_list(tid).unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(api.queue_list(tid).unwrap().is_empty());
+    assert!(api.runs.reserve_start(tid).is_err());
+    api.v2_stop_thread(tid.to_string()).unwrap();
+    drop(tail);
+    for _ in 0..200 {
+        if api.runs.reserve_start(tid).is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(api.runs.reserve_start(tid).is_ok());
+    assert!(app.live.steer_target(tid).is_none());
+    assert!(logs.spawns().is_empty());
+    assert!(logs.prompts().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_before_open_revokes_the_run_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude = fake_with_env(
+        dir.path(),
+        "fake-claude",
+        &[("FAKE_VERSION", "1.0.0".into())],
+    );
+    let app = live_app(dir.path(), vec![("claude", claude)]);
+    let api = attach_api(&app.live, dir.path());
+    let project = dir.path().to_string_lossy().into_owned();
+    let tid = api
+        .store
+        .guard()
+        .create_thread_as("t", "claude", None, "chat", Some(&project))
+        .unwrap();
+    let live = app.live.clone();
+    let stopped = Arc::new(Mutex::new(None));
+    let seen = stopped.clone();
+    // The version warning is emitted after registration and before opening the session.
+    let emit = Arc::new(move |event| {
+        if matches!(event, AgentEvent::Step { .. }) {
+            let run = live.steer_target(tid).unwrap();
+            assert!(live.hub.has_policy(&run));
+            assert!(live.hub.run_root(&run).is_some());
+            assert!(live.run_ids.stop_run(&run));
+            *seen.guard() = Some(run);
+        }
+        true
+    });
+    api.run_agent(
+        tid,
+        "hello".into(),
+        "claude".into(),
+        Mode::Ask,
+        None,
+        None,
+        Some(project),
+        None,
+        None,
+        None,
+        emit,
+    )
+    .await
+    .unwrap();
+    let run = stopped.guard().take().expect("stopped before open");
+    assert!(!api.hub.has_policy(&run));
+    assert!(api.hub.run_root(&run).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_a_provider_after_warm_checkout_keeps_the_follow_up_local() {
     let dir = tempfile::tempdir().unwrap();
     let logs = FakeLogs::new(dir.path());

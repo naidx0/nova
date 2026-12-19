@@ -851,6 +851,7 @@ impl Api {
                 stop,
             }),
             false,
+            None,
         )
         .await?;
         reservation.launched();
@@ -1005,8 +1006,16 @@ pub(crate) async fn start_bound_turn(
         picked,
         None,
         false,
+        None,
     )
     .await
+}
+
+/// A desktop queue claim owns its stop handle until the turn takes it over.
+pub(crate) struct ClaimedTurn<'a> {
+    pub run_id: String,
+    pub stop: oneshot::Receiver<()>,
+    pub reservation: &'a mut sequence_core::runs::StartReservation,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1022,6 +1031,7 @@ pub(crate) async fn start_checked_turn(
     picked: Option<dm::Picked>,
     mut launch: Option<Continuation>,
     direct: bool,
+    claim: Option<ClaimedTurn<'_>>,
 ) -> R<()> {
     let turn_started = seq_accounts::now_ms();
     let who = source.author();
@@ -1332,7 +1342,11 @@ pub(crate) async fn start_checked_turn(
                 .into_owned(),
         );
     }
-    let run_id = supplied_run_id.unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let run_id = claim
+        .as_ref()
+        .map(|c| c.run_id.clone())
+        .or(supplied_run_id)
+        .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1699,9 +1713,13 @@ pub(crate) async fn start_checked_turn(
             .as_ref()
             .filter(|_| seq_providers::chat_runnable(&agent))
         {
-            let stop = match launch {
-                Some(c) => (c.stop, Some(c.account)),
-                None => {
+            let stop = match (launch, claim) {
+                (Some(c), _) => (c.stop, Some(c.account)),
+                (_, Some(c)) => {
+                    c.reservation.launched();
+                    (c.stop, None)
+                }
+                (None, None) => {
                     let (tx, rx) = oneshot::channel();
                     app.runs.register(&run_id, thread_id, tx);
                     (rx, None)
@@ -1804,8 +1822,8 @@ pub(crate) async fn start_checked_turn(
             // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
             bind_stop(&run_id);
-            let opened = if matches!(krx.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
-                lv.open_chat_stoppable(
+            let opened = match lv
+                .open_chat_stoppable(
                     &agent,
                     prog,
                     thread_id,
@@ -1818,10 +1836,7 @@ pub(crate) async fn start_checked_turn(
                     expected.as_deref(),
                 )
                 .await
-            } else {
-                Err(live::OPEN_STOPPED.into())
-            };
-            let opened = match opened {
+            {
                 Ok(opened) => opened,
                 Err(error) if error == live::OPEN_STOPPED => {
                     if handing.is_some() {

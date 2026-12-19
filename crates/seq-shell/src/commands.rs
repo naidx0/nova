@@ -1611,6 +1611,7 @@ impl Api {
             None,
             None,
             &[],
+            None,
         )
         .await
     }
@@ -1637,6 +1638,7 @@ impl Api {
         sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
         picked: Option<crate::dm::Picked>,
         mentions: &[sequence_core::store::ThreadMention],
+        claim: Option<crate::turn::ClaimedTurn<'_>>,
     ) -> R<()> {
         let (who, origin) = match sent_for {
             Some((w, o)) => (Some(w), o),
@@ -1834,7 +1836,7 @@ impl Api {
             && turn.teammate.is_none()
             && turn.model.is_some();
         crate::turn::start_checked_turn(
-            self, turn, emit, None, None, source, origin, None, picked, None, direct,
+            self, turn, emit, None, None, source, origin, None, picked, None, direct, claim,
         )
         .await
     }

@@ -1374,7 +1374,7 @@ impl Api {
     /// The desktop steers only the row this submission inserted locally. A start or a remote
     /// continuation has no such row. The public send reply remains the thread ID string.
     pub fn v2_send_prompt_with_queue(&self, req: V2PromptRequest) -> R<(i64, Option<i64>)> {
-        self.submit_prompt_inner(req.clone(), None, None, Some(req))?
+        self.submit_prompt_inner(req, None, None, true)?
             .ok_or_else(|| "A turn is already starting on this thread.".into())
     }
 
@@ -1398,8 +1398,8 @@ impl Api {
                 };
                 next
             };
-            match api.v2_try_send_queued(req, row) {
-                Ok(false) => {
+            match api.submit_prompt_inner(req, Some(row), None, true) {
+                Ok(None) => {
                     // Startup reservations and edits from another connection have no turn-tail signal.
                     let _ = tokio::time::timeout(std::time::Duration::from_millis(250), done).await;
                     continue;
@@ -1413,10 +1413,13 @@ impl Api {
                         serde_json::json!({"thread_id":tid,"event":{"type":"error","message":why}}),
                     );
                 }
-                Ok(true) => {}
+                Ok(Some(_)) => {}
             }
             if let Some(queue) = live.steers.guard().get_mut(&tid) {
-                queue.pop_front();
+                // Stop can clear this worker's receipts while a new send appends another.
+                if queue.front().is_some_and(|(id, _)| *id == row) {
+                    queue.pop_front();
+                }
             }
         }
     }
@@ -1427,7 +1430,7 @@ impl Api {
         queued: Option<i64>,
         reservation: Option<sequence_core::runs::StartReservation>,
     ) -> R<Option<(i64, Option<i64>)>> {
-        self.submit_prompt_inner(req, queued, reservation, None)
+        self.submit_prompt_inner(req, queued, reservation, false)
     }
 
     fn submit_prompt_inner(
@@ -1435,8 +1438,9 @@ impl Api {
         req: V2PromptRequest,
         queued: Option<i64>,
         mut reservation: Option<sequence_core::runs::StartReservation>,
-        desktop: Option<V2PromptRequest>,
+        desktop: bool,
     ) -> R<Option<(i64, Option<i64>)>> {
+        let submission = (desktop && queued.is_none()).then(|| req.clone());
         let text = req.text.trim();
         if text.is_empty() {
             return Err("Prompt text cannot be empty.".into());
@@ -1512,7 +1516,7 @@ impl Api {
                         return Ok(Some((tid, None)));
                     }
                 }
-                let working = if let Some(live) = self.live.get().filter(|_| desktop.is_some()) {
+                let working = if let Some(live) = self.live.get().filter(|_| submission.is_some()) {
                     if working {
                         target = live.steer_target(tid);
                     }
@@ -1679,7 +1683,7 @@ impl Api {
             }
             (tid, agent, project, false)
         };
-        if let (true, Some(request), Some(app)) = (is_working, desktop, &live_app) {
+        if let (true, Some(request), Some(app)) = (is_working, submission, &live_app) {
             let live = app
                 .live
                 .get()
@@ -1712,30 +1716,52 @@ impl Api {
             }
             return Ok(Some((tid, Some(row))));
         }
-        if queued.is_some() || picked_mode.is_some() {
+        let mut claimed = None;
+        if let Some(row) = queued {
             let s = self.store.lock().map_err(crate::e)?;
-            if let Some(row) = queued {
-                // The ID selects the row. Leave a later edit queued instead of sending stale text.
+            // Stop may have cleared the FIFO after the worker copied its head.
+            if desktop
+                && !self.live.get().is_some_and(|live| {
+                    live.steers
+                        .guard()
+                        .get(&tid)
+                        .and_then(|q| q.front())
+                        .is_some_and(|(id, _)| *id == row)
+                })
+            {
+                return Ok(Some((tid, None)));
+            }
+            let start = reservation
+                .as_mut()
+                .ok_or("A queued turn needs a start reservation.")?;
+            // A second connection can edit or remove the row. Check and claim in one transaction.
+            let taken = s.queue_transaction(|| {
                 let own = s
                     .queue_list(tid)
                     .map_err(|e| e.message)?
                     .into_iter()
-                    .find(|q| q.id == row)
-                    .is_some_and(|q| q.who.is_none() && q.text.trim() == text);
+                    .any(|q| q.id == row && q.who.is_none() && q.text.trim() == text);
                 if !own {
-                    return Ok(Some((tid, None)));
+                    return Ok(false);
                 }
-            }
-            if let Some(m) = &picked_mode {
-                s.set_thread_permission_mode(tid, &agent, m)
-                    .map_err(crate::e)?;
-            }
-            // Hold the reservation from the status check through dequeue and into run_agent.
-            if let Some(row) = queued {
-                if !s.queue_remove(row).map_err(|e| e.message)? {
-                    return Ok(Some((tid, None)));
+                if let Some(m) = &picked_mode {
+                    s.set_thread_permission_mode(tid, &agent, m)
+                        .map_err(crate::e)?;
                 }
+                s.queue_remove(row).map_err(|e| e.message)
+            })?;
+            if !taken {
+                return Ok(Some((tid, None)));
             }
+            // Stop uses this same lock. From dequeue through startup it can signal this exact run.
+            let run_id = self.runs.run_id(tid, &agent);
+            claimed = Some((start.watch(&run_id), run_id));
+        } else if let Some(m) = &picked_mode {
+            self.store
+                .lock()
+                .map_err(crate::e)?
+                .set_thread_permission_mode(tid, &agent, m)
+                .map_err(crate::e)?;
         }
 
         if let Some(app) = live_app {
@@ -1758,7 +1784,14 @@ impl Api {
                 let started = now_ms();
                 let said = text_owned.clone();
                 crate::rt::spawn(async move {
-                    let _start = reservation;
+                    let claim =
+                        claimed
+                            .zip(reservation.as_mut())
+                            .map(|((stop, run_id), reservation)| crate::turn::ClaimedTurn {
+                                run_id,
+                                stop,
+                                reservation,
+                            });
                     let run = app
                         .run_agent_as(
                             tid,
@@ -1776,6 +1809,7 @@ impl Api {
                             None,
                             None,
                             &req.mentions,
+                            claim,
                         )
                         .await;
                     if let Err(why) = run {
@@ -1901,7 +1935,35 @@ impl Api {
         let tid = parse_thread_id(&thread_id)?;
         let store = Arc::clone(&self.store);
         off_ui(move || require_stored_thread(&store, tid))??;
-        self.stop_thread(tid)
+        let cancelled = self.cancel_desktop_steers(tid);
+        self.stop_thread(tid)?;
+        cancelled
+    }
+
+    // Only explicit Stop cancels delivery. Keep the worker until it observes an empty queue.
+    fn cancel_desktop_steers(&self, tid: i64) -> R<()> {
+        let Some(live) = self.live.get() else {
+            return Ok(());
+        };
+        let s = self.store.lock().map_err(crate::e)?;
+        let mut steers = live.steers.guard();
+        let Some(queue) = steers.get_mut(&tid) else {
+            return Ok(());
+        };
+        let pending = std::mem::take(queue);
+        drop(steers);
+        s.queue_transaction(|| {
+            for item in s.queue_list(tid).map_err(|e| e.message)? {
+                if item.who.is_none()
+                    && pending
+                        .iter()
+                        .any(|(id, req)| *id == item.id && req.text.trim() == item.text)
+                {
+                    s.queue_remove(item.id).map_err(|e| e.message)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Stop one subagent of `thread_id`. A subagent is a child thread, and [`Api::stop_agent`]
