@@ -5380,7 +5380,8 @@ The same chain carries the person's other state, each kind folded by its own rul
 - `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
   `desktop.profile` is a projection only. Its nonempty patch accepts only `name` (the display name below, excluding
   slashes, backslashes and data URLs) and `portrait` (`"purple"` or `"black"`). A field set to `null` clears it.
-  An omitted field stays unchanged. Neither the raw `desktop.preferences` document nor a photo may be sent.
+  An omitted field stays unchanged. Duplicate envelope and profile fields are refused before storage and relay.
+  Neither the raw `desktop.preferences` document nor a photo may be sent.
 - `pilot` (uid: the Pilot's): `{ id, profile }`, the Pilot's profile minus where it runs; no profile is a removal.
 
 - `Store::mem_device()`: this device's id (`app_kv` `sync.device`).
@@ -6355,10 +6356,11 @@ use a string `thread` while shell operations take numeric `thread_id`.
   engine's own validated setters.
   `profile` is `{name?, photo?, portrait?}`, the person's own face (Settings > General > Profile; shown in the
   rail and the profile menu). `name` is also the name friends, rooms and the person's other computers see: saved
-  while peer chats run, it is the peer profile's name at once (`Machine::set_name`, which keeps the status, activity
+  while peer chats run, it is the peer profile's name at once (keeping the status, activity
   and picture); saved before, it is the name each start of peer chats takes. A signed card (a code's, or a joiner's)
-  carries at most 80 bytes of it, cut on a character boundary. A cleared name keeps the one peer chats
-  have, before Nova Connect is set up and after. `name` is one already trimmed line of 1 to 64 characters with no control, zero-width,
+  carries at most 80 bytes of it, cut on a character boundary. A synced name takes effect just like a local save.
+  Clearing it restores the computer's own peer name. Names containing slashes or backslashes or starting with
+  `data:` stay on the desktop and never replace the local peer name. `name` is one already trimmed line of 1 to 64 characters with no control, zero-width,
   direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a
   `data:image/png`, `image/jpeg` or `image/webp` URL of whole base64 quanta, at most 32 KB (the app crops and shrinks a
   chosen file of up to 16 MB to 128 px first). SVG, any other URL and any other field are refused.
@@ -6367,7 +6369,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
   A field left out is unset: the app sends the whole object, so Remove photo drops `photo`.
   Linked computers share the desktop name and portrait through `desktop.profile` preference operations, including
   existing choices and clears. A photo stays local. On `settings://changed`, the window rereads the profile and
-  keeps an unfinished name edit. Peer chats still keep their own name when the desktop name is cleared.
+  keeps an unfinished name edit. A clear also travels after a local-only name.
   Continuity rides the same calls but is kept by the engine, never in `desktop.preferences`: `auto_resume_on_reset`
   (`Store::auto_resume`, default true), `auto_failover` (`Store::failover_default`, default false: opt-in, another
   provider only) and `failover_order` (`Store::failover_backups`, kinds, default `[]`). A save checks every key first,

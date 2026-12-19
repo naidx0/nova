@@ -385,7 +385,7 @@ pub fn start_peers(
                 PeerMode::Account | PeerMode::Pairing => crate::views::refresh_offers(live),
             }
             // A name peer chats refuse keeps the one they have; peer chats still start.
-            if let Err(why) = crate::views::name_peers(&live.store, &p) {
+            if let Err(why) = seq_shell::peers::sync::name_peers(&live.store, &p) {
                 eprintln!("Peer chats kept their name: {why}");
             }
             // A seq-relay WebSocket the person set for their computers; the account's comes with its status.

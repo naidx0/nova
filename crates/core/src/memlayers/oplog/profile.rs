@@ -1,6 +1,7 @@
 //! Only the portable fields of the desktop profile have a preference uid. The local document never does.
 use super::{pref_logged, uid_known, uid_of, Store};
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior};
+use serde::{de::IgnoredAny, Deserialize};
 use serde_json::{Map, Value};
 
 const LOCAL: &str = "desktop.preferences";
@@ -31,15 +32,35 @@ pub(super) fn valid(patch: &Value) -> bool {
     })
 }
 
-// Refuse unsafe desktop operations before storing them, since other devices can ask for this chain.
-pub(super) fn accepts(body: &str) -> bool {
-    let Ok(doc) = crate::json_from_str::<Value>(body) else {
-        return false;
-    };
-    match doc["key"].as_str() {
-        Some(KEY) => doc.as_object().is_some_and(|d| d.len() == 2) && valid(&doc["patch"]),
-        Some(key) => !key.starts_with("desktop."),
-        None => false,
+// Decode directly from the wire. A Value would discard duplicate keys before we could reject them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DesktopOp {
+    #[serde(rename = "key")]
+    _key: String,
+    #[serde(rename = "patch")]
+    _patch: Fields,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fields {
+    #[serde(rename = "name")]
+    _name: Option<IgnoredAny>,
+    #[serde(rename = "portrait")]
+    _portrait: Option<IgnoredAny>,
+}
+
+pub(super) fn decode(body: &str) -> Option<super::PrefBody> {
+    // Struct deserializers also accept positional arrays. Only objects are preference operations.
+    if !body.trim_start().starts_with('{') {
+        return None;
+    }
+    let doc: super::PrefBody = serde_json::from_str(body).ok()?;
+    match doc.key.as_str() {
+        KEY if valid(&doc.patch) && serde_json::from_str::<DesktopOp>(body).is_ok() => Some(doc),
+        key if !key.is_empty() && !key.starts_with("desktop.") => Some(doc),
+        _ => None,
     }
 }
 
@@ -88,7 +109,7 @@ fn log(c: &Connection, old: &Value, new: &Value) -> Result<()> {
         if first || old[field] != new[field] {
             if eligible(field, &new[field]) {
                 patch.insert(field.into(), new[field].clone());
-            } else if new.get(field).is_none() && eligible(field, &old[field]) {
+            } else if new.get(field).is_none() && old.get(field).is_some() {
                 patch.insert(field.into(), Value::Null);
             }
         }
@@ -102,6 +123,16 @@ fn log(c: &Connection, old: &Value, new: &Value) -> Result<()> {
 }
 
 impl Store {
+    /// Only a name eligible to travel between computers may appear on a peer card.
+    pub fn desktop_peer_name(&self) -> Result<Option<String>> {
+        let doc = read(&self.conn)?.ok_or(rusqlite::Error::InvalidQuery)?;
+        let name = &doc["profile"]["name"];
+        Ok(name
+            .as_str()
+            .filter(|_| eligible("name", name))
+            .map(str::to_owned))
+    }
+
     /// Commit the local settings and just the profile fields changed here together.
     pub fn save_desktop_preferences(&self, prefs: &Value) -> Result<()> {
         let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;

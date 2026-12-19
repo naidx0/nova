@@ -1,26 +1,10 @@
 use crate::files;
-use seq_shell::peers::commands::{now_ms, Peers};
+use seq_shell::peers::sync::name_peers;
 use seq_shell::{accounts::AccountLimits, e, Api, R};
-use sequence_core::{accounts::ProviderAccounts, sync::Mutex, Store};
+use sequence_core::accounts::ProviderAccounts;
 use serde_json::{json, Value};
 
 const KEY: &str = "desktop.preferences";
-
-/// The display name Settings saved (`profile.name`): the person's name to friends, rooms and their other computers.
-fn display_name(db: &Store) -> Option<String> {
-    let prefs: Value = serde_json::from_str(&db.kv(KEY).ok()??).ok()?;
-    prefs["profile"]["name"].as_str().map(str::to_owned)
-}
-
-/// The peer node takes the saved display name: when it starts, and when Settings saves one while it runs. A cleared
-/// name keeps the one the node has.
-pub fn name_peers(store: &Mutex<Store>, peers: &Peers) -> R<()> {
-    let name = display_name(&*store.lock().map_err(e)?);
-    match name.filter(|n| !n.trim().is_empty()) {
-        Some(name) => peers.with(|m| m.set_name(&name, now_ms())),
-        None => Ok(()),
-    }
-}
 
 /// Older releases recorded automatic imports by provider, never by account. A second account or an
 /// isolated home is an explicit choice even if that provider was once imported automatically.

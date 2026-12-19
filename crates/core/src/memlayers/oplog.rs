@@ -2085,7 +2085,9 @@ impl Fold {
             return pilot_fold(c, uid, body);
         }
         if kind == "pref" {
-            let p: PrefBody = crate::json_from_str(body).unwrap_or_default();
+            let Some(p) = profile::decode(body) else {
+                return Ok(());
+            };
             if p.key == profile::KEY {
                 return profile::fold(c, &p.patch);
             }
@@ -2663,7 +2665,15 @@ impl Store {
         let rows = st
             .query_map(params![device, after, LOCAL], op_row)
             .map_err(db)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(db)
+        // An older build may already have accepted an ambiguous body. Never relay it or skip a chain link.
+        let ops = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?;
+        if ops
+            .iter()
+            .any(|o| o.kind == "pref" && profile::decode(&o.body).is_none())
+        {
+            return Err("Cannot send an invalid preference.".into());
+        }
+        Ok(ops)
     }
 
     /// The newest operation held of each device's chain (never the `local` one): how far this device holds them, as a
@@ -2846,7 +2856,7 @@ impl Store {
             if before.as_deref() != Some(o.prev_hash.as_str()) {
                 return Err(say("does not follow the one before it"));
             }
-            if o.kind == "pref" && !profile::accepts(&o.body) {
+            if o.kind == "pref" && profile::decode(&o.body).is_none() {
                 return Err(say("has an invalid preference"));
             }
             insert(&tx, o).map_err(db)?;
