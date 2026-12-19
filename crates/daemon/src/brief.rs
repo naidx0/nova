@@ -342,6 +342,7 @@ impl UsageTap {
                 cache_read_tokens,
                 cache_creation_tokens,
                 reasoning_tokens,
+                calls,
                 ..
             } => {
                 let run = seq_usage::RunUsage {
@@ -359,7 +360,7 @@ impl UsageTap {
                     request_id: None,
                     task_class: seq_usage::RunClass::Brief,
                 };
-                if let Err(e) = self.usage.insert_run(run) {
+                if let Err(e) = self.usage.insert_turn(run, calls) {
                     if !self.warned {
                         self.warned = true;
                         eprintln!("brief: a usage row could not be stored: {e}");

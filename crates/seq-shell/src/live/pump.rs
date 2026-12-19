@@ -1069,6 +1069,7 @@ pub(super) fn store_run_usage(
         cache_read_tokens,
         cache_creation_tokens,
         reasoning_tokens,
+        calls,
         ..
     } = ev
     else {
@@ -1097,8 +1098,7 @@ pub(super) fn store_run_usage(
         .and_then(|t| t.project)
         .unwrap_or_default();
     crate::usage_people::stamp_speaker(store, usage, thread_id, session_id);
-    record_run_usage(
-        usage,
+    let result = usage.guard().insert_turn(
         seq_usage::RunUsage {
             provider: agent.into(),
             account_id: account_id.into(),
@@ -1114,11 +1114,8 @@ pub(super) fn store_run_usage(
             request_id: None,
             task_class: class,
         },
+        calls,
     );
-}
-
-pub(super) fn record_run_usage(usage: &Arc<Mutex<seq_usage::Usage>>, run: seq_usage::RunUsage) {
-    let result = usage.guard().insert_run(run);
     if let Err(err) = result {
         eprintln!("[live] failed to store run usage: {err}");
     }
