@@ -356,10 +356,11 @@ function shortTable(rows: string[]) {
   if (width.length > 4) return null;
   for (const row of [rows[0], ...rows.slice(2)])
     cells(row).forEach((c, i) => {
-      if (i < width.length) width[i] = Math.max(width[i], Math.min(wrapAt, shown(c).length));
+      if (i < width.length) width[i] = Math.max(width[i], shown(c).length);
     });
-  const ch = Math.ceil(width.reduce((a, b) => a + b, 0) * glyph + (width.length - 1) * between);
-  return ch <= roomFor ? ch : null;
+  // Only allow wrapping when sizing a short table. Capping first would admit any two-column table.
+  const measure = (columns: number[]) => Math.ceil(columns.reduce((a, b) => a + b, 0) * glyph + (columns.length - 1) * between);
+  return measure(width) <= roomFor ? measure(width.map((w) => Math.min(wrapAt, w))) : null;
 }
 const filled = (block: string) => block.split("\n").filter((l) => l.trim());
 function unitAt(list: string[], i: number) {
@@ -375,7 +376,7 @@ function unitAt(list: string[], i: number) {
 // The reply's blocks in reading order, a run of units as one row. Blocks from `settled` on may still grow, so none
 // of them joins a row.
 type Part = { at: number; blocks: string[]; ch?: number };
-function layout(list: string[], settled: number): Part[] {
+function layout(list: string[], settled: number, startedLive: boolean): Part[] {
   const out: Part[] = [];
   for (let i = 0; i < list.length; ) {
     const run: string[][] = [];
@@ -385,7 +386,8 @@ function layout(list: string[], settled: number): Part[] {
       level = unit.level;
       ch = Math.max(ch, unit.ch);
     }
-    if (run.length > 1) {
+    // Reserve a settled table's parent through the end of a stream. Adding a sibling then keeps the selected DOM.
+    if (run.length > 1 || (startedLive && run.length === 1)) {
       out.push({ at: i, blocks: run.map((r) => r.join("\n")), ch });
       i = j;
     } else out.push({ at: i, blocks: [list[i++]] });
@@ -394,14 +396,16 @@ function layout(list: string[], settled: number): Part[] {
 }
 export default memo(function Reply({ text, inline = false, streaming = false }: { text: string; inline?: boolean; streaming?: boolean }) {
   const parse = useMemo(createBlockParser, []);
+  const [startedLive] = useState(streaming);
   const list = streaming ? parse(text) : blocks(text);
   const draw = (b: string, key: number, live: boolean) => inline
     ? <InlineBlock key={key} text={b} streaming={live} />
     : <Block key={key} text={b} />;
-  return layout(list, streaming ? list.length - 1 : list.length).map((p) => p.ch === undefined
+  return layout(list, streaming ? list.length - 1 : list.length, startedLive).map((p) => p.ch === undefined
     ? draw(p.blocks[0], p.at, streaming && p.at === list.length - 1)
     : (
-      <div key={"tables" + p.at} className="mdTables" style={{ "--tables-min": p.ch + "ch" } as React.CSSProperties}>
+      <div key={"tables" + p.at} className={p.blocks.length > 1 ? "mdTables" : undefined}
+        style={p.blocks.length > 1 ? { "--tables-min": p.ch + "ch" } as React.CSSProperties : undefined}>
         {p.blocks.map((b, k) => <section key={k}>{draw(b, 0, false)}</section>)}
       </div>
     ));
