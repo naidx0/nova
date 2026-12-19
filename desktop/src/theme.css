@@ -2121,16 +2121,6 @@ article .mdLink[aria-disabled="true"] {
 .steps .step:is([data-kind="read"], [data-kind="edit"], [data-kind="run"], [data-kind="search"]) .what {
   font: 12px/1.4 var(--mono);
 }
-.steps .commandPreview {
-  display: block;
-  padding: 0;
-  text-align: left;
-  user-select: text;
-}
-.steps .commandPreview[aria-expanded="true"] {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .steps .aside {
   min-width: 0;
   display: inline-flex;

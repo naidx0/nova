@@ -512,11 +512,6 @@ function Picture({ src }: { src: string }) {
   if (failed) return null;
   return <img className="stepPicture" src={src} alt="" loading="lazy" decoding="async" onError={() => fail(true)} />;
 }
-function CommandPreview({ text }: { text: string }) {
-  const [open, set] = useState(false);
-  return <button type="button" className="what commandPreview" aria-expanded={open}
-    title={open ? "Collapse command" : text} onClick={() => set(!open)}>{text}</button>;
-}
 function Row({ step, clock, root }: { step: Step; clock?: number; root?: string }) {
   const host = useContext(Host);
   const now = clock !== undefined;
@@ -537,7 +532,7 @@ function Row({ step, clock, root }: { step: Step; clock?: number; root?: string 
         <Glyph />
         {now ? <Shimmer className="verb" text={step.now} />
           : <span className="verb">{step.failed && step.kind === "think" ? "Failed" : step.verb}</span>}
-        {what && step.kind === "run" ? <CommandPreview key={what} text={what} /> : what && (
+        {what && (
           <span className="what truncate" title={what}>
             {what}
           </span>
