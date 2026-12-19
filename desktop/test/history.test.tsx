@@ -1,7 +1,8 @@
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LIMIT, start, visit, step, here, canBack, canForward, navKey, navButton, navGate } from "../src/history";
+import { LIMIT, start, visit, step, here, canBack, canForward, navKey, navButton, navGate, swipeGate } from "../src/history";
 
 const thread = (id: string) => ({ page: "Thread", thread: id });
 
@@ -103,4 +104,67 @@ test("the window hears Back and Forward from keys, side buttons, app commands an
     "every way to a screen or thread is recorded, not only the sidebar's");
   assert.match(app, /aria-label="Back" disabled=\{!places\.canBack\(trail\)\}/);
   assert.match(app, /aria-label="Forward"\s+disabled=\{!places\.canForward\(trail\)\}/);
+});
+
+test("a Mac swipe accumulates horizontal pixels and consumes momentum and native echoes in either order", () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const { window } = new JSDOM("<main></main>");
+  const pane = window.document.querySelector("main")!;
+  const swipe = swipeGate();
+  const wheel = (at: number, deltaX: number, deltaY = 0) =>
+    swipe(at, new window.WheelEvent("wheel", { deltaX, deltaY }), pane);
+  assert.equal(wheel(0, -45), 0);
+  assert.equal(wheel(500, -45), 0, "old movement expires");
+  assert.equal(wheel(520, -40, 5), -1);
+  for (let at = 610; at <= 1510; at += 100) assert.equal(wheel(at, -95), 0);
+  assert.equal(swipe(1660, -1, pane), 0);
+  assert.equal(wheel(1710, 90), 0, "a rebound is still the same swipe");
+  assert.equal(swipe(2200, 1, pane), 1);
+  assert.equal(wheel(2350, 120), 0);
+  assert.equal(wheel(2800, -55), 0);
+  assert.equal(wheel(2810, 50), 0);
+  assert.equal(wheel(2820, 45), 1, "a reversal starts its own distance");
+  window.close();
+});
+
+test("pinch, ordinary scrolling and controls keep the whole gesture, even after leaving the target", () => {
+  const { JSDOM } = createRequire(import.meta.url)("jsdom");
+  const { window } = new JSDOM('<main class="scroll transcript"><section><span></span></section></main>');
+  const pane = window.document.querySelector("main")!;
+  const inner = pane.querySelector("section")!;
+  const wheel = (init: WheelEventInit = {}) => new window.WheelEvent("wheel", { deltaX: 120, ...init });
+  const blocked = (target: Element, event = wheel()) => {
+    const swipe = swipeGate();
+    assert.equal(swipe(0, event, target), 0, target.outerHTML);
+    assert.equal(swipe(30, wheel(), pane), 0);
+    assert.equal(swipe(150, 1, pane), 0);
+  };
+  for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true },
+    { deltaMode: 1 }, { deltaY: 85 }, { deltaX: 0, deltaY: 25 }]) blocked(pane, wheel(init));
+  const claimed = wheel({ cancelable: true });
+  claimed.preventDefault();
+  blocked(pane, claimed);
+  for (const html of ["<input>", "<textarea></textarea>", "<select></select>", '<div contenteditable="true"></div>',
+    '<div class="terminalHost"></div>', '<div class="cm-editor"></div>', '<div class="composer"></div>',
+    '<div role="menu"></div>', '<div role="dialog"></div>', '<div class="mask"></div>']) {
+    inner.innerHTML = html;
+    blocked(inner.firstElementChild!);
+    assert.equal(swipeGate()(0, -1, inner.firstElementChild!), 0);
+    if (inner.querySelector('[role], .mask')) blocked(pane);
+  }
+  inner.innerHTML = "<span></span>";
+  inner.style.overflow = "auto";
+  const child = inner.firstElementChild!;
+  assert.equal(swipeGate()(0, wheel(), child), 1, "a fitting box does not own scrolling");
+  Object.defineProperty(inner, "scrollWidth", { value: 400 });
+  blocked(child);
+  inner.style.overflowX = "hidden";
+  Object.defineProperty(inner, "scrollHeight", { value: 400 });
+  blocked(child);
+  inner.className = "scroll";
+  blocked(child);
+  Object.defineProperty(pane, "scrollHeight", { value: 500 });
+  pane.style.overflow = "auto";
+  assert.equal(swipeGate()(0, wheel(), pane), 1, "the main vertical transcript still allows history");
+  window.close();
 });

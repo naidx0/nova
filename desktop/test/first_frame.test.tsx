@@ -731,3 +731,47 @@ test("an archived import continues in its saved folder before the workbench row 
   assert.match(await box.inputValue(), /Question[\s\S]*Reply/);
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
 });
+
+test("side buttons and Mac swipes walk the same thread history as Back and Forward", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await commit();
+  await app.evaluate(() => (globalThis as any).startEngine(["1", "2", "3"].map(id => ({
+    id, title: "Thread " + id, workspace: "Studio", branch: "main", status: "Idle",
+  }))));
+  const at = (id: string) => page.locator("header").getByText("Thread " + id, { exact: true }).waitFor();
+  for (const id of ["1", "2", "3"]) {
+    await page.locator(".threadLink").getByText("Thread " + id, { exact: true }).click();
+    await at(id);
+  }
+  const pane = page.locator(".transcript");
+  await pane.dispatchEvent("mouseup", { button: 3 });
+  await at("2");
+  await pane.dispatchEvent("mouseup", { button: 4 });
+  await at("3");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await at("2");
+  await page.getByRole("button", { name: "Forward", exact: true }).click();
+  await at("3");
+  await page.locator(".composer textarea").hover();
+  await page.mouse.wheel(-120, 0);
+  await page.waitForTimeout(350);
+  await at("3");
+  await pane.hover();
+  await page.mouse.wheel(-50, 2);
+  await page.mouse.wheel(-60, 1);
+  if (process.platform === "darwin") {
+    await at("2");
+    await page.waitForTimeout(110);
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.send("event", { topic: "nav", payload: { by: -1 } }));
+    await page.mouse.wheel(-150, 0);
+    await page.waitForTimeout(400);
+    await at("2");
+    await page.mouse.wheel(120, 0);
+    await at("3");
+  } else {
+    await page.waitForTimeout(200);
+    await at("3");
+  }
+});

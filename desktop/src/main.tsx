@@ -593,8 +593,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   const [details, showDetails] = useState(true);
   const [shelvesClosed, collapse] = useState<string[]>(["Settled"]);
-  // The sidebar's width: it follows the pointer 1:1 while its edge is dragged, and on release settles on the nearest
-  // of 232, 304 and 440px on a spring (theme.css, .split[data-snapping]); let go under 58px and it folds away.
+  // The sidebar keeps the dragged width. Pull it under 58px to fold it away.
   const [hosts] = useState(() => ({ side: host(), main: host(), center: host() }));
   const [, arrive] = useState(false);
   useEffect(() => { void loadLogo().then(() => arrive(true), () => {}); }, []);
@@ -603,7 +602,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const split = useRef<HTMLDivElement>(null);
   const sideWidth = useRef(launch?.width ?? 304);
   // The spring runs only for a drag's release, a key or the toggle: never while the edge follows the pointer, and
-  // never while the window itself resizes. A release switches it on before the panes apply their snap.
+  // never while the window itself resizes. A release switches it on before the sidebar folds.
   const settling = useRef(0);
   const snapping = (when: "now" | "on release") => {
     const el = split.current;
@@ -1207,6 +1206,18 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       void takeLink();
       void takeConnect();
     });
+    const swipe = places.swipeGate();
+    const wheel = (e: WheelEvent) => {
+      const by = swipe(performance.now(), e, e.target instanceof Element ? e.target : null);
+      if (by) now.current.travel(by);
+    };
+    // On Mac the window sends native swipes without a target. Elsewhere it sends app commands.
+    const nativeNav = (by: unknown) => {
+      if (by !== -1 && by !== 1) return 0;
+      if (!mac) return by;
+      const hovered = document.querySelectorAll(":hover");
+      return swipe(performance.now(), by, hovered[hovered.length - 1] ?? document.activeElement);
+    };
     const unlisten = window.nova.listen(({ topic, payload }) => {
       if (topic === "room-link") return void restored.then(takeLink);
       if (topic === "connect-link") return void restored.then(takeConnect);
@@ -1226,7 +1237,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       // A run's output and state are the Actions menu's and the Terminal's alone.
       if (topic.startsWith("terminal://") || topic.startsWith("actions.")) return;
       // A mouse's side buttons, a keyboard's browser keys or a trackpad swipe, as the window heard them.
-      if (topic === "nav") return now.current.travel(payload?.by === -1 ? -1 : payload?.by === 1 ? 1 : 0);
+      if (topic === "nav") return now.current.travel(nativeNav(payload?.by));
       if (topic === "offline") {
         queued.current = undefined;
         report("Engine disconnected. Restart Nova.");
@@ -1266,6 +1277,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     window.addEventListener("unhandledrejection", onError);
     window.addEventListener("keydown", key);
     window.addEventListener("mouseup", mouse);
+    if (mac) window.addEventListener("wheel", wheel, { passive: true });
     return () => {
       unlisten();
       cancelAnimationFrame(frame);
@@ -1273,6 +1285,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       window.removeEventListener("unhandledrejection", onError);
       window.removeEventListener("keydown", key);
       window.removeEventListener("mouseup", mouse);
+      if (mac) window.removeEventListener("wheel", wheel);
     };
   }, []);
   function command(t: string) {
@@ -2061,7 +2074,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <P.Group className="split" elementRef={split} snapBehavior="on-release">
           {sidebar && (
             <P.Panel key="side" id="side" className="pane" panelRef={sidePanel} style={{ overflow: "hidden" }}
-              defaultSize={sideStart} minSize={232} maxSize={440} snapSizes={[232, 304, 440]}
+              defaultSize={sideStart} minSize={232} maxSize={440}
               collapsible collapsedSize={0} collapsedThreshold={174} groupResizeBehavior="preserve-pixel-size"
               onResize={keepSideWidth}>
               <Slot host={hosts.side} />
