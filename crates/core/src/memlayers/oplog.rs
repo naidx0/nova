@@ -232,6 +232,10 @@ fn config_remote(text: &str) -> Option<&str> {
     let mut section = None;
     let mut first = None;
     for line in text.lines().map(str::trim) {
+        // A continued value can make the next physical line look like a section or URL.
+        if line.ends_with('\\') {
+            return None;
+        }
         if line.starts_with('[') {
             section = remote_section(line);
             continue;
@@ -244,7 +248,13 @@ fn config_remote(text: &str) -> Option<&str> {
         }
         let value = value.trim();
         let url = match value.strip_prefix('"') {
-            Some(quoted) => quoted.split_once('"')?.0,
+            Some(quoted) => {
+                let (url, tail) = quoted.split_once('"')?;
+                if !config_line_end(tail) {
+                    return None;
+                }
+                url
+            }
             None => value.split([';', '#']).next()?.trim_end(),
         };
         if name == "origin" {
@@ -255,10 +265,18 @@ fn config_remote(text: &str) -> Option<&str> {
     first
 }
 
+fn config_line_end(tail: &str) -> bool {
+    let tail = tail.trim_start();
+    tail.is_empty() || tail.starts_with([';', '#'])
+}
+
 fn remote_section(line: &str) -> Option<&str> {
-    let section = line.strip_prefix('[')?.strip_suffix(']')?.trim();
+    let (section, tail) = line.strip_prefix('[')?.split_once("\"]")?;
+    if !config_line_end(tail) {
+        return None;
+    }
     let (kind, name) = section.split_once(char::is_whitespace)?;
-    let name = name.trim_start().strip_prefix('"')?.strip_suffix('"')?;
+    let name = name.trim_start().strip_prefix('"')?;
     (kind.eq_ignore_ascii_case("remote") && !name.is_empty()).then_some(name)
 }
 
@@ -266,22 +284,34 @@ fn remote_section(line: &str) -> Option<&str> {
 fn remote(url: &str) -> Option<String> {
     let url = url.split(['?', '#']).next()?;
     let (prefix, rest) = url.split_once(':')?;
-    let (authority, path) = if let Some(rest) = rest.strip_prefix("//") {
-        match prefix.to_ascii_lowercase().as_str() {
-            "https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git" => rest.split_once('/')?,
-            _ => return None,
-        }
-    } else {
-        // A drive letter is ambiguous even for drive-relative paths like C:repo.
-        if prefix.len() <= 1 || prefix.eq_ignore_ascii_case("file") || rest.starts_with(':') {
-            return None;
-        }
-        (prefix, rest)
-    };
-    if authority.contains(['/', '\\', '"']) || authority.contains(char::is_whitespace) {
+    if url.contains(['\\', '"']) || url.contains(char::is_control) {
         return None;
     }
-    let host = authority.rsplit('@').next()?.split(':').next()?;
+    let scheme = matches!(
+        prefix.to_ascii_lowercase().as_str(),
+        "https" | "http" | "ssh" | "git" | "git+ssh" | "ssh+git"
+    );
+    let parsed;
+    let (host, path) = if let Some(rest) = rest.strip_prefix("//") {
+        if !scheme || rest.starts_with('/') {
+            return None;
+        }
+        parsed = url::Url::parse(url).ok()?;
+        (parsed.host_str()?, parsed.path())
+    } else {
+        // A drive letter is ambiguous even for drive-relative paths like C:repo.
+        if prefix.len() <= 1
+            || prefix.contains('/')
+            || prefix.contains(char::is_whitespace)
+            || rest.starts_with(':')
+            || rest.contains('@')
+            || prefix.eq_ignore_ascii_case("file")
+            || (scheme && rest.starts_with('/'))
+        {
+            return None;
+        }
+        (prefix.rsplit('@').next()?, rest)
+    };
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     (!host.is_empty() && !path.is_empty()).then(|| format!("{host}/{path}").to_lowercase())

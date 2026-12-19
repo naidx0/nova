@@ -2668,6 +2668,11 @@ mod oplog {
             "file://localhost/Users/qa/demo.git",
             "FILE:/Users/qa/demo.git",
             "file:../folders/demo.git",
+            "https:/folders/demo.git",
+            "https:///folders/demo.git",
+            "user:label@example.org/qa/demo.git",
+            "https://example.org:bad/qa/demo.git",
+            "helper::/folders/demo.git",
         ]
         .into_iter()
         .filter_map(crate::memlayers::git_remote_identity)
@@ -2724,6 +2729,18 @@ mod oplog {
         assert_eq!(
             key("[Remote \"origin\"]\nURL = \"https://example.org/qa/demo.git\" ; mirror\n"),
             "git:example.org/qa/demo"
+        );
+        let fork = "[remote \"upstream\"]\nurl = https://github.com/team/demo.git\n";
+        let origin = "[remote \"origin\"] # personal fork\nurl = git@github.com:Qa/Demo.git\n";
+        assert_eq!(key(fork), "git:github.com/team/demo");
+        assert_eq!(key(&format!("{fork}{origin}")), "git:github.com/qa/demo");
+        assert_eq!(
+            key(&format!("{fork}[remote \"origin\"]\nurl = ../demo.git\n")),
+            local
+        );
+        assert_eq!(
+            key("[core]\neditor = tool \\\n[remote \"origin\"]\nurl = https://example.org/qa/demo.git\n"),
+            local
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
