@@ -165,6 +165,16 @@ pub fn codex_line(line: &str, st: &mut CodexState, account_id: &str) -> Vec<Code
                     st.model.clone()
                 };
                 let total = u(p, "/info/total_token_usage/total_tokens");
+                let reasoning = u(last, "/reasoning_output_tokens");
+                // Without a cumulative count we can recognize a replay, but have no call id.
+                let dedupe_key = if total == 0 {
+                    format!(
+                        "codex-delta:{}:{account_id}:{}:{}:{model}:{ts}:{input}:{output}:{cached}:{reasoning}",
+                        account_id.len(), st.session.len(), st.session
+                    )
+                } else {
+                    format!("codex:{}:{total}", st.session)
+                };
                 let cost_usd = crate::pricing::cost(&model, input, output, 0, cached);
                 out.push(CodexOut::Usage(UsageEvent {
                     provider: "codex".into(),
@@ -177,14 +187,14 @@ pub fn codex_line(line: &str, st: &mut CodexState, account_id: &str) -> Vec<Code
                     output,
                     cache_write: 0,
                     cache_read: cached,
-                    reasoning: u(last, "/reasoning_output_tokens"),
+                    reasoning,
                     cost_source: if cost_usd.is_some() {
                         CostSource::Estimate
                     } else {
                         CostSource::Unpriced
                     },
                     cost_usd,
-                    dedupe_key: format!("codex:{}:{total}", st.session),
+                    dedupe_key,
                     sidechain: false,
                     agent_id: String::new(),
                     source: Source::Log,

@@ -1465,10 +1465,14 @@ pub fn by_class(evs: &[UsageEvent]) -> Vec<ClassRow> {
 
 /// `ts BETWEEN` (not `ABS(ts-?6)<=?7`, which no index can seek) lets the `(session_id, ts)` index answer the session
 /// branch with a range seek, so an insert does not walk every earlier row of its session.
-const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2 AND source<>?3 AND (
+/// Also recognize an exact replay of a no-total Codex log stored under the old session-wide key.
+const OTHER_FEED_SQL: &str = "SELECT id FROM usage_events WHERE provider=?1 AND account_id=?2
+    AND (source<>?3 OR (?1='codex' AND ?3='log' AND ?4='' AND ts=?6
+        AND (dedupe_key='codex:'||session_id||':0' OR dedupe_key GLOB 'codex-delta:*'))) AND (
     (?4<>'' AND request_id=?4) OR
     (?1='codex' AND ?4<>'' AND dedupe_key=?4) OR
-    ((?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log' OR dedupe_key='codex:'||session_id||':0')))
+    ((?4='' OR (request_id='' AND (provider<>'codex' OR source<>'log' OR dedupe_key='codex:'||session_id||':0'
+        OR dedupe_key GLOB 'codex-delta:*')))
         AND NOT EXISTS (SELECT 1 FROM claude_turn_messages WHERE event_id=usage_events.id)
         AND ?5<>'' AND session_id=?5 AND ts BETWEEN ?6-?7 AND ?6+?7
         AND model=?8 AND input=?9 AND output=?10 AND cache_write=?11 AND cache_read=?12 AND reasoning=?13

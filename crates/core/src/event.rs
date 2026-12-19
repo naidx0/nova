@@ -345,6 +345,7 @@ pub enum AgentEvent {
         #[serde(default)]
         context_window: u64,
         /// Local reconciliation only. Each call id maps to input, output, cache writes, cache reads and reasoning.
+        /// An empty key marks incomplete counters, so the turn total stays authoritative.
         #[serde(skip)]
         calls: std::collections::BTreeMap<String, [u64; 5]>,
         /// What the provider says the turn cost, in millionths of a US dollar (Claude `result.total_cost_usd`); `None` when it

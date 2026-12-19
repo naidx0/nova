@@ -949,8 +949,15 @@ fn map_event(
                     ..
                 } = e
                 {
-                    if let Some(value) = reported.take() {
-                        *calls = serde_json::from_value(value).unwrap_or_default();
+                    if let Some(Value::Object(messages)) = reported.take() {
+                        for (id, counts) in messages {
+                            let counts = serde_json::from_value(counts).unwrap_or_else(|_| {
+                                // Even when known counters balance, an id-only block is provisional.
+                                calls.insert(String::new(), [0; 5]);
+                                [0; 5]
+                            });
+                            calls.insert(id, counts);
+                        }
                     }
                     *context_window = v["modelUsage"]
                         .as_object()
@@ -996,30 +1003,31 @@ fn map_assistant(v: &Value, pending: &Mutex<HashMap<String, Value>>) -> Vec<Agen
     }
     let sub_agent = !v["parent_tool_use_id"].is_null();
     // Claude emits one assistant line per block. The last usage of each message replaces its earlier counts.
-    if let (false, Some(id), Some(usage)) = (
+    if let (false, Some(id)) = (
         sub_agent,
         v.pointer("/message/id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty()),
-        v.pointer("/message/usage").filter(|u| u.is_object()),
     ) {
-        let n = |k: &str| usage[k].as_u64().unwrap_or(0);
-        let reasoning = usage
-            .pointer("/output_tokens_details/thinking_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or_else(|| n("thinking_tokens"));
-        let counts = json!([
-            n("input_tokens"),
-            n("output_tokens"),
-            n("cache_creation_input_tokens"),
-            n("cache_read_input_tokens"),
-            reasoning
-        ]);
-        pending
-            .lock()
-            .unwrap()
+        let mut pending = pending.lock().unwrap();
+        let messages = pending
             .entry(USAGE_CALLS.into())
-            .or_insert_with(|| json!({}))[id] = counts;
+            .or_insert_with(|| json!({}));
+        let counts = &mut messages[id];
+        if let Some(usage) = v.pointer("/message/usage").filter(|u| u.is_object()) {
+            let n = |k: &str| usage[k].as_u64().unwrap_or(0);
+            let reasoning = usage
+                .pointer("/output_tokens_details/thinking_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| n("thinking_tokens"));
+            *counts = json!([
+                n("input_tokens"),
+                n("output_tokens"),
+                n("cache_creation_input_tokens"),
+                n("cache_read_input_tokens"),
+                reasoning
+            ]);
+        }
     }
     let mut out = vec![];
     for c in v
