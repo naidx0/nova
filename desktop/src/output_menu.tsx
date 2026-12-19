@@ -7,7 +7,7 @@ import { notice } from "./message_base";
 // Keep the trigger beside the card's primary button. Both it and the card's context menu use the same identity.
 export function OutputCard({ file, name, preview, openPage, className, as: Tag = "div", children }: {
   file?: OutputRef;
-  openPage?: () => void;
+  openPage?: (path?: string) => void;
   name: string;
   preview: (path?: string) => void;
   className: string;
@@ -53,13 +53,13 @@ function unavailable(error: unknown) {
 }
 
 function Actions({ file, at, close, preview, openPage, label }: {
-  openPage?: () => void;
+  openPage?: (path?: string) => void;
   file: OutputRef; at: Point; close: () => void; preview: (path?: string) => void; label: string;
 }) {
   const [apps, list] = useState<OutputApp[]>();
   const [back, returning] = useState(false);
   const pending = useRef(0);
-  const [state, setState] = useState<string | { opens: boolean; stored?: boolean }>("Checking file…");
+  const [state, setState] = useState<string | { opens: boolean; path: string; stored?: boolean }>("Checking file…");
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     let live = true;
@@ -109,7 +109,10 @@ function Actions({ file, at, close, preview, openPage, label }: {
       </> : <>
         {heading && <div className="menu-h">{heading}</div>}
         {openPage ? (
-          <Item role="menuitem" disabled={!ready} label="Open in Nova" onClick={() => { close(); openPage(); }} />
+          <Item role="menuitem" disabled={!ready} label="Open in Nova" onClick={() => {
+            close();
+            if (ready) openPage(state.stored ? undefined : state.path);
+          }} />
         ) : <>
           {(!ready || canOpen) && item("open", "Open")}
           <button type="button" role="menuitem" className="item" aria-label="Open With" aria-haspopup="menu"
