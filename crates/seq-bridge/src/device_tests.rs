@@ -108,13 +108,39 @@ fn an_unconfirmed_provider_login_stays_private_across_restarts() {
     )
     .unwrap();
     drop(second);
-    let saved = models(&boot());
+    let third = boot();
+    let saved = models(&third);
     assert_eq!(saved["configured"], json!(["codex"]));
     assert_eq!(
         saved["accounts"][0]["accounts"].as_array().unwrap().len(),
         1
     );
     assert_eq!(saved["accounts"][0]["accounts"][0]["id"], accepted);
+
+    let db = seq_accounts::Accounts::open(root.path().join("data"), root.path()).unwrap();
+    let id = cancelled.as_str().unwrap();
+    assert!(
+        db.get(id).is_err(),
+        "a stale pin cannot select an unfinished account"
+    );
+    assert!(db.run_env(id).is_err());
+    let pending = call(&third, "accounts_unfinished", json!({})).unwrap();
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["id"], cancelled);
+    assert!(call(&third, "accounts_recover", json!({"account_id":accepted})).is_err());
+    call(&third, "accounts_recover", json!({"account_id":cancelled})).unwrap();
+    assert!(db.get(id).is_ok());
+    assert_eq!(
+        models(&third)["accounts"][0]["accounts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        call(&third, "accounts_unfinished", json!({})).unwrap(),
+        json!([])
+    );
 }
 
 fn devices(app: &crate::boot::Booted) -> Value {

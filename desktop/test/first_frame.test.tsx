@@ -83,6 +83,8 @@ before(async () => {
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
       if (op === "models_refresh") { global.refreshed = args.providers; return global.catalog; }
       if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
+      if (op === "accounts_unfinished") return global.unfinished || [];
+      if (op === "accounts_recover") { global.recovered = args.account_id; return null; }
       if (op === "accounts_connect") { global.loginRequest = args; return null; }
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
       if (op === "account") return "work";
@@ -298,6 +300,26 @@ test("a discovered default cannot start a chat until Add succeeds on this comput
   assert.ok(await send.isEnabled());
   assert.equal(await box.inputValue(), "Keep this draft");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("an unfinished sign-in stays outside the provider list until explicit recovery", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog = { configured: [], accounts: [], defaults: {}, providers: [
+      { id: "codex", name: "Codex", models: [{ id: "two", name: "Two", efforts: [] }] },
+    ] };
+    engine.unfinished = [{ id: "old", provider: "codex", name: "Studio" }];
+    engine.startEngine();
+  });
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  assert.equal(await sheet.locator(".providerCard").count(), 0);
+  await sheet.getByRole("button", { name: "Add provider" }).click();
+  await sheet.getByRole("button", { name: "Recover Codex Studio" }).click({ timeout: 3000 });
+  await sheet.locator('.providerCard[data-provider="codex"]').waitFor();
+  assert.equal(await app.evaluate(() => (globalThis as any).recovered), "old");
 });
 
 test("a cancelled provider login cannot complete a later Add for the same CLI", async t => {
