@@ -343,6 +343,13 @@ fn signed_in_with(store: &Store, secrets: &dyn seq_vault::Store) -> bool {
     id_url(store).is_some() && has_session(secrets)
 }
 
+// Serialize the local session snapshot and replacement with a refusal's check through deletion.
+// Never hold this lock across registry I/O or take it from inside generation().
+fn session_lock() -> std::sync::MutexGuard<'static, ()> {
+    static SESSION: Mutex<()> = Mutex::new(());
+    SESSION.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn save_token(secrets: &dyn seq_vault::Store, t: &str) -> R<()> {
     let b: [u8; 32] = id::unhex(t)
         .and_then(|v| v.try_into().ok())
@@ -371,11 +378,7 @@ fn nonce(
     email: Option<&str>,
     purpose: AttestPurpose,
 ) -> R<String> {
-    let mut body = serde_json::json!({"purpose": purpose.as_str()});
-    if let Some(email) = email {
-        body["email"] = email.into();
-    }
-    match call(http, "POST", &format!("{b}/v1/nonce"), token, Some(&body)) {
+    match request_nonce(http, b, token, email, purpose) {
         Reply::Ok(v) => v["nonce"]
             .as_str()
             .map(str::to_string)
@@ -383,6 +386,20 @@ fn nonce(
         Reply::Unauthorized => Err("sign in first".into()),
         Reply::Failed(why) => Err(why),
     }
+}
+
+fn request_nonce(
+    http: &dyn IdHttp,
+    b: &str,
+    token: Option<&str>,
+    email: Option<&str>,
+    purpose: AttestPurpose,
+) -> Reply {
+    let mut body = serde_json::json!({"purpose": purpose.as_str()});
+    if let Some(email) = email {
+        body["email"] = email.into();
+    }
+    call(http, "POST", &format!("{b}/v1/nonce"), token, Some(&body))
 }
 
 fn att(person_id: &str, me: &Identity, nonce: &str, purpose: AttestPurpose) -> Attestation {
@@ -416,10 +433,9 @@ fn signed(
     }
 }
 
-/// Each peer runtime's Connect generation. Signing out, changing the registry, an unauthorized answer and a credential
-/// store that cannot be read each end it at once, clearing the allowlist under the same lock; a status read publishes
-/// its allowlist only while the generation it started under still holds. So a read still in flight never admits a
-/// computer again once the session it read for has ended.
+/// Each peer runtime's Connect generation ends when its session is replaced, lost or unreadable,
+/// or the registry changes. Clear and publish the allowlist under the same lock so an in-flight
+/// read cannot admit a computer after its session ends.
 static GENERATIONS: sequence_core::sync::Mutex<
     Vec<(
         std::sync::Weak<crate::peers::commands::PeersApp>,
@@ -459,14 +475,20 @@ pub fn invalidate(peers: Option<&Peers>) {
         generation(p, |g| {
             g.n += 1;
             g.watch = false;
-            p.connect.update(&[]);
-            let _ = p.with_quiet(|m| {
-                m.set_account_relay(None);
-                Ok(())
-            });
+            clear_admission(p);
         });
     }
 }
+
+fn clear_admission(p: &Peers) {
+    p.connect.update(&[]);
+    let _ = p.with_quiet(|m| {
+        m.set_account_relay(None);
+        Ok(())
+    });
+}
+
+const ACCOUNT_CHANGED: &str = "The account changed while it was read. Try again.";
 
 /// Whether the background check reads the account for this runtime: only once a read found a readable session.
 fn watching(p: &Peers) -> bool {
@@ -498,6 +520,7 @@ pub fn status(
     http: &dyn IdHttp,
     peers: Option<&Peers>,
 ) -> R<AccountStatus> {
+    let session = session_lock();
     let started = peers.map(|p| generation(p, |g| g.n));
     let Some(b) = id_url(store)
         .filter(|u| seq_http_bridge::url_allowed(u).is_ok())
@@ -513,27 +536,38 @@ pub fn status(
     if let Some(p) = peers {
         generation(p, |g| g.watch |= started == Some(g.n));
     }
+    drop(session);
+    let still_current = || peers.map(|p| generation(p, |g| g.n)) == started;
+    let unauthorized = || {
+        let _session = session_lock();
+        // A read can also start before the peer runtime exists.
+        if !still_current()
+            || token(secrets).inspect_err(|_| invalidate(peers))?.as_ref() != Some(&t)
+        {
+            return Err(ACCOUNT_CHANGED.into());
+        }
+        invalidate(peers);
+        drop_token(secrets);
+        Ok(unsigned(store))
+    };
     let v = match call(http, "GET", &format!("{b}/v1/session"), Some(&t), None) {
         Reply::Ok(v) => v,
-        Reply::Unauthorized => {
-            invalidate(peers);
-            drop_token(secrets);
-            return Ok(unsigned(store));
-        }
+        Reply::Unauthorized => return unauthorized(),
         Reply::Failed(why) => return Err(why),
     };
     let person: Person = serde_json::from_value(v["person"].clone()).map_err(e)?;
     let machines: Vec<Machine> =
         match call(http, "GET", &format!("{b}/v1/machines"), Some(&t), None) {
             Reply::Ok(v) => serde_json::from_value(v["machines"].clone()).map_err(e)?,
-            Reply::Unauthorized => {
-                invalidate(peers);
-                drop_token(secrets);
-                return Ok(unsigned(store));
-            }
+            Reply::Unauthorized => return unauthorized(),
             Reply::Failed(why) => return Err(why),
         };
-    let me = stored_identity(keys).inspect_err(|_| invalidate(peers))?;
+    let me = stored_identity(keys).inspect_err(|_| {
+        let _session = session_lock();
+        if still_current() {
+            invalidate(peers);
+        }
+    })?;
     let mine = me
         .as_ref()
         .and_then(|id| machines.iter().find(|m| m.key == id.key()).cloned());
@@ -542,18 +576,24 @@ pub fn status(
         .is_some_and(|m| m.state == MachineState::Active && v["machine"] == m.key.to_hex());
     if !bound && matches!(&mine, Some(m) if m.state == MachineState::Active) {
         if let Some(me) = &me {
-            if let Ok(n) = nonce(http, &b, Some(&t), None, AttestPurpose::Bind) {
-                let a = att(&person.id, me, &n, AttestPurpose::Bind);
-                bound = matches!(
-                    call(
-                        http,
-                        "POST",
-                        &format!("{b}/v1/session/bind"),
-                        Some(&t),
-                        Some(&serde_json::json!({"attestation": a})),
-                    ),
-                    Reply::Ok(bound) if bound["machine"] == me.key().to_hex()
-                );
+            let challenge = match request_nonce(http, &b, Some(&t), None, AttestPurpose::Bind) {
+                Reply::Unauthorized => return unauthorized(),
+                Reply::Ok(v) => v,
+                Reply::Failed(_) => serde_json::Value::Null,
+            };
+            if let Some(n) = challenge["nonce"].as_str() {
+                let a = att(&person.id, me, n, AttestPurpose::Bind);
+                bound = match call(
+                    http,
+                    "POST",
+                    &format!("{b}/v1/session/bind"),
+                    Some(&t),
+                    Some(&serde_json::json!({"attestation": a})),
+                ) {
+                    Reply::Unauthorized => return unauthorized(),
+                    Reply::Ok(v) => v["machine"] == me.key().to_hex(),
+                    Reply::Failed(_) => false,
+                };
             }
         }
     }
@@ -584,7 +624,7 @@ pub fn status(
                 current
             });
         if !current {
-            return Err("The account changed while it was read. Try again.".into());
+            return Err(ACCOUNT_CHANGED.into());
         }
         let now = now_ms();
         if let Some(m) = &mine {
@@ -658,6 +698,9 @@ pub fn status(
                     .collect())
             })
             .unwrap_or_default();
+    }
+    if !still_current() {
+        return Err(ACCOUNT_CHANGED.into());
     }
     Ok(AccountStatus {
         url: Some(b),
@@ -825,7 +868,11 @@ fn commit_enrollment(
             }
         }
     }
-    save_token(secrets, t)?;
+    {
+        let _session = session_lock();
+        save_token(secrets, t)?;
+        invalidate(peers);
+    }
     let s = status(store, secrets, keys, http, peers)?;
     changed(events, &s);
     Ok(s)
@@ -990,8 +1037,11 @@ pub fn signout(
             why = Some(w);
         }
     }
-    drop_token(secrets);
-    invalidate(peers);
+    {
+        let _session = session_lock();
+        drop_token(secrets);
+        invalidate(peers);
+    }
     changed(events, &unsigned(store));
     match why {
         Some(w) => Err(format!(
@@ -1346,15 +1396,14 @@ fn refresh_with(
     peers: Option<&Peers>,
     read: impl FnOnce() -> R<AccountStatus>,
 ) -> R<AccountStatus> {
+    let started = peers.map(|p| generation(p, |g| g.n));
     let result = read();
-    if !matches!(&result,Ok(s) if s.bound) {
-        if let Some(p) = peers {
-            p.connect.update(&[]);
-            let _ = p.with_quiet(|m| {
-                m.set_account_relay(None);
-                Ok(())
-            });
-        }
+    if let Some(p) = peers.filter(|_| !matches!(&result, Ok(s) if s.bound)) {
+        generation(p, |g| {
+            if started == Some(g.n) {
+                clear_admission(p);
+            }
+        });
     }
     result
 }
