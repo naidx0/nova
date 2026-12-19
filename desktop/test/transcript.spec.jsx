@@ -2,7 +2,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Transcript } from "../src/thread";
+import { notice } from "../src/message_base";
+import { Approval, Transcript } from "../src/thread";
 import { Station } from "../src/pages";
 import { ReviewPanel } from "../src/review_panel";
 import { PilotModel } from "../src/roster";
@@ -50,6 +51,75 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+const request = { item: { id: "ask", thread_id: 7, label: "Choose a project" } };
+const action = text => [...host.querySelectorAll("button")].find(b => b.textContent === text);
+const submit = () => host.querySelector("form").requestSubmit();
+
+test("an incomplete answer keeps every field for correction and only sends from the last step", async () => {
+  const question = { ...request, vendor: true, fields: [
+    { id: "name", label: "Name" }, { id: "extras", label: "Extras", type: "picks", options: ["Tests", "Docs"] },
+  ] };
+  const refresh = vi.fn();
+  window.nova.call.mockRejectedValueOnce(Error("Question expired or incomplete"))
+    .mockResolvedValueOnce({ pending: [question] }).mockResolvedValueOnce(true);
+  await act(async () => root.render(<Approval question={question} refresh={refresh} />));
+  const name = host.querySelector("input");
+  name.value = "Draft";
+  await act(async () => submit());
+  expect(window.nova.call).not.toHaveBeenCalled();
+  await act(async () => action("Next").click());
+  const extras = host.querySelectorAll("input[type=checkbox]");
+  await act(async () => { extras[0].click(); submit(); });
+  expect(host.querySelector('[role="alert"]').textContent).toMatch(/check your answers/i);
+  expect(name.value).toBe("Draft");
+  expect(extras[0].checked).toBe(true);
+  await act(async () => action("Back").click());
+  name.value = "Studio";
+  await act(async () => action("Next").click());
+  await act(async () => { extras[1].click(); submit(); });
+  expect(window.nova.call).toHaveBeenLastCalledWith("answer", {
+    decision: "reply", id: "ask", thread: "7", answers: { name: "Studio", extras: ["Tests", "Docs"] },
+  });
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("an expired question refreshes and explains the disappearance even with the same id elsewhere", async () => {
+  const explain = vi.spyOn(notice, "background").mockImplementation(() => {});
+  const refresh = vi.fn(() => root.render(null));
+  window.nova.call.mockRejectedValueOnce(Error("Question expired or incomplete"))
+    .mockResolvedValueOnce({ pending: [{ item: { ...request.item, thread_id: 8 } }] });
+  await act(async () => root.render(<Approval question={request} refresh={refresh} />));
+  await act(async () => action("Decline").click());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(explain).toHaveBeenCalledWith("fail", expect.stringMatching(/no longer open/i));
+  expect(host.querySelector("form")).toBeNull();
+});
+
+test.each(["thread", "Control"])("an open device approval in %s retries only by hand and locks through refresh", async surface => {
+  const question = { item: { ...request.item, id: "device:ask" }, device: true };
+  const refresh = vi.fn(), retry = Promise.withResolvers();
+  const home = { pending: [question], workbench: { threads: [] }, channels: [], pilots: [], spaces: [], projects: [] };
+  await act(async () => root.render(surface === "thread" ? <Approval question={question} refresh={refresh} />
+    : <Station page="Control" visible home={home} machines={[]} jobs={[]} refresh={refresh} />));
+  const bridge = window.nova.call.mockClear();
+  bridge.mockRejectedValueOnce(Error("Could not reach that computer. Try again when it is online."))
+    .mockResolvedValueOnce(home).mockReturnValueOnce(retry.promise);
+  const deny = action(surface === "thread" ? "Decline" : "Deny");
+  await act(async () => action("Approve").click());
+  expect(host.querySelector('[role="alert"]').textContent).toContain("Try again when it is online");
+  expect(action("Approve").disabled).toBe(false);
+  expect(bridge.mock.calls.map(([method]) => method)).toEqual(["answer", "home"]);
+  await act(async () => { action("Approve").click(); deny.click(); });
+  expect(deny.disabled).toBe(true);
+  expect(action("Approve").disabled).toBe(true);
+  await act(async () => retry.resolve(true));
+  await act(async () => deny.click());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(bridge).toHaveBeenCalledTimes(3);
+  expect(bridge).toHaveBeenLastCalledWith("answer", { thread: "7", id: "device:ask", decision: "allow" });
 });
 
 test("the review picker offers only visible agents the engine can hold to reads", async () => {
