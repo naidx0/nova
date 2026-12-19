@@ -328,7 +328,13 @@ Never recolour it with an accent, stretch it or add effects.
 - **A drag runs at the display's rate** (120 fps on a 120 Hz screen): while a drag holds, every transition on what it
   moves is off, so the part tracks the pointer each frame; the eased landing runs on release.
 - **Loops are pure CSS.** The shimmer on the one line happening now is a CSS animation of a gradient's position,
-  clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop.
+  clipped to the words, 2.4 s and linear; low power steps it at 20 fps. No JavaScript timer drives a loop. The band
+  peaks at `--t1` and ebbs only halfway to `--t2` (an even mix of the two, set on `.shimmer`), so the running words read at 12:1 or more in light and
+  dark, never fainter than the settled lines above them.
+- **A live run stays open.** While a turn runs, every step and every word the agent says between steps stays in view,
+  in order, reads in a row grouped as one line, with the line happening now under them; words streaming after the last
+  step stand as the reply under the run, and the line under them keeps the clock. When the turn ends the run folds to
+  one "Worked for" line that opens to all of it, and the last words show once, as the reply.
 - **Live glyphs** are 14 px dot-matrix reels stepped by a composited transform (`desktop/src/motion.ts`), one per
   meaning: Ring for working and running, Wave for thinking, Dots for searching, Ping for waiting on another thread.
   Nothing else spins.

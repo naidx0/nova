@@ -1979,8 +1979,8 @@ article .fileRef:hover > code {
   background: none;
   font: inherit;
 }
-/* The run, Round 18: one line when done; while live, older steps fold under a
-   count, the last stays, and the one line happening now shimmers. */
+/* The run, Round 18: one line when done; while live, every step and word so far stays in view, in order, and the
+   one line happening now shimmers. */
 /* One rhythm for every line of a run: rows 28px tall, 2px apart, an icon column 15px wide, and no margins of their
    own on prose or thoughts, so a wait, a command, a thought and a sentence sit the same distance apart. */
 .steps {
@@ -2148,7 +2148,7 @@ article .fileRef:hover > code {
   color: var(--t1);
 }
 /* A step that settles rises in above the live line, on the compositor, so the line it pushes down never jumps. */
-.steps.live > .step:not(.now) {
+.steps.live > .stepList > :is(.step, .stack, .said, .thought) {
   animation: enter var(--t-menu) var(--easeout);
 }
 .steps .now .verb {
@@ -5881,18 +5881,20 @@ header .tb.actionsButton[data-state="failed"] > svg {
 }
 /* The one line happening now shimmers, and only it: a soft band of the brightest ink glides through the words left to
    right over 2.4s, from just before them to just past them, as a CSS animation; low power steps it at 20 fps.
-   The words are drawn once, in a gradient clipped to them three times their width: --t2 either side, --t1 at the
-   band's peak, no hue. The fill, not the colour, goes clear, so a line's own colour rule never hides the band. Held
-   still (reduced motion) the words take the peak ink. */
+   The words are drawn once, in a gradient clipped to them three times their width: --ebb either side (halfway from
+   --t1 to --t2, so the line being read never sits fainter than the settled lines above it), --t1 at the band's peak,
+   no hue. The fill, not the colour, goes clear, so a line's own colour rule never hides the band. Held still (reduced
+   motion) the words take the peak ink. */
 .shimmer {
   display: inline-block;
   color: var(--t1);
   --sweep: 2400ms;
+  --ebb: color-mix(in srgb, var(--t1) 50%, var(--t2));
 }
 @media (prefers-reduced-motion: no-preference) {
   .shimmer {
     -webkit-text-fill-color: transparent;
-    background: linear-gradient(110deg, var(--t2) 30%, var(--t1) 50%, var(--t2) 70%) 0 0 / 300% 100%;
+    background: linear-gradient(110deg, var(--ebb) 30%, var(--t1) 50%, var(--ebb) 70%) 0 0 / 300% 100%;
     background-clip: text;
     animation: sweep var(--sweep) linear infinite;
   }
