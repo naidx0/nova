@@ -1136,7 +1136,7 @@ test("the Connect contract is typed and dispatched", async (t) => {
   }
 });
 
-async function pendingRegistry(t, maxReads = Infinity, onPoll = () => {}) {
+async function pendingRegistry(t, maxReads = Infinity, onRequest = () => {}) {
   const { createServer } = await import("node:http");
   const { generateKeyPairSync, createPublicKey, verify } = await import("node:crypto");
   const grant = randomBytes(32).toString("hex");
@@ -1164,14 +1164,22 @@ async function pendingRegistry(t, maxReads = Infinity, onPoll = () => {}) {
     if (req.url === "/v1/signin/github/device")
       return send({ user_code: "ABCD-EFGH", verification_uri: "https://github.com/login/device", device_code: grant, interval: 1, expires_in: 90 });
     if (req.url === "/v1/signin/github/poll" && body.device_code === grant) {
-      await onPoll();
+      await onRequest("poll");
       return send({ person, session: sessionId });
     }
     if (req.headers.authorization !== "Bearer " + sessionId) return send({}, 401);
+    if (req.url === "/v1/signout") return send({}, 204);
     if (req.url === "/v1/session") return ++reads <= maxReads ? send({ person, machine: null }) : send({}, 401);
-    if (req.url === "/v1/nonce" && body.purpose === "register") return send({ nonce });
-    if (req.url === "/v1/machines" && req.method === "GET") return send({ machines: rows });
+    if (req.url === "/v1/nonce" && body.purpose === "register") {
+      await onRequest("nonce");
+      return send({ nonce });
+    }
+    if (req.url === "/v1/machines" && req.method === "GET") {
+      await onRequest("lookup");
+      return send({ machines: rows });
+    }
     if (req.url === "/v1/machines" && req.method === "POST") {
+      await onRequest("register");
       const a = body.attestation;
       const pub = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(a.key, "hex").toString("base64url") }, format: "jwk" });
       const fields = [person.id, a.key, a.name, a.at, "register", nonce].join("\0");
@@ -1193,12 +1201,14 @@ async function pendingRegistry(t, maxReads = Infinity, onPoll = () => {}) {
   };
 }
 
-for (const action of ["cancel", "sign out", "restart"]) {
-  test(`Connect ignores GitHub success after ${action}`, { timeout: 20000 }, async (t) => {
+for (const stage of ["poll", "lookup", "nonce"]) for (const action of ["cancel", "sign out", "restart"]) {
+  test(`Connect ignores GitHub success after ${action} during ${stage}`, { timeout: 20000 }, async (t) => {
     let entered, release;
     const started = new Promise(resolve => { entered = resolve; });
     const held = new Promise(resolve => { release = resolve; });
-    const registry = await pendingRegistry(t, Infinity, () => { entered(); return held; });
+    const registry = await pendingRegistry(t, Infinity, step => {
+      if (step === stage) { entered(); return held; }
+    });
     const { call, events } = await session(t, registry.url);
     const start = () => call("connect.signin_start", { provider: "github" });
     const signed = () => events.some(e => e.topic === "account://changed" && e.payload.signed_in);
@@ -1207,11 +1217,15 @@ for (const action of ["cancel", "sign out", "restart"]) {
     const poll = call("connect.signin_poll", { attempt }).catch(error => error);
     await started;
     let retry;
+    // Release a blocked reader even on regression, so a late registration is observable.
+    let blocked = false;
+    const fallback = setTimeout(() => { blocked = true; release(); }, 2000);
     try {
       if (action === "restart") retry = await start();
       else if (action === "sign out") await call("account_signout");
       else assert.equal(await call("connect.signin_cancel", { attempt }), null);
     } finally {
+      clearTimeout(fallback);
       release();
     }
     const stale = await poll;
@@ -1220,6 +1234,7 @@ for (const action of ["cancel", "sign out", "restart"]) {
     assert.equal((await call("connect.status")).signed_in, false);
     assert.equal(registry.reads(), 0);
     assert.match(stale.message, /cancelled/i);
+    assert.equal(blocked, false);
 
     retry ??= await start();
     assert.notEqual(retry.attempt, attempt);
@@ -1236,6 +1251,68 @@ for (const action of ["cancel", "sign out", "restart"]) {
     assert.equal((await call("connect.status")).signed_in, true);
   });
 }
+
+test("Connect cancels prepared GitHub enrollment without disturbing an existing session", async t => {
+  const registry = await pendingRegistry(t);
+  const { call, events } = await session(t, registry.url);
+  await call("connect.signin_start", { provider: "email", email: registry.person.email });
+  await call("connect.signin_poll", { code: registry.grant });
+  const reads = registry.reads();
+  const { attempt } = await call("connect.signin_start", { provider: "github" });
+  const commit = () => call("connect.signin_poll", { attempt, phase: "commit" });
+  await assert.rejects(commit(), /not ready/i);
+  await delay(1050);
+  assert.deepEqual(await call("connect.signin_poll", { attempt, phase: "prepare" }),
+    { pending: true, ready: true, interval: 0 });
+  await call("connect.signin_cancel", { attempt });
+  await assert.rejects(commit(), /cancelled/i);
+  assert.equal(registry.registrations(), 1);
+  assert.equal(registry.reads(), reads);
+  assert.equal(events.filter(e => e.topic === "account://changed" && e.payload.signed_in).length, 1);
+  assert.equal((await call("connect.status")).signed_in, true);
+});
+
+test("Connect refuses a prepared GitHub session after switching registries", async t => {
+  const registry = await pendingRegistry(t);
+  const other = await pendingRegistry(t);
+  const { call } = await session(t);
+  await call("account_set_url", { url: registry.url });
+  const { attempt } = await call("connect.signin_start", { provider: "github" });
+  await delay(1050);
+  assert.equal((await call("connect.signin_poll", { attempt, phase: "prepare" })).ready, true);
+  await call("account_set_url", { url: other.url });
+  await assert.rejects(call("connect.signin_poll", { attempt, phase: "commit" }), /cancelled/i);
+  assert.equal(registry.registrations(), 0);
+  assert.equal(other.registrations(), 0);
+  assert.equal((await call("connect.status")).signed_in, false);
+});
+
+test("Connect sign-out waits for a committed GitHub registration then drops the session", async t => {
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const registry = await pendingRegistry(t, Infinity, step => {
+    if (step === "register") { entered(); return held; }
+  });
+  const { call } = await session(t, registry.url);
+  const { attempt } = await call("connect.signin_start", { provider: "github" });
+  await delay(1050);
+  const ready = await call("connect.signin_poll", { attempt, phase: "prepare" });
+  assert.equal(ready.ready, true);
+  assert.equal(registry.registrations(), 0);
+  const commit = call("connect.signin_poll", { attempt, phase: "commit" });
+  await started;
+  const logout = call("account_signout");
+  try {
+    assert.equal(await Promise.race([logout.then(() => "early"), delay(100).then(() => "waiting")]), "waiting");
+  } finally {
+    release();
+  }
+  assert.equal((await commit).status.signed_in, true);
+  await logout;
+  assert.equal(registry.registrations(), 1);
+  assert.equal((await call("connect.status")).signed_in, false);
+});
 
 for (const provider of ["github", "google", "email"]) {
   test("Connect enrolls a pending computer over " + provider, { timeout: 20000 }, async (t) => {

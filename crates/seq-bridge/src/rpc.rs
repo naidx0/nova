@@ -920,10 +920,10 @@ pub fn dispatch(
             seq_shell::peers::thread_files::attachments_dir().as_deref(),
         )?,
         "processes" => json!(api.v2_live_processes(s("thread")?)?),
+        "account_signout" | "account_set_url" => {
+            connect.registry_change(|| crate::engine::dispatch(api, method, &p))?
+        }
         _ => {
-            if method == "account_signout" {
-                connect.cancel_github()?;
-            }
             let result = crate::engine::dispatch(api, method, &p)?;
             if matches!(
                 method,

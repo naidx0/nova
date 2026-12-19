@@ -23,8 +23,8 @@ pub struct Client {
 }
 
 impl Client {
-    pub(crate) fn cancel_github(&self) -> R<()> {
-        self.login.cancel_github(None)
+    pub(crate) fn registry_change<T>(&self, change: impl FnOnce() -> R<T>) -> R<T> {
+        self.login.registry_change(change)
     }
 
     pub(crate) fn headless() -> Self {
@@ -158,13 +158,16 @@ pub fn dispatch(api: &Api, client: &Client, method: &str, p: &Value) -> R<Value>
                 .signin_start(api, arg("provider")?, p["email"].as_str())
         }
         "connect.signin_cancel" => {
-            client.login.cancel_github(Some(arg("attempt")?))?;
+            client.login.cancel_github(arg("attempt")?)?;
             Ok(Value::Null)
         }
         "connect.signin_poll" => match client.login.signin_poll(
             api,
             p["code"].as_str().or_else(|| p["credential"].as_str()),
             p["attempt"].as_str(),
+            p.get("phase")
+                .map(|v| v.as_str().ok_or("Invalid sign-in phase"))
+                .transpose()?,
         )? {
             Signin::Pending(v) => Ok(v),
             Signin::Complete(s) => {

@@ -732,16 +732,21 @@ fn approval(person: &str, me: &Identity, n: &str, key: &str, circle: Option<&str
     )
 }
 
-fn enroll(
-    store: &Store,
-    secrets: &dyn seq_vault::Store,
+struct Enrollment {
+    server: String,
+    session: String,
+    person: String,
+    key: KeyId,
+    registration: Option<String>,
+    first: bool,
+}
+
+fn prepare_enrollment(
+    b: String,
     keys: &dyn KeyVault,
     http: &dyn IdHttp,
-    events: &dyn Events,
-    peers: Option<&Peers>,
     v: serde_json::Value,
-) -> R<AccountStatus> {
-    let b = base(store)?;
+) -> R<(Enrollment, Identity)> {
     let person: Person = serde_json::from_value(v["person"].clone()).map_err(e)?;
     let t = v["session"].as_str().ok_or("the sign-in gave no session")?;
     let me = seq_peer::id::machine_identity(keys).map_err(e)?;
@@ -753,35 +758,70 @@ fn enroll(
         None,
     ))?;
     let machines: Vec<Machine> = serde_json::from_value(current["machines"].clone()).map_err(e)?;
-    match machines.iter().find(|m| m.key == me.key()).map(|m| m.state) {
+    let registration = match machines.iter().find(|m| m.key == me.key()).map(|m| m.state) {
         Some(MachineState::Revoked) => return Err("This computer has been revoked".into()),
-        Some(MachineState::Active) => {}
-        _ => {
-            let n = nonce(http, &b, Some(t), None, AttestPurpose::Register)?;
-            let a = att(&person.id, &me, &n, AttestPurpose::Register);
-            answered(call(
+        Some(MachineState::Active) => None,
+        _ => Some(nonce(http, &b, Some(t), None, AttestPurpose::Register)?),
+    };
+    let plan = Enrollment {
+        server: b,
+        session: t.into(),
+        person: person.id,
+        key: me.key(),
+        registration,
+        first: machines.iter().all(|m| m.state == MachineState::Pending),
+    };
+    Ok((plan, me))
+}
+
+fn enroll(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    events: &dyn Events,
+    peers: Option<&Peers>,
+    v: serde_json::Value,
+) -> R<AccountStatus> {
+    let prepared = prepare_enrollment(base(store)?, keys, http, v)?;
+    commit_enrollment(store, secrets, keys, http, events, peers, prepared)
+}
+
+fn commit_enrollment(
+    store: &Store,
+    secrets: &dyn seq_vault::Store,
+    keys: &dyn KeyVault,
+    http: &dyn IdHttp,
+    events: &dyn Events,
+    peers: Option<&Peers>,
+    (plan, me): (Enrollment, Identity),
+) -> R<AccountStatus> {
+    let b = plan.server;
+    let t = plan.session.as_str();
+    if let Some(n) = plan.registration {
+        let a = att(&plan.person, &me, &n, AttestPurpose::Register);
+        answered(call(
+            http,
+            "POST",
+            &format!("{b}/v1/machines"),
+            Some(t),
+            Some(&serde_json::json!({"attestation":a})),
+        ))?;
+        // With nothing active this may be the account's first computer. The registry decides (the earliest
+        // registration still renewed, so one lost before it admitted itself does not hold the place); when it
+        // refuses, this computer waits to be admitted and the status says so.
+        if plan.first {
+            let n = nonce(http, &b, Some(t), None, AttestPurpose::Admit)?;
+            let key = me.key().to_hex();
+            let a = approval(&plan.person, &me, &n, &key, None);
+            if let Reply::Unauthorized = call(
                 http,
                 "POST",
-                &format!("{b}/v1/machines"),
+                &format!("{b}/v1/machines/admit"),
                 Some(t),
-                Some(&serde_json::json!({"attestation":a})),
-            ))?;
-            // With nothing active this may be the account's first computer. The registry decides (the earliest
-            // registration still renewed, so one lost before it admitted itself does not hold the place); when it
-            // refuses, this computer waits to be admitted and the status says so.
-            if machines.iter().all(|m| m.state == MachineState::Pending) {
-                let n = nonce(http, &b, Some(t), None, AttestPurpose::Admit)?;
-                let key = me.key().to_hex();
-                let a = approval(&person.id, &me, &n, &key, None);
-                if let Reply::Unauthorized = call(
-                    http,
-                    "POST",
-                    &format!("{b}/v1/machines/admit"),
-                    Some(t),
-                    Some(&serde_json::json!({"key":key,"attestation":a})),
-                ) {
-                    return Err("sign in again".into());
-                }
+                Some(&serde_json::json!({"key":key,"attestation":a})),
+            ) {
+                return Err("sign in again".into());
             }
         }
     }
@@ -1102,6 +1142,7 @@ pub struct Login {
 struct Attempt {
     github: Option<String>,
     challenge: Option<Challenge>,
+    prepared: Option<(Enrollment, i64)>,
 }
 
 #[derive(Default)]
@@ -1334,60 +1375,116 @@ impl Login {
         Ok(reply)
     }
 
-    /// A late Cancel cannot clear a retry. Sign-out retires any outstanding GitHub attempt.
-    pub fn cancel_github(&self, attempt: Option<&str>) -> R<()> {
+    pub fn cancel_github(&self, attempt: &str) -> R<()> {
         let mut current = self.current.lock().map_err(e)?;
-        if current.github.is_some() && (attempt.is_none() || current.github.as_deref() == attempt) {
+        if current.github.as_deref() == Some(attempt) {
             *current = Attempt::default();
         }
         Ok(())
     }
 
-    pub fn signin_poll(&self, api: &Api, input: Option<&str>, attempt: Option<&str>) -> R<Signin> {
+    /// A registry switch or logout must not overlap the first write through the session save.
+    pub fn registry_change<T>(&self, change: impl FnOnce() -> R<T>) -> R<T> {
+        let mut current = self.current.lock().map_err(e)?;
+        if current.github.is_some() {
+            *current = Attempt::default();
+        }
+        change()
+    }
+
+    pub fn signin_poll(
+        &self,
+        api: &Api,
+        input: Option<&str>,
+        attempt: Option<&str>,
+        phase: Option<&str>,
+    ) -> R<Signin> {
         let mut current = self.current.lock().map_err(e)?;
         let poll = |challenge: &mut Challenge| {
             challenge.poll(&CurlId, &api.registry_read(base)?, input, seq_id::now())
         };
-        let v = if let Some(id) = attempt {
+        let keys = &crate::peers::vault::OsVault;
+        let Some(id) = attempt else {
+            if current.github.is_some() || phase.is_some() {
+                return Err("Missing sign-in attempt".into());
+            }
+            let v = poll(current.challenge.as_mut().ok_or("Start sign-in first")?)?;
+            if v["pending"] == true {
+                return Ok(Signin::Pending(v));
+            }
+            current.challenge = None;
+            return api.registry_read(|store| {
+                enroll(
+                    store,
+                    &*seq_vault::default_store(),
+                    keys,
+                    &CurlId,
+                    &*api.events,
+                    api.account_peers().as_ref(),
+                    v,
+                )
+                .map(Box::new)
+                .map(Signin::Complete)
+            });
+        };
+        let check = |current: &Attempt| -> R<()> {
             if current.github.as_deref() != Some(id) {
                 return Err("Sign-in cancelled".into());
             }
-            // Only this poll owns the grant. Cancel and retry can retire its id during the HTTP call.
+            Ok(())
+        };
+        check(&current)?;
+        if !matches!(phase, None | Some("prepare" | "commit")) {
+            return Err("Unknown sign-in phase".into());
+        }
+        if phase != Some("commit") {
+            // One poll owns the grant. Cancel and retry can retire its id during either wait.
             let mut challenge = current.challenge.take().ok_or("Already polling")?;
             drop(current);
             let reply = poll(&mut challenge);
             current = self.current.lock().map_err(e)?;
-            if current.github.as_deref() != Some(id) {
-                return Err("Sign-in cancelled".into());
+            check(&current)?;
+            let v = match reply {
+                Ok(v) if v["pending"] != true => v,
+                other => {
+                    current.challenge = Some(challenge);
+                    return other.map(Signin::Pending);
+                }
+            };
+            drop(current);
+            let prepared = api.registry_read(base).and_then(|server| {
+                if server != challenge.server || seq_id::now() >= challenge.expires {
+                    return Err("Start sign-in again".into());
+                }
+                prepare_enrollment(server, keys, &CurlId, v).map(|(plan, _)| plan)
+            });
+            current = self.current.lock().map_err(e)?;
+            check(&current)?;
+            current.prepared = Some((prepared?, challenge.expires));
+            if phase == Some("prepare") {
+                return Ok(Signin::Pending(
+                    serde_json::json!({"pending":true,"ready":true,"interval":0}),
+                ));
             }
-            current.challenge = Some(challenge);
-            reply?
-        } else {
-            if current.github.is_some() {
-                return Err("Missing sign-in attempt".into());
-            }
-            poll(current.challenge.as_mut().ok_or("Start sign-in first")?)?
-        };
-        if v["pending"] == true {
-            return Ok(Signin::Pending(v));
         }
-        // Keep the decision and enrollment serialized with sign-out.
-        let challenge = current.challenge.take().ok_or("Start sign-in again")?;
+        let (plan, expires) = current.prepared.take().ok_or("Sign-in not ready")?;
         current.github = None;
+        // Keep the lock from the final identity check through registration, save and notification.
+        let me = stored_identity(keys)?
+            .filter(|me| me.key() == plan.key)
+            .ok_or("Start sign-in again")?;
         api.registry_read(|store| {
-            if attempt.is_some()
-                && (challenge.server != base(store)? || seq_id::now() >= challenge.expires)
-            {
+            if plan.server != base(store)? || seq_id::now() >= expires {
                 return Err("Start sign-in again".into());
             }
-            enroll(
+            commit_enrollment(
                 store,
                 &*seq_vault::default_store(),
-                &crate::peers::vault::OsVault,
+                keys,
                 &CurlId,
                 &*api.events,
                 api.account_peers().as_ref(),
-                v,
+                (plan, me),
             )
             .map(Box::new)
             .map(Signin::Complete)

@@ -85,6 +85,8 @@ before(async () => {
         }
         if (op === "connect.signin_poll") {
           r.poll = args.attempt;
+          if (r.ready && args.phase === "prepare") return { pending: true, ready: true, interval: 0 };
+          r.phase = args.phase;
           return new Promise(resolve => r.finish = () => resolve({ pending: false, status: { signed_in: true, pending: [] } }));
         }
         if (op === "connect.signin_cancel") {
@@ -269,6 +271,26 @@ test("Connect retries a failed read and keeps one GitHub request through setup a
   await github.click();
   await sign.getByText("Sign-in refused").waitFor();
   assert.deepEqual(await starts(), ["github", "github"]);
+});
+
+test("Connect removes Cancel before committing GitHub enrollment", async t => {
+  const { app, page, commit } = await open(t, "light");
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.skipped = true;
+    engine.registry = { url: "https://id.example.test", auth: ["github"], ready: true, interval: 1, starts: [] };
+    engine.startEngine();
+  });
+  await commit();
+  await page.getByTitle("Account", { exact: true }).click();
+  await page.locator(".profileMenu").getByText("Sign in with GitHub").click();
+  const sign = page.locator(".connectSign");
+  await sign.getByText("ABCD-1234").waitFor();
+  for (let i = 0; i < 100 && !await app.evaluate(() => !!(globalThis as any).registry.finish); i++)
+    await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(await app.evaluate(() => (globalThis as any).registry.phase), "commit");
+  assert.equal(await sign.getByText("Cancel").count(), 0);
+  await sign.getByText("Finishing sign-in…").waitFor();
 });
 
 test("Connect cancels the exact GitHub poll on Cancel and on leaving Computers", async t => {

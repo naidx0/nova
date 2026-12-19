@@ -5827,6 +5827,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   const [checkError, failCheck] = useState("");
   const unavailable = checkError || readError;
   const [challenge, set] = useState<ConnectChallenge>();
+  const [finishing, finish] = useState(false);
   const [email, enter] = useState(false);
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
@@ -5847,6 +5848,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   }
   function cancel() {
     abandon();
+    finish(false);
     set(undefined);
     wait(false);
     enter(false);
@@ -5877,9 +5879,10 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       timer = setTimeout(async () => {
         if (Date.now() >= expires) return stop("Code expired. Sign in again.");
         try {
-          const result = await connect.signin_poll({ attempt });
+          const result = await connect.signin_poll({ attempt, phase: finishing ? "commit" : "prepare" });
           if (!active || id !== generation.current) return;
-          if (result.pending) schedule(result.interval);
+          if (result.pending && result.ready) finish(true);
+          else if (result.pending) schedule(result.interval);
           else {
             github.current = undefined;
             link?.changed(result.status);
@@ -5887,9 +5890,10 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
         } catch (e) { stop(e); }
       }, Math.min(seconds * 1000, expires - Date.now()));
     }
-    schedule(challenge.interval);
+    // Commit only from the effect after Cancel has left the screen.
+    schedule(finishing ? 0 : challenge.interval);
     return () => { active = false; clearTimeout(timer); };
-  }, [challenge, link?.changed]);
+  }, [challenge, finishing, link?.changed]);
 
   // Keep one profile request through a save, setup or a failed status read. A second click during
   // the same sign-in belongs to that attempt, never to the next one.
@@ -5993,7 +5997,8 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   return <section className="connectSign">
     <b>Nova Connect</b>
     {offered && refused && <NotUsed host={offered.host} why={refused} dismiss={dismiss} />}
-    {failed ? null : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
+    {failed ? null : finishing ? <p role="status">Finishing sign-in…</p>
+      : challenge?.provider === "github" ? <DeviceCode challenge={challenge} />
       : challenge?.provider === "google" ? <p>Finish signing in with Google in your browser.</p>
       : unavailable ? <div className="connectActions">
         <span role="alert">{unavailable}</span>
@@ -6028,7 +6033,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
           </button>)}
         </div>
       </>}
-    {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
+    {!finishing && (email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
     {!challenge && !found && server && <ServerSetup server={server} open={setup} busy={busy}
       toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {

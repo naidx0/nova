@@ -889,12 +889,12 @@ export type ConnectChallenge =
   | { provider: "github"; attempt: string; verification_uri: string; user_code: string; interval: number; expires_in: number }
   | { provider: "email" }
   | { provider: "google"; client_id: string };
-export type ConnectPoll = { attempt: string } | { code: string } | { credential: string };
+export type ConnectPoll = { attempt: string; phase: "prepare" | "commit" } | { code: string } | { credential: string };
 /** Only a successful legacy health check returns null. A failed check rejects. */
 export type SignInMethod = ConnectStart["provider"];
 export type ConnectAuth = { auth: SignInMethod[] | "unset" | null };
 export type ConnectResult =
-  | { pending: true; interval: number }
+  | { pending: true; interval: number; ready?: true }
   | { pending: false; status: ConnectStatus };
 
 type Fields = Record<string, string>;
