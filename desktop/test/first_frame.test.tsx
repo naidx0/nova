@@ -9,6 +9,7 @@ import { _electron } from "playwright-core";
 import { build } from "vite";
 
 // product-copy: begin
+const setupTitle = "Set up Nova";
 const disconnected = "Engine disconnected. Restart Nova.";
 const marks = { script: "nova:script", interactive: "nova:interactive", commit: "nova:commit", ready: "nova:ready" };
 // product-copy: end
@@ -1727,7 +1728,7 @@ test("Run setup again preserves existing work and opens provider and permission 
   const rerun = button("Run setup again");
   assert.ok(await rerun.isVisible());
   await rerun.click();
-  const dialog = page.getByRole("dialog", { name: "Set up Nova" });
+  const dialog = page.getByRole("dialog", { name: setupTitle, exact: true });
   await dialog.getByText("Import 1 project").waitFor();
   await page.keyboard.press("Escape");
   await rerun.waitFor();
