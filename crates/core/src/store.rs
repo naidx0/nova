@@ -10594,6 +10594,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn upgrading_the_queue_keeps_pending_ids_and_never_recycles_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("queue.db");
+        let s = Store::open(&path).unwrap();
+        let t = s.create_thread("Draft", "claude", None).unwrap();
+        s.conn
+            .execute_batch(
+                "DROP TABLE turn_queue;
+                 CREATE TABLE turn_queue(
+                   id INTEGER PRIMARY KEY, thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+                   text TEXT NOT NULL, position INTEGER NOT NULL, created_at INTEGER NOT NULL, who TEXT);
+                 CREATE INDEX turn_queue_thread ON turn_queue(thread_id, position);
+                 PRAGMA user_version=58;",
+            )
+            .unwrap();
+        let first = s.queue_add(t, "Earlier").unwrap();
+        let last = s.queue_add_as(t, "Again", Some("PR watch")).unwrap();
+        let before = s.queue_reorder(t, &[last.id, first.id]).unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.queue_list(t).unwrap(), before);
+        assert!(s.queue_remove(last.id).unwrap());
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        let repeat = s.queue_add_as(t, "Again", Some("PR watch")).unwrap();
+        assert!(repeat.id > last.id);
+        assert_eq!(s.queue_list(t).unwrap()[0].id, first.id);
+    }
+
     const CHAT_TABLES: [&str; 4] = ["thread_seen", "goals", "turn_queue", "turn_next"];
 
     fn tables(s: &Store) -> Vec<String> {
