@@ -514,7 +514,7 @@ test("a loading thread keeps the Send button's steer on the running thread", asy
   await app.evaluate(() => (globalThis as any).finish());
 });
 
-for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry while offline"]) {
+for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry while offline", "account switch", "archive and restore", "ancestor deletion"]) {
   test("a loading thread drops the pending send after " + cancel, async t => {
     const { app, page, box, visit, release } = await loadingThread(t);
     if (cancel === "edit") {
@@ -524,6 +524,15 @@ for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry whil
     else if (cancel === "leave") {
       await visit("2");
       await visit("1");
+    } else if (["account switch", "archive and restore", "ancestor deletion"].includes(cancel)) {
+      await app.evaluate(({ BrowserWindow }, reason) => {
+        const win = BrowserWindow.getAllWindows()[0].webContents;
+        if (reason === "account switch") {
+          for (const id of ["a", "b"]) win.send("event", { topic: "account://changed", payload: { signed_in: true, person: { id } } });
+        } else if (reason === "archive and restore") {
+          for (const archived of [true, false]) win.send("event", { topic: "thread://archived", payload: { thread_id: "1", archived } });
+        } else win.send("event", { topic: "thread://deleted", payload: { thread_id: "2" } });
+      }, cancel);
     } else {
       if (cancel === "error") {
         await app.evaluate(() => (globalThis as any).failDetail());
@@ -543,6 +552,15 @@ for (const cancel of ["edit", "escape", "leave", "error", "offline", "retry whil
     assert.equal(await box.inputValue(), "first");
   });
 }
+
+test("a loading thread keeps the pending send when another thread is archived", async t => {
+  const { app, release } = await loadingThread(t);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("event",
+    { topic: "thread://archived", payload: { thread_id: "2", archived: true } }));
+  await release();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  await app.evaluate(() => (globalThis as any).finish());
+});
 
 async function pendingSend(t: TestContext, from: "1" | "new") {
   const { app, page, box, visit } = await threadPair(t);

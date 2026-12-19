@@ -698,7 +698,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   // Enter confirms one revision, including any clipboard reads already started.
   const draftVersion = useRef(0);
-  const queued = useRef<number | undefined>(undefined);
+  const queued = useRef<symbol | undefined>(undefined);
   function editDraft() {
     draftVersion.current++;
     queued.current = undefined;
@@ -1233,6 +1233,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         queued.current = undefined;
         report("Engine disconnected. Restart Nova.");
       }
+      if (topic === "thread://archived" && payload?.archived !== false &&
+        String(payload?.thread_id) === opened.current) queued.current = undefined;
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
     });
@@ -1393,12 +1395,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (failed || !writable) queued.current = undefined;
     if (!ready) return;
     if (!performance.getEntriesByName("nova:ready").length) performance.mark("nova:ready");
-    if (queued.current === draftVersion.current && canSend) void send();
+    if (queued.current === queries.submissionSession && canSend) void send();
     queued.current = undefined;
   }, [ready, failed, writable]);
   async function send() {
     if (canQueue) {
-      queued.current = draftVersion.current;
+      queued.current = queries.submissionSession;
       return;
     }
     if (!canSend || !model) return;
@@ -1847,7 +1849,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     if (!launch.events.signal.aborted) {
       launch.events.abort();
       type(box.value);
-      if (launch.send) queued.current = draftVersion.current;
+      if (launch.send) queued.current = queries.submissionSession;
       setCaret(box.selectionStart);
       if (launch.pastes.length) {
         countPastes(1);

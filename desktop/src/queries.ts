@@ -73,6 +73,11 @@ export class QueryStore {
   private authors = new Map<string, string>();
   private offline = false;
   private account?: string | false;
+  private session = Symbol();
+
+  get submissionSession() {
+    return this.session;
+  }
 
   get speakers() {
     return Object.fromEntries(this.authors);
@@ -232,6 +237,8 @@ export class QueryStore {
     } else {
       this.authors.clear();
       if (active) {
+        // Account changes, disconnects and cascading deletions can reuse the current thread id.
+        this.session = Symbol();
         this.pending.clear();
         this.turns.clear();
         this.streams.forEach((_, key) => this.publish(key));
