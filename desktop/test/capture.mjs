@@ -1564,6 +1564,33 @@ try {
   rmSync(join(project, "totals.json"));
   await shootMenu(cards.filter({ has: page.locator('[title="totals.json"]') }), "missing-file-menu");
   await shootMenu(launchers.locator(".artifactChipGroup").first(), "chip-menu");
+  // A finished turn that narrated between its steps and then showed previews folds every note into Worked for; the
+  // previews and the answer stay in the open, the answer once.
+  {
+    await page.locator("textarea").fill("NARRATE, then show the inputs and publish the forecast inline.");
+    await click("Send");
+    await page.locator(".working").waitFor({ state: "detached" });
+    const turn = page.locator(".transcript section[data-turn]").last();
+    const run = turn.locator(".steps");
+    assert.equal(await run.getAttribute("class"), "steps");
+    assert.match(await run.locator(".head").innerText(), /^Worked for/);
+    const notes = ["Let me look at the folder first.", "Found it: the folder is empty.", "Confirmed. One more search",
+      "The research brief is ready"];
+    const shown = await turn.innerText();
+    for (const words of notes) assert.ok(!shown.includes(words), "folded away: " + words);
+    assert.equal(shown.split("June has the highest projected revenue.").length - 1, 1, "the answer shows once");
+    assert.equal(await turn.locator(".inlineFile").count(), 4);
+    const answer = await turn.getByText("June has the highest projected revenue.").boundingBox();
+    assert.ok((await turn.locator(".inlineFile").last().boundingBox()).y < answer.y, "the previews sit before the answer");
+    await run.locator(".head").scrollIntoViewIfNeeded();
+    await snap("worked-for-previews");
+    await run.locator(".head").click();
+    const opened = await run.innerText();
+    const order = notes.map((words) => opened.indexOf(words));
+    assert.ok(order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), "every note in order in the fold: " + order);
+    await run.locator(".head").scrollIntoViewIfNeeded();
+    await snap("worked-for-previews-open");
+  }
   await click("Artifacts");
   await shootMenu(page.locator("section").filter({ has: page.getByTitle("File actions") }).first(), "artifacts-menu");
   await click("Usage");
