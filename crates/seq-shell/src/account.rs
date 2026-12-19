@@ -259,11 +259,20 @@ pub fn auth_methods(store: &Store, http: &dyn IdHttp) -> R<AuthMethods> {
         return Err("Cannot reach the account server.".into());
     };
     let invalid = "The account server returned an invalid health response.";
-    if !v.is_object() || v.get("ok").is_some_and(|ok| ok != true) || v.get("error").is_some() {
+    let known = matches!(
+        v.get("service").and_then(|s| s.as_str()),
+        Some("nova-connect" | "seq-idd")
+    );
+    if v.get("ok") != Some(&serde_json::Value::Bool(true))
+        || v.get("error").is_some()
+        || (!known && v.get("service").is_some())
+    {
         return Err(invalid.into());
     }
     let Some(auth) = v.get("auth") else {
-        return Ok(AuthMethods::Legacy);
+        return known
+            .then_some(AuthMethods::Legacy)
+            .ok_or_else(|| invalid.into());
     };
     let named = auth.as_array().ok_or(invalid)?;
     let has = |m: &&str| named.iter().any(|n| n.as_str() == Some(*m));

@@ -5730,12 +5730,13 @@ export function ConnectFirst({ busy, connect, fail, error }: {
 
 // An account server's address. Set, Save changes it and Clear removes it ("" to the bridge), so a mistyped one never
 // has to be typed over. Unset, ConnectFirst leads and this closed field, unchecked, is for a server of one's own.
-export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
-  server: ConnectServer; open: boolean;
+export function ServerSetup({ server, open, busy = false, toggle, beginSave, saved, fail }: {
+  server: ConnectServer; open: boolean; busy?: boolean;
   toggle: (open: boolean) => void; beginSave?: () => () => boolean;
   saved: (url: string, current: () => boolean) => Promise<void>; fail: (why: string) => void;
 }) {
   async function save(url: string) {
+    if (busy) return;
     const current = beginSave?.() ?? (() => true);
     try {
       await rpc("account_set_url", { url });
@@ -5749,10 +5750,10 @@ export function ServerSetup({ server, open, toggle, beginSave, saved, fail }: {
         e.preventDefault();
         void save(String(new FormData(e.currentTarget).get("server")).trim());
       }}>
-        <input type="url" required name="server" placeholder="https://nova-connect.example.workers.dev"
+        <input type="url" required disabled={busy} name="server" placeholder="https://nova-connect.example.workers.dev"
           defaultValue={server.url || ""} />
-        <button className="pill">Save</button>
-        {server.url && <button type="button" onClick={() => save("")}>Clear</button>}
+        <button className="pill" disabled={busy}>Save</button>
+        {server.url && <button type="button" disabled={busy} onClick={() => save("")}>Clear</button>}
       </form>}
     </details>
   </div>;
@@ -5966,7 +5967,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
   const dismiss = () => link?.offer(undefined);
   const use = offered && linkUse(offered, link?.status, failed, server);
   const refused = typeof use === "object" ? use.refused : "";
-  if (offered && !refused) return <section className="connectSign">
+  if (offered && !refused && !(use === "wait" && unavailable)) return <section className="connectSign">
     <b>Nova Connect</b>
     {use === "adopt" && <ConnectOffer host={offered.host} current={server?.url} busy={busy}
       note={offered.fragment ? INVITE_NOTE : undefined} use={() => void useOffered(offered)} dismiss={dismiss} />}
@@ -6017,7 +6018,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       </>}
     {(email || challenge) && <button className="justify-self-start" onClick={cancel}>Cancel</button>}
     {error && !first && <span className="red" role="status">{error}</span>}
-    {!challenge && !found && server && <ServerSetup server={server} open={setup}
+    {!challenge && !found && server && <ServerSetup server={server} open={setup} busy={busy}
       toggle={showSetup} fail={(why) => { wait(false); fail(why); }} beginSave={() => {
         wait(true);
         enter(false);
