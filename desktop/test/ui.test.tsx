@@ -1867,7 +1867,10 @@ test("an open thread's composer shows the agent and model it runs on, never the 
   // Before the thread has loaded nothing says what it runs on yet; the send waits for it (canSend needs detail).
   assert.equal(app.threadPick(undefined, undefined, global), global);
   // The pick applies to the thread it was made in only (it is one pick, not a list kept per thread).
-  assert.match(source, /lands === "thread" \? threadPick\(seat, kept\?\.thread === thread \? kept\?\.pick : undefined, models\.data\?\.defaults\.default\) : pick/);
+  // Synced threads use the owner's seat with the same per-thread override and no local default.
+  assert.match(source, /const threadChoice = kept\?\.thread === thread \? kept\?\.pick : undefined;/);
+  assert.match(source, /copied \? threadPick\(hostModels\?\.current \?\? undefined, threadChoice\) :/);
+  assert.match(source, /lands === "thread" \? threadPick\(seat, threadChoice, models\.data\?\.defaults\.default\) : pick/);
 });
 
 // Dogfooding: a Pilot decides on its own when a message becomes a task (delegate, agent_spawn), so its chat and a
