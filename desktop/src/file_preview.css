@@ -302,8 +302,9 @@ button.jsonToggle {
 .jsonValue[data-kind="string"] {
   color: var(--add-text);
 }
+/* Numbers keep the clay hue a fifth of the way to full ink, so they read at AA on white and on --s1. */
 .jsonValue[data-kind="number"] {
-  color: var(--u0);
+  color: color-mix(in srgb, var(--u0) 80%, var(--t1));
 }
 .jsonValue:is([data-kind="boolean"], [data-kind="null"]) {
   color: var(--u2);
@@ -414,7 +415,7 @@ button.jsonToggle {
   font-style: italic;
 }
 .tok-number {
-  color: var(--u0);
+  color: color-mix(in srgb, var(--u0) 80%, var(--t1));
 }
 
 /* Keep small documents content-sized and long ones independently scrollable. */

@@ -1356,6 +1356,10 @@ header .tb[aria-pressed="true"] {
 .new .composerArea {
   --cz-in: 8px;
 }
+/* A Connect notice (.connectToast) rides just above it, so it never covers the draft, Send or the meters. */
+.chat:not(.new) .composerArea {
+  anchor-name: --composer-area;
+}
 .composer {
   background: var(--bg);
   border-radius: 16px;
@@ -1507,7 +1511,7 @@ footer {
   margin-top: 8px;
   padding: 0;
   color: var(--t3);
-  font-size: var(--f11);
+  font-size: var(--f12);
 }
 footer > button {
   display: flex;
@@ -1519,7 +1523,7 @@ footer > button {
   min-height: 22px;
   height: 22px;
   color: var(--t3);
-  font: 400 var(--f11)/1.3 var(--sans);
+  font: 400 var(--f12)/1.3 var(--sans);
   font-variant-numeric: tabular-nums;
   border-radius: var(--r-xs);
   white-space: nowrap;
@@ -6334,9 +6338,11 @@ header .tb.actionsButton[data-state="failed"] > svg {
   height: calc(var(--space-10) + var(--space-4));
 }
 
+/* Above the composer area of an open conversation, where nothing under it is covered; in the corner without one. */
 .connectToast {
   position: fixed;
-  bottom: 20px;
+  position-anchor: --composer-area;
+  bottom: calc(anchor(top, var(--space-8)) + var(--space-12));
   right: 20px;
   z-index: 50;
   max-width: min(360px, 90vw);

@@ -143,6 +143,14 @@ try {
         }));
         assert.deepEqual(lines, [["Dismiss", 1], ["Admit", 1]], String(width));
         assert.ok(await toast.evaluate(el => el.scrollWidth <= el.clientWidth));
+        // The notice never covers the draft, Send or the meters under them: it sits above the composer area.
+        const [card, area] = await Promise.all([toast.boundingBox(), page.locator(".composerArea").boundingBox()]);
+        assert.ok(card.y + card.height <= area.y, width + ": notice ends at " + (card.y + card.height) + ", composer area starts at " + area.y);
+        assert.ok(card.y >= 48, width + ": below the bar");
+        // Its actions read as buttons on the offline banner, not as words on its fill.
+        const fills = await page.locator(".hostOffline").evaluate(banner => [getComputedStyle(banner).backgroundColor,
+          ...[...banner.querySelectorAll("button")].map(button => getComputedStyle(button).backgroundColor)]);
+        assert.ok(fills.slice(1).every(fill => fill !== fills[0]), width + ": " + fills.join(" / "));
         assert.ok(await toast.locator("input").evaluate(input => {
           const style = getComputedStyle(input);
           const ctx = document.createElement("canvas").getContext("2d");

@@ -958,6 +958,7 @@ try {
   const gauges = foot.locator(".footMeters");
   assert.equal(await gauges.count(), 2);
   assert.equal(await foot.locator(".usageRing").count(), 0);
+  // Changed expectation: the strip reads at 12px, the size of every other quiet line, no longer 11px.
   assert.ok(await gauges.evaluateAll((buttons) => buttons.every((b) => {
     const fill = b.querySelector(".gaugeFill");
     const box = b.getBoundingClientRect();
@@ -966,7 +967,7 @@ try {
     const branch = b.closest("footer").querySelector(".branch .truncate");
     const style = getComputedStyle(branch);
     const label = getComputedStyle(b.querySelector(".gaugeReading"));
-    if (label.fontSize !== "11px" || label.font !== style.font || label.color !== style.color ||
+    if (label.fontSize !== "12px" || label.font !== style.font || label.color !== style.color ||
         Math.abs(reading.top - branch.getBoundingClientRect().top) > 1) return false;
     return box.left >= composer.left && box.right <= composer.right && box.width === buttons[0].offsetWidth &&
       Math.abs((reading.left + reading.right - box.left - box.right) / 2) < 1 &&
