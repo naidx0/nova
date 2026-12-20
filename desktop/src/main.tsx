@@ -2201,7 +2201,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
           {Array.from(String(space?.name || "Personal"))[0]}
         </button>
         {popup === "Workspaces" && (
-          <Menu label="Switch workspace" className="left-full! ml-1 top-2! bottom-auto! origin-top-left!" close={() => menu("")}>
+          <Menu label="Switch workspace" className="workspaceMenu" close={() => menu("")}>
             <div className="menu-h">Workspaces</div>
             {home.spaces.map((s) => (
               <Item key={s.id} icon={LayoutGrid} label={s.name} current={s.id === space?.id}
@@ -2287,7 +2287,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               return (
                 <>
                   <div className="who">
-                    <Avatar profile={prefs.profile} />
+                    <button title="Change icon" onClick={() => openSettings("General")}>
+                      <Avatar profile={prefs.profile} />
+                    </button>
                     <span className="itemText">
                       <b className="truncate">{named || me.name}</b>
                       <small className="truncate">{named && me.signedIn ? me.name : me.detail}</small>
@@ -3252,6 +3254,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               defaults: models.data?.defaults,
               home,
               machines,
+              workspaceName: space?.name,
               start: settingsAt,
               historyFailure,
               runSetup: historySheet === "background" ? undefined : () => { menu(""); showHistory("setup"); },
