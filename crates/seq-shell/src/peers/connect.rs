@@ -209,16 +209,19 @@ impl Connect {
             return Ok(json!({"folder":path, "running":running}));
         }
         if matches!(method, "connect.thread_models" | "connect.models") {
+            let mut offered = peers
+                .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
             let current = if method == "connect.models" {
                 None
             } else {
                 let uid = args["thread"].as_str().ok_or("Missing thread")?;
                 let db = store.lock().map_err(e)?;
                 let id = sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
+                offered.retain(|provider| {
+                    sequence_core::workspace_rules::agent_barred(&db, id, provider).is_none()
+                });
                 db.thread_side(id).map_err(e)?
             };
-            let offered = peers
-                .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
             let reg = crate::Api::list_models();
             let providers = (reg.providers.into_iter())
                 .filter(|p| offered.contains(&p.id))

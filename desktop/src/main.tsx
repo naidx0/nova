@@ -1432,13 +1432,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         archiveVersion.current++;
       }
       if (topic === "thread://deleted") setRefusals({});
+      // A machine task reports its child ID, while the picker belongs to the parent.
+      if (topic === "peers://device_done" && payload?.task_id != null && payload.ok)
+        queries.refresh(["machine_models"]);
       if (topic === "peers://device_done" && payload?.thread_id != null && payload.task_id == null) {
         const id = String(payload.thread_id);
         if (payload.ok === false) {
           const why = payload.text || "The other computer could not finish this request.";
           setRefusals(prev => ({ ...prev, [id]: why }));
         }
-        queries.refresh(["home", "detail", "owner_models", "machine_models"], id);
+        queries.refresh(["home", "detail", "owner_models"], id);
       }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
