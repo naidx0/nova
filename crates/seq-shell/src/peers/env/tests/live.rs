@@ -3541,3 +3541,38 @@ async fn the_idle_count_passes_a_quiet_circle_and_catches_a_channel_that_wakes_i
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workbench_reads_the_owners_live_status_before_the_next_sync() {
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let (t, uid) = thread_on(&studio);
+    sync(&studio, &laptop);
+    let api = api_of(&laptop);
+    let there = start(&studio);
+    let _live = engine(&studio, &there, t);
+    let here = start(&laptop);
+    let _window = window_of(&here);
+    let copy = copy_of(&laptop, &uid);
+    let working = || {
+        api.v2_workbench_snapshot()
+            .unwrap()
+            .threads
+            .iter()
+            .any(|r| {
+                r.id == copy.to_string() && r.status == crate::v2_bridge::V2ThreadStatus::Working
+            })
+    };
+    until("owner started", || {
+        here.live_status(copy).as_deref() == Some("running")
+    })
+    .await;
+    assert!(working(), "a copied thread runs before another store sync");
+    net.cut(laptop.key, studio.key);
+    until("link dropped", || {
+        here.live_status(copy).as_deref() == Some(OFF)
+    })
+    .await;
+    assert!(!working());
+}

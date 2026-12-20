@@ -5200,6 +5200,35 @@ export function ProviderSettings({
   );
 }
 
+function VersionRow() {
+  const update = window.nova.update;
+  const [version, setVersion] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    update?.("version").then(setVersion, () => setNote("Version unavailable"));
+  }, [update]);
+  if (!update) return null;
+  async function check() {
+    setChecking(true);
+    try {
+      const offer = await update!("refresh");
+      setNote(offer ? "Nova " + offer.latest + " is available in the sidebar" : "You’re up to date");
+    } catch {
+      setNote("Couldn’t check for updates. Try again.");
+    } finally {
+      setChecking(false);
+    }
+  }
+  return <section className="group">
+    <Row title={version ? "Nova " + version : "Nova"} note={note || "Installed on this computer"}>
+      <button className="sq row" disabled={checking} onClick={check} aria-live="polite">
+        {checking ? "Checking…" : "Check for updates"}
+      </button>
+    </Row>
+  </section>;
+}
+
 export function Settings({
   prefs,
   save,
@@ -5284,7 +5313,8 @@ export function Settings({
           </label>
           {Object.entries(sections)
             .filter(([name]) =>
-              name.toLowerCase().includes(filter.trim().toLowerCase()),
+              (name + (name === "General" ? " version updates" : name === "Appearance" ? " motion low power theme"
+                : name === "Computers & Mesh" ? " devices sync connection" : "")).toLowerCase().includes(filter.trim().toLowerCase()),
             )
             .map(([name, Icon]) => (
               <button
@@ -5305,6 +5335,7 @@ export function Settings({
           <h2>{tab}</h2>
           {tab === "General" && (
             <>
+              <VersionRow />
               <h3>Profile</h3>
               <section className="group">
                 <ProfileFields profile={prefs.profile} save={(profile) => save({ profile })} />
@@ -6298,6 +6329,15 @@ export function ConnectPanel({ machines, active, pairing, joining }: {
     {}, 0, { workspace: server.data?.url ?? undefined, session: String(saved) });
   const [filter, select] = useState("All");
   const [revoking, confirm] = useState<ConnectMachine>();
+  const [checking, check] = useState(false);
+  const refreshComputers = async () => {
+    check(true);
+    queries.refresh(["machines", "remote_jobs", "detail", "owner_models"]);
+    try {
+      await link.refreshStatus();
+      keep({});
+    } finally { check(false); }
+  };
   const [adding, add] = useState(false);
   const [cards, keep] = useState<Record<string, CapabilityCard | string>>({});
   const probe = (key: string) =>
@@ -6317,7 +6357,12 @@ export function ConnectPanel({ machines, active, pairing, joining }: {
       <b>Nova Connect</b><span className="muted">{link.status.person?.email}</span>
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : WAITING_ALLOW}</span>}
-      {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
+      {link.status.bound && <>
+        <button className="pill ml-auto" disabled={checking} onClick={refreshComputers}>
+          <RefreshCw />{checking ? "Checking…" : "Refresh computers"}
+        </button>
+        <button className="pill" onClick={() => add(true)}>Add a device</button>
+      </>}
     </div> : link.status || link.error ? <SignIn joining={joining} failed={!link.status} server={server.data} other={pairing}
       readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
@@ -6349,7 +6394,8 @@ export function ConnectPanel({ machines, active, pairing, joining }: {
           <span className="connectIcon"><Computer /></span>
           <div className="min-w-0 grow">
             <b className="block truncate" title={m.name}>{m.name}</b>
-            <p>{[m.this && !peer ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
+            <p>{[m.this && !peer ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch,
+              peer?.version && peer.status !== "update" && "Nova " + peer.version]
               .filter(Boolean).join(" / ")}</p>
           </div>
           {card && !m.this ? <Badge>{rungName(card.transport_rung)}</Badge>

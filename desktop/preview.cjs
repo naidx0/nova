@@ -349,7 +349,23 @@ async function writePage(html, root = tmpdir()) {
   return file;
 }
 
+// Closing a tab must detach its native view immediately, even while Chromium is clearing storage.
+function previewQueue(load, close) {
+  let shown = Promise.resolve(), generation = 0;
+  return (spec) => {
+    if (!spec) {
+      generation++;
+      return close();
+    }
+    const at = generation;
+    const current = () => at === generation;
+    shown = shown.catch(() => {}).then(() => current() && load(spec, current));
+    return shown;
+  };
+}
+
 module.exports = {
+  previewQueue,
   VIEWPORTS, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl, needsOwnBrowser,
   admits, writeDocument, systemOpen, outputAction, outputPaths,
 };

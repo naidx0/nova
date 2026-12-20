@@ -25,7 +25,7 @@ const WebSocket = require("ws");
 
 const { googleLogin } = require("./google.cjs");
 const {
-  fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl, needsOwnBrowser,
+  previewQueue, fit, ring, level, snapshot, artifact, SURFACES, permits, writePage, failure, pages, previewDisplayUrl, needsOwnBrowser,
   admits, writeDocument, systemOpen, outputAction,
 } = require("./preview.cjs");
 const { teachCapture } = require("./teach_capture.cjs");
@@ -294,8 +294,7 @@ async function inspect({ id, what, gen } = {}) {
   }
   request("preview.answer", { id, gen, result, error }).catch(() => {});
 }
-async function preview(spec) {
-  if (!spec) return dispose();
+async function preview(spec, current) {
   const { url, html, rect, viewport: width = "desktop" } = spec;
   // A PDF is shown by Chromium's own viewer from the private file previewDocument wrote, and only that one.
   const doc = spec.doc == null ? undefined : String(spec.doc);
@@ -322,6 +321,7 @@ async function preview(spec) {
       lock(sandbox);
     }
     await Promise.all([sandbox.clearStorageData(), sandbox.clearCache()]);
+    if (!current()) return;
     if (doc !== undefined && doc !== documentUrl) throw Error("No such document");
     sandbox.webRequest.onBeforeRequest((d, next) => {
       const safe = admits(d.url, target, !!doc);
@@ -431,16 +431,15 @@ function tellUi(topic, payload) {
   if (win && !win.isDestroyed()) win.webContents.send("event", { topic, payload });
 }
 async function checkUpdates() {
-  if (updatesOff && !fixture) return null;
-  try {
-    const checked = fixture
-      ? JSON.parse(readFileSync(fixture, "utf8"))
-      : await request("update_check", { current: appVersion() });
-    found = updater.rollup(checked, appVersion()) ?? undefined;
-  } catch {
-    // Offline or rate-limited: keep what the last check found.
-  }
+  if (updatesOff && !fixture) throw Error("Update checks are disabled.");
+  // A network error leaves the verified offer alone. A refused feed withdraws it.
+  const checked = fixture
+    ? JSON.parse(readFileSync(fixture, "utf8"))
+    : await request("update_check", { current: appVersion() });
+  found = updater.rollup(checked, appVersion()) ?? undefined;
   tellUi("update://available", updater.offerOf(found) ?? null);
+  if (!checked || checked.refused || !Array.isArray(checked.releases))
+    throw Error("Nova could not verify the update feed.");
   return updater.offerOf(found) ?? null;
 }
 const resumeFile = () => join(app.getPath("userData"), "resume.json");
@@ -646,8 +645,7 @@ else app
     handle("openFile", (spec) => systemOpen(spec, false, request, shell));
     handle("showFile", (spec) => systemOpen(spec, true, request, shell));
     // Previews run one at a time: a page is only shown once the last one's session is wiped.
-    let shown = Promise.resolve();
-    handle("preview", (spec) => (shown = shown.catch(() => {}).then(() => preview(spec))));
+    handle("preview", previewQueue(preview, dispose));
     handle("teachControl", (view, id, mode) => teach.control(view, id, mode));
     handle("previewConsole", (op) => {
       if (op === "clear") {
@@ -658,6 +656,7 @@ else app
     });
     handle("update", (op, arg) =>
       updater.answer(op, arg, {
+        version: appVersion,
         lastCheck: () => lastCheck,
         found: () => found,
         refresh: () => (poller ? poller.now() : checkUpdates()),
@@ -691,6 +690,7 @@ else app
     if (closing) return;
     // At launch and every four hours; Check now in the sheet shares a check already out.
     poller = updater.poll(() => (lastCheck = checkUpdates()));
+    win.on("focus", () => poller.focus()?.catch(() => {}));
   })
   .catch(() => {
     console.error("Nova could not start");

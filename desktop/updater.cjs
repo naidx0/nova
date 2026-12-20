@@ -261,16 +261,21 @@ const POLL_EVERY = 4 * 60 * 60 * 1000;
  * Check now and every four hours. A check asked for while one is out (the timer, or Check now) shares it; `stop`
  * clears the timer when the app quits.
  */
-function poll(check, timers = globalThis) {
-  let running;
+function poll(check, timers = globalThis, clock = Date.now) {
+  let running, started;
+  const begin = () => {
+    started = clock();
+    return check();
+  };
   const now = () =>
-    (running ??= new Promise((done) => done(check())).finally(() => {
+    (running ??= new Promise((done) => done(begin())).finally(() => {
       running = undefined;
     }));
   now().catch(() => {});
   const id = timers.setInterval(() => void now().catch(() => {}), POLL_EVERY);
   id?.unref?.();
-  return { now, stop: () => timers.clearInterval(id) };
+  const focus = () => clock() - started >= 15 * 60_000 ? now() : running;
+  return { now, focus, stop: () => timers.clearInterval(id) };
 }
 
 /** What the window is shown of an offer: never the release's download address, digest or size. */
@@ -280,7 +285,8 @@ const offerOf = (f) => f && { current: f.current, latest: f.latest, url: f.url, 
  * The window's update calls. `check` waits for the check already out, so an answer sent before the window listened
  * is not lost; `refresh` is Check now; `install` updates this computer; `resume` is what to reopen after a restart.
  */
-function answer(op, arg, { lastCheck, found, refresh, install, resume }) {
+function answer(op, arg, { lastCheck, found, refresh, install, resume, version }) {
+  if (op === "version") return version();
   if (op === "check") return lastCheck().then(() => offerOf(found()) ?? null);
   if (op === "refresh") return refresh();
   if (op === "install") return install(arg);

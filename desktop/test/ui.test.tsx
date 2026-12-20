@@ -1525,7 +1525,7 @@ test("a sign-in page that wants a passkey says the preview cannot, and opens the
 test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
   assert.deepEqual(app.sideSend("7", "  try the other store "),
     { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
-  const box = renderToStaticMarkup(<app.SideComposer title="Fix the flaky test" running send={async () => {}} />);
+  const box = renderToStaticMarkup(<bench.SideComposer title="Fix the flaky test" running send={async () => {}} />);
   // Changed expectation: it was a box of its own, squarer than the chat's with a square send, and read as another
   // control. It now wears the chat composer's own box and round send, with nothing under it.
   assert.match(box, /^<form class="composer sideComposer"/);
@@ -1533,7 +1533,7 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.match(box, /placeholder="Steer this side thread"/);
   assert.match(box, /<button type="submit" class="primary send" aria-label="Send" disabled="">/, "nothing to send yet");
   assert.doesNotMatch(box, /composeBar|footer|branch/i, "no strip under it");
-  assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
+  assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
     /placeholder="Follow up on this side thread"/);
   // The fill, edge and focus are .composer's own (light and dark); the corners, inset and send match the chat's.
   const side = rule(".sideComposer"), chat = rule(".chat:not(.new) .composer");

@@ -60,6 +60,14 @@ export const remoteOff = {
   multiplayer: "Multiplayer threads run on this computer. Pick This computer to share one.",
 };
 
+// The thread's own route can be ready before Connect has returned its full list. Never promote a pending or
+// revoked computer, or use the previous thread's response while navigating.
+export function copyOwner(machines: Data[], key: string, thread: string, host?: Data): Data | undefined {
+  const row = machines.find(m => m.key === key);
+  if (row?.this || (row?.state && row.state !== "Active")) return;
+  return host?.thread === thread && host.online ? { ...row, key, online: true } : row;
+}
+
 export function useConnect() {
   const [status, setStatus] = useState<ConnectStatus>();
   const [rows, setRows] = useState<ConnectMachine[]>([]);
