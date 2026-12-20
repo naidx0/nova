@@ -1897,7 +1897,7 @@ test("a send that moves a thread to another agent hands it over at once, and a t
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
   assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
+  assert.match(send, /const blocked = !copied && away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 
@@ -2026,9 +2026,10 @@ test("New thread on a computer that runs none of the picked agents says so and d
   assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
-  // Human posts use a separate RPC with no model. Coding prompts still need an available model.
-  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(!!model && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
-  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!model\) return;[\s\S]+?call<string>\("send"/);
+  // A synced reply needs an online host instead of a local model. Other coding prompts still require a pick.
+  assert.match(source, /: !chosen\.online \? hostName \+ " is offline\."\s+: copied \? undefined\s+: !choices\.length/);
+  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(\(copied \|\| !!model\) && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
+  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!copied && !model\) return;[\s\S]+?call<string>\("send"/);
 });
 
 test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {
