@@ -86,12 +86,13 @@
   color: var(--t2);
   background: var(--s1);
 }
+/* Each tinted chip leans its ink toward full ink, so it reads at AA through its own tint on --s1. */
 .sev[data-sev="P1"] {
-  color: var(--del-text);
+  color: color-mix(in srgb, var(--del-text) 85%, var(--t1));
   background: var(--badw);
 }
 .sev[data-sev="P2"] {
-  color: var(--warn);
+  color: color-mix(in srgb, var(--warn) 80%, var(--t1));
   background: color-mix(in srgb, var(--warn) 10%, transparent);
 }
 .findings {
