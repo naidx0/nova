@@ -4202,7 +4202,7 @@ export function ProviderSetup({
       : [
           "Installed",
           probe.version,
-          signedIn && (who ? "signed in as " + who : "signed in"),
+          signedIn && (who ? "CLI signed in as " + who : "CLI signed in"),
         ].filter(Boolean).join(", ");
   return (
     <>
@@ -4213,7 +4213,7 @@ export function ProviderSetup({
         </span>
       </div>
       <p className="accountMeta">
-        {provider.plan && <span>Provider plan: {provider.plan}</span>}
+        {provider.plan && provider.plan !== provider.name && <span>Provider plan: {provider.plan}</span>}
         {program && <span>CLI: <code>{program}</code></span>}
       </p>
       <p className="py-3">
@@ -4329,9 +4329,11 @@ function ProviderDetail({
   defaults,
   setDefault,
   accessDefaults,
+  discovery,
   retry,
 }: {
   accessDefaults?: ProviderAccess;
+  discovery?: string;
   retry: () => void;
   id: string;
   provider?: Provider;
@@ -4357,10 +4359,10 @@ function ProviderDetail({
   const name = provider?.name || label(id);
   const models = provider?.models || [];
   const list = providerModels(models);
-  const access = useQuery<Modes | null>(accessDefaults && models.length ? "access" : "", {
+  const access = useQuery<Modes | null>(accessDefaults && provider ? "access" : "", {
     provider: id, model: models[0]?.id || "",
   });
-  const mode = currentMode(access.data, accessDefaults?.modes || {}, undefined, id);
+  const mode = currentMode(access.data, accessDefaults?.modes || {}, undefined, provider?.id);
   const shown = !hidden?.includes(id);
   const flip = (key: string) =>
     hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
@@ -4369,7 +4371,7 @@ function ProviderDetail({
   return (
     <section className="providerPanel" id="provider-panel" data-provider={id} aria-label={name}>
       <div className="line">
-        {!models.length && <b>Provider settings</b>}
+        {!models.length && <h3>Provider settings</h3>}
         {hide && !!models.length && (
           <span>
             <span className="muted">In the model picker</span>
@@ -4591,7 +4593,8 @@ function ProviderDetail({
           );
         })}
       </section>
-      {provider && !models.length && (
+      {discovery && <p role="status" className="py-3">{discovery}</p>}
+      {provider && !models.length && discovery !== "Checking models…" && (
         <Row title="No models reported" note={"Check the " + name + " sign-in on this computer, then try again."}>
           <button className="sq row" disabled={!!busy} onClick={retry}>Retry discovery</button>
         </Row>
@@ -4617,7 +4620,6 @@ function ProviderDetail({
           <section className="group">
             <Row
               title="Default for new chats"
-              note={pick ? undefined : "New chats start on another provider."}
             >
               {pick ? (
                 <ModelEffort
@@ -4782,10 +4784,17 @@ export function ProviderSettings({
       working("");
     }
   }
+  const [discovery, report] = useState<Record<string, string>>({});
   async function discover(id: string) {
-    const result = await rpc("models_refresh", { force: true, providers: [id] });
-    refresh();
-    return result.providers.find(p => p.id === id)?.models.length || 0;
+    const status = (message: string) => report(prev => ({ ...prev, [id]: message }));
+    status("Checking models…");
+    try {
+      await rpc("models_refresh", { force: true, providers: [id] });
+      status("");
+      refresh();
+    } catch (err) {
+      status("Could not refresh models. " + reason(err));
+    }
   }
   async function connected(account_id?: string) {
     const label = naming.current;
@@ -4800,10 +4809,7 @@ export function ProviderSettings({
     clear();
     show("Account connected");
     refresh();
-    if (active && !active.models.length) {
-      working("Checking models");
-      if (!await discover(active.id)) show("Account connected. The CLI reported no models.");
-    }
+    if (active) void discover(active.id);
   }
   useEffect(
     () =>
@@ -4896,11 +4902,12 @@ export function ProviderSettings({
         <b className="grow">{accountCount} signed in</b>
         <button
           className="sq row"
-          disabled={!!busy || adding || !listed.length}
+          disabled={!!busy || adding || !listed.length || listed.some(id => discovery[id] === "Checking models…")}
           onClick={() =>
             run("Refreshing", async () => {
               const result = await rpc("models_refresh", { force: true, providers: listed });
               refresh();
+              report({});
               const available = result.providers.filter(p => listed.includes(p.id) && p.models.length);
               const live = available.filter(p => p.source === "cli");
               show(
@@ -5155,9 +5162,8 @@ export function ProviderSettings({
                 <ProviderDetail
                   id={open}
                   accessDefaults={accessDefaults}
-                  retry={() => run("Checking models", async () => {
-                    if (!await discover(open)) show("The CLI still reports no models.");
-                  })}
+                  discovery={discovery[open]}
+                  retry={() => void discover(open)}
                   provider={providers.find((p) => p.id === open)}
                   accounts={accountsOf(open)}
                   hidden={hidden}
@@ -5416,7 +5422,7 @@ export function Settings({
                     onChange={async (mode) => {
                       busy(true);
                       try {
-                        if (modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
+                        if (!thread && modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
                         if (thread) await call("mode", { thread, model, provider, mode });
                         choose(mode);
                       } finally {
