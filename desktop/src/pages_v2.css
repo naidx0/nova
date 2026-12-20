@@ -1690,7 +1690,7 @@ button.connectCopy {
 }
 .tlBar[data-drift] > i::before {
   will-change: transform;
-  animation: tlDrift var(--sweep, 2400ms) var(--linear) infinite;
+  animation: tlDrift var(--t-loop) var(--linear) infinite;
 }
 /* Low power: the shared 20 fps grid, as the shimmer steps. */
 :root[data-motion="low"] .tlBar[data-drift] > i::before {
