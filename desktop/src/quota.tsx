@@ -258,7 +258,7 @@ export function Quota({ limits, providers, open }: Props & { providers?: Provide
         {plans.length ? <RailRings plans={plans} /> : "No data"}
       </button>
       {visible && (
-        <div ref={card} popover="manual" className="menu usagePop" role="dialog" aria-label="Plan usage">
+        <div ref={card} popover="manual" className="menu usagePop" role="dialog" tabIndex={-1} aria-label="Plan usage">
           <div className="menu-h">Plan usage</div>
           <UsageList limits={accounts} providers={providers} detailed open={() => { close(); open(); }} />
         </div>
