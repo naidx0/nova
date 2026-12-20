@@ -292,17 +292,18 @@ have different names and paths. If that computer has several matching checkouts,
 computer the one you used last is chosen first. A fork with the same name stays separate and shows its owner.
 Without a Git remote, choosing another computer uses its work folder.
 
-The sidebar shows the project name and the computer for each thread. Open **Files** for the folder.
+The sidebar shows each thread’s project name. A thin outline marks a thread that runs on another computer.
+If that computer is offline, the row says **offline**. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
 To reply from a synced copy, send a message while the computer that owns the thread is online. It runs the reply
-in the thread’s original project folder. If the folder is missing or the repository has changed, Nova refuses the
+in the threadâ€™s original project folder. If the folder is missing or the repository has changed, Nova refuses the
 reply. Continue worktree threads on their own computer.
 
 For requests without a project, open **Command Center > Machines** on the computer that will run them. Under
 **This computer**, select **Choose work folder** or **Change work folder**. All linked computers can see this path.
 
-Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online
+Select **Continue onâ€¦** in a thread or right-click its sidebar row to copy the conversation to another online
 computer. The original stays here. Files, git changes and provider sessions stay on the source computer.
 In a linked copy, **Files** shows how many dev actions Nova is running in the folder on the other computer.
 Use **Refresh** to check again. This count excludes processes started separately in a terminal or with Run preview.
@@ -346,7 +347,7 @@ Closing the update window leaves your current version installed.
 
 If other linked computers are online, **Update all online machines** asks those computers to update.
 You can follow their progress in the window. Use **Update this computer** separately for the computer
-you’re on.
+youâ€™re on.
 
 ## Usage by account
 
@@ -379,11 +380,11 @@ opens **General** at your profile.
 A photo is a PNG, JPEG or WebP picture under 16 MB. Nova crops it to a square and keeps a small copy, so the file you
 picked is not stored. In **General > Profile**, choose **Purple** or **Black** for your pixel portrait.
 Linked computers share your display name and portrait choice. Clearing your display name clears it on the other
-computers too. Peer chats use the shared name until you clear it, then return to each computer’s own peer name.
+computers too. Peer chats use the shared name until you clear it, then return to each computerâ€™s own peer name.
 Names with a slash or backslash or starting with `data:` stay on this desktop. Other computers can still change
 your portrait, but your local name stays until you change or clear it here. If an older version used that name
 in peer chats and no previous peer name is saved, Nova uses **Me**. Your photo stays on the computer where you chose it.
-Your photo takes priority until you remove it. Without a photo or a choice, Nova shows your display name’s first
+Your photo takes priority until you remove it. Without a photo or a choice, Nova shows your display nameâ€™s first
 letter or, if you have no display name, the purple portrait.
 
 ## Where your data lives
