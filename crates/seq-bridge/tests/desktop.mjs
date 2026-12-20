@@ -65,6 +65,13 @@ async function session(t, registry = "", traceClaude = false, { profile = "", wi
     headers: { Authorization: "Bearer " + nonce },
   });
   await once(socket, "open");
+  const { call, events, unasked } = client(socket);
+  if (profile) mkdirSync(project);
+  await call("project", { path: project, name: "Studio" });
+  return { call, project, events, socket, unasked, env };
+}
+
+function client(socket) {
   let serial = 0;
   const pending = new Map(),
     events = [],
@@ -87,10 +94,127 @@ async function session(t, registry = "", traceClaude = false, { profile = "", wi
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     });
   }
-  if (profile) mkdirSync(project);
-  await call("project", { path: project, name: "Studio" });
-  return { call, project, events, socket, unasked, env };
+  return { call, events, socket, unasked };
 }
+
+async function persistent(t) {
+  const world = realpathSync(mkdtempSync(join(tmpdir(), "nova-host-")));
+  const env = makeWorld({ world, evidence: join(world, "proof") }, { env: [] }, fileURLToPath(import.meta.url));
+  env.SEQUENCE_ID_URL = "";
+  const path = join(env.SEQUENCE_DATA, "host.json");
+  const children = [], sockets = [];
+  t.after(async () => {
+    for (const socket of sockets) socket.terminate();
+    for (const { child, done } of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await done;
+    }
+    await rm(world, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
+  const start = () => {
+    const child = spawn(resolve("target/debug/seq-bridge"), ["--persist"], { env, windowsHide: true, stdio: "ignore" });
+    const run = { child, done: once(child, "exit") };
+    children.push(run);
+    return run;
+  };
+  const launch = async () => {
+    const run = start();
+    for (let i = 0; i < 300 && run.child.exitCode === null; ++i) {
+      if (existsSync(path)) {
+        const descriptor = JSON.parse(readFileSync(path, "utf8"));
+        if (descriptor.pid === run.child.pid) return { ...run, descriptor };
+      }
+      await delay(30);
+    }
+    assert.fail("persistent bridge must publish its own descriptor and survive stdin EOF");
+  };
+  async function attach() {
+    const { attach } = createRequire(import.meta.url)("../../../desktop/host.cjs");
+    const socket = await attach(env);
+    sockets.push(socket);
+    return client(socket);
+  }
+  return { ...await launch(), launch, start, attach, path, project: join(world, "Studio"), env };
+}
+
+test("persistent host authenticates, keeps a PTY across detach and stops cleanly", { timeout: 30000 }, async t => {
+  const h = await persistent(t);
+  const { port, host_generation, pid } = h.descriptor;
+  assert.match(host_generation, /^[a-f0-9]{32}$/);
+  if (process.platform !== "win32") assert.equal(statSync(h.path).mode & 0o777, 0o600);
+  assert.equal(JSON.stringify(h.descriptor).match(/[a-f0-9]{64}/), null);
+  const bad = new WebSocket("ws://127.0.0.1:" + port);
+  await assert.rejects(once(bad, "open"), /403/);
+  const a = await h.attach();
+  assert.deepEqual(await a.call("host.hello"), { host_generation, pid });
+  assert.notEqual((await h.start().done)[0], 0, "second writer refused");
+  await a.call("project", { path: h.project, name: "Studio" });
+  const id = "keep";
+  await a.call("terminal.open", { id, project: h.project, cols: 80, rows: 24 });
+  const win = process.platform === "win32";
+  if (win) {
+    for (let i = 0; i < 100 && !a.events.some(e => e.payload?.data === "\x1b[6n"); i++) await delay(20);
+    await a.call("terminal.write", { id, data: "\x1b[1;1R" });
+  }
+  await a.call("terminal.write", { id, data: win ? "set PROBE=kept\r" : "PROBE=kept\r" });
+  a.socket.terminate();
+  await once(a.socket, "close");
+  const b = await h.attach(), c = await h.attach();
+  assert.deepEqual(await b.call("host.hello"), { host_generation, pid });
+  await Promise.all([b.call("watch_threads", { threads: ["1"] }), c.call("watch_threads", { threads: [] })]);
+  await b.call("terminal.write", { id, data: win ? "echo %PROBE%-alive\r" : "echo $PROBE-alive\r" });
+  for (const viewer of [b, c]) {
+    const output = () => viewer.events.filter(e => e.payload?.id === id).map(e => e.payload.data).join("");
+    for (let i = 0; i < 100 && !output().includes("kept-alive"); i++) await delay(30);
+    assert.match(output(), /kept-alive/);
+    assert.deepEqual(viewer.unasked, []);
+  }
+  c.socket.terminate();
+  assert.equal(await b.call("host.stop"), true);
+  assert.equal((await h.done)[0], 0);
+  assert.ok(!existsSync(h.path));
+});
+
+test("persistent host recovers a crashed writer and rotates its generation", { timeout: 30000 }, async t => {
+  const h = await persistent(t);
+  h.child.kill("SIGKILL");
+  await h.done;
+  assert.ok(existsSync(h.path));
+  const next = await h.launch();
+  assert.notEqual(next.descriptor.host_generation, h.descriptor.host_generation);
+  assert.equal(await (await h.attach()).call("host.stop"), true);
+  assert.equal((await next.done)[0], 0);
+});
+
+test("persistent host denies both outstanding and new questions after detach", { timeout: 40000 }, async t => {
+  const h = await persistent(t);
+  const a = await h.attach();
+  await a.call("project", { path: h.project, name: "Studio" });
+  await a.call("settings.save", { patch: { added: ["claude"] } });
+  const model = (await a.call("models")).providers.find(p => p.id === "claude").models[0];
+  const thread = await a.call("send", {
+    project: h.project, provider: "claude", model: model.id, effort: model.recommended || model.efforts[0] || "",
+    text: "ASK Bash git push\nASK Bash git push", permission_mode: "default",
+  });
+  const pending = async () => (await a.call("home")).pending;
+  for (let i = 0; i < 150 && !(await pending()).length; i++) await delay(50);
+  const [card] = await pending();
+  assert.ok(card, "the first ask waits while attached");
+  a.socket.terminate();
+  await once(a.socket, "close");
+  // The fake asks its second question only after receiving the first denial.
+  await delay(1000);
+  const b = await h.attach();
+  const status = async () => (await b.call("thread", { thread })).row.status;
+  for (let i = 0; i < 100 && await status() !== "done"; ++i) await delay(50);
+  assert.equal(await status(), "done");
+  const history = JSON.stringify((await b.call("detail", { thread })).messages);
+  assert.match(history, /ask 0 Bash: deny/);
+  assert.match(history, /ask 1 Bash: deny/);
+  await assert.rejects(b.call("answer", { thread, id: card.item.id, decision: "allow" }), /expired/i);
+  assert.equal(await b.call("host.stop"), true);
+  assert.equal((await h.done)[0], 0);
+});
 
 async function chosenSession(t, added = ["claude"], options) {
   const app = await session(t, "", false, options);
