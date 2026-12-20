@@ -200,7 +200,7 @@ pub struct IrohOptions {
     pub dns_discovery: bool,
     /// Let machines not on the allow list connect (their frames still go through the sessions' checks). Off.
     pub accept_strangers: bool,
-    /// Frames waiting in one channel before new ones are dropped (the sessions resend).
+    /// Frames waiting in one channel before live frames drop and outbox frames retry.
     pub channel_queue: usize,
     /// Frames waiting to go to one machine before `send` says `Full`.
     pub peer_queue: usize,
@@ -311,7 +311,7 @@ impl HandshakeLimit {
 pub struct IrohStats {
     pub frames_in: u64,
     pub frames_out: u64,
-    /// Frames for a channel nobody opened, or a channel whose queue was full.
+    /// Malformed frames and failed enqueue attempts (including retries on a full or absent channel).
     pub dropped_in: u64,
     /// Connections closed at the handshake: the machine is not on the allow list.
     pub refused: u64,
@@ -452,6 +452,12 @@ enum Cmd {
     Shutdown,
 }
 
+enum Delivery {
+    Accepted,
+    Retry,
+    Rejected,
+}
+
 struct Shared {
     key: KeyId,
     opts: IrohOptions,
@@ -468,7 +474,7 @@ struct Shared {
     /// A second connection must not pop a head it did not write.
     flush_owner: Mutex<HashMap<KeyId, u64>>,
     pending: Mutex<OutboundQueue>,
-    /// Receiver-side highest `(epoch, seq)` already delivered per peer (dedupes replayed outbox frames).
+    /// Highest (epoch, seq) delivered or permanently refused per peer.
     last_seq_in: Mutex<HashMap<KeyId, (u64, u64)>>,
     #[cfg(feature = "iroh-mdns")]
     nearby: Mutex<HashMap<KeyId, NearbyPeer>>,
@@ -719,22 +725,23 @@ impl Shared {
         }
     }
 
-    fn deliver(&self, from: KeyId, frame: &[u8]) {
+    fn deliver(&self, from: KeyId, frame: &[u8]) -> Delivery {
         let Some((&n, rest)) = frame.split_first() else {
-            return;
+            lock(&self.stats).dropped_in += 1;
+            return Delivery::Rejected;
         };
         let n = n as usize;
         if n == 0 || n > MAX_CHANNEL || rest.len() < n {
             lock(&self.stats).dropped_in += 1;
-            return;
+            return Delivery::Rejected;
         }
         let Ok(name) = std::str::from_utf8(&rest[..n]) else {
             lock(&self.stats).dropped_in += 1;
-            return;
+            return Delivery::Rejected;
         };
         if !self.may_use(name, &from) {
             lock(&self.stats).channel_refused += 1;
-            return;
+            return Delivery::Rejected;
         }
         let ok = lock(&self.channels).get(name).is_some_and(|tx| {
             tx.try_send(Received::Frame {
@@ -747,8 +754,29 @@ impl Shared {
         if ok {
             st.frames_in += 1;
             self.wake.notify();
+            Delivery::Accepted
         } else {
             st.dropped_in += 1;
+            Delivery::Retry
+        }
+    }
+
+    fn ackable(&self, from: KeyId, epoch: u64, seq: u64, frame: &[u8]) -> bool {
+        // Overlapping connections can replay the same head. Enqueue and commit under one lock.
+        let mut seen = lock(&self.last_seq_in);
+        if seen
+            .get(&from)
+            .is_some_and(|&(e, s)| e == epoch && seq <= s)
+        {
+            return true;
+        }
+        match self.deliver(from, frame) {
+            Delivery::Retry => false,
+            // Malformed or forbidden heads are counted and retired so they cannot block the FIFO.
+            Delivery::Accepted | Delivery::Rejected => {
+                seen.insert(from, (epoch, seq));
+                true
+            }
         }
     }
 
@@ -1694,7 +1722,7 @@ async fn run_conn(conn: Connection, dial: Option<DialGuard>, shared: Arc<Shared>
     };
     let sh = shared.clone();
     let reader = async move {
-        while let Some(f) = read_frame(&mut recv, MAX_WIRE_FRAME + CTRL_HEADER_LEN).await {
+        'read: while let Some(f) = read_frame(&mut recv, MAX_WIRE_FRAME + CTRL_HEADER_LEN).await {
             if f.first() == Some(&CTRL_PREFIX) {
                 if f.len() >= CTRL_HEADER_LEN {
                     let tag = f[1];
@@ -1703,22 +1731,15 @@ async fn run_conn(conn: Connection, dial: Option<DialGuard>, shared: Arc<Shared>
                     match tag {
                         CTRL_SEQ_FRAME => {
                             let inner = &f[CTRL_HEADER_LEN..];
-                            let duplicate = {
-                                let mut seen = lock(&sh.last_seq_in);
-                                match seen.get(&k).copied() {
-                                    Some((prev_epoch, prev_seq))
-                                        if prev_epoch == epoch && seq <= prev_seq =>
-                                    {
-                                        true
-                                    }
-                                    _ => {
-                                        seen.insert(k, (epoch, seq));
-                                        false
-                                    }
-                                }
-                            };
-                            if !duplicate {
-                                sh.deliver(k, inner);
+                            // Give a draining inbox a short grace period. Then keep reading other
+                            // traffic without an ACK: the sender's ACK_TIMEOUT forces replay.
+                            let mut delays = [10, 40, 160].into_iter();
+                            while !sh.ackable(k, epoch, seq, inner) {
+                                let Some(ms) = delays.next() else {
+                                    continue 'read;
+                                };
+                                // wait: the live channel consumer needs time to free a slot.
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
                             }
                             #[cfg(test)]
                             if sh
@@ -2793,7 +2814,6 @@ mod tests {
         node.shared
             .deliver(from, &encode("other", b"nobody listens"));
         node.shared.deliver(from, &[200, b'c']);
-        node.shared.deliver(from, &[]);
         let got: Vec<Received> = std::iter::from_fn(|| ch.try_recv())
             .filter(|r| matches!(r, Received::Frame { .. }))
             .collect();
@@ -2805,6 +2825,9 @@ mod tests {
             }]
         );
         assert_eq!(node.stats().dropped_in, 2, "{:?}", node.stats());
+        // A sequenced frame can also carry an empty, invalid channel frame.
+        node.shared.deliver(from, &[]);
+        assert_eq!(node.stats().dropped_in, 3);
         // Too large for any transport: refused before it is queued.
         assert_eq!(
             ch.send(&Route::Peer(from), vec![0; MAX_SEALED_BYTES + 1]),
@@ -3326,6 +3349,8 @@ mod tests {
             lock(&a.shared.pending).is_empty(&id_b.key()),
             "outbox must be empty after receiver AckHead confirms all frames"
         );
+        assert!(a.stats().dials >= 2, "the lost ACK forced replay");
+        assert_eq!(b.stats().frames_in, 3);
     }
 
     fn wait_for_dial(a: &IrohNode, what: &str, ready: impl Fn() -> bool) {
@@ -3341,10 +3366,11 @@ mod tests {
         }
     }
 
-    fn paused_dial() -> (IrohNode, IrohNode, tokio::sync::oneshot::Sender<()>) {
+    fn loopback_pair(channel_queue: usize) -> (IrohNode, IrohNode) {
         let id_a = Identity::from_seed(&[81; 32]);
         let id_b = Identity::from_seed(&[82; 32]);
         let opts = IrohOptions {
+            channel_queue,
             relays: Relays::Off,
             bind: Some("127.0.0.1:0".parse().unwrap()),
             lan_discovery: false,
@@ -3364,9 +3390,142 @@ mod tests {
         }
         a.allow(id_b.key());
         b.allow(id_a.key());
+        a.add_addr(b.key(), b.addr().unwrap());
+        (a, b)
+    }
+
+    fn queue_frames(a: &IrohNode, b: &IrohNode, frames: &[Vec<u8>]) -> (u64, u64) {
+        let mut q = lock(&a.shared.pending);
+        for frame in frames {
+            q.push(b.key(), frame.clone()).unwrap();
+        }
+        let head = (q.peer_epoch(&b.key()), q.peek_head(&b.key()).unwrap().0);
+        drop(q);
+        a.shared.resume_pending(b.key(), &a.cmd);
+        head
+    }
+
+    fn next_frame(ch: &IrohChannel, sender: KeyId) -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let ev = ch.inbox.recv_timeout(deadline - Instant::now()).unwrap();
+            if let Received::Frame { from, bytes } = ev {
+                assert_eq!(from, sender);
+                return bytes;
+            }
+        }
+    }
+
+    #[test]
+    fn full_inbox_keeps_the_unaccepted_head_for_reconnect() {
+        let (a, b) = loopback_pair(1);
+        let room = b.channel("room").unwrap();
+        // Consume both link events so the first frame owns the only slot.
+        assert_eq!(room.inbox.try_recv(), Ok(Received::Link(LinkEvent::Up)));
+        a.keep(b.key());
+        assert_eq!(
+            room.inbox.recv_timeout(Duration::from_secs(10)),
+            Ok(Received::Link(LinkEvent::PeerUp(a.key())))
+        );
+        wait_for_dial(&a, "connect", || a.connected(&b.key()));
+        let second = encode("room", b"second");
+        let first = queue_frames(&a, &b, &[encode("room", b"first"), second.clone()]);
+        wait_for_dial(&b, "second hit the full inbox", || b.stats().dropped_in > 0);
+
+        // Complete a round trip on the same connection before checking the blocked head.
+        let reverse = a.channel("reverse").unwrap();
+        assert_eq!(reverse.inbox.try_recv(), Ok(Received::Link(LinkEvent::Up)));
+        queue_frames(&b, &a, &[encode("reverse", b"reply")]);
+        assert_eq!(next_frame(&reverse, b.key()), b"reply");
+        wait_for_dial(&b, "reverse ACK", || {
+            lock(&b.shared.pending).is_empty(&a.key())
+        });
+        assert_eq!(a.stats().dials, 1);
+        assert_eq!(
+            lock(&a.shared.pending).peek(&b.key()),
+            Some(second.as_slice())
+        );
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&first));
+
+        // Keep the inbox full until the original stream can no longer deliver.
+        a.drop_peer(&b.key());
+        wait_for_dial(&a, "redial with the second frame pending", || {
+            a.stats().dials >= 2
+        });
+        assert_eq!(
+            lock(&a.shared.pending).peek(&b.key()),
+            Some(second.as_slice())
+        );
+        assert_eq!(next_frame(&room, a.key()), b"first");
+        assert_eq!(next_frame(&room, a.key()), b"second");
+        wait_for_dial(&a, "second ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(b.stats().frames_in, 2);
+    }
+
+    #[test]
+    fn available_inbox_accepts_and_acks_the_head() {
+        let (a, b) = loopback_pair(8);
+        let room = b.channel("room").unwrap();
+        let head = queue_frames(&a, &b, &[encode("room", b"ready")]);
+        wait_for_dial(&a, "head ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(next_frame(&room, a.key()), b"ready");
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&head));
+        assert_eq!(b.stats().frames_in, 1);
+        assert_eq!(b.stats().dropped_in, 0);
+    }
+
+    #[test]
+    fn unopened_inbox_recovers_without_a_new_send() {
+        let (a, b) = loopback_pair(8);
+        let head = queue_frames(&a, &b, &[encode("late", b"waiting")]);
+        wait_for_dial(&b, "channel absent", || b.stats().dropped_in > 0);
+        assert!(!lock(&b.shared.last_seq_in).contains_key(&a.key()));
+        let late = b.channel("late").unwrap();
+        assert_eq!(next_frame(&late, a.key()), b"waiting");
+        wait_for_dial(&a, "head ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&head));
+        assert_eq!(b.stats().frames_in, 1);
+    }
+
+    #[test]
+    fn rejected_heads_never_reach_a_channel_or_block_the_next_frame() {
+        let (a, b) = loopback_pair(8);
+        let room = b.channel("room").unwrap();
+        let private = b.channel("private").unwrap();
+        b.restrict("private", []);
+        queue_frames(
+            &a,
+            &b,
+            &[
+                vec![],
+                vec![1, 0xff],
+                encode("private", b"denied"),
+                encode("room", b"allowed"),
+            ],
+        );
+        wait_for_dial(&a, "valid head ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(next_frame(&room, a.key()), b"allowed");
+        assert!(!private
+            .inbox
+            .try_iter()
+            .any(|ev| matches!(ev, Received::Frame { .. })));
+        assert_eq!(b.stats().frames_in, 1);
+        assert_eq!(b.stats().dropped_in, 2);
+        assert_eq!(b.stats().channel_refused, 1);
+    }
+
+    fn paused_dial() -> (IrohNode, IrohNode, tokio::sync::oneshot::Sender<()>) {
+        let (a, b) = loopback_pair(IrohOptions::default().channel_queue);
         let (resume, gate) = tokio::sync::oneshot::channel();
         *lock(&a.shared.setup_gate) = Some(gate);
-        a.add_addr(b.key(), b.addr().unwrap());
         a.keep(b.key());
         wait_for_dial(&a, "never reached setup", || {
             lock(&a.shared.setup_gate).is_none()
