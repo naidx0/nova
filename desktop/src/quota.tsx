@@ -142,6 +142,16 @@ function railAccount(a: Data) {
 // Reserve zero for exhausted plans, even when less than one percent remains.
 const railLeft = (w: Data) => w.used_pct > 99 ? Math.max(0, 100 - w.used_pct) : Math.round(leftOf(w));
 const railPercent = (left: number) => left > 0 && left < 1 ? "<1" : left;
+/** The least left of any plan, as the rail counts it, with whose plan it is; none while no plan reports a limit. */
+export function lowestLeft(limits: Data[]) {
+  let low: { left: number; text: string; provider: string } | undefined;
+  for (const a of limits)
+    for (const w of railAccount(a).windows) {
+      const left = railLeft(w);
+      if (!low || left < low.left) low = { left, text: String(railPercent(left)), provider: a.provider };
+    }
+  return low;
+}
 function describe(accounts: Data[], percent: (w: Data) => number | string = w => Math.round(leftOf(w))) {
   return (
     accounts
