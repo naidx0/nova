@@ -180,10 +180,15 @@ test("the rail's badge and the profile menu wear the profile, and Edit profile o
 
 test("Profile offers Purple and Black for the pixel portrait and defaults to Purple", () => {
   for (const portrait of [undefined, "purple", "black"] as const) {
+    const active = portrait ?? "purple";
     const form = renderToStaticMarkup(<pages.ProfileFields profile={{ portrait }} save={() => {}} />);
     assert.match(form, /role="group" aria-label="Pixel portrait"/);
-    assert.ok(form.includes(`aria-pressed="${portrait !== "black"}">Purple</button>`));
-    assert.ok(form.includes(`aria-pressed="${portrait === "black"}">Black</button>`));
+    // Art style buttons preview the active color; Color segments select the palette independently.
+    assert.match(form, new RegExp(`aria-pressed="true"><svg class="avatar" data-art="planet" data-portrait="${active}"[^]*?</svg>Planet</button>`));
+    for (const color of ["Purple", "Black", "Azure", "Mint"]) {
+      const selected = active === color.toLowerCase();
+      assert.match(form, new RegExp(`aria-pressed="${selected}">${color}</button>`));
+    }
   }
 });
 

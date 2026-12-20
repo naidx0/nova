@@ -25,7 +25,7 @@ pub use defaults::{V2ModelDefaults, V2ModelPick};
 pub use mesh::{V2MeshMachine, V2MeshProject, V2MeshThread, V2MeshThreads};
 pub use stations::{
     V2FleetMachine, V2FleetRun, V2FleetSnapshot, V2GithubNote, V2GithubPr, V2GithubSnapshot,
-    V2MemorySnapshot, V2UsageSnapshot,
+    V2MemorySnapshot, V2Run, V2RunsSnapshot, V2UsageSnapshot,
 };
 
 /// Fallback routing label for PR work actions when no Pilot is installed in the customer's store.

@@ -1,20 +1,13 @@
-import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Hash, ChevronDown } from "./icons";
-import { effortLabel, label, removedProvider, rpc, visibleProviders, type Data, type Model, type Pilot, type Provider } from "./api";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { label, type Data } from "./api";
 import { loop } from "./motion";
 import bots from "./bots.json";
-// What the app shell draws before any page opens: page names, faces and a Pilot's model menu.
-// The menu itself draws only once it is opened, so it loads with the model picker (picker.tsx) after the first paint.
-const ModelPicker = lazy(() => import("./picker").then((m) => ({ default: m.ModelPicker })));
-export const center = ["Control", "Machines", "Usage", "PRs", "Memory & Audit"];
-export const customize = ["Connectors", "Plugins", "Skills", "Routines"];
-export const pages = [
-  "Activity",
-  "Pilots",
-  "Artifacts",
-  ...center,
-  ...customize,
-];
+import { marks, watchMarks } from "./roster_base";
+export {
+  center, customize, pages, rank, loadScore, useScore, SEARCH_FROM, pilotPlaceholder, pilotFolderName,
+  assignedProvider, pilotProviders, syncMarks, ChannelTile, modelChoice, modelLabel, effortName, modelOf,
+  usePilotChoice, PilotModel,
+} from "./roster_base";
 
 // Presets keep the job short enough to fit on a card.
 export const roles: { name: string; seat: string; role: string }[] = bots.roles;
@@ -205,15 +198,6 @@ function useMood(svg: React.RefObject<SVGSVGElement | null>, id: string, mood: M
   }, [id, mood]);
 }
 
-// A Pilot's mark. Its live mood comes from syncPilots unless `state` names one.
-// Happy eyes are arcs; every other mood draws pills (eyesOf).
-const marks = new Map<string, Data>();
-export function syncMarks(pilots: Pilot[]) {
-  marks.clear();
-  for (const p of pilots) if ((p as Data).mark) marks.set(p.id, (p as Data).mark);
-  watchers.forEach((f) => f());
-}
-
 export function profilePatch(pilot: Data, permission: string, mark?: Data) {
   const patch: Data = {};
   // Reapplying full autonomy also clears custom tool limits.
@@ -262,8 +246,10 @@ export function PilotLook({ id, mark, change }: { id: string; mark?: Data; chang
   );
 }
 
+// A Pilot's mark. Its live mood comes from syncPilots unless `state` names one.
+// Happy eyes are arcs; every other mood draws pills (eyesOf).
 export function Bot({ id, state, size, mark }: { id: string; state?: string; size?: number; mark?: Data }) {
-  const saved = useSyncExternalStore(watch, () => marks.get(id), () => marks.get(id));
+  const saved = useSyncExternalStore(watchMarks, () => marks.get(id), () => marks.get(id));
   const live = useSyncExternalStore(watch, () => moodFor(id), () => moodFor(id));
   const mood = state === undefined ? live : moodOf(state);
   const svg = useRef<SVGSVGElement>(null);
@@ -304,164 +290,5 @@ export function Bot({ id, state, size, mark }: { id: string; state?: string; siz
       </g>
       {mood === "waiting" && <circle className="botCue" cx="88" cy="12" r="7" />}
     </svg>
-  );
-}
-
-export function modelChoice(model: Model, effort?: string) {
-  return {
-    model: model.id,
-    effort: effort && model.efforts.includes(effort) ? effort : model.recommended,
-  };
-}
-
-export const modelLabel = (m?: Model) =>
-  (m?.label || m?.name || m?.id || "").replace(/ \(default\)$/i, "");
-
-export const effortName = (levels: string[], effort: string) =>
-  levels.includes(effort) ? effortLabel(effort) : "Default";
-
-// cmdk's command score. cmdk loads the first time a list offers search, never
-// with the launch chunk; useScore re-renders the list once it is in.
-let score: ((text: string, query: string, aliases?: string[]) => number) | undefined;
-let scoring: Promise<void> | undefined;
-export const loadScore = () => (scoring ??= import("cmdk").then((m) => void (score = m.defaultFilter)));
-export function useScore(on: boolean) {
-  const [, ready] = useState(!!score);
-  useEffect(() => {
-    if (!on || score) return;
-    let live = true;
-    void loadScore().then(() => live && ready(true));
-    return () => void (live = false);
-  }, [on]);
-}
-
-// Items ranked by cmdk's command score for a query, best first: letters in
-// order, word starts and the item's other words (an id, a role) count. An empty
-// query, or one typed before cmdk is in, keeps the list's own order.
-export function rank<T>(items: T[], query: string, words: (item: T) => string[]): T[] {
-  const q = query.trim();
-  if (!q || !score) return items;
-  const by = score;
-  return items
-    .map((item) => {
-      const [text, ...aliases] = words(item);
-      return { item, score: by(text, q, aliases) };
-    })
-    .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .map((r) => r.item);
-}
-
-// A list longer than this gets a search field, ranked as cmdk ranks.
-export const SEARCH_FROM = 7;
-
-// The model a Pilot runs: its stored id, else the provider's default.
-export function modelOf(provider: Provider | undefined, id?: string) {
-  const models = provider?.models || [];
-  return models.find((m) => m.id === (id || "default")) || (!id ? models[0] : undefined);
-}
-
-// A Pilot's direct message works in one folder: the one chosen for it (on its page, or sent with a message), else Nova
-// Workspace. Its composer says which, so a folder is never assumed and then dropped.
-export function pilotPlaceholder(name: string, folder?: string | null) {
-  return "Message " + name + " in " + pilotFolderName(folder);
-}
-export const pilotFolderName = (folder?: string | null) => folder?.split(/[\\/]/).filter(Boolean).at(-1) || "Nova Workspace";
-
-// A removed assignment opens the list of alternatives, never its effort controls.
-export function assignedProvider(providers: Provider[], agent: string, hidden?: string[]) {
-  return hidden?.includes(removedProvider(agent)) ? undefined : providers.find(p => p.id === agent);
-}
-
-export function pilotProviders(providers: Provider[], machines: Data[], hidden?: string[]) {
-  const local = machines.find(m => m.this)?.providers || [];
-  return visibleProviders(providers, hidden).filter(p => p.models.length && local.some((cli: Data) => cli.id === p.id));
-}
-
-// The slider follows the last pick immediately. Write one draft at a time and keep
-// showing the latest choice until the refreshed Pilot confirms it.
-export function usePilotChoice(pilot: Pilot, provider: Provider | undefined, refresh: () => void) {
-  type Choice = { provider: Provider; model: string; effort?: string };
-  const [pending, setPending] = useState<Choice>();
-  const [saving, setSaving] = useState(false);
-  const latest = useRef<Choice>(undefined);
-  useEffect(() => {
-    if (!saving && pending && pending.provider.id === pilot.agent && pending.model === pilot.model &&
-        (pending.effort || "") === (pilot.effort || "")) setPending(undefined);
-  }, [saving, pending, pilot]);
-
-  async function change(choice: Omit<Choice, "provider">, p: Provider) {
-    const busy = !!latest.current;
-    latest.current = { ...choice, provider: p };
-    setPending(latest.current);
-    if (busy) return;
-    setSaving(true);
-    try {
-      while (latest.current) {
-        const next: Choice = latest.current;
-        const draft = { ...pilot, agent: next.provider.id, model: next.model, effort: next.effort };
-        await rpc("pilot", { id: pilot.id, draft });
-        if (latest.current === next) latest.current = undefined;
-      }
-    } catch (err) {
-      latest.current = undefined;
-      setPending(undefined);
-      throw err;
-    } finally {
-      setSaving(false);
-      refresh();
-    }
-  }
-  return { ...(pending || { provider, model: pilot.model, effort: pilot.effort }), saving, change };
-}
-
-export function PilotModel({ pilot, provider, providers, refresh, open, show }: {
-  pilot: Pilot;
-  provider?: Provider;
-  providers: Provider[];
-  refresh: () => void;
-  open: boolean;
-  show: (on: boolean) => void;
-}) {
-  const pick = usePilotChoice(pilot, provider, refresh);
-  const current = modelOf(pick.provider, pick.model);
-  const levels = current?.efforts || [];
-  const level = pick.effort && levels.includes(pick.effort) ? pick.effort : current?.recommended || levels[0];
-  return (
-    <>
-      <button
-        className="model"
-        title={pilot.name + "’s model and effort"}
-        disabled={!providers.length}
-        aria-expanded={open}
-        data-trigger
-        onClick={() => show(!open)}
-      >
-        <b className="truncate">{pick.provider ? modelLabel(current) || pilot.model || pick.provider.name : "Select model"}</b>
-        {level && <span className="meLevel">{effortName(levels, level)}</span>}
-        <ChevronDown />
-      </button>
-      {open && (
-        <Suspense fallback={null}>
-          <ModelPicker
-            provider={pick.provider}
-            providers={providers}
-            model={current}
-            effort={level || ""}
-            close={() => show(false)}
-            selectModel={(p, m, e) => pick.change(modelChoice(m, e), p)}
-          />
-        </Suspense>
-      )}
-    </>
-  );
-}
-
-// A channel's mark: a # on a quiet square, Round 18's 28 px row tile.
-export function ChannelTile() {
-  return (
-    <span className="chTile" aria-hidden>
-      <Hash />
-    </span>
   );
 }

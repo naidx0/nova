@@ -1431,3 +1431,428 @@ button.connectCopy {
 .serverStatus[data-tone="busy"]::before {
   display: none;
 }
+
+/* ---------- Control: what runs where, the summary line and the timeline ---------- */
+/* One line of counts with their glyphs, never tiles: it is the timeline's legend. */
+.tlSum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-16);
+  margin: 0 0 var(--space-12) calc(-1 * var(--space-8));
+}
+.tlSum > * {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 28px;
+  padding: 0 var(--space-8);
+  font-size: var(--f13);
+  font-weight: 400;
+  color: var(--t2);
+}
+.tlSum b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.tlSum .needs,
+.tlSum .needs b,
+.tlSum .needs svg {
+  color: var(--plan);
+}
+.tlSum svg {
+  width: 14px;
+  height: 14px;
+}
+.tlSum .quotaBar {
+  width: 40px;
+  --quota: var(--u0);
+}
+/* The legend's swatches are the timeline's own bars, held still. */
+.tlSwatch {
+  position: relative;
+  display: inline-block;
+  width: 18px;
+  height: 6px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+/* The timeline: a flat card, a lane per computer, space between blocks and no lines. */
+.tl {
+  --tl-machine: 148px;
+  --tl-project: 108px;
+  --tl-left: calc(var(--tl-machine) + var(--tl-project));
+  padding: var(--space-8) var(--space-16) var(--space-12);
+  border-radius: var(--r-xs);
+  background: var(--s1);
+}
+.tlHead {
+  display: grid;
+  grid-template-columns: var(--tl-left) 1fr;
+  align-items: center;
+  height: 36px;
+}
+.tlHead .segs {
+  justify-self: start;
+  background: var(--s2);
+}
+:root .tlHead .segs button {
+  min-height: 24px;
+  font-size: var(--f12);
+}
+.tlAxis {
+  position: relative;
+  height: 100%;
+}
+.tlAxis > span {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--x) * 100%);
+  transform: translate(-50%, -50%);
+  font-size: var(--f11);
+  color: var(--t3);
+  white-space: nowrap;
+}
+.tlAxis > .tlNowLabel {
+  padding: 0 var(--space-4);
+  border-radius: 2px;
+  background: var(--t1);
+  color: var(--bg);
+  font-weight: 500;
+  line-height: 18px;
+}
+.tlBody {
+  position: relative;
+}
+/* What lies ahead of now is a shade deeper, and the still line at now splits it from what happened. */
+.tlBody::before,
+.tlNow {
+  content: "";
+  position: absolute;
+  top: calc(-1 * var(--space-4));
+  bottom: 0;
+  left: calc(var(--tl-left) + (100% - var(--tl-left)) * var(--now));
+  pointer-events: none;
+}
+.tlBody::before {
+  right: 0;
+  background: color-mix(in srgb, var(--t1) 3%, transparent);
+}
+.tlNow {
+  width: 1px;
+  background: var(--t1);
+  z-index: 2;
+}
+.tlLane {
+  display: grid;
+  grid-template-columns: var(--tl-machine) 1fr;
+  padding-block: var(--space-6);
+}
+.tlLane + .tlLane {
+  margin-top: var(--space-6);
+}
+.tlMachine {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 0 var(--space-8);
+  align-content: start;
+  min-width: 0;
+  padding-right: var(--space-8);
+}
+.tlMachine > svg {
+  margin-top: 2px;
+  color: var(--t2);
+}
+.tlMachine b {
+  font-weight: 500;
+  color: var(--t1);
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tlMachine small {
+  grid-column: 2;
+  font-size: var(--f12);
+  line-height: 16px;
+  color: var(--t3);
+}
+.tlMachine .needs {
+  color: var(--plan);
+  white-space: nowrap;
+}
+/* A thread's row: its project's mark and name on a block's first row, its title above its turns' bars. */
+.tlRow {
+  display: grid;
+  grid-template-columns: var(--tl-project) 1fr;
+  height: 26px;
+}
+.tlRows > :is([data-head], .tlBlock):not(:first-child) {
+  margin-top: var(--space-8);
+}
+.tlProject {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  height: 16px;
+  padding-right: var(--space-8);
+  font-size: var(--f12);
+  font-weight: 450;
+  color: var(--t2);
+  white-space: nowrap;
+}
+.tlProject > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tlRow .projectMark {
+  width: 12px;
+  height: 12px;
+}
+.tlTrack {
+  position: relative;
+  min-width: 0;
+}
+:root .tlLabel {
+  position: absolute;
+  top: 0;
+  left: calc(var(--x) * 100%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  /* A title stops short of now, so the line at now stays clear. */
+  max-width: calc((var(--now) - var(--x)) * 100% - var(--space-6));
+  min-height: 0;
+  height: 16px;
+  padding: 0 2px 0 0;
+  border-radius: 2px;
+  background: none;
+  font-size: var(--f12);
+  font-weight: 400;
+  color: var(--t2);
+  white-space: nowrap;
+}
+:root .tlLabel:not(:disabled):hover,
+.tlLabel:focus-visible,
+.tlLabel:is([data-state="Running"], [data-state="Needs you"]) {
+  background: none;
+  color: var(--t1);
+}
+.tlLabel > span:not(.tlPanel) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tlLabel > svg:last-child {
+  width: 12px;
+  height: 12px;
+}
+.tlLabel .bot {
+  width: 12px;
+  height: 12px;
+}
+/* A turn: a thin bar with 2 px corners. Done is a quiet solid fill; failed ends on a red edge; scheduled is a dashed
+   ghost; running is the app's grain (theme.css --dots), its ink drifting toward now. */
+.tlBar {
+  position: absolute;
+  top: 18px;
+  left: calc(var(--x) * 100%);
+  width: max(2px, calc(var(--w) * 100%));
+  height: 6px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--t1) 18%, transparent);
+}
+.tlBar[data-s="failed"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  background: var(--del-text);
+}
+.tlBar[data-s="scheduled"],
+.tlSwatch[data-s="scheduled"] {
+  width: 16px;
+  border: 1px dashed color-mix(in srgb, var(--t3) 70%, transparent);
+  background: color-mix(in srgb, var(--t1) 3%, transparent);
+}
+.tlSwatch[data-s="scheduled"] {
+  width: 18px;
+}
+.tlBar[data-s="running"],
+.tlSwatch[data-s="running"] {
+  background: color-mix(in srgb, var(--t1) 6%, transparent);
+}
+.tlBar > i,
+.tlSwatch[data-s="running"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  mask-image: var(--dots);
+  mask-size: calc(3 * var(--cell)) calc(3 * var(--cell));
+  background: color-mix(in srgb, var(--t1) 62%, transparent);
+}
+.tlBar > i::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 -24px;
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--s1) 55%, transparent) 0,
+    transparent 12px, color-mix(in srgb, var(--s1) 55%, transparent) 24px);
+}
+.tlBar[data-drift] > i::before {
+  will-change: transform;
+  animation: tlDrift var(--t-loop) var(--linear) infinite;
+}
+/* Low power: the shared 20 fps grid, as the shimmer steps. */
+:root[data-motion="low"] .tlBar[data-drift] > i::before {
+  animation-timing-function: steps(48);
+}
+@keyframes tlDrift {
+  to {
+    transform: translateX(24px);
+  }
+}
+/* A person needed: a still violet tick at that minute and a violet wash on to now; answered, the tick goes quiet. */
+.tlWash {
+  position: absolute;
+  top: 18px;
+  left: calc(var(--x) * 100%);
+  width: calc(var(--w) * 100%);
+  height: 6px;
+  border-radius: 0 2px 2px 0;
+  background: var(--planw);
+}
+.tlTick {
+  position: absolute;
+  top: 15px;
+  left: calc(var(--x) * 100%);
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--t3);
+  z-index: 1;
+}
+.tlTick[data-open] {
+  background: var(--plan);
+}
+/* A row's story on hover or focus: the floating panel holds the provider, the times and how it went. */
+.tlPanel {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  left: 0;
+  z-index: 6;
+  display: none;
+  gap: 2px;
+  width: 280px;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--line2);
+  border-radius: var(--r-card);
+  background: var(--pop);
+  box-shadow: var(--pop-shadow);
+  font-size: var(--f12);
+  color: var(--t2);
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+}
+.tlLabel:is(:hover, :focus-visible) {
+  z-index: 5;
+}
+.tlLabel:is(:hover, :focus-visible) > .tlPanel {
+  display: grid;
+}
+.tlPanel b {
+  font-size: var(--f13);
+  font-weight: 550;
+  color: var(--t1);
+}
+.tlPanel small {
+  color: var(--t3);
+}
+.tlPanelState {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin-top: var(--space-6);
+}
+.tlPanelState > span {
+  color: var(--t3);
+}
+.tlPanelState[data-s="failed"] {
+  color: var(--del-text);
+}
+.tlPanelState[data-s="asking"] {
+  color: var(--plan);
+}
+:root .tlMore button,
+:root .tlBlock .tlLabel {
+  min-height: 0;
+  height: 18px;
+  gap: var(--space-4);
+  padding: 0 var(--space-4);
+  font-size: var(--f12);
+  font-weight: 450;
+  color: var(--t3);
+}
+.tlMore {
+  height: 22px;
+}
+.tlMore > button {
+  justify-self: start;
+}
+.tlMore svg {
+  width: 12px;
+  height: 12px;
+}
+/* The lists under it: what needs the person and what runs now, side by side where there is room. */
+.tlLists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 0 var(--space-16);
+  margin-top: var(--space-16);
+}
+.tlLists > section {
+  min-width: 0;
+}
+.tlLists h3 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  margin: var(--space-12) 0 0;
+}
+.tlLists h3 > span {
+  font-weight: 400;
+  color: var(--t3);
+}
+.tlLists h3 > .needs {
+  color: var(--plan);
+}
+.tlLists .group {
+  margin-top: var(--space-8);
+}
+.tlWhere {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.tlWhere > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tlWhere > span:last-child {
+  flex: none;
+}
+.tlWhere .projectMark {
+  width: 12px;
+  height: 12px;
+}
+.tlLive > .projectMark {
+  width: 16px;
+  height: 16px;
+}

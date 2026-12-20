@@ -17,6 +17,19 @@ const marks = { script: "nova:script", interactive: "nova:interactive", commit: 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const world = realpathSync(mkdtempSync(join(tmpdir(), "first-frame-")));
 const executablePath = createRequire(import.meta.url)("electron") as string;
+test("Pilot artwork ships outside the launch module", () => {
+  const assets = join(world, "assets");
+  const scripts = readdirSync(assets).filter(f => f.endsWith(".js")).map(f => readFileSync(join(assets, f), "utf8"));
+  const launch = scripts.find(js => js.includes("What should we build?"));
+  assert.ok(launch);
+  const { shapes } = JSON.parse(readFileSync(join(desktop, "src/bots.json"), "utf8"));
+  assert.ok(shapes.length);
+  for (const shape of shapes) {
+    assert.ok(scripts.some(js => js.includes(shape.d)), shape.id);
+    assert.equal(launch.includes(shape.d), false, shape.id);
+  }
+});
+
 before(async () => {
   await build({ root: desktop, build: { outDir: world, emptyOutDir: false }, logLevel: "error" });
   // Hold the actual app module, independently of the engine replies. Only the built shell can respond.
@@ -147,7 +160,7 @@ before(async () => {
           throw Error("Mac offline");
         }
       }
-      if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
+      if (op === "detail" && global.pilot && args.thread === "9") return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
       if (op === "models_refresh") {
         global.refreshed = args.providers;
         if (global.slowCatalog) await new Promise((_, reject) => global.failCatalog = () => {
@@ -872,27 +885,60 @@ async function hideDefault(t: TestContext) {
   return { app, page, model, settings };
 }
 
-test("Pilot DM input gives a short draft extra room and grows above the controls with an image", async t => {
+test("Pilot DM drafts match the thread composer and grow below an attached image", async t => {
   const { app, page, box, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1600, height: 680 });
   await commit();
   await app.evaluate(() => {
     const engine = globalThis as any;
     engine.pilot = { id: "scout", name: "Scout", role: "Reviews changes", agent: "claude", model: "one" };
-    engine.startEngine();
+    engine.startEngine([{ id: "1", title: "Review", workspace: "Studio", status: "Idle" }]);
   });
-  await page.getByTitle("Workspace", { exact: true }).click();
-  await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
-  await page.locator(".profile").waitFor();
-  await attachPicture({ page, box });
-  for (const width of [1024, 1440]) {
-    await page.setViewportSize({ width, height: 680 });
+  // A short Pilot draft now shares the thread's one-line pill, including its responsive control row.
+  const measure = async (width: number) => {
+    await page.locator(".chat:not(.new)").evaluate((chat, w) => {
+      chat.style.boxSizing = "content-box";
+      chat.style.maxWidth = w + "px";
+    }, width);
     await box.fill("Review this");
-    const short = (await box.boundingBox())!;
-    assert.ok(short.height >= 36, `Pilot input at ${width} is only ${short.height}px tall`);
+    const short = await box.evaluate(el => {
+      const composer = el.closest(".composer")!;
+      const frame = composer.getBoundingClientRect();
+      const style = getComputedStyle(composer);
+      const controls = [...composer.querySelectorAll("textarea, .add, .model, .send")].map(item => {
+        const rect = item.getBoundingClientRect();
+        return [rect.top - frame.top, rect.height];
+      });
+      return { height: frame.height, controls, radius: style.borderRadius, fill: style.backgroundColor };
+    });
     await box.fill("Review this\nCheck spacing\nSuggest edits");
     const draft = (await box.boundingBox())!;
-    assert.ok(draft.height > short.height);
+    assert.ok(draft.height > short.controls[0][1]);
     assert.equal(await box.evaluate(el => el.scrollHeight), draft.height);
+    return { short, height: draft.height };
+  };
+  await page.locator(".threadLink").getByText("Review", { exact: true }).click();
+  const narrow = await measure(500);
+  const wide = await measure(620);
+  assert.equal(wide.short.height, 44);
+  assert.ok(narrow.short.height > wide.short.height);
+  await page.getByTitle("Workspace", { exact: true }).click();
+  // The model button occupies its space from the first DM render, even on the first visit to a Pilot.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector(".profile")) return;
+      observer.disconnect();
+      (window as any).modelAtOpen = !!document.querySelector(".composer .model");
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
+  await page.locator(".profile").waitFor();
+  assert.equal(await page.evaluate(() => (window as any).modelAtOpen), true);
+  await attachPicture({ page, box });
+  for (const [width, thread] of [[500, narrow], [620, wide]] as const) {
+    assert.deepEqual(await measure(width), thread);
+    const draft = (await box.boundingBox())!;
     const strip = (await page.locator(".draftImages").boundingBox())!;
     assert.ok(strip.y + strip.height <= draft.y);
   }

@@ -26,7 +26,7 @@ Nova Connect is **local-first, end-to-end sealed peer-to-peer compute and state 
 | **Device discovery** | `crates/seq-shell/src/peers/github_link.rs`, `crates/seq-id/` | Private GitHub Gist pointer with HTTP `ETag` / `If-Match` + `412` conflict retry; optional self-hosted `seq-idd` coordination registry (never stores data). |
 | **Relay modes** | `crates/seq-peer/src/iroh.rs`, `crates/seq-relay/` | `Relays::Public` (works anywhere out of the box), `Relays::Custom(vec!["https://..."])` (team/self-hosted `iroh-relay`), or `Relays::Off` (LAN + known endpoints only). |
 | **Memory & corpus sync** | `crates/seq-sync/`, `crates/seq-corpus-net/`, `crates/core/src/memlayers/oplog.rs` | Memory op-log syncs between a person's own computers; `auto_thread_backfill(false)` prevents linking a device from dumping read-only copies of every thread onto the other machine. |
-| **Machine capabilities** | `crates/seq-clis/src/capabilities.rs` | Cached 30 s probe publishing `installed_providers`, `acp_agents`, `known_repos`, `os`, `arch`, `ram_free_mb`. |
+| **Machine capabilities** | `crates/seq-clis/src/capabilities.rs` | Cached 30 s probe publishing `installed_providers`, `acp_agents`, `known_repos`, `os`, `arch`, `ram_free_mb`, `ram_total_mb`. |
 
 ---
 
