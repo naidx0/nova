@@ -209,8 +209,13 @@ const contrast = (a, b) => {
 /** Each quiet text token against each surface it sits on whose contrast is under `min`. */
 function lowContrast(theme, min) {
   const out = [];
-  for (const text of ["--t2", "--t3", "--quiet"])
-    for (const ground of ["--bg", "--bg2", "--s1", "--s2", "--sel", "--hov", "--card18", "--pop"]) {
+  const names = Object.keys(theme);
+  const inks = names.filter(k => /^--(t[2-9]|quiet)$/.test(k));
+  // s3 fills controls and tracks. Quiet text sits on the other neutral surfaces.
+  const surfaces = names.filter(k => /^--(bg[0-9]*|s[0-9]+|sel|hov|card[0-9]*|pop)$/.test(k) && k !== "--s3");
+  assert.ok(inks.length >= 3 && surfaces.length >= 8);
+  for (const text of inks)
+    for (const ground of surfaces) {
       const ratio = contrast(theme[text], theme[ground]);
       if (ratio < min) out.push(`${text} on ${ground} ${ratio.toFixed(2)}`);
     }
@@ -222,7 +227,7 @@ test("secondary, tertiary and muted text read clearly on every surface and row s
   assert.deepEqual(lowContrast(TOKENS.light, 5), [], "light");
   assert.deepEqual(lowContrast(TOKENS.dark, 5), [], "dark");
   // Negative control: the old tertiary text on a hovered card falls short.
-  assert.deepEqual(lowContrast({ ...TOKENS.light, "--t3": "#6e6e6e" }, 5).length > 0, true);
+  assert.ok(lowContrast({ ...TOKENS.light, "--t3": "#6e6e6e" }, 5).length > 0);
 });
 
 test("the dark ground is a deep obsidian that steps up by tone, never pure black", () => {
