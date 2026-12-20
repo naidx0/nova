@@ -1834,6 +1834,11 @@ fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
         .iter()
         .any(|m| !m.efforts.is_empty()));
     assert_eq!(got.effort_labels, reg.effort_labels);
+    let machine = here
+        .call(studio.key, "connect.models", json!({}), WAIT)
+        .unwrap();
+    assert_eq!(machine["providers"], json!(got.providers));
+    assert!(machine["current"].is_null());
     let wire = here
         .call(
             studio.key,

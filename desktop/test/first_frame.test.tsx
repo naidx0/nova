@@ -190,6 +190,7 @@ before(async () => {
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "owner_models") return global.ownerModels?.[args.thread] || null;
+      if (op === "machine_models") return global.machineModels?.[args.machine_key] || null;
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
@@ -1279,8 +1280,11 @@ async function remoteComposer(t: TestContext, fresh = false, git = false) {
     const speeds = [{ id: "fast", name: "Fast", desc: "Higher rate" }];
     engine.catalog = { configured: ["codex"], providers: [
       { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: ["high"], speeds }] },
-      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"], speeds }, { id: "three", name: "Three", efforts: ["high"], speeds }] },
     ], defaults: { efforts: {} } };
+    const host = { providers: [
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"], speeds }, { id: "three", name: "Three", efforts: ["high"], speeds }] },
+    ] };
+    engine.machineModels = { birch: host, pine: host };
     engine.detailGate = Promise.resolve();
     engine.startEngine([
       { id: "3", title: "Offline", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "pine", machine_name: "Pine" },
@@ -1560,6 +1564,13 @@ test("only a local picker can write a speed, including when a remote thread is o
     else {
       await page.locator(".threadLink").getByText(name, { exact: true }).click();
       await page.locator("header").getByText(name, { exact: true }).waitFor();
+    }
+    if (name === "Offline") {
+      // No live catalog means no model or speed controls for a remote thread.
+      await model.waitFor({ state: "hidden", timeout: 3000 });
+      assert.equal(await speed.count(), 0);
+      assert.deepEqual(await writes(), local);
+      continue;
     }
     await model.filter({ hasText: "Two" }).click({ timeout: 3000 });
     await page.locator(".picker .pickModel").waitFor({ timeout: 3000 });

@@ -14536,6 +14536,12 @@ mod tests {
         assert!(api.list_threads().unwrap().is_empty());
         assert_eq!(logs.requests("turn/start"), 0);
 
+        sol_cache(data.path());
+        let req = crate::v2_bridge::V2PromptRequest {
+            provider: Some("codex".into()),
+            model: "gpt-6.2-sol".into(),
+            ..req
+        };
         let tid = api.v2_send_prompt(req.clone()).unwrap();
         assert!(
             pump(&|| heard
