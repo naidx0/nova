@@ -355,11 +355,6 @@ export const threadPick = (seat?: Data, kept?: Data, fallback?: Data | null) =>
   kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
     ? fallback
     : { provider: seat.agent, model: seat.model, effort: seat.effort });
-// Why a send on another agent cannot go: a thread on another computer stays with its agent. On this computer the pick
-// is the answer, and the send hands the new agent the turns it missed with nothing to confirm.
-export function switchNote(from: string | undefined, to: string, computer?: string) {
-  if (computer && from && from !== to) return computer + " runs this thread on " + label(from) + ". Pick " + label(from) + " to send.";
-}
 // The providers a chosen computer offers: all of them on this computer, or when it has not said (`undefined`).
 // An explicitly advertised empty list (`[]`) offers none.
 export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
@@ -1029,31 +1024,25 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // The owner can offer a model this installation has never seen. A failed read still
   // permits an ordinary reply, which resolves on the owner without a model override.
   const ownerModels = useQuery<DesktopRpc["owner_models"][1]>(
-    copied && chosen?.online ? "owner_models" : "", { thread, machine_key: remoteKey },
+    remote && chosen?.online ? copied ? "owner_models" : "machine_models" : "",
+    { thread, machine_key: remoteKey },
     Number(popup === "Models"), identity,
   );
-  const hostModels = copied && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
+  const hostModels = remote && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
   const threadChoice = kept?.thread === thread ? kept?.pick : undefined;
   const defaults = copied ? threadPick(hostModels?.current ?? undefined, threadChoice) :
+    remote ? thread ? threadPick(hostModels?.current ?? seat, threadChoice) : pick :
     (lands === "thread" ? threadPick(seat, threadChoice, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
   // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
   const place = useRef({ key: "", visit: 0 });
   const here = page + "/" + thread;
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  // A controller can use a host's advertised providers without adding them here. A host that
-  // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
+  // Only the computer running the turn knows which models its CLIs currently offer.
   const choices = useMemo(() => {
-    // A synced conversation keeps its owner's seat, including models only that CLI knows.
-    if (copied) {
-      const host = hostModels?.providers?.find(p => p.id === hostModels.current?.agent);
-      return host?.models.length && host.id === current?.agent ? [{ ...host, plan: "" }] : [];
-    }
-    const list = remote
-      ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
-      : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
-    return list.filter(p => p.models.length);
-  }, [copied, hostModels, current?.agent, remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
+    if (remote) return (hostModels?.providers || []).filter(p => p.models.length).map(p => ({ ...p, plan: "" }));
+    return visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model).filter(p => p.models.length);
+  }, [remote, hostModels, providers, prefs.hidden, seat?.agent, seat?.model]);
   const preferred = choices.find((p) => p.id === defaults?.provider);
   // A follow-up may not silently send an existing conversation to a different provider.
   const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
@@ -1476,7 +1465,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           const why = payload.text || "The other computer could not finish this request.";
           setRefusals(prev => ({ ...prev, [id]: why }));
         }
-        queries.refresh(["home", "detail", "owner_models"], id);
+        queries.refresh(["home", "detail", "owner_models", "machine_models"], id);
       }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
@@ -1634,6 +1623,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : copied ? undefined
+    : !choices.length && !hostModels ? ownerModels.error || ownerModels.data === null
+      ? "Could not read models from " + hostName + ". Check its connection and Nova version."
+      : "Checking models on " + hostName + "…"
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
     : remoteStart && (origin || destination) && !hostFolder ? "Choose the computer again for this project."
@@ -1641,8 +1633,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
     : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
-  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || copied || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
-  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && !copied && models.error) || detail.error;
+  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || remote || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && !remote && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
@@ -1709,11 +1701,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         say("Choose this computer to send local images.");
         return;
       }
-      const away = lands === "thread" && coding && location && location !== "local"
-        ? (current as Data)?.machine_name || "Another computer"
-        : undefined;
-      const blocked = !copied && away && switchNote(seat?.agent, provider.id, away);
-      if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, bytes => {
@@ -1978,7 +1965,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const selectModel = (p: Provider, m: Model, e?: string) => {
     const effort =
       e ||
-      (!copied && models.data?.defaults.efforts[p.id + "/" + m.id]) ||
+      (!remote && models.data?.defaults.efforts[p.id + "/" + m.id]) ||
       m.recommended ||
       m.efforts[0] ||
       "";
@@ -3075,7 +3062,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {coding && (!copied || choices.length > 0) && (
+                    {coding && (!remote || choices.length > 0) && (
                       <button
                         className="model"
                         disabled={(!allHidden || remote) && !model && !needsPick}
