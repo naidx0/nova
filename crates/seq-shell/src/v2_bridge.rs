@@ -488,11 +488,11 @@ fn parse_pr_repo(url: &str) -> Option<String> {
     }
 }
 
-fn row_status(thread: &Thread, summary: Option<&RoomSummaryRow>, settled: bool) -> V2ThreadStatus {
+fn row_status(status: &str, summary: Option<&RoomSummaryRow>, settled: bool) -> V2ThreadStatus {
     if summary.is_some_and(|r| r.waiting_count > 0) {
         return V2ThreadStatus::NeedsYou;
     }
-    match thread.status.as_str() {
+    match status {
         "running" | "queued" => V2ThreadStatus::Working,
         "waiting" => V2ThreadStatus::Waiting,
         "failed" | "error" => V2ThreadStatus::Failed,
@@ -1207,6 +1207,7 @@ impl Api {
 
         let now = now_ms();
         let mut threads = Vec::new();
+        let channel = self.peers().ok().and_then(|p| p.env().cloned());
         for t in &snap.threads {
             if !coding_row(t) {
                 continue;
@@ -1217,13 +1218,18 @@ impl Api {
                 .get(&t.id)
                 .is_some_and(|m| m.settled_at.is_some())
                 || summary.is_some_and(|r| r.settled_at.is_some());
+            let owner = owners.get(&t.id);
+            let remote_status = owner
+                .filter(|o| o.confirmed)
+                .and_then(|_| channel.as_ref()?.live_status(t.id));
+            let state = remote_status.as_deref().unwrap_or(&t.status);
             let status = if continuing.contains(&t.id) {
                 V2ThreadStatus::Working
             } else {
-                row_status(t, summary, settled)
+                row_status(state, summary, settled)
             };
             // An approval changes the badge, but the underlying turn can still be stopped.
-            let live = ThreadStatus::parse(&t.status).is_some_and(ThreadStatus::is_working);
+            let live = ThreadStatus::parse(state).is_some_and(ThreadStatus::is_working);
             let started_at_ms = started.get(&t.id).copied();
             let elapsed_secs = if live {
                 elapsed_secs_since(now, started_at_ms.unwrap_or(t.updated_at))
@@ -1238,7 +1244,6 @@ impl Api {
                 .get(&t.id)
                 .map(String::as_str)
                 .filter(|k| !k.is_empty());
-            let owner = owners.get(&t.id);
             let target = match owner {
                 Some(o) if o.confirmed => o.key.as_deref(),
                 Some(_) => None,

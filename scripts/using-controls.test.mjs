@@ -51,7 +51,12 @@ test("the check fails on a control the app does not have (negative control)", ()
 test("the update guide names the buttons in the desktop update sheet", () => {
   const updates = read("docs/USING.md").match(/^## Updates\r?\n([\s\S]*?)(?=^## )/m);
   assert.ok(updates, "USING.md includes the update instructions");
-  const names = controls(updates[1]);
+  // The first paragraph now describes the manual check in Settings. Install buttons still belong to the sheet.
+  const [check, ...install] = updates[1].trim().split(/\r?\n\r?\n/);
+  const settings = controls(check);
+  assert.deepEqual(settings, ["Settings", "General", "Check for updates"]);
+  assert.deepEqual(missing(settings, read("desktop/src/pages.tsx")), []);
+  const names = controls(install.join("\n"));
   const sheet = read("desktop/src/update_sheet.tsx");
   assert.deepEqual(missing(names, sheet), []);
   assert.ok(names.includes("Update this computer"));

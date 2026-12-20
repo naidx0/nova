@@ -909,6 +909,7 @@ export type UpdateOffer = {
 };
 export type UpdateResume = { thread?: string; page?: string };
 export type UpdateBridge = {
+  (op: "version"): Promise<string>;
   (op: "check" | "refresh"): Promise<UpdateOffer | null>;
   (op: "install", resume: UpdateResume): Promise<{ version: string }>;
   (op: "resume"): Promise<UpdateResume | null>;
@@ -1049,6 +1050,7 @@ export interface DesktopRpc {
   detail: [
     { thread: string },
     {
+      live_status?: string | null;
       preview_uid?: string | null;
       imported?: Imported | null;
       checkpoint?: { prompt: number; agent: string; model: string; effort?: string };
@@ -1186,6 +1188,7 @@ export interface DesktopRpc {
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   owner_folder: [{ thread: string; machine_key: string }, string | null];
   machine_models: [{ thread?: string; machine_key: string }, DesktopRpc["owner_models"][1]];
+  watch_threads: [{ threads: string[] }, boolean];
   owner_models: [{ thread: string; machine_key: string }, {
     providers: Pick<Provider, "id" | "name" | "source" | "models">[];
     current: { agent: string; model?: string; effort?: string } | null;
@@ -1879,7 +1882,7 @@ export interface EventPayload {
   "connect://status": ConnectStatus;
   "terminal://data": { id: string; data: string };
   "terminal://exit": { id: string };
-  "thread://event": { thread_id: number; author?: string; event: Data };
+  "thread://event": { watched?: boolean; thread_id: number; author?: string; event: Data };
   "thread://renamed": { thread_id: number; title: string };
   "thread://settled": { thread_id: number; settled: boolean };
   "chats://members": { chat_id: string };

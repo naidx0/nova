@@ -876,7 +876,8 @@ test("the reply sets on whole-pixel lines, and a step that settles rises in on t
   // is now in the run's list, so each rises in there as it lands, and the live line does not.
   assert.match(rule(".steps.live > .stepList > :is(.step, .stack, .said, .thought)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
   const live = renderToStaticMarkup(<Steps rows={["Ran  ls", "Ran  cargo test"]} seconds={1} active />);
-  assert.match(live, /^<div class="steps live" aria-live="polite"><div class="stepList"><div class="step" data-kind="run">/);
+  // The expanded disclosure now precedes the same direct child list. The active line still sits outside it.
+  assert.match(live, /^<div class="steps live" aria-live="polite"><button type="button" class="head" aria-expanded="true"><svg [^]*?<\/svg><span>Steps<\/span><span class="tally truncate">Ran 2 commands<\/span><\/button><div class="stepList"><div class="step" data-kind="run">/);
   assert.match(live, /<\/div><\/div><div class="step now" data-kind="run">/, "the live line stands outside the list");
   const enter = css.slice(css.indexOf("@keyframes enter {"), css.indexOf("\n}", css.indexOf("@keyframes enter {")));
   assert.deepEqual([...enter.matchAll(/\n\s*([a-z-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
@@ -1525,7 +1526,7 @@ test("a sign-in page that wants a passkey says the preview cannot, and opens the
 test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
   assert.deepEqual(app.sideSend("7", "  try the other store "),
     { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
-  const box = renderToStaticMarkup(<app.SideComposer title="Fix the flaky test" running send={async () => {}} />);
+  const box = renderToStaticMarkup(<bench.SideComposer title="Fix the flaky test" running send={async () => {}} />);
   // Changed expectation: it was a box of its own, squarer than the chat's with a square send, and read as another
   // control. It now wears the chat composer's own box and round send, with nothing under it.
   assert.match(box, /^<form class="composer sideComposer"/);
@@ -1533,7 +1534,7 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.match(box, /placeholder="Steer this side thread"/);
   assert.match(box, /<button type="submit" class="primary send" aria-label="Send" disabled="">/, "nothing to send yet");
   assert.doesNotMatch(box, /composeBar|footer|branch/i, "no strip under it");
-  assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
+  assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
     /placeholder="Follow up on this side thread"/);
   // The fill, edge and focus are .composer's own (light and dark); the corners, inset and send match the chat's.
   const side = rule(".sideComposer"), chat = rule(".chat:not(.new) .composer");
@@ -2037,7 +2038,8 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   // A remote follow-up needs the saved key even after a different new-thread destination was picked.
   assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
-  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
+  // Only an existing copy may use its confirmed thread route. A new thread still requires an active machine.
+  assert.match(source, /const chosen = copied && remoteKey && thread\s+\? copyOwner\(machines, remoteKey, thread, !detail\.error && link\.status\?\.bound \? hostState : undefined\)\s+: remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
   // A synced reply needs an online host instead of a local model. Other coding prompts still require a pick.

@@ -617,8 +617,10 @@ struct Viewing {
 
 fn emit(side: Option<&Side>, copy: i64, ev: &AgentEvent) {
     if let Some(side) = side {
-        side.events
-            .emit("thread://event", json!({ "thread_id": copy, "event": ev }));
+        side.events.emit(
+            "thread://event",
+            json!({ "thread_id": copy, "watched": true, "event": ev }),
+        );
     }
 }
 
