@@ -310,7 +310,7 @@ try {
       await target.click({ button: theme === "light" ? "left" : "right" });
       await menu.waitFor();
       const header = menu.locator(".menu-h");
-      await header.filter({ hasText: "Checking file…" }).waitFor({ state: "hidden" });
+      await header.filter({ hasText: "Checking fileâ€¦" }).waitFor({ state: "hidden" });
       assert.ok(await menu.isVisible(), `${scene} (${theme}): menu closed before the file check finished`);
       const status = await header.allTextContents();
       if (scene === "missing-file-menu") {
@@ -974,7 +974,7 @@ try {
       b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
       (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
         Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--fill")) / 100) < 1
-        : b.innerText.includes("—"));
+        : b.innerText.includes("â€”"));
   })));
   await foot.evaluate((el) => { el.style.width = "280px"; });
   assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
@@ -982,7 +982,7 @@ try {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
     // The plan shows what is left, "N% left". Context still has a label.
-    if (!/^(\d+% left|—)$/.test(reading.textContent)) return false;
+    if (!/^(\d+% left|â€”)$/.test(reading.textContent)) return false;
     reading.textContent = "100% left";
     const context = sample.querySelector(".context .gaugeReading");
     context.lastChild.textContent = "100%";
@@ -1730,6 +1730,55 @@ try {
   await page.getByText("Imported from Claude Code", { exact: true }).waitFor();
   await page.getByText("Undo", { exact: true }).waitFor({ state: "hidden" });
   await snap("import-thread");
+  // Exercise both chrome layouts even on a single-platform runner.
+  const switcher = page.getByTitle("Switch workspace", { exact: true });
+  const spaces = page.getByRole("group", { name: "Switch workspace" });
+  const platform = await page.locator("html").getAttribute("data-platform");
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    for (const chrome of ["windows", "macos"]) {
+      await page.evaluate(p => document.documentElement.dataset.platform = p, chrome);
+      await switcher.click();
+      await spaces.locator("[data-current]:focus").waitFor();
+      await page.screenshot({ path: join(evidence, "shots", `workspaces-${chrome}-${theme}.png`), animations: "disabled" });
+      const box = await spaces.boundingBox(), anchor = await switcher.boundingBox();
+      assert.ok(box.x > anchor.x + anchor.width && box.y >= anchor.y, JSON.stringify({ chrome, box, anchor }));
+      await page.keyboard.press("End");
+      assert.equal(await spaces.locator(":focus").innerText(), "New workspace");
+      await page.keyboard.press("Escape");
+      await page.locator(".identity:focus").waitFor();
+    }
+    await page.evaluate(p => document.documentElement.dataset.platform = p, platform);
+    await switcher.click();
+    await page.locator(".rail").click({ position: { x: 2, y: 100 } });
+    await spaces.waitFor({ state: "hidden" });
+    await click("Account");
+    await btn("Change icon");
+    const icons = page.getByRole("group", { name: "Pixel portrait" });
+    await icons.getByRole("button", { name: "Black" }).click();
+    await page.locator('.rail .me [data-portrait="black"]').waitFor();
+    await page.waitForFunction(async () => (await window.nova.call("settings")).profile.portrait === "black");
+    await page.screenshot({ path: join(evidence, "shots", `profile-icons-${theme}.png`), animations: "disabled" });
+    await icons.getByRole("button", { name: "Initial" }).click();
+    await page.locator(".rail .me .initial").waitFor();
+    await click("Close settings");
+  }
+  await switcher.click();
+  const original = await spaces.locator("[data-current]").innerText();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Workspace name").fill("Atelier");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.locator(".workspaceList").waitFor();
+  await switcher.click();
+  await spaces.locator("[data-current]").filter({ hasText: "Atelier" }).waitFor();
+  await spaces.getByRole("button", { name: original }).click();
+  await spaces.waitFor({ state: "hidden" });
+  await switcher.click();
+  assert.equal(await spaces.locator("[data-current]").innerText(), original);
+  await switcher.click();
+  await spaces.waitFor({ state: "hidden" });
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {
