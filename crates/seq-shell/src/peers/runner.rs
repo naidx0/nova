@@ -79,6 +79,7 @@ pub fn plan(req: &RunRequest, settings: Option<(String, MemberModel)>) -> Result
     }
     let mode = env.map_or(s.mode, |e| seq_peer::roster::stricter(s.mode, e.mode));
     let (model, effort) = match (env, &s.model) {
+        (Some(e), _) if e.route == seq_peer::PilotRoute::Continue => (None, None),
         (Some(e), _) => (Some(e.model.clone()), e.effort.clone()),
         (None, Some(m)) => (Some(m.clone()), s.effort.clone()),
         // A Pilot's run takes the Pilot's own order when it starts (`teammates::direct_turn_in`).

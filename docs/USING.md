@@ -296,8 +296,10 @@ The sidebar shows the project name and the computer for each thread. Open **File
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
 To reply from a synced copy, send a message while the computer that owns the thread is online. It runs the reply
-in the thread’s original project folder. If the folder is missing or the repository has changed, Nova refuses the
-reply. Continue worktree threads on their own computer.
+in the thread’s original project folder with that computer’s model, effort and provider account. You do not need
+to set up the same provider on both computers. Change the model on the computer that owns the thread. Update
+both computers before replying. If the saved model or folder is unavailable or the repository has changed,
+Nova refuses the reply. Continue worktree threads on their own computer.
 
 For requests without a project, open **Command Center > Machines** on the computer that will run them. Under
 **This computer**, select **Choose work folder** or **Change work folder**. All linked computers can see this path.

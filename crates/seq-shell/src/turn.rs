@@ -1214,6 +1214,17 @@ pub(crate) async fn start_checked_turn(
         Some(m) => (Some(m.clone()), Mode::Ask),
         None => (teammate, mode),
     };
+    // Resolve a linked reply after the previous turn settles. The controller's catalogue and
+    // the model field of an older signed envelope have no say over the owner's session.
+    let reply = remote.and_then(|req| req.continuation());
+    let (model, effort) = if reply.is_some() {
+        let reg = Api::models_for(app.live.get().map(Arc::as_ref));
+        let s = app.store.lock().map_err(e)?;
+        let pick = crate::v2_bridge::defaults::reply_pick(&s, &reg, thread_id, &agent)?;
+        (Some(pick.model), pick.effort)
+    } else {
+        (model, effort)
+    };
     // A direct teammate turn runs on the teammate's own agent, model and effort, whatever the composer showed.
     let mate = match teammate.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         Some(id) => {
@@ -1353,7 +1364,6 @@ pub(crate) async fn start_checked_turn(
         .map(|c| c.run_id.clone())
         .or(supplied_run_id)
         .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
-    let reply = remote.and_then(|req| req.continuation());
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1826,10 +1836,9 @@ pub(crate) async fn start_checked_turn(
         if let Some(((mut krx, expected), tail)) = starting {
             let mut extra = extra;
             // A DM can resolve to a Pilot even when the sender supplied no teammate.
-            if let Some(m) = model
-                .as_deref()
-                .filter(|_| direct && listed && mate.is_none() && !pilot_thread)
-            {
+            if let Some(m) = model.as_deref().filter(|_| {
+                (direct || reply_mark.is_some()) && listed && mate.is_none() && !pilot_thread
+            }) {
                 use crate::v2_bridge::defaults;
                 let reg = crate::Api::models_for(Some(&lv));
                 let key = defaults::local_key(Some(&lv));

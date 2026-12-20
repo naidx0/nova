@@ -3924,6 +3924,9 @@ impl Machine {
             .or_else(|| pick.map(|p| p.provider.clone()).filter(|p| !p.is_empty()))
             .ok_or_else(|| format!("{agent} is not an agent of that computer."))?;
         let (model, effort) = match pick.and_then(|p| p.model.clone()) {
+            // The wire requires a nonempty model. Older hosts must refuse instead of running
+            // a default from the asking computer. Only the owner resolves a continuation.
+            _ if matches!(target, DeviceTarget::Continue(_)) => ("@thread".into(), None),
             Some(m) => (m, pick.and_then(|p| p.effort.clone())),
             None => {
                 let ask = ModelAsk {
@@ -13559,7 +13562,10 @@ mod tests {
             worktree: false,
             permission_mode: None,
         };
-        assert_eq!(api.v2_send_prompt_with_queue(request), Ok((copy, None)));
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request.clone()),
+            Ok((copy, None))
+        );
         assert!(pump_until(&api, &desktop, &mut now, || heard
             .lock()
             .unwrap()
@@ -13578,6 +13584,19 @@ mod tests {
             desktop.store.lock().unwrap().thread_side(tid).unwrap(),
             Some(side)
         );
+
+        // The saved model disappears. A different available model must never take its place.
+        Cache::default().save(&cache_path(data.path())).unwrap();
+        heard.lock().unwrap().clear();
+        assert_eq!(api.v2_send_prompt_with_queue(request), Ok((copy, None)));
+        assert!(pump_until(&api, &desktop, &mut now, || heard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(n, v)| n == "peers://device_done"
+                && v["ok"] == false
+                && v.to_string().contains("available model"))));
+        assert_eq!(logs.requests("turn/start"), 1);
     }
 
     #[test]

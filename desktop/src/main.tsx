@@ -1006,7 +1006,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     ? { thread, online: !!hostState?.online && hostState.thread === thread, folder: ownerFolder, owner: owner?.key }
     : hostState, [copied, thread, hostState, ownerFolder, owner?.key]);
   const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
-  const remote = !!copied || !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
+  const remote = copied || !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
   const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
   const remoteStart = newThread && remote;
   // A repository chosen from another computer's projects, with no checkout here.

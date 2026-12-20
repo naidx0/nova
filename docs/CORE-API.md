@@ -5790,7 +5790,12 @@ the old host's maker card and is declined rather than moved (and open codes live
 hand-off drops them like any restart).
 
 **Continue a synced coding thread.** A V2 reply to a copy targets the online owner from the device circle.
-The signed `continue` route requires the original thread UID and carries no folder override or Pilot. The owner
+For a synced reply the desktop omits `provider` and sends empty `model` and `effort` strings. The signed
+`continue` route requires the original thread UID and carries no folder override or Pilot. Its required model
+field is `@thread` so older hosts refuse it. The owner ignores model and effort from all continuation envelopes,
+including older senders. It looks up its own thread's current model and effort against its CLI catalog. A thread
+without a model takes the owner's default for its provider or that provider's first model. An unavailable saved
+model or a provider mismatch refuses the reply. Other routes still honor the explicit pick. The owner
 resolves its own top-level coding thread and uses its original provider and local project folder, independently
 of the link's default work folder. The stored folder must pass the work folder checks, resolve to itself and
 match the project key the owner synced. A remote pin, another host or a worktree prevents continuation.
