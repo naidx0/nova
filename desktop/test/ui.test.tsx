@@ -122,7 +122,7 @@ test("live deltas supersede the partial store snapshot and stay contiguous when 
   ]);
 });
 
-import { Quota, Footer, PlanBreakdown } from "../src/quota";
+import { Quota, Footer, PlanBreakdown, UsageList } from "../src/quota";
 test("Usage popovers show reported and lapsed plans, with one quiet line when none report", () => {
   const missing = [
     { provider: "kiro", account_id: "a", windows: [], state: { why: "never_read" } },
@@ -143,7 +143,7 @@ test("Usage popovers show reported and lapsed plans, with one quiet line when no
   assert.match(rail, /Gemini[^]*Reset since the last reading/);
   const quiet = renderToStaticMarkup(<PlanBreakdown limits={missing} />);
   assert.equal(quiet, '<p class="muted usageNone">No plan limits reported</p>');
-  assert.match(source, /<PlanBreakdown [^>]+\/>\s*<button className="wide usageOpen" onClick=\{open\}>\s*<Activity \/>\s*Open Usage/);
+  assert.match(renderToStaticMarkup(<UsageList limits={limits} open={() => {}} />), /class="wide usageOpen"[^]*Open Usage/);
 });
 
 test("plan meters distinguish unreported limits from measured zero and scope the footer", () => {
@@ -166,7 +166,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   // Changed expectation: a plan's reading is what is left (Weekly 62% used is 38% left), the primary number wherever a
   // plan limit shows. Context stays how full the window is: it is no plan's quota.
   const rail = renderToStaticMarkup(<Quota limits={limits} open={open} />);
-  assert.match(rail, /<span>Session 100% left<\/span><span>Weekly 38% left<\/span>/);
+  assert.match(rail, /aria-label="Usage[^"]*Session 100% left[^"]*Weekly 38% left/);
   assert.match(rail, /Session 16% left/);
   assert.doesNotMatch(rail, /% used/);
   assert.doesNotMatch(rail, /tokens/i);
@@ -743,12 +743,48 @@ test("the rail's usage is a ring per plan showing its lowest remaining quota", (
   assert.deepEqual([...rail.matchAll(/stroke-dasharray="([\d.]+) 100"/g)].map(m => m[1]), ["38", "16", "88"]);
   assert.deepEqual([...rail.matchAll(/pathLength="100"[^>]*r="(\d+)"/g)].map(m => m[1]), ["16", "11", "6"]);
   const one = renderToStaticMarkup(<Quota limits={limits.slice(1, 2)} open={none} />);
-  assert.match(one, /data-high="true"[^]*stroke-dasharray="16 100"/, "a plan nearly out is marked");
-  assert.match(one, /16%[^]*<small class="railLeft">left<\/small>/, "one plan says what is left under its ring");
+  // All text belongs in the popover or the accessible name, even for a single plan.
+  for (const html of [one, rail]) {
+    assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*><svg[^]*<\/svg><\/button>/);
+    assert.doesNotMatch(html, /data-high|railLeft|class="fig"|role="tooltip"/);
+  }
+  assert.match(one, /aria-label="Usage[^"]*Codex[^"]*Session 16% left/);
+  assert.deepEqual([...rail.matchAll(/<g class="usageInk" data-provider="([^"]+)"/g)].map(m => m[1]), ["claude", "codex", "antigravity"]);
   assert.match(rule(".rail .railRings"), /width: calc\(2 \* var\(--space-16\)\)/);
   assert.match(rule(".railRings circle"), /stroke: var\(--s3\)/);
-  assert.match(rule(".railRings [stroke-dasharray]"), /stroke: var\(--t2\)/);
-  assert.match(rule(".railRings [data-high] [stroke-dasharray]"), /stroke: var\(--warn\)/);
+  assert.match(rule(".railRings [stroke-dasharray]"), /stroke: var\(--quota\)/);
+  for (const [selector] of css.matchAll(/\.quotaBar\[data-provider[^\]]*\]/g)) {
+    assert.ok(css.includes(selector.replace(".quotaBar", ".usageInk") + ",\n" + selector.replace(".quotaBar", ".footMeters") + ",\n" + selector));
+  }
+});
+
+test("the rail popover details every account, including those beyond the three rings", () => {
+  const now = Date.now();
+  const limits = ["claude", "codex", "antigravity", "gemini@local"].map((provider, i) => ({
+    account_id: String(i), account_label: "Studio " + i, plan: "Pro", provider,
+    state: { state: "fresh", observed_at: now },
+    windows: [
+      { label: "Session", used_pct: 84, window_mins: 300, resets_at: now + 7220000 },
+      { label: "Weekly", used_pct: 20, resets_at: now + 173000000 },
+    ],
+  }));
+  const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
+  const card = renderToStaticMarkup(<UsageList limits={limits} open={none} detailed />);
+  const sections = card.split('<section ').slice(1);
+  assert.equal(sections.length, limits.length);
+  assert.equal(rail.match(/pathLength="100"/g)?.length, 3);
+  sections.forEach((section, i) => {
+    const provider = limits[i].provider.split("@")[0];
+    assert.ok(rail.includes("Studio " + i));
+    assert.ok(section.includes('class="usageInk" data-provider="' + provider + '"'));
+    assert.match(section, new RegExp(provider + "[^]*Studio " + i + "[^]*Pro", "i"));
+    assert.match(section, /<time[^>]*>Updated /);
+    assert.equal(section.match(/role="meter"/g)?.length, 2);
+    assert.match(section, /Session[^]*16% left[^]*>Above pace<[^]*>Resets in 2h 0m</);
+    assert.match(section, /Weekly[^]*80% left[^]*>Resets in 2d 0h</);
+    assert.equal(section.match(/Resets in 2d 0h<\/small>/g)?.length, 1);
+  });
+  assert.match(card, /Open Usage/);
 });
 
 test("on macOS the traffic lights sit in a strip of their own above the rail, left of the sidebar's title", () => {

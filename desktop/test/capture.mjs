@@ -285,7 +285,12 @@ try {
         await page.waitForTimeout(300);
       } else if (name === "quota-tooltip") {
         await page.locator(".usageMeter").hover();
-        await checkBars(".usagePop");
+        await checkBars(".usagePop:popover-open");
+        assert.equal(await page.locator(".usageMeter").innerText(), "");
+        assert.ok(await page.locator(".railRings g").evaluateAll((rings) => rings.length > 0 && rings.every((g) => {
+          const dot = document.querySelector('.usagePop .usageInk[data-provider="' + g.dataset.provider + '"]');
+          return dot && getComputedStyle(g.lastElementChild).stroke === getComputedStyle(dot).backgroundColor;
+        })));
         await page.waitForTimeout(500);
       } else {
         await page.mouse.move(0, 0);
@@ -706,6 +711,15 @@ try {
   assert.equal(await page.locator("textarea").getAttribute("placeholder"), "Send a follow-up\u2026");
   await page.locator(".usageMeter").click();
   await page.mouse.move(700, 400);
+  await page.locator(".usagePop").waitFor({ state: "detached" });
+  const meter = page.locator(".usageMeter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await page.locator(".usagePop:popover-open").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".usagePop").waitFor({ state: "detached" });
+  await meter.click();
+  await page.locator("textarea").click();
   await page.locator(".usagePop").waitFor({ state: "detached" });
   // A project's mark opens a picker of ten tones and sixteen marks, kept for next time.
   await page.locator(".threadRow .markPick").first().click();
@@ -1293,7 +1307,7 @@ try {
   }
   // The rail's meter pins its card; the Usage page is the card's Open Usage. It opens on Limits where a plan reports
   // any; Tokens keeps a range per period.
-  await click("Usage");
+  await page.locator(".usageMeter").click();
   await page.locator(".usagePop .usageOpen").click();
   await page.locator(".usage").waitFor();
   await snap("usage");
@@ -1713,7 +1727,7 @@ try {
   }
   await click("Artifacts");
   await shootMenu(page.locator("section").filter({ has: page.getByTitle("File actions") }).first(), "artifacts-menu");
-  await click("Usage");
+  await page.locator(".usageMeter").click();
   await page.locator(".usagePop .usageOpen").click();
   await page.locator(".usage").waitFor();
   assert.equal(await page.locator(".usage .continuity").count(), 0, "Continuity is not under Usage");
