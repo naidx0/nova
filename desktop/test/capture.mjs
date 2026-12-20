@@ -727,9 +727,9 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(evidence, "shots", "marks.png") });
   await page.keyboard.press("Escape");
+  // A project status message can follow the streamed answer. Select the answer itself.
   const selected = await page
-    .locator("article")
-    .last()
+    .locator("article", { hasText: "Kept the section name first for quick scanning." })
     .evaluate((article) => {
       const range = document.createRange();
       range.setStartBefore(article.querySelector("p"));
