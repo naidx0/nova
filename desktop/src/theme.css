@@ -5260,7 +5260,7 @@ button.launchRow:is(:hover, :focus-visible) > svg:last-child:not(:first-child) {
   line-height: 1.5;
   color: var(--t2);
 }
-@container overview (min-height: 720px) {
+@container overview (min-height: 680px) {
   .ovSay {
     display: block;
   }

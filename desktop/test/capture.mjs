@@ -1153,8 +1153,11 @@ try {
   // Short of room, the sentence goes; the cards stay.
   await wide.send("Emulation.setDeviceMetricsOverride", { width: await page.evaluate(() => innerWidth), height: 640, deviceScaleFactor: 0, mobile: false });
   await page.locator(".overview .ovSay").waitFor({ state: "hidden" });
-  await wide.send("Emulation.setDeviceMetricsOverride", { width: await page.evaluate(() => innerWidth), height, deviceScaleFactor: 0, mobile: false });
-  await page.locator(".overview .ovSay").waitFor();
+  // The runner's work area can clamp the initial window below its requested height.
+  for (const height of [768, 940]) {
+    await wide.send("Emulation.setDeviceMetricsOverride", { width: await page.evaluate(() => innerWidth), height, deviceScaleFactor: 0, mobile: false });
+    await page.locator(".overview .ovSay").waitFor();
+  }
   await call("actions.stop", { run: server.id });
   rmSync(join(project, own), { recursive: true });
   await btn("Overview");
