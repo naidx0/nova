@@ -274,7 +274,7 @@ Running is shown by motion on the live line, never by a colour.
 
 - **Project marks**: ten tones, `--mark-slate` to `--mark-cyan`, one per project, tuned per theme.
 - **Charts** in inline visuals: `--chart-1` to `--chart-6` (the first is `--plan`).
-- **Usage**: `--u0`, `--u1`, `--u2`, one per provider.
+- **Usage**: the provider colours in the Usage blueprint, with `--mark-slate` for an unknown provider.
 - **Effort**: one fade, rose into violet into indigo (`--effort-start`, `--effort-mid`, `--effort-end`, which follow
   `--mark-rose`, `--mark-violet` and `--mark-indigo`), the same at every level.
 
@@ -440,7 +440,13 @@ Never recolour it with an accent, stretch it or add effects.
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
-- Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
+- The rail shows only concentric rings, one per reporting plan, filled clockwise from the top in the same provider
+  colour as the bars. Each shows the least quota left across that plan's windows. When more than three plans report,
+  show the three with the least left. Keep figures and labels in the card.
+- Hover or keyboard focus shows every reporting account in a floating panel. A matching dot identifies the provider
+  beside the account, plan and last reading. Show pace and reset time beside each window when known. A click pins
+  the panel, which includes **Open Usage**.
+- Detailed usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
 ### Inline file chips and links
