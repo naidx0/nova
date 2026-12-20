@@ -400,6 +400,7 @@ keeps the brand.
 |---|---|---|---|
 | Composer | a pill at one line in a thread (22 px), a 16 px box in a new chat | composer zone, a side thread | the header, a floating panel, the sidebar |
 | Model and effort trigger | one pill: model in `--t1`, effort in `--t3` | the composer's right end | the header, Settings, a second copy anywhere |
+| Speed list | menu rows under Speed: Default, then the speeds the model's CLI advertises, each with what it does; a check on the chosen one | the model picker under the effort track, only when the model offers speeds | the composer, a second track, the Pilot editor |
 | Context chip | plain glyph and word, a caret if it opens a menu, a switch if it toggles | above a new chat's composer | inside the composer, in a thread once it started |
 | Washed action | `button.sq`, 2 px | glass, the canvas, Settings, empty states | the header, a sidebar row, a menu |
 | Row action | `button.sq.row`, 32 px | list group rows, notices | the canvas's flow |
@@ -408,7 +409,7 @@ keeps the brand.
 | Status glyph | Ring, Wave, Dots, Ping, 14 px | a row's meta, the waiting line, Agents, the live line | buttons, titles, decoration; more than three in view |
 | Violet | `--plan` | Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply | running, success, decoration, an icon that only labels |
 | Usage bar | 8 px, 2 px corners, one colour per provider, an even-pace tick | Limits, popovers, the Overview | the composer's foot, a grid of squares, a ring, a second colour per provider |
-| Rail meter | a 4 px pill, 28 px wide, over the percent left | the rail, one per plan | anywhere else |
+| Rail meter | a 4 px pill, 28 px wide, over the percent left; past one plan, the lowest percent as "min left" and up to three bars; "No data" with none | the rail | anywhere else |
 | Foot gauge | a 1 px line under its reading, a 4 px pace mark | the composer's foot: plan left, context | a thick bar, a fill that competes with the composer |
 | Approval | a flat card: what it asks in bold, the call in mono, then Decline, Always allow and one solid Approve at the right | the thread's flow, where the turn asks | floating, glass, the header, a toast |
 | Question | a floating panel just over the composer: Question and its step, the prompt, answers as 40 px tiles, Decline and one solid Send answers | over the composer, one at a time | the flow, a dialog, two at once |

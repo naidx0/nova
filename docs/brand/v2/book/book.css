@@ -81,7 +81,7 @@ code { background: var(--s1); border-radius: 5px; padding: 1px 5px; color: var(-
 .wordmarks { display: grid; gap: 16px; }
 .wm { height: 150px; display: grid; place-items: center; border-radius: 4px; }
 .wm.light { background: var(--s1); }
-.wm.darkTile { background: #141414; }
+.wm.darkTile { background: #101010; }
 .wm.darkTile .lockup { color: #f5f5f5; }
 
 /* Colour */

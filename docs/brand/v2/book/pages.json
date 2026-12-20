@@ -9,7 +9,7 @@
     "still": "app-coding",
     "mode": "light",
     "title": "A coding thread, talk on the left, the change on the right.",
-    "body": "Replies are plain text on the canvas; your message is a bubble. Changed files are a flat card, and the diff opens in the side panel with green and red only for added and removed lines."
+    "body": "Replies are plain text on the canvas; your message is a bubble. A finished turn folds its steps into one \"Worked for\" line. Changed files are a flat card, and the diff opens in the side panel with green and red only for added and removed lines."
   },
   {
     "still": "app-question",
@@ -45,7 +45,7 @@
     "still": "app-usage",
     "mode": "light",
     "title": "Thick numbers and solid bars.",
-    "body": "Each plan window is one line: its name, a 6 px bar of what is left in the provider's colour, the percent left and when it resets. No prose."
+    "body": "Each plan window is one line: its name, an 8 px bar of what is left in the provider's colour, the percent left and when it resets. The rail keeps a 4 px meter; past one plan it shows the lowest. No prose."
   },
   {
     "still": "app-update",
@@ -57,7 +57,7 @@
     "still": "app-picker",
     "mode": "light",
     "title": "Model and effort share one control.",
-    "body": "Effort is a pill track with a knob and one rose to violet to indigo fade. Permission mode sits beside it; the composer itself has no permission control."
+    "body": "Effort is a pill track with a knob and one rose to violet to indigo fade. Permission mode sits beside the bolt; when the model offers speeds, a Speed list follows the track. The composer itself has no permission control."
   },
   {
     "still": "site-home",
@@ -69,7 +69,7 @@
     "still": "site-home",
     "mode": "dark",
     "title": "Dark is designed, not inverted.",
-    "body": "The ground goes to #141414 and the halftone aperture turns paper on ink. The same wash and corners as the app's washed actions."
+    "body": "The ground goes to #101010, the app's own dark ground, and the halftone aperture turns paper on ink. The same wash and corners as the app's washed actions."
   },
   {
     "still": "site-install",
