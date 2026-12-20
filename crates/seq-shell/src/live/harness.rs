@@ -3006,12 +3006,19 @@ pub(super) const MACHINE_TEAMMATE_REFUSED: &str =
 pub(super) const MACHINE_READ_ONLY_REFUSED: &str =
     "A read only sub-thread runs on this computer only: a linked computer is sent an approval mode, not the read only hold.";
 
-/// Why run `run_id` may not send work to a linked computer, or `None`: a friend's run, a run another computer started
-/// here, and a run that only reads may not.
+/// Only a personal reply bound to an owner thread can send work on from a linked computer.
+/// A guest, a delegated child and a read-only run cannot.
 fn machine_refused(live: &Live, run_id: &str) -> Option<&'static str> {
     if live.hub.is_friend(run_id) {
         Some(FRIEND_COMPUTER_REFUSED)
-    } else if live.hub.is_peer(run_id) {
+    } else if live.hub.is_peer(run_id)
+        && !(live.hub.is_device(run_id)
+            && live
+                .starts
+                .guard()
+                .get(run_id)
+                .is_some_and(|s| s.reply_mark.is_some()))
+    {
         Some(PEER_COMPUTER_REFUSED)
     } else if live.hub.run_read_only(run_id) {
         Some(READ_ONLY_COMPUTER_REFUSED)
@@ -3078,11 +3085,21 @@ fn machine_pick(
     if !row.agents.iter().any(|a| a.provider == provider) {
         return Err(failed(format!("{} does not offer {provider}.", row.name)));
     }
-    let model = (model.map(|m| crate::peers::runner::sent_model(&row.name, &provider, &m)))
-        .transpose()
-        .map_err(failed)?;
-    sequence_core::providers::delegate_args(&provider, model.as_deref(), effort.as_deref())
-        .map_err(failed)?;
+    // The target can have newer CLI models and effort levels. Preserve an exact id the
+    // built-in list does not know, and let only the target authorize it.
+    let model =
+        model.map(|m| crate::peers::runner::sent_model(&row.name, &provider, &m).unwrap_or(m));
+    if model.as_deref().is_some_and(|m| {
+        !sequence_core::providers::safe_model_id(m)
+            || sequence_core::providers::agent_for(&provider, Some(m)) != provider
+    }) || effort
+        .as_deref()
+        .is_some_and(|e| !sequence_core::providers::safe_model_id(e))
+    {
+        return Err(failed(
+            "Choose a valid model and effort for that computer.".into(),
+        ));
+    }
     Ok(crate::peers::devices::DevicePick {
         provider,
         model,

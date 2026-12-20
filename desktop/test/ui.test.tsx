@@ -452,7 +452,7 @@ test("the permission mode sits beside effort's bolt in the picker, and opens the
   assert.match(head, /<button class="pickReset"[^>]*disabled=""/);
   const bare = renderToStaticMarkup(<picker.PickHead level="High" model="Opus" modes={false} showModes={none} list={none} />);
   assert.doesNotMatch(bare, /class="pickMode"|Permissions/);
-  const slots = renderToStaticMarkup(<app.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
+  const slots = renderToStaticMarkup(<picker.ModeSlots access={access} current={access.modes[1]} pick={none} step={none} />);
   assert.match(slots, /^<div class="modeSlots" role="radiogroup" aria-label="Permissions">/);
   assert.deepEqual([...slots.matchAll(/role="radio" data-kind="(\w+)" aria-checked="(\w+)"/g)].map((m) => m[1] + ":" + m[2]),
     ["ask:false", "plan:true", "full:false"]);
@@ -1867,7 +1867,10 @@ test("an open thread's composer shows the agent and model it runs on, never the 
   // Before the thread has loaded nothing says what it runs on yet; the send waits for it (canSend needs detail).
   assert.equal(app.threadPick(undefined, undefined, global), global);
   // The pick applies to the thread it was made in only (it is one pick, not a list kept per thread).
-  assert.match(source, /lands === "thread" \? threadPick\(seat, kept\?\.thread === thread \? kept\?\.pick : undefined, models\.data\?\.defaults\.default\) : pick/);
+  // Synced threads use the owner's selection with the same per-thread override and no local default.
+  assert.match(source, /const threadChoice = kept\?\.thread === thread \? kept\?\.pick : undefined;/);
+  assert.match(source, /copied \? threadPick\(hostModels\?\.current \?\? undefined, threadChoice\) :/);
+  assert.match(source, /lands === "thread" \? threadPick\(seat, threadChoice, models\.data\?\.defaults\.default\) : pick/);
 });
 
 // Dogfooding: a Pilot decides on its own when a message becomes a task (delegate, agent_spawn), so its chat and a
@@ -1897,7 +1900,7 @@ test("a send that moves a thread to another agent hands it over at once, and a t
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
   assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
+  assert.match(send, /const blocked = !copied && away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 
@@ -2036,9 +2039,10 @@ test("New thread on a computer that runs none of the picked agents says so and d
   assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
-  // Human posts use a separate RPC with no model. Coding prompts still need an available model.
-  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(!!model && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
-  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!model\) return;[\s\S]+?call<string>\("send"/);
+  // A synced reply needs an online host instead of a local model. Other coding prompts still require a pick.
+  assert.match(source, /: !chosen\.online \? hostName \+ " is offline\."\s+: copied \? undefined\s+: !choices\.length/);
+  assert.match(source, /const canSend = writable && ready && hasDraft && \(!!channel \|\| \(\(copied \|\| !!model\) && !unoffered\)\) &&\s+\(!thread \|\| detail\.data\?\.detail\.thread_id === thread\);/);
+  assert.match(source, /if \(!canSend\) return;[\s\S]+?await call\(channel \? "post" : "message"[\s\S]+?if \(!copied && !model\) return;[\s\S]+?call<string>\("send"/);
 });
 
 test("a provider switch in a later turn is drawn even when an earlier failover took the same hop", async () => {

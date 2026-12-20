@@ -1214,6 +1214,21 @@ pub(crate) async fn start_checked_turn(
         Some(m) => (Some(m.clone()), Mode::Ask),
         None => (teammate, mode),
     };
+    // Resolve a linked reply after the previous turn settles. The controller's catalogue and
+    // the model field of an older signed envelope have no say over the owner's session.
+    let reply = remote.and_then(|req| req.continuation());
+    let (model, effort) = if let Some(env) = reply {
+        let reg = Api::models_for(app.live.get().map(Arc::as_ref));
+        let s = app.store.lock().map_err(e)?;
+        let requested = env
+            .model
+            .strip_prefix("@thread:")
+            .map(|m| (m, env.effort.clone()));
+        let pick = crate::v2_bridge::defaults::reply_pick(&s, &reg, thread_id, &agent, requested)?;
+        (Some(pick.model), pick.effort)
+    } else {
+        (model, effort)
+    };
     // A direct teammate turn runs on the teammate's own agent, model and effort, whatever the composer showed.
     let mate = match teammate.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
         Some(id) => {
@@ -1353,7 +1368,6 @@ pub(crate) async fn start_checked_turn(
         .map(|c| c.run_id.clone())
         .or(supplied_run_id)
         .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
-    let reply = remote.and_then(|req| req.continuation());
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1508,7 +1522,7 @@ pub(crate) async fn start_checked_turn(
     // nothing: the handoff waits for the next ordinary message.
     let seat = match app.live.get() {
         Some(lv)
-            if !peer
+            if (!peer || (device && reply.is_some()))
                 && !command
                 && mate.is_none()
                 && dm_mate.is_none()
@@ -1583,10 +1597,9 @@ pub(crate) async fn start_checked_turn(
         let goal = if peer { None } else { s.goal_note(thread_id) };
         // Another seat gets a `context_handoff` row before the person's message, once its text is known to fit beside
         // the message and the memory; when it cannot, the message is kept, the row says why and the send fails.
-        let checkpoint_folders = project
-            .as_deref()
-            .zip(work.as_deref())
-            .filter(|_| listed && seat.is_some() && !unattended && !pilot_thread && who.is_none());
+        let checkpoint_folders = project.as_deref().zip(work.as_deref()).filter(|_| {
+            !peer && listed && seat.is_some() && !unattended && !pilot_thread && who.is_none()
+        });
         let handing = match &seat {
             Some(seat) => {
                 s.settle_orphan_context_handoffs(thread_id).map_err(e)?;

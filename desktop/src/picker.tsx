@@ -1,9 +1,57 @@
 // The shared model picker and the single-provider default menu load after the first paint.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { effortLabel, modelLabels, olderModels, samePick, type Data, type Model, type Prefs, type Provider } from "./api";
 import { ArrowLeft, Check, ChevronRight, Lightning, ModeGlyph, Reset, Star } from "./icons";
-import { Item, Menu, type Mode, type Point } from "./menu";
+import { Item, Menu, type Mode, type Modes, type Point } from "./menu";
 import { effortName, modelChoice, modelLabel, rank, SEARCH_FROM, useScore } from "./roster";
+// A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
+// the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
+export function ModeSlots({ access, current, pick, step }: {
+  access: Modes;
+  current: Mode;
+  pick: (id: string) => void;
+  step: (id: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLElement>("[aria-checked=true]")?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className="modeSlots"
+      role="radiogroup"
+      aria-label="Permissions"
+      onKeyDown={(e) => {
+        if (e.key !== "Tab" || !e.shiftKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        step(access.modes[(access.modes.findIndex((m) => m.id === current.id) + 1) % access.modes.length].id);
+      }}
+    >
+      {access.modes.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className="item"
+          role="radio"
+          data-kind={m.kind}
+          aria-checked={m.id === current.id}
+          data-current={m.id === current.id || undefined}
+          title={m.detail}
+          onClick={() => pick(m.id)}
+        >
+          <ModeGlyph kind={m.kind} />
+          <span className="itemText">
+            <span className="truncate">{m.label}</span>
+            <small className="truncate">{m.detail}</small>
+          </span>
+          {m.id === current.id && <Check className="itemCheck" />}
+        </button>
+      ))}
+    </div>
+  );
+}
 // The effort picker's head: effort's bolt with the permission mode in force beside it as one glyph, the level over
 // the model's name (which opens the full list), and Reset to the recommended level. The glyph opens the provider's
 // own modes in the picker's body.

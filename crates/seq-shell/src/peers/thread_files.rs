@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use seq_peer::id::KeyId;
 use sequence_core::envapi::thread::{self as host, FILE_MAX, PAGE};
 use sequence_core::{sync::Mutex, Store};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -167,6 +167,41 @@ pub fn owner_dev_actions(api: &Api, id: i64, expected_key: &str, folder: &str) -
         return None;
     }
     value["running"].as_u64()
+}
+
+/// One provider of an owner's model catalog: what a picker shows, never how the owner starts its CLI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnerProvider {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub models: Vec<sequence_core::providers::Model>,
+}
+
+/// The models a thread's owner offers and the seat it runs that thread on (`connect.thread_models`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnerModels {
+    pub providers: Vec<OwnerProvider>,
+    pub effort_labels: std::collections::BTreeMap<String, String>,
+    pub current: Option<sequence_core::context_handoff::Side>,
+}
+
+/// The owner's catalog for the copy `id` while `expected_key` still owns it; any refusal, mismatch or offline is `None`.
+pub fn owner_models(api: &Api, id: i64, expected_key: &str) -> Option<OwnerModels> {
+    let h = host_of(api, id).ok()??;
+    if h.key.to_hex() != expected_key {
+        return None;
+    }
+    let value = ask_within(
+        &peers_of(api).ok()?,
+        h.key,
+        "connect.thread_models",
+        json!({"thread": h.uid}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    let models = serde_json::from_value(value).ok()?;
+    (host_of(api, id).ok()?? == h && online(api, &h)).then_some(models)
 }
 
 /// One page as the host sends it ([`page`]).

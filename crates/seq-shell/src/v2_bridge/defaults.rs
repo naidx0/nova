@@ -180,6 +180,48 @@ pub(crate) fn speed_args(s: &Store, reg: &Registry, provider: &str, model: &str)
         .collect()
 }
 
+/// A signed reply continues the owner's current seat. Only a thread without a previous
+/// model may take a default, and only for the provider the owner agreed to run.
+pub(crate) fn reply_pick(
+    s: &Store,
+    reg: &Registry,
+    thread: i64,
+    provider: &str,
+    requested: Option<(&str, Option<String>)>,
+) -> R<V2ModelPick> {
+    let side = s
+        .thread_side(thread)
+        .map_err(crate::e)?
+        .filter(|side| side.agent == provider)
+        .ok_or("The thread's provider changed. Continue on its own computer.")?;
+    let p = reg
+        .provider(provider)
+        .ok_or("The thread's provider is unavailable on its computer.")?;
+    let (model, effort) = if let Some((id, effort)) = requested {
+        (p.model(id), effort)
+    } else if side.model.is_empty() {
+        if let Some(d) = kept_default(s).filter(|d| d.provider == provider) {
+            (p.model(&d.model), d.effort)
+        } else {
+            (p.models.first(), None)
+        }
+    } else {
+        (p.model(&side.model), side.effort)
+    };
+    let model = model.ok_or("Choose an available model on the thread's own computer.")?;
+    if sequence_core::providers::agent_for(provider, Some(&model.id)) != provider {
+        return Err("The thread's model belongs to a different provider.".into());
+    }
+    if let Some(e) = &effort {
+        check_effort(reg, provider, &model.id, e)?;
+    }
+    Ok(V2ModelPick {
+        provider: provider.into(),
+        model: model.id.clone(),
+        effort: effort.or_else(|| model.recommended.clone()),
+    })
+}
+
 /// What a prompt runs on when it leaves something out: with no `model`, the default (`None`: none is kept, and the
 /// agent is picked as before) at its effort; with a model and no `effort`, the effort last chosen for that model.
 pub(super) fn prompt_pick(

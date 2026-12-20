@@ -1184,6 +1184,11 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   owner_folder: [{ thread: string; machine_key: string }, string | null];
+  owner_models: [{ thread: string; machine_key: string }, {
+    providers: Pick<Provider, "id" | "name" | "source" | "models">[];
+    current: { agent: string; model?: string; effort?: string } | null;
+    effort_labels: Record<string, string>;
+  } | null];
   owner_dev_actions: [{ thread: string; machine_key: string; folder: string }, number | null];
   thread_file: [{ thread: string; path: string }, { mime: string; data: string }];
   output_handler_roots: [NoArgs, string[]];
