@@ -1,5 +1,7 @@
 # Nova v2 UI System & `extract-taste` Design Brief (Track 0)
 
+> Historical. The Good Company brand and the site files this plan names were removed; the brand is `docs/brand/v2/BRAND.md`.
+
 > **Branch:** `vision/nova-rearchitecture`
 > **Companion to:** [`NOVA-V2-MASTER-PLAN.md`](./NOVA-V2-MASTER-PLAN.md)
 > **Goal:** Before writing GPUI code for Nova v2, produce a **brand-book-caliber, 3-format interactive HTML design exploration** grounded in Nova's real website, new floating-seats sky-washed logo, existing token architecture, and `ibelick/skills` (`extract-taste`) discipline — so we lock down one unmistakable, ultra-clean UI system for the solo founder first and team second.

@@ -1,12 +1,10 @@
 # Other companies' logos (vendored)
 
-The marks of the tools and services Nova works with, shown on the landing beside their names
-(`src/landing/works-with.ts`, `src/landing/corpus.ts`). Each is one flat SVG, on a 24 grid unless its row says otherwise.
+The marks of the tools and services Nova works with, shown on the homepage beside their names
+(`src/landing/works-with.ts`, `src/landing/Desktop.tsx`). Each is one flat SVG, on a 24 grid unless its row says otherwise.
 
-The page draws them the way it draws a Pilot: as one flat shape. `Brand` in `src/app/kit.tsx` uses the file
-as a mask and the stylesheet fills it with the page's sky (`--logo-fill`: sky to deep sky by day, sky
-to peach at night), so every mark is a crisp vector in one colour family and none is an `<img>` that a
-filter has to recolour. The shapes themselves are never redrawn.
+The page draws each as one flat shape: the file is a CSS mask filled with the text colour, so every mark is a crisp
+vector in one colour and none is an `<img>` that a filter has to recolour. The shapes themselves are never redrawn.
 
 | File | Shown as | Source |
 |------|----------|--------|

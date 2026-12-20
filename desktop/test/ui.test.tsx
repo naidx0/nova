@@ -330,7 +330,7 @@ test("a repeated command is one line with how many of its runs failed", () => {
     "Ran  cargo test", "Ran  cargo test"]} seconds={1} active />);
   assert.match(row, /data-failed="true"/);
   assert.match(row, /<em>3 times<\/em><em class="bad">1 failed<\/em>/);
-  assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--bad18\)/);
+  assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--del-text\)/);
 });
 
 test("large replies window history even in a dozen turns and keep the latest turn and its scroll anchor", () => {

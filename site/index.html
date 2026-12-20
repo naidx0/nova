@@ -8,12 +8,10 @@
     <script>
       const root = document.documentElement;
       root.dataset.mode = (/[?&]mode=(dark|light)/.exec(location.search)||[])[1] || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      if (new URLSearchParams(location.search).has('demo') || ['#company', '#brain', '#compare', '#yours'].includes(location.hash)) root.dataset.demo = '';
     </script>
     <style>
       html { background: #ffffff }
-      html[data-demo] { background: #bfe1ff }
-      html[data-mode=dark] { background: #141414 }
+      html[data-mode=dark] { background: #101010 }
     </style>
     <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/geist-latin-wght-normal.woff2" />
     <link rel="icon" href="/desktop/favicon.svg" type="image/svg+xml" />

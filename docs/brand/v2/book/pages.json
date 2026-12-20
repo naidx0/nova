@@ -1,0 +1,80 @@
+[
+  {
+    "still": "app-new",
+    "mode": "light",
+    "title": "The mark greets a new thread.",
+    "body": "The orbital aperture sits over the one question on an empty canvas. The composer is a 16 px box with its footer under it; quiet starters below are rows, not cards."
+  },
+  {
+    "still": "app-coding",
+    "mode": "light",
+    "title": "A coding thread, talk on the left, the change on the right.",
+    "body": "Replies are plain text on the canvas; your message is a bubble. A finished turn folds its steps into one \"Worked for\" line. Changed files are a flat card, and the diff opens in the side panel with green and red only for added and removed lines."
+  },
+  {
+    "still": "app-question",
+    "mode": "dark",
+    "title": "Violet appears when a person is needed.",
+    "body": "The sidebar row says Needs you in violet; the question floats over the composer as the one flat card with depth. Nothing else on the screen takes the accent."
+  },
+  {
+    "still": "app-channel",
+    "mode": "light",
+    "title": "People and Pilots in one channel.",
+    "body": "A channel works like a team chat: people call a Pilot in, and each sender keeps a face and a name. Pilots are drawn as their silhouette, people as their own avatar."
+  },
+  {
+    "still": "app-pilots",
+    "mode": "light",
+    "title": "A direct message with a Pilot.",
+    "body": "The Pilot's mark and colour follow it everywhere: the sidebar, the byline and its details. Bubbles from one sender stack under its first byline."
+  },
+  {
+    "still": "app-review",
+    "mode": "dark",
+    "title": "A review opens on a brief and a map of the change.",
+    "body": "Each changed file is a tile as wide as its changed lines; grain shows how far the review has read. Findings say Must fix, Worth a look or Note in their colour, never a chip, and one action is solid."
+  },
+  {
+    "still": "app-settings",
+    "mode": "light",
+    "title": "Settings are plain rows in a floating panel.",
+    "body": "At most 980 by 680 px with 18 px corners, a 228 px page list, then list groups of 60 px rows. A choice that stays set lives here, not in a live view."
+  },
+  {
+    "still": "app-usage",
+    "mode": "light",
+    "title": "Thick numbers and solid bars.",
+    "body": "Each plan window is one line: its name, an 8 px bar of what is left in the provider's colour, the percent left and when it resets. The rail keeps concentric rings, one per plan; hover shows every account. No prose."
+  },
+  {
+    "still": "app-update",
+    "mode": "dark",
+    "title": "Glass is for one decision.",
+    "body": "The update sheet is the glass surface: a thin fill over a 40 px blur, a hairline edge, 4 px corners, a light veil behind. One solid action, then text links."
+  },
+  {
+    "still": "app-picker",
+    "mode": "light",
+    "title": "Model and effort share one control.",
+    "body": "Effort is a pill track with a knob and one rose to violet to indigo fade. Permission mode sits beside the bolt; when the model offers speeds, a Speed list follows the track. The composer itself has no permission control."
+  },
+  {
+    "still": "site-home",
+    "mode": "light",
+    "title": "The homepage speaks the same language.",
+    "body": "Display type in Geist 500 at -0.04em, the NOVA lockup, washed actions with one solid primary, and the aperture drawn as a halftone field."
+  },
+  {
+    "still": "site-home",
+    "mode": "dark",
+    "title": "Dark is designed, not inverted.",
+    "body": "The ground goes to #101010, the app's own dark ground, and the halftone aperture turns paper on ink. The same wash and corners as the app's washed actions."
+  },
+  {
+    "still": "site-install",
+    "mode": "light",
+    "title": "Small pages, one card.",
+    "body": "/install and /join are one card on a quiet ground: the lockup, one heading, the exact command in Geist Mono and a Copy action."
+  }
+]

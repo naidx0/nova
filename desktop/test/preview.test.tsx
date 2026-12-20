@@ -108,7 +108,7 @@ test("an artifact's surfaces are the app's own tokens, and their ink reads at AA
     assert.equal(s.fg, token(block, "--t1"), mode + " --t1");
     assert.equal(s.muted, token(block, "--t2"), mode + " --t2");
     assert.equal(s.code, token(block, "--s1"), mode + " --s1");
-    assert.equal(s.link, token(block, "--sky"), mode + " --sky");
+    assert.equal(s.link, token(block, "--plan"), mode + " --plan");
     assert.equal(s.line, token(block, "--line2"), mode + " --line2");
     assert.ok(contrast(s.fg, s.bg) >= 7, mode + " body text " + contrast(s.fg, s.bg));
     assert.ok(contrast(s.muted, s.bg) >= 4.5, mode + " muted text");

@@ -70,7 +70,7 @@ export function Kite({ step, select }: { step: number; select: (step: number) =>
         <svg viewBox="0 0 240 36" aria-hidden="true">
           {Array.from({ length: 60 }, (_, i) => (
             <rect key={i} x={i * 4} y={35 - altitude(i / 7.5) / 3} width="2" height={altitude(i / 7.5) / 3}
-              fill={i <= time * 7.5 ? 'var(--sky)' : 'currentColor'} opacity={i <= time * 7.5 ? 1 : .28} />
+              fill={i <= time * 7.5 ? 'var(--text)' : 'currentColor'} opacity={i <= time * 7.5 ? 1 : .28} />
           ))}
         </svg>
         <output>{height} cm</output>

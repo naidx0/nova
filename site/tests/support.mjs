@@ -14,7 +14,6 @@ export const SITE = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)
 export const ROOT = path.resolve(SITE, '..');
 export const NOVA = path.join(ROOT, 'site-nova');
 export const DIST = path.join(SITE, 'dist');
-export const BOOK = path.join(ROOT, 'docs/brand/concepts/good-company');
 
 /** Every file under `dir`, as paths relative to it with forward slashes. */
 export function walk(dir, rel = '') {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Icon } from '@/brand/Icon';
+import { CaretRight } from '@phosphor-icons/react';
 import { Card, mount } from '@/pages/shell';
 import { inviteCode, prettyCode } from '@/pages/invite';
 
@@ -79,7 +79,7 @@ function Join() {
       <p id="state" className="working-line" data-state={state} data-done={state !== 'opening'} role="status">
         {state === 'opening' && (
           <>
-            <Icon name="chevron-right" size={14} />
+            <CaretRight size={14} aria-hidden />
             <span className="shimmer">Opening Nova on this computer</span>
           </>
         )}

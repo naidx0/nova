@@ -154,7 +154,7 @@ test("a plan window's row never wraps and its bar is a solid meter in the provid
   }
   for (const part of [".um-reset", ".um-l"]) assert.match(rule(css, part), /text-overflow: ellipsis;/, part);
   const bar = rule(theme, ".quotaBar");
-  assert.match(bar, /height: 6px;/);
+  assert.match(bar, /height: 8px;/);
   assert.match(bar, /border-radius: 2px;/);
   assert.match(bar, /background: var\(--s3\);/);
   assert.match(rule(theme, ".quotaBar > i"), /background: var\(--quota\);/);

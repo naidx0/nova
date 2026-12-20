@@ -78,7 +78,7 @@ function snapshot() {
     fields,
   };
 }
-// An artifact's page sits on Nova's own surface: theme.css's --bg, --t1, --t2, --s1, --sky and --line2 (a test holds
+// An artifact's page sits on Nova's own surface: theme.css's --bg, --t1, --t2, --s1, --plan and --line2 (a test holds
 // them equal). The browser's default is black ink on a transparent page, which over a dark pane is unreadable.
 const SURFACES = {
   light: { bg: "#ffffff", fg: "#141414", muted: "#474747", code: "#f3f3f3", link: "#6e56cf", line: "rgba(0, 0, 0, 0.13)" },
