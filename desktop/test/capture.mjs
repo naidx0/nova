@@ -194,6 +194,8 @@ try {
     context.pages()[0] ||
     (await context.waitForEvent("page", { timeout: 15000 }));
   page.setDefaultTimeout(12000);
+  // Keep animation checks independent of the host accessibility setting.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   page.on("pageerror", (error) => console.error(error.message));
   const call = (method, params) =>
     page.evaluate(
@@ -542,13 +544,15 @@ try {
   // Only running work ripples; done closes into solid and holds still.
   const rippling = () => page.evaluate(() => [...document.querySelectorAll("#grainPlate .grain")].map((g) =>
     g.getAnimations().some((a) => a.animationName === "ripple" && a.playState === "running")));
-  assert.deepEqual(await rippling(), [false, false, false, false, false, false, false, false, false, true, true, false, true, true]);
+  const activeGrain = await rippling();
+  assert.deepEqual(activeGrain, [false, false, false, false, false, false, false, false, false, true, true, false, true, true]);
   await page.waitForFunction(() => getComputedStyle(document.querySelector("#grainPlate .grain[data-done]"), "::before").opacity === "1");
   await snap("grain");
   // Reduced motion holds a still frame: no grain moves.
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.ok((await rippling()).every((on) => !on), "reduced motion stops the ripple");
-  await page.emulateMedia({ reducedMotion: null });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual(await rippling(), activeGrain, "the running ripples resume");
   await page.evaluate(() => document.getElementById("grainPlate").remove());
   // Shift+Tab in the chat box opens the picker on the provider's own modes, one slot each; there it steps.
   await page.locator("textarea").press("Shift+Tab");
