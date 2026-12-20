@@ -1706,7 +1706,8 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
   await button.filter({ hasText: "Original" }).click({ timeout: 4000 });
   await page.locator(".picker .pickModel").click();
   const rows = page.locator(".picker .modelRow button.grow");
-  assert.deepEqual(await rows.allTextContents(), ["Original", "GPT-6.2 Sol"]);
+  // A host can offer another provider absent from the controller.
+  assert.deepEqual(await rows.allTextContents(), ["Original", "GPT-6.2 Sol", "Other provider"]);
   const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
   await page.waitForFunction(() => document.querySelector(".picker")?.getAnimations().length === 0);
   await page.screenshot({ path: join(shots, "owner-picker-" + theme + ".png") });
@@ -1731,7 +1732,22 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
     host.effort = "high";
   });
   await deliver({ app, page }, [{ topic: "peers://device_done", payload: { thread_id: 4, ok: true } }]);
-  await button.filter({ hasText: "GPT-6.2 Sol" }).waitFor({ timeout: 3000 });
+  await button.filter({ hasText: "GPT-6.2 Sol" }).click({ timeout: 3000 });
+  await page.locator(".picker .pickModel").click();
+  await rows.filter({ hasText: "Other provider" }).click();
+  await page.keyboard.press("Escape");
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  const next = await app.evaluate(() => (globalThis as any).payload);
+  assert.deepEqual([next.thread_id, next.provider, next.model], ["4", "claude", "else"]);
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ state: "detached" });
+  await app.evaluate(() => {
+    (globalThis as any).ownerModels["4"].current = { agent: "claude", model: "else" };
+  });
+  await deliver({ app, page }, [{ topic: "peers://device_done", payload: { thread_id: 4, ok: true } }]);
+  await button.filter({ hasText: "Other provider" }).waitFor({ timeout: 3000 });
   await page.locator(".threadLink").getByText("Another", { exact: true }).click();
   await button.waitFor({ state: "hidden", timeout: 3000 });
 });

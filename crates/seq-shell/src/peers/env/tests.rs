@@ -1788,7 +1788,8 @@ fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
     let got = read().expect("the owner reports its catalog");
     assert_eq!(got.current, Some(side));
     let ids: Vec<_> = got.providers.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["claude", "codex"]);
+    // The ledger still says Claude, but this host now offers only Codex.
+    assert_eq!(ids, ["codex"]);
     let reg = crate::Api::list_models();
     for p in &got.providers {
         assert_eq!(p.models, reg.provider(&p.id).unwrap().models, "{}", p.id);

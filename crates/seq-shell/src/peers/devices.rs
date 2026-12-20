@@ -13594,7 +13594,10 @@ mod tests {
             ..
         } = circled();
         now = now.max(now_ms());
-        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        home.set_device_agents(vec![
+            ("codex".into(), "Codex".into(), "codex".into()),
+            ("claude".into(), "Claude".into(), "claude".into()),
+        ]);
         let folder = home.work_folder().unwrap();
         let s = sequence_core::Store::memory_db().unwrap();
         let tid = s
@@ -13633,7 +13636,12 @@ mod tests {
             name: "Codex".into(),
             path: crate::live::fake_with_env(data.path(), "fake-codex", &logs.env()),
         };
-        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        let claude = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "Claude".into(),
+            path: crate::live::fake_with_env(data.path(), "fake-claude", &logs.env()),
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli, claude]);
         *desktop.store.lock().unwrap() = s;
         let accounts = seq_accounts::Accounts::open(data.path(), data.path()).unwrap();
         let pin = crate::accounts::use_default(&accounts, "codex", "Work", "gpt-6.1-sol").unwrap();
@@ -13712,7 +13720,7 @@ mod tests {
             effort: "low".into(),
             ..request.clone()
         };
-        for (next, count) in [(pick, 2), (request, 3)] {
+        for (next, count) in [(pick, 2), (request.clone(), 3)] {
             heard.lock().unwrap().clear();
             assert_eq!(api.v2_send_prompt_with_queue(next), Ok((copy, None)));
             assert!(
@@ -13741,6 +13749,38 @@ mod tests {
             last.contains("model=other-model") && last.contains("model_reasoning_effort=low"),
             "{last}"
         );
+
+        let switch = crate::v2_bridge::V2PromptRequest {
+            provider: Some("claude".into()),
+            model: "claude-sonnet-4-6".into(),
+            effort: "high".into(),
+            ..request.clone()
+        };
+        for next in [switch, request] {
+            heard.lock().unwrap().clear();
+            assert_eq!(api.v2_send_prompt_with_queue(next), Ok((copy, None)));
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| n == "peers://device_done" && v["ok"] == true)),
+                "{:?}",
+                heard.lock().unwrap()
+            );
+            let host = desktop.store.lock().unwrap();
+            let current = host.thread_side(tid).unwrap().unwrap();
+            assert_eq!(current.agent, "claude");
+            assert_eq!(current.model, "claude-sonnet-4-6");
+            assert_eq!(current.effort.as_deref(), Some("high"));
+            host.log_linked_conversations().unwrap();
+            let viewer = api.store.lock().unwrap();
+            viewer
+                .mem_apply(&host.mem_ops_since(&dev, 0).unwrap())
+                .unwrap();
+            assert_eq!(viewer.thread(copy).unwrap().unwrap().agent, "claude");
+        }
+        assert_eq!(logs.requests("turn/start"), 3);
     }
 
     #[test]

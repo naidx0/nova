@@ -549,6 +549,63 @@ mod tests {
         assert!(WsTransport::connect("ws://192.0.2.1:7878", &room, &id, opts).is_ok());
     }
 
+    #[tokio::test]
+    async fn relay_extensions_do_not_end_setup_or_override_a_refusal() {
+        for refused in [false, true] {
+            let link = Link {
+                target: Target::parse("ws://127.0.0.1/").unwrap(),
+                tls: None,
+                room: "ab".repeat(16),
+                id: Identity::from_seed(&[2; 32]),
+                opts: WsOptions::default(),
+                status: Arc::new(AtomicU8::new(CONNECTING)),
+                last_error: Default::default(),
+            };
+            let (client, server) = tokio::io::duplex(8192);
+            let (_tx, mut out) = tokio::sync::mpsc::channel(1);
+            let (inbox, events) = mpsc::sync_channel(8);
+            let relay = async {
+                let mut ws = tokio_tungstenite::accept_async(server).await.unwrap();
+                let extra = Message::text(r#"{"t":"capabilities","version":"0.3.11"}"#);
+                ws.send(extra.clone()).await.unwrap();
+                ws.send(Message::text(
+                    r#"{"t":"challenge","nonce":"00","proto":"seq-relay/1","extra":true}"#,
+                ))
+                .await
+                .unwrap();
+                let Some(Ok(Message::Text(hello))) = ws.next().await else {
+                    return;
+                };
+                let ToRelay::Hello { room, key, sig } = crate::json_from_str(&hello).unwrap()
+                else {
+                    panic!("expected hello");
+                };
+                assert!(seq_relay::proto::verify_hello(&room, &key, &sig, "00"));
+                ws.send(extra).await.unwrap();
+                if refused {
+                    ws.send(Message::text(r#"{"t":"error","code":"auth"}"#))
+                        .await
+                        .unwrap();
+                }
+                ws.send(Message::text(r#"{"t":"ready","peers":[]}"#))
+                    .await
+                    .unwrap();
+            };
+            let (end, ()) = tokio::join!(socket(&link, client, &mut out, &inbox), relay);
+            assert_eq!(matches!(end, End::Lost { ready: true }), !refused);
+            assert_eq!(
+                matches!(events.try_recv(), Ok(Received::Link(LinkEvent::Up))),
+                !refused
+            );
+            if refused {
+                assert_eq!(
+                    link.last_error.lock().unwrap().as_deref(),
+                    Some("the relay refused: auth")
+                );
+            }
+        }
+    }
+
     /// A relay that refuses with a reason a whole frame long: what is kept of it is short.
     #[test]
     fn a_relays_long_refusal_is_kept_short() {
