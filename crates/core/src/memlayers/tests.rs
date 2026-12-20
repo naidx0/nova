@@ -5163,6 +5163,7 @@ fn unsafe_desktop_profile_ops_neither_land_nor_travel_onward() {
         json!({"name":{"photo":"nested"}}),
         json!({"name":"River","private":true,"credentials":true,"path":"/local"}),
         json!({"portrait":"red"}),
+        json!({"art":"unknown"}),
         json!({"name":" Ada"}),
         json!({"name":"A\u{202e}B"}),
         json!({"name":"A\nB"}),
@@ -5215,6 +5216,7 @@ fn duplicate_desktop_profile_members_cannot_hide_data_in_the_relay() {
     let device = a.mem_device().unwrap();
     let mut op = a.mem_ops_since(&device, 0).unwrap().remove(0);
     for body in [
+        r#"{"key":"desktop.profile","patch":{"art":"local","art":"planet"}}"#,
         r#"{"key":"desktop.profile","patch":{"photo":"local"},"patch":{"name":"River"}}"#,
         r#"{"key":"desktop.profile","patch":{"name":{"photo":"local"},"name":"River"}}"#,
         r#"{"key":"desktop.profile","patch":{"portrait":"data:image/png;base64,AAAA","portr\u0061it":"black"}}"#,
@@ -5319,5 +5321,17 @@ fn desktop_profile_local_override_survives_rebuild_and_remote_names() {
             s.mem_rebuild().unwrap();
             assert_eq!(profile(s), p);
         }
+    }
+}
+
+#[test]
+fn desktop_profile_space_choices_are_field_specific() {
+    for art in ["ringed", "crescent", "comet", "eclipse", "nebula"] {
+        assert!(Store::valid_desktop_portrait("art", art));
+        assert!(!Store::valid_desktop_portrait("portrait", art));
+    }
+    for color in ["amber", "coral", "rose", "silver"] {
+        assert!(Store::valid_desktop_portrait("portrait", color));
+        assert!(!Store::valid_desktop_portrait("art", color));
     }
 }

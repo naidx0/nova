@@ -185,7 +185,9 @@ fn valid_setting(key: &str, value: &Value) -> bool {
                 .all(|(field, v)| match (field.as_str(), v.as_str()) {
                     ("name", Some(name)) => sequence_core::Store::valid_desktop_name(name),
                     ("photo", Some(photo)) => valid_photo(photo),
-                    ("portrait", Some("purple" | "black")) => true,
+                    ("portrait" | "art", Some(s)) => {
+                        sequence_core::Store::valid_desktop_portrait(field, s)
+                    }
                     _ => false,
                 })
         }),
@@ -582,14 +584,48 @@ mod tests {
         assert_eq!(apply(), 1);
         local["profile"]["portrait"] = json!("purple");
         assert_eq!(read(), local);
+        let choice = json!({"profile":{"portrait":"purple","art":"galaxy"}});
+        settings(&a, Some(&choice)).unwrap();
+        assert_eq!(
+            bodies()[3],
+            json!({"key":"desktop.profile","patch":{"art":"galaxy"}})
+        );
+        assert_eq!(apply(), 1);
+        local["profile"]["art"] = json!("galaxy");
+        assert_eq!(read(), local);
+        settings(&a, Some(&json!({"profile":{"portrait":"mint"}}))).unwrap();
+        assert_eq!(apply(), 1);
+        local["profile"].as_object_mut().unwrap().remove("art");
+        local["profile"]["portrait"] = json!("mint");
+        assert_eq!(read(), local);
         assert_eq!(apply(), 0);
     }
 
     #[test]
-    fn profile_portrait_accepts_only_purple_and_black() {
+    fn profile_art_is_independent_of_color() {
         let dir = tempfile::tempdir().unwrap();
         let api = api(dir.path());
-        for color in ["purple", "black"] {
+        for art in [
+            "planet", "triple", "galaxy", "ringed", "crescent", "comet", "eclipse", "nebula",
+            "initial",
+        ] {
+            let patch = json!({"profile":{"art":art,"portrait":"black","name":"Ada"}});
+            settings(&api, Some(&patch)).unwrap();
+            assert_eq!(settings(&api, None).unwrap()["profile"], patch["profile"]);
+        }
+        for bad in [json!("purple"), json!(null), json!(1)] {
+            assert!(settings(&api, Some(&json!({"profile":{"art":bad}}))).is_err());
+            assert_eq!(settings(&api, None).unwrap()["profile"]["art"], "initial");
+        }
+    }
+
+    #[test]
+    fn profile_portrait_accepts_only_known_colors() {
+        let dir = tempfile::tempdir().unwrap();
+        let api = api(dir.path());
+        for color in [
+            "purple", "azure", "mint", "amber", "coral", "rose", "silver", "black",
+        ] {
             let patch = json!({"profile": {"name": "Ada", "portrait": color}});
             settings(&api, Some(&patch)).unwrap();
             assert_eq!(settings(&api, None).unwrap()["profile"], patch["profile"]);

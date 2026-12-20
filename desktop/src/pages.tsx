@@ -42,7 +42,7 @@ import {
   FolderOpen,
   ProjectMark,
 } from "./icons";
-import { isPhoto, isPortrait, type Profile } from "./profile";
+import { colors, isArt, isPhoto, isPortrait, profileArt, styles, type Profile } from "./profile";
 import {
   call,
   connect,
@@ -4081,9 +4081,10 @@ export async function shrinkPhoto(file: Blob): Promise<string> {
 }
 // A profile as it is saved: a field left empty is left out, so Remove photo and a cleared name both drop their key,
 // and a photo is kept only if it is one.
-export const savedProfile = ({ name, photo, portrait }: Profile): Profile => ({
+export const savedProfile = ({ name, photo, portrait, art }: Profile): Profile => ({
   ...(name && { name }),
   ...(isPhoto(photo) && { photo }),
+  ...(isArt(art) && { art }),
   ...(isPortrait(portrait) && { portrait }),
 });
 type LiveProfile = { current: { profile: Profile; save: (profile: Profile) => void } };
@@ -4095,8 +4096,14 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
 }
 // Settings > General > Profile: the photo and display name the rail and the profile menu show.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
-  const selected = profile.portrait ?? (profile.name ? undefined : "purple");
-  const fallback = selected === "black" ? "Black" : selected ? "Purple" : "your initial";
+  const art = profileArt(profile);
+  const labels = {
+    planet: "Planet", triple: "Triple planets", galaxy: "Galaxy",
+    ringed: "Ringed", crescent: "Crescent", comet: "Comet",
+    eclipse: "Eclipse", nebula: "Nebula", initial: "Initial",
+  };
+  const color = isPortrait(profile.portrait) ? profile.portrait : "purple";
+  const colorName = (name: string) => name[0].toUpperCase() + name.slice(1);
   const [draft, rename] = useState<string>();
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
@@ -4142,23 +4149,34 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           )}
         </span>
       </Row>
-      <Row title="Profile icon" note={profile.photo ? `Remove the photo to show ${fallback}, or choose an icon to replace it` : "Shown on all your computers"}>
-        <div className="portraitChoices" role="group" aria-label="Pixel portrait">
-          {(["purple", "black", undefined] as const).map((portrait) => {
-            if (!portrait && !profile.name) return null;
-            const label = portrait === "purple" ? "Purple" : portrait ? "Black" : "Initial";
-            return (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={!profile.photo && portrait === selected}
-                onClick={() => save(savedProfile({ name: profile.name, portrait }))}
-              >
-                <Avatar profile={{ name: profile.name, portrait }} />
-                {label}
-              </button>
-            );
-          })}
+      <Row title="Art style" note={profile.photo ? "Remove the photo or choose an art style to replace it" : "Shown on all your computers"}>
+        <div className="segs profileArt" role="group" aria-label="Art style">
+          {styles.map((style) => (
+            <button
+              type="button"
+              key={style}
+              aria-pressed={!profile.photo && style === art}
+              onClick={() => save(savedProfile({ ...profile, photo: undefined, art: style }))}
+            >
+              <Avatar profile={{ name: profile.name, art: style, portrait: color }} />
+              {labels[style]}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row title="Color">
+        <div className="segs profileColors" role="group" aria-label="Pixel portrait">
+          {colors.map((portrait) => (
+            <button
+              type="button"
+              key={portrait}
+              data-portrait={portrait}
+              aria-pressed={!profile.photo && portrait === color}
+              onClick={() => save(savedProfile({ ...profile, photo: undefined, art, portrait }))}
+            >
+              {colorName(portrait)}
+            </button>
+          ))}
         </div>
       </Row>
       <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">

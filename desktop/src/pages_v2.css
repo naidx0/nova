@@ -180,6 +180,19 @@ header .chTile {
   cursor: not-allowed;
 }
 
+:root .profileArt button {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-6);
+  padding: var(--space-8);
+  font-size: var(--f12);
+}
+.profileArt .avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
 /* ---------- Usage ---------- */
 .usageBar {
   display: flex;

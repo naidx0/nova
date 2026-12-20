@@ -255,3 +255,14 @@ test("the dark ground is a deep obsidian that steps up by tone, never pure black
   assert.ok(luminance(d["--bg"]) < luminance("#141414") && luminance(d["--bg2"]) < luminance("#0e0e0e"));
   assert.equal(d["--pop"], d["--bg"], "menus sit on the window's own ground");
 });
+
+test("every profile palette has a swatch and a token-backed midtone", () => {
+  const colors = JSON.parse(read("desktop/src/profile.ts").match(/const colors = (.*) as const/)[1]);
+  assert.ok(CSS.includes(".profileColors button::before"));
+  const missing = (css) => colors.filter((color) => {
+    if (color === "purple") return !TOKENS.light["--avatar-mid"];
+    return !css.includes(`[data-portrait="${color}"] {\n  --avatar-mid: var(--`);
+  });
+  assert.deepEqual(missing(CSS), []);
+  assert.deepEqual(missing(CSS.replace('[data-portrait="silver"]', "")), ["silver"]);
+});

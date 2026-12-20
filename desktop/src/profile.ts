@@ -1,10 +1,24 @@
 // The person's synced name and pixel portrait, and local photo (Settings > General > Profile; `profile` in
 // `settings.save`, docs/CORE-API.md). Only what the launch chunk draws lives here; Settings cleans a name and shrinks a
 // photo (pages.tsx), and the bridge checks the same rules (crates/seq-bridge/src/views.rs).
-export type Profile = { name?: string; photo?: string; portrait?: "purple" | "black" };
+export const colors = ["purple", "black", "azure", "mint", "amber", "coral", "rose", "silver"] as const;
+export const styles = ["planet", "triple", "galaxy", "ringed", "crescent", "comet", "eclipse", "nebula", "initial"] as const;
+export type Profile = {
+  name?: string;
+  photo?: string;
+  portrait?: typeof colors[number];
+  art?: typeof styles[number];
+};
 
 export const isPortrait = (value: unknown): value is NonNullable<Profile["portrait"]> =>
-  value === "purple" || value === "black";
+  colors.some((color) => color === value);
+export const isArt = (value: unknown): value is NonNullable<Profile["art"]> =>
+  styles.some((art) => art === value);
+
+// Older profiles used the presence of a color to switch from an initial to a planet.
+export function profileArt({ art, name, portrait }: Profile = {}) {
+  return isArt(art) ? art : name?.trim() && !isPortrait(portrait) ? "initial" : "planet";
+}
 
 // The photo is kept as a data URL of at most 32 KB.
 export const PHOTO_MAX = 32 * 1024;

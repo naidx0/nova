@@ -195,7 +195,7 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "grain", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "live-work", "machines", "memory", "mentions", "missing-file-menu",
     "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picker-speed", "picture", "pilots", "pilots-settings",
-    "plugins", "profile", "profile-icons", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-file", "review-fixing", "review-idle",
+    "plugins", "profile", "profile-art", "profile-icons", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-file", "review-fixing", "review-idle",
     "review-long-text", "review-nothing-left", "review-offline", "review-running", "routines", "search", "settings", "skills",
     "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d", "worked-for",
     "worked-for-previews", "worked-for-previews-open", "workspaces-macos", "workspaces-windows",
@@ -322,4 +322,11 @@ test("linking by code: the first computer stays up until the second notes it is 
   assert.deepEqual(tail, [`waitfile ${done}`, "quit"], "the first quits once the second is done");
   const long = (one + two).split("\n").filter((l) => /^wait \d+$/.test(l) && Number(l.split(" ")[1]) > 5000);
   assert.deepEqual(long, [], "no fixed pause stands in for a handshake");
+});
+
+test("profile proof waits for the new art and palette in the rail before shooting", () => {
+  const src = fs.readFileSync(path.join(REPO, "desktop/test/capture.mjs"), "utf8");
+  const proof = /select\("Ringed"\)[^]*?select\("Amber"\)[^]*?data-art="ringed"\]\[data-portrait="amber"[^]*?profile-art-/;
+  assert.match(src, proof);
+  assert.doesNotMatch(src.replace('select("Amber")', 'select("Mint")'), proof);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { loop } from "./motion";
-import { initialOf, isPhoto, isPortrait, type Profile } from "./profile";
+import { initialOf, isPhoto, isPortrait, profileArt, type Profile } from "./profile";
 
 // Phosphor Regular paths from the Brand Book and Round 18 ICONS maps.
 export function glyph(path: string) {
@@ -303,22 +303,92 @@ export const Worktree = glyph(
   "M224,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H80a8,8,0,0,1-8-8V95a32,32,0,1,0-16,0v17a24,24,0,0,0,24,24h40v25a32,32,0,1,0,16,0V136h40a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,224,64ZM48,64A16,16,0,1,1,64,80,16,16,0,0,1,48,64Zm96,128a16,16,0,1,1-16-16A16,16,0,0,1,144,192ZM192,80a16,16,0,1,1,16-16A16,16,0,0,1,192,80Z",
 );
 
-// A photo wins. Keep the name's initial until the person chooses a pixel portrait.
-export function Avatar({ profile }: { profile?: Profile }) {
-  const photo = profile?.photo;
-  if (isPhoto(photo)) return <img className="avatar" src={photo} alt="" draggable={false} />;
-  const portrait = profile?.portrait;
-  const initial = !isPortrait(portrait) && initialOf(profile?.name || "");
-  if (initial)
+// The original planet, one bit per pixel from the left edge of each row.
+const planet = [
+  [0, 0, 129024, 716288, 1572736, 2883520, 2097120, 720864, 1572856, 2867192, 2097144, 700392, 1572860, 2800632, 1441788, 699048, 360444, 174760, 87504, 2728, 1360, 512, 0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 2560, 32640, 16320, 32736, 16352, 98288, 12280, 24560, 3048, 6128, 672, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+];
+const portraits = new Map<string, string[]>();
+function portraitPaths(art: string) {
+  const cached = portraits.get(art);
+  if (cached) return cached;
+  const paths = ["", ""];
+  for (let y = 0; y < 28; y++) {
+    for (let x = 0; x < 28; x++) {
+      const u = x - 13.5, v = y - 13.5;
+      const dot = (x + y) % 2;
+      let shade = 0;
+      if (art === "galaxy") {
+        const r = Math.hypot(u, v);
+        const arm = Math.cos(2 * Math.atan2(v, u) + r * 0.66);
+        if (r < 3 || (r < 12 && arm > (r - 7) / 9 - dot * 0.55))
+          shade = r < 3 || (arm > 0.7 && (dot || r < 8)) ? 2 : 1;
+      } else if (art === "triple") {
+        for (const [cx, cy, radius] of [[9, 11, 6], [19, 18, 5], [20, 7, 3]]) {
+          const dx = x - cx, dy = y - cy;
+          if (Math.hypot(dx, dy) <= radius && dx + dy < radius * (0.5 + dot))
+            shade = dx + dy < -dot * 3 ? 2 : 1;
+        }
+      } else if (art === "ringed") {
+        // Tilt the orbit and hide its far side behind the globe.
+        const t = u * 0.91 - v * 0.42, h = v * 0.91 + u * 0.42;
+        const orbit = Math.hypot(t, h * 3);
+        if (Math.hypot(u, v) < 7.6) shade = u + v < -dot * 4 ? 2 : 1;
+        if (h > 0 && orbit > 8 && orbit < 10) shade = 0;
+        if ((h > 0 || !shade) && orbit >= 10 && orbit < 13.5) shade = h > 0 || dot ? 2 : 1;
+      } else if (art === "crescent") {
+        const rim = Math.hypot(u - 5, v + 4);
+        if (Math.hypot(u, v) < 10.5 && rim > 9.8) shade = rim > 12 + dot * 2 ? 2 : 1;
+        if (Math.abs(x - 18) + Math.abs(y - 9) <= 1 || (x === 21 && y === 14)) shade = 2;
+        if ((x === 14 && y === 12) || (x === 12 && y === 6)) shade = 1;
+      } else if (art === "comet") {
+        const head = Math.hypot(x - 9, y - 18);
+        const t = x - 9, trail = Math.abs(y - 18 + t * t / 17 + t * 0.32);
+        if (t > 0 && Math.hypot(u, v) < 13 && trail < 5 - t / 4 + dot * 2)
+          shade = trail < 3 - t / 6 && (dot || trail < 0.7) ? 2 : 1;
+        if (head < 5 + dot) shade = head < 3.6 ? 2 : 1;
+      } else if (art === "eclipse") {
+        const r = Math.hypot(u, v);
+        if (r >= 7.8 && r < 10 + dot * 2 + Math.sin(8 * Math.atan2(v, u)))
+          shade = r < 9 + dot * 0.6 ? 2 : 1;
+        if (Math.hypot(x - 20, y - 8) < 2) shade = 2;
+      } else if (art === "nebula") {
+        const cloud = Math.min(
+          Math.hypot(u + 6, v - 3), Math.hypot(u + 1, v + 2) - 1,
+          Math.hypot(u - 2, v - 2), Math.hypot(u - 6, v + 3),
+        );
+        const band = Math.abs(v + u / 2 + 2 * Math.sin(u / 3));
+        if (cloud < 4 + dot * 2) shade = band < 1 + dot && cloud < 3 ? 2 : 1;
+        for (const [cx, cy] of [[8, 9], [18, 18], [19, 7]]) {
+          const d = Math.abs(x - cx) + Math.abs(y - cy);
+          if (d <= 2) shade = d <= 1 ? 2 : 0;
+        }
+      } else {
+        shade = (planet[1][y] >> x) & 1 ? 2 : (planet[0][y] >> x) & 1;
+      }
+      if (shade) paths[shade - 1] += `M${x} ${y}h1v1h-1z`;
+    }
+  }
+  portraits.set(art, paths);
+  return paths;
+}
+
+export function Avatar({ profile = {} }: { profile?: Profile }) {
+  if (isPhoto(profile.photo)) return <img className="avatar" src={profile.photo} alt="" draggable={false} />;
+  const portrait = isPortrait(profile.portrait) ? profile.portrait : "purple";
+  const art = profileArt(profile);
+  if (art === "initial")
     return (
-      <span className="avatar initial" aria-hidden="true">
-        {initial}
+      <span className="avatar initial" data-portrait={portrait} aria-hidden="true">
+        {initialOf(profile.name || "") || "N"}
       </span>
     );
+  const [mid, hi] = portraitPaths(art);
   return (
     <svg
       className="avatar"
-      data-portrait={portrait === "black" ? "black" : "purple"}
+      data-art={art}
+      data-portrait={portrait}
       viewBox="0 0 28 28"
       width="28"
       height="28"
@@ -326,14 +396,8 @@ export function Avatar({ profile }: { profile?: Profile }) {
       aria-hidden="true"
     >
       <rect width="28" height="28" fill="var(--avatar-bg)" />
-      <path
-        d="M11 2h6v1h-6zM9 3h3v1h-3zM13 3h3v1h-3zM17 3h1v1h-1zM19 3h1v1h-1zM7 4h12v1h-12zM20 4h1v1h-1zM6 5h12v1h-12zM19 5h1v1h-1zM21 5h1v1h-1zM5 6h16v1h-16zM5 7h11v1h-11zM17 7h1v1h-1zM19 7h1v1h-1zM3 8h16v1h-16zM20 8h1v1h-1zM3 9h11v1h-11zM15 9h3v1h-3zM19 9h1v1h-1zM21 9h1v1h-1zM3 10h18v1h-18zM3 11h1v1h-1zM5 11h7v1h-7zM13 11h1v1h-1zM15 11h1v1h-1zM17 11h1v1h-1zM19 11h1v1h-1zM2 12h17v1h-17zM20 12h1v1h-1zM3 13h7v1h-7zM11 13h3v1h-3zM15 13h1v1h-1zM17 13h1v1h-1zM19 13h1v1h-1zM21 13h1v1h-1zM2 14h15v1h-15zM18 14h1v1h-1zM20 14h1v1h-1zM3 15h1v1h-1zM5 15h1v1h-1zM7 15h1v1h-1zM9 15h1v1h-1zM11 15h1v1h-1zM13 15h1v1h-1zM15 15h1v1h-1zM17 15h1v1h-1zM19 15h1v1h-1zM2 16h13v1h-13zM16 16h1v1h-1zM18 16h1v1h-1zM3 17h1v1h-1zM5 17h1v1h-1zM7 17h1v1h-1zM9 17h1v1h-1zM11 17h1v1h-1zM13 17h1v1h-1zM15 17h1v1h-1zM17 17h1v1h-1zM4 18h1v1h-1zM6 18h3v1h-3zM10 18h1v1h-1zM12 18h1v1h-1zM14 18h1v1h-1zM16 18h1v1h-1zM3 19h1v1h-1zM5 19h1v1h-1zM7 19h1v1h-1zM9 19h1v1h-1zM11 19h1v1h-1zM4 20h1v1h-1zM6 20h1v1h-1zM8 20h1v1h-1zM10 20h1v1h-1zM9 21h1v1h-1z"
-        fill="var(--avatar-mid)"
-      />
-      <path
-        d="M9 3h1v1h-1zM11 3h1v1h-1zM7 4h8v1h-8zM6 5h8v1h-8zM5 6h10v1h-10zM5 7h9v1h-9zM4 8h11v1h-11zM16 8h1v1h-1zM3 9h9v1h-9zM13 9h1v1h-1zM4 10h9v1h-9zM14 10h1v1h-1zM3 11h1v1h-1zM5 11h5v1h-5zM11 11h1v1h-1zM4 12h7v1h-7zM12 12h1v1h-1zM5 13h1v1h-1zM7 13h1v1h-1zM9 13h1v1h-1zM6 14h1v1h-1z"
-        fill="var(--avatar-hi)"
-      />
+      <path d={mid} fill="var(--avatar-mid)" />
+      <path d={hi} fill="var(--avatar-hi)" />
     </svg>
   );
 }

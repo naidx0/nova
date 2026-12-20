@@ -5471,7 +5471,7 @@ The same chain carries the person's other state, each kind folded by its own rul
   in one read.
 - `pref` (uid: the document's): `{ key, patch }`, a settings write minus the keys that name the machine.
   `desktop.profile` is a projection only. Its nonempty patch accepts only `name` (the display name below, excluding
-  slashes, backslashes and data URLs) and `portrait` (`"purple"` or `"black"`). A field set to `null` clears it.
+  slashes, backslashes and data URLs) and the `portrait` and `art` choices from `settings.save` below. A field set to `null` clears it.
   An omitted field stays unchanged. Duplicate envelope and profile fields are refused before storage and relay.
   Neither the raw `desktop.preferences` document nor a photo may be sent.
 - `pilot` (uid: the Pilot's): `{ id, profile }`, the Pilot's profile minus where it runs; no profile is a removal.
@@ -6512,7 +6512,7 @@ use a string `thread` while shell operations take numeric `thread_id`.
   and Pilot model controls. **Add provider > Restore** clears only the matching removal entry. Accounts, CLI
   configuration and existing thread assignments stay intact. Model defaults and per-thread permissions use the
   engine's own validated setters.
-  `profile` is `{name?, photo?, portrait?}`, the person's own face (Settings > General > Profile; shown in the
+  `profile` is `{name?, photo?, portrait?, art?}`, the person's own face (Settings > General > Profile; shown in the
   rail and the profile menu). `name` is also the name friends, rooms and the person's other computers see: saved
   while peer chats run, it is the peer profile's name at once (keeping the status, activity
   and picture); saved before, it is the name each start of peer chats takes. A signed card (a code's, or a joiner's)
@@ -6522,10 +6522,13 @@ use a string `thread` while shell operations take numeric `thread_id`.
   direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a
   `data:image/png`, `image/jpeg` or `image/webp` URL of whole base64 quanta, at most 32 KB (the app crops and shrinks a
   chosen file of up to 16 MB to 128 px first). SVG, any other URL and any other field are refused.
-  `portrait` accepts only `"purple"` or `"black"`. A photo takes precedence over a chosen pixel
-  portrait. Without a choice, the app shows the name's initial or, without a name, the purple portrait.
+  `portrait` selects the color (`"purple"`, `"black"`, `"azure"`, `"mint"`, `"amber"`, `"coral"`, `"rose"` or `"silver"`, default purple).
+  `art` selects `"planet"`, `"triple"` (three planets), `"galaxy"`, `"ringed"`, `"crescent"`, `"comet"`, `"eclipse"`,
+  `"nebula"` or `"initial"` (N without a name).
+  Without `art`, a name alone shows its initial. All other profiles without `art` show the original planet.
+  A local photo takes precedence over both choices.
   A field left out is unset: the app sends the whole object, so Remove photo drops `photo`.
-  Linked computers share the desktop name and portrait through `desktop.profile` preference operations, including
+  Linked computers share the desktop name, color and art through `desktop.profile` preference operations, including
   existing choices and clears. A photo stays local. On `settings://changed`, the window rereads the profile and
   keeps an unfinished name edit. A local-only name survives replay and incoming names and clears. Portraits
   still sync. Clearing or replacing the name locally resumes name sync and sends that edit.
