@@ -831,6 +831,8 @@ async fn headless_provider_limits_refuse_a_run_even_when_the_program_is_supplied
     let thread = thread_of(live, "codex");
     // The host refuses before a turn exists. The chat_turn fixture requires a successful open.
     let run = live.run_ids.run_id(thread, "codex");
+    // Seat the run as chat_turn does, or the missing run policy rejects it first.
+    live.hub.set_run_mode(&run, Mode::Auto);
     let opened = live
         .open_chat("codex", codex, thread, &run, vec![], None)
         .await;
