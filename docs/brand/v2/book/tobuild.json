@@ -33,21 +33,6 @@
       ]
     },
     {
-      "name": "Review in the open",
-      "title": "The map fills in as it reads.",
-      "still": "build-review",
-      "mode": "dark",
-      "body": "A map of the change fills in as the reviewer reads it, then the findings land as flat cards, severity in words.",
-      "rules": [
-        "The map is the diff's shape: a tile per file, as wide as its changed lines, its added share over its removed share in --add-text and --del-text tints.",
-        "Grain is progress: faint dots not read, a ripple where the Pilot reads now, a solid tint once read.",
-        "Severity is a word in its colour, never a chip: Must fix --del-text, Worth a look --warn, Note --t3. Violet only for your call.",
-        "Findings are flat --s1 cards: severity and place, a 500 title, one line of why, the fix in --t3.",
-        "Easy to use: a tile opens its file's findings, a finding opens its file at the line, the next action is the solid one.",
-        "A stop keeps every finding, says why and offers Retry."
-      ]
-    },
-    {
       "name": "What runs where",
       "title": "What runs where, thread by thread.",
       "still": "build-timeline",

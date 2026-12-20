@@ -32,8 +32,8 @@
   {
     "still": "app-review",
     "mode": "dark",
-    "title": "Findings with a severity, never a shout.",
-    "body": "Code review lists P1 to P3 findings as flat cards with their file and lines in Geist Mono. Severity is a small label, not a colour flood."
+    "title": "A review opens on a brief and a map of the change.",
+    "body": "Each changed file is a tile as wide as its changed lines; grain shows how far the review has read. Findings say Must fix, Worth a look or Note in their colour, never a chip, and one action is solid."
   },
   {
     "still": "app-settings",
@@ -45,7 +45,7 @@
     "still": "app-usage",
     "mode": "light",
     "title": "Thick numbers and solid bars.",
-    "body": "Each plan window is one line: its name, an 8 px bar of what is left in the provider's colour, the percent left and when it resets. The rail keeps a 4 px meter; past one plan it shows the lowest. No prose."
+    "body": "Each plan window is one line: its name, an 8 px bar of what is left in the provider's colour, the percent left and when it resets. The rail keeps concentric rings, one per plan; hover shows every account. No prose."
   },
   {
     "still": "app-update",

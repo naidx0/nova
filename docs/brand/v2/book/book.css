@@ -247,8 +247,9 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 .wmap .rail { grid-row: 1 / 4; background: var(--bg2); padding: 34px 0 10px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; }
 .wmap .rail > b { right: 13px; }
 .wmap .rail span { display: grid; gap: 12px; justify-items: center; color: var(--t3); }
-.wmap .mini { display: block; width: 22px; height: 4px; border-radius: 2px; background: var(--s3); position: relative; }
-.wmap .mini i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--u0); }
+.wmap .rings { width: 18px; height: 18px; transform: rotate(-90deg); fill: none; stroke-width: 2.5; }
+.wmap .rings circle { stroke: var(--s3); }
+.wmap .rings [stroke-dasharray] { stroke: var(--u0); }
 .wmap .side { grid-row: 1 / 4; background: var(--bg2); }
 .shelfMini { display: grid; gap: 6px; margin-top: 14px; }
 .shelfMini i { height: 34px; border-radius: 8px; background: var(--s1); opacity: .6; }

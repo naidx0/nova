@@ -416,8 +416,8 @@ keeps the brand.
 | Pill | half its height | the composer, the effort track, switches, the round send, artifact launchers | standalone actions, headers, labels around icons |
 | Status glyph | Ring, Wave, Dots, Ping, 14 px | a row's meta, the waiting line, Agents, the live line | buttons, titles, decoration; more than three in view |
 | Violet | `--plan` | Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply | running, success, decoration, an icon that only labels |
-| Usage bar | 8 px, 2 px corners, one colour per provider, an even-pace tick | Limits, popovers, the Overview | the composer's foot, a grid of squares, a ring, a second colour per provider |
-| Rail meter | a 4 px pill, 28 px wide, over the percent left; past one plan, the lowest percent as "min left" and up to three bars; "No data" with none | the rail | anywhere else |
+| Usage bar | 8 px, 2 px corners, one colour per provider, an even-pace tick | Limits, popovers, the Overview, a provider's heading in the model list | the composer's foot, a grid of squares, the rail, a second colour per provider |
+| Rail rings | concentric rings, one per reporting plan (the three with least left past three), filled clockwise from the top in the provider's colour; figures stay in the card | the rail | anywhere else |
 | Foot gauge | a 1 px line under its reading, a 4 px pace mark | the composer's foot: plan left, context | a thick bar, a fill that competes with the composer |
 | Approval | a flat card: what it asks in bold, the call in mono, then Decline, Always allow and one solid Approve at the right | the thread's flow, where the turn asks | floating, glass, the header, a toast |
 | Question | a floating panel just over the composer: Question and its step, the prompt, answers as 40 px tiles, Decline and one solid Send answers | over the composer, one at a time | the flow, a dialog, two at once |
@@ -428,7 +428,7 @@ keeps the brand.
   the element is probably a Settings row or nothing at all.
 - An element keeps its shape in every region it may appear in: the composer is the same pill in a thread and a side
   thread, a usage bar is 8 px in Limits and in a popover. A meter that must stay quiet is its own element with its own
-  shape: the rail meter at 4 px, the foot gauge at 1 px.
+  shape: the rail's rings, the foot gauge at 1 px.
 - Motion follows the element, not the region: a Ring means working wherever it sits, and nothing that waits on a
   person moves.
 
@@ -551,7 +551,7 @@ keeps the brand.
 | A plan window's bar | `.quotaBar` | `height: 8px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
 | The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
-| The rail's meter | `.rail .railBar` | `width: 28px`, `height: 4px`, `border-radius: var(--pill)`, `background: var(--s3)` |
+| The rail's rings | `.rail .railRings` | `width: calc(2 * var(--space-16))`, `height: calc(2 * var(--space-16))`, `transform: rotate(-90deg)` |
 | The foot gauge's line | `.gaugeFill` | `width: var(--fill)`, `height: 1px`, `bottom: 1px` |
 | The foot gauge's pace mark | `.gaugePace` | `border-left: 1px dotted var(--t3)` |
 | Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
@@ -673,24 +673,6 @@ of this section. The brand book's To build chapter shows each one.
 - A done item is a check in `--t3`, the one in hand `--t1` with a half circle, the rest open circles. It holds still.
 - The rest of a run stays as the streaming work draws it. A violet line under a finished run for a pull request to
   review is welcome but not required.
-
-### Review in the open
-
-- A review opens on a brief, one flat card of 28 px rows: scope, checks, Pilot and model, the usual time, and that it
-  changes nothing. One solid Start review.
-- The file map is the diff's shape: a tile per file, as wide as its changed lines, its added share over its removed
-  share in `--add-text` and `--del-text` tints. The project's mark shows once, beside the branch.
-- Grain is progress: faint dots where nothing is read, a ripple where the Pilot reads now, a solid tint once read. It
-  moves by transform, never by width.
-- The ripple, the live Ring and the shimmer's band wear the working Pilot's own colour.
-- Severity is a word in its colour, never a chip: Must fix `--del-text`, Worth a look `--warn`, Note `--t3`, and its
-  mark on the map the same. Violet only for your call.
-- Findings are flat `--s1` cards, `--s2` on hover: severity and place, a 500 title, one line of why, the fix in `--t3`.
-  A fixed or answered finding drops to the panel's ground.
-- Easy to use: a tile opens its file's findings, a finding opens its file at the line, and the one next action is
-  always the solid one. Nothing moves while it waits for you.
-- Done is one sentence and one solid action. Fixing streams as steps over the same map. A stop keeps every finding,
-  says why and offers Retry.
 
 ### What runs where
 

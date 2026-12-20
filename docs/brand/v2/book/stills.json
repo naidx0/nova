@@ -33,7 +33,7 @@
     "where": "The app: code review",
     "light": "app-review-light.jpg",
     "dark": "app-review-dark.jpg",
-    "alt": "Code review findings"
+    "alt": "A code review: its sentence, the map of the change and findings by severity"
   },
   "app-update": {
     "where": "The app: glass",
@@ -76,12 +76,6 @@
     "light": "build-overview-light.jpg",
     "dark": "build-overview-dark.jpg",
     "alt": "The Overview beside a coding thread"
-  },
-  "build-review": {
-    "where": "To build: review in the open",
-    "light": "build-review-light.jpg",
-    "dark": "build-review-dark.jpg",
-    "alt": "A review whose file map is coloured by the change"
   },
   "build-timeline": {
     "where": "To build: what runs where",

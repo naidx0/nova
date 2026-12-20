@@ -501,7 +501,7 @@ pages.push(page("Where things live", `
     its row allows. Keep the rows and a redesign keeps the brand.</p>
   </div>
   <div class="wmap">
-    <div class="r rail"><b>1</b><span>${icon("SquarePen", 14)}${icon("MessageSquare", 14)}${icon("LayoutGrid", 14)}</span><span class="railFoot"><i class="mini"><i style="width:15%"></i></i>${icon("Search", 14)}</span></div>
+    <div class="r rail"><b>1</b><span>${icon("SquarePen", 14)}${icon("MessageSquare", 14)}${icon("LayoutGrid", 14)}</span><span class="railFoot"><svg class="rings" viewBox="-9 -9 18 18" aria-hidden="true"><circle r="7"/><circle r="7" pathLength="100" stroke-dasharray="15 100"/></svg>${icon("Search", 14)}</span></div>
     <div class="r side"><b>2</b><em>Sidebar</em><div class="shelfMini"><i></i><i class="on"></i><i></i></div></div>
     <div class="r head"><b>3</b><em>Header</em><span class="hBtns"><i></i><i></i><i></i></span></div>
     <div class="r canvas"><b>4</b><em>Canvas</em><div class="flow"><i class="bub"></i><i class="ln"></i><i class="ln s"></i><i class="cardMini"></i><i class="chipMini"></i></div></div>
