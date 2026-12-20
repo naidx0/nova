@@ -122,7 +122,7 @@ test("live deltas supersede the partial store snapshot and stay contiguous when 
   ]);
 });
 
-import { Quota, Footer, PlanBreakdown } from "../src/quota";
+import { Quota, Footer, PlanBreakdown, UsageList } from "../src/quota";
 test("Usage popovers show reported and lapsed plans, with one quiet line when none report", () => {
   const missing = [
     { provider: "kiro", account_id: "a", windows: [], state: { why: "never_read" } },
@@ -143,7 +143,7 @@ test("Usage popovers show reported and lapsed plans, with one quiet line when no
   assert.match(rail, /Gemini[^]*Reset since the last reading/);
   const quiet = renderToStaticMarkup(<PlanBreakdown limits={missing} />);
   assert.equal(quiet, '<p class="muted usageNone">No plan limits reported</p>');
-  assert.match(source, /<PlanBreakdown [^>]+\/>\s*<button className="wide usageOpen" onClick=\{open\}>\s*<Activity \/>\s*Open Usage/);
+  assert.match(renderToStaticMarkup(<UsageList limits={limits} open={() => {}} />), /class="wide usageOpen"[^]*Open Usage/);
 });
 
 test("plan meters distinguish unreported limits from measured zero and scope the footer", () => {
@@ -166,7 +166,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   // Changed expectation: a plan's reading is what is left (Weekly 62% used is 38% left), the primary number wherever a
   // plan limit shows. Context stays how full the window is: it is no plan's quota.
   const rail = renderToStaticMarkup(<Quota limits={limits} open={open} />);
-  assert.match(rail, /<span>Session 100% left<\/span><span>Weekly 38% left<\/span>/);
+  assert.match(rail, /aria-label="Usage[^"]*Session 100% left[^"]*Weekly 38% left/);
   assert.match(rail, /Session 16% left/);
   assert.doesNotMatch(rail, /% used/);
   assert.doesNotMatch(rail, /tokens/i);
@@ -738,7 +738,7 @@ test("the effort slider hands its pointer to the drag, with the level it starts 
     assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
 });
 
-test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
+test("the rail's usage is a ring per plan showing its lowest remaining quota", () => {
   const limits = [
     { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
     { account_id: "two", provider: "codex", windows: [{ label: "Session", used_pct: 84 }] },
@@ -746,14 +746,54 @@ test("the rail's usage is a solid bar per plan, filled on the compositor, never 
   ];
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
   assert.doesNotMatch(rail, /class="meter"/);
-  // Changed expectation: each bar fills to what is left of its plan's tightest window, as every plan meter does.
-  assert.deepEqual([...rail.matchAll(/class="railBar" style="--v:([\d.]+)"/g)].map((m) => m[1]), ["0.38", "0.16", "0.88"]);
+  // The rail now uses rings. Each arc still shows what is left of the tightest window.
+  assert.doesNotMatch(rail, /railBar/);
+  assert.match(rail, /class="railRings"[^>]*aria-hidden="true"/);
+  assert.deepEqual([...rail.matchAll(/stroke-dasharray="([\d.]+) 100"/g)].map(m => m[1]), ["38", "16", "88"]);
+  assert.deepEqual([...rail.matchAll(/pathLength="100"[^>]*r="(\d+)"/g)].map(m => m[1]), ["16", "11", "6"]);
   const one = renderToStaticMarkup(<Quota limits={limits.slice(1, 2)} open={none} />);
-  assert.match(one, /class="railBar" style="--v:0.16"[^>]*data-high="true"/, "a plan nearly out is marked");
-  assert.match(one, /16%[^]*<small class="railLeft">left<\/small>/, "one plan says what is left under its bar");
-  const bar = rule(".rail .railBar");
-  assert.ok(px(bar, "height") >= 4 && px(bar, "width") >= 24, bar);
-  assert.match(rule(".rail .railBar > i"), /transform: scaleX\(var\(--v\)\)/);
+  // All text belongs in the popover or the accessible name, even for a single plan.
+  for (const html of [one, rail]) {
+    assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*><svg[^]*<\/svg><\/button>/);
+    assert.doesNotMatch(html, /data-high|railLeft|class="fig"|role="tooltip"/);
+  }
+  assert.match(one, /aria-label="Usage[^"]*Codex[^"]*Session 16% left/);
+  assert.deepEqual([...rail.matchAll(/<g class="usageInk" data-provider="([^"]+)"/g)].map(m => m[1]), ["claude", "codex", "antigravity"]);
+  assert.match(rule(".rail .railRings"), /width: calc\(2 \* var\(--space-16\)\)/);
+  assert.match(rule(".railRings circle"), /stroke: var\(--s3\)/);
+  assert.match(rule(".railRings [stroke-dasharray]"), /stroke: var\(--quota\)/);
+  for (const [selector] of css.matchAll(/\.quotaBar\[data-provider[^\]]*\]/g)) {
+    assert.ok(css.includes(selector.replace(".quotaBar", ".usageInk") + ",\n" + selector.replace(".quotaBar", ".footMeters") + ",\n" + selector));
+  }
+});
+
+test("the rail popover details every account, including those beyond the three rings", () => {
+  const now = Date.now();
+  const limits = ["claude", "codex", "antigravity", "gemini@local"].map((provider, i) => ({
+    account_id: String(i), account_label: "Studio " + i, plan: "Pro", provider,
+    state: { state: "fresh", observed_at: now },
+    windows: [
+      { label: "Session", used_pct: 84, window_mins: 300, resets_at: now + 7220000 },
+      { label: "Weekly", used_pct: 20, resets_at: now + 173000000 },
+    ],
+  }));
+  const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
+  const card = renderToStaticMarkup(<UsageList limits={limits} open={none} detailed />);
+  const sections = card.split('<section ').slice(1);
+  assert.equal(sections.length, limits.length);
+  assert.equal(rail.match(/pathLength="100"/g)?.length, 3);
+  sections.forEach((section, i) => {
+    const provider = limits[i].provider.split("@")[0];
+    assert.ok(rail.includes("Studio " + i));
+    assert.ok(section.includes('class="usageInk" data-provider="' + provider + '"'));
+    assert.match(section, new RegExp(provider + "[^]*Studio " + i + "[^]*Pro", "i"));
+    assert.match(section, /<time[^>]*>Updated /);
+    assert.equal(section.match(/role="meter"/g)?.length, 2);
+    assert.match(section, /Session[^]*16% left[^]*>Above pace<[^]*>Resets in 2h 0m</);
+    assert.match(section, /Weekly[^]*80% left[^]*>Resets in 2d 0h</);
+    assert.equal(section.match(/Resets in 2d 0h<\/small>/g)?.length, 1);
+  });
+  assert.match(card, /Open Usage/);
 });
 
 test("on macOS the traffic lights sit in a strip of their own above the rail, left of the sidebar's title", () => {
@@ -885,7 +925,8 @@ test("the reply sets on whole-pixel lines, and a step that settles rises in on t
   // is now in the run's list, so each rises in there as it lands, and the live line does not.
   assert.match(rule(".steps.live > .stepList > :is(.step, .stack, .said, .thought)"), /animation: enter var\(--t-menu\) var\(--easeout\)/);
   const live = renderToStaticMarkup(<Steps rows={["Ran  ls", "Ran  cargo test"]} seconds={1} active />);
-  assert.match(live, /^<div class="steps live" aria-live="polite"><div class="stepList"><div class="step" data-kind="run">/);
+  // The expanded disclosure now precedes the same direct child list. The active line still sits outside it.
+  assert.match(live, /^<div class="steps live" aria-live="polite"><button type="button" class="head" aria-expanded="true"><svg [^]*?<\/svg><span>Steps<\/span><span class="tally truncate">Ran 2 commands<\/span><\/button><div class="stepList"><div class="step" data-kind="run">/);
   assert.match(live, /<\/div><\/div><div class="step now" data-kind="run">/, "the live line stands outside the list");
   const enter = css.slice(css.indexOf("@keyframes enter {"), css.indexOf("\n}", css.indexOf("@keyframes enter {")));
   assert.deepEqual([...enter.matchAll(/\n\s*([a-z-]+):/g)].map((m) => m[1]).sort(), ["opacity", "transform"]);
@@ -1534,7 +1575,7 @@ test("a sign-in page that wants a passkey says the preview cannot, and opens the
 test("a side thread takes a follow-up in place, sent to that side thread on the model it already runs", () => {
   assert.deepEqual(app.sideSend("7", "  try the other store "),
     { thread_id: "7", worktree: false, model: "", effort: "", text: "try the other store" });
-  const box = renderToStaticMarkup(<app.SideComposer title="Fix the flaky test" running send={async () => {}} />);
+  const box = renderToStaticMarkup(<bench.SideComposer title="Fix the flaky test" running send={async () => {}} />);
   // Changed expectation: it was a box of its own, squarer than the chat's with a square send, and read as another
   // control. It now wears the chat composer's own box and round send, with nothing under it.
   assert.match(box, /^<form class="composer sideComposer"/);
@@ -1542,7 +1583,7 @@ test("a side thread takes a follow-up in place, sent to that side thread on the 
   assert.match(box, /placeholder="Steer this side thread"/);
   assert.match(box, /<button type="submit" class="primary send" aria-label="Send" disabled="">/, "nothing to send yet");
   assert.doesNotMatch(box, /composeBar|footer|branch/i, "no strip under it");
-  assert.match(renderToStaticMarkup(<app.SideComposer title="x" running={false} send={async () => {}} />),
+  assert.match(renderToStaticMarkup(<bench.SideComposer title="x" running={false} send={async () => {}} />),
     /placeholder="Follow up on this side thread"/);
   // The fill, edge and focus are .composer's own (light and dark); the corners, inset and send match the chat's.
   const side = rule(".sideComposer"), chat = rule(".chat:not(.new) .composer");
@@ -1952,25 +1993,18 @@ test("sidebar threads keep their agent's mark and the composer model button show
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  // The agent's mark closes the row's bottom line, pinned right under the time. The row draws no computer and no
-  // folder: a thread on another computer wears a quiet ring instead, and its computer is read out, not drawn.
+  // Restore the visible computer from v0.3.8, keeping folder clutter and the later hosted outline out.
   const body = source.slice(source.indexOf("function row(t: Thread & Data)"));
   const row = body.slice(0, body.indexOf("\n    return (\n      <section"));
   assert.ok(row.includes('className="threadRow"'), "the row's source");
-  for (const clutter of ["<FolderOpen", "<OwnerIcon", "OwnerName", "title={folder}", "machineIcon("])
+  for (const clutter of ["<FolderOpen", "title={folder}", "data-hosted"])
     assert.ok(!row.includes(clutter), "the sidebar row draws no " + clutter);
-  assert.match(row, /data-hosted=\{hosted \|\| undefined\}/);
-  assert.match(row, /const hosted = !!\(t\.machine_key \|\| t\.copy\);/);
-  assert.match(row, /\{hosted && <span className="sr-only">\{"On " \+ \(t\.machine_name \|\| "another computer"\)/);
-  const bottom = row.match(/<span className="rowMeta">\s*(\{hosted && offline[^]*?)<\/span>\s*<\/button>/)?.[1];
-  assert.ok(bottom, "the row's bottom line");
-  assert.match(bottom, /^\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
+  assert.doesNotMatch(css, /\.threadRow\[data-hosted\]/);
+  const bottom = row.match(/<span className="rowMeta">\s*(<OwnerIcon[^]*?)<\/span>\s*<\/button>/)?.[1];
+  assert.ok(bottom, "the row's bottom line starts with its computer");
+  assert.match(bottom, /<OwnerIcon \/>\s*<span className="truncate">\{[^}]*t\.machine_name/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
   assert.equal(bottom.match(/<Glyph/g)?.length, 1);
-  // The ring is static and sits inside the row's own edge, so running and needs-you keep their own motion and violet.
-  const ring = rule(".threadRow[data-hosted]");
-  assert.match(ring, /\n\s*box-shadow: inset 0 0 0 var\(--hairline\) var\(--line2\);/);
-  assert.doesNotMatch(ring, /animation|transition|--plan|--sky/);
   const mark = rule(".rowMeta .glyph");
   assert.match(mark, /\n\s*margin-left: auto;/);
   assert.match(mark, /\n\s*flex: none;/);
@@ -2049,7 +2083,8 @@ test("New thread on a computer that runs none of the picked agents says so and d
     "Studio runs none of the agents set up here. Choose another computer.");
   // A remote follow-up needs the saved key even after a different new-thread destination was picked.
   assert.match(source, /const remoteKey = thread \? current\?\.machine_key : machine === "local" \? undefined : machine;/);
-  assert.match(source, /const chosen = remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
+  // Only an existing copy may use its confirmed thread route. A new thread still requires an active machine.
+  assert.match(source, /const chosen = copied && remoteKey && thread\s+\? copyOwner\(machines, remoteKey, thread, !detail\.error && link\.status\?\.bound \? hostState : undefined\)\s+: remoteKey \? machines\.find\(m => !m\.this && m\.key === remoteKey && \(!m\.connection \|\| m\.state === "Active"\)\) : undefined;/);
   // Readiness now also requires the loaded detail to match this thread before dispatch.
   assert.match(source, /const ready = [^\n]+ && \(!thread \|\| !!detail\.data\);/);
   // A synced reply needs an online host instead of a local model. Other coding prompts still require a pick.
@@ -2310,8 +2345,10 @@ test("coloured code numbers and review severities read at 4.5:1 or more on their
   const words: [string, string | null, string[]][] = [
     [".tok-number", null, ["--bg", "--s1"]],
     ['.jsonValue[data-kind="number"]', null, ["--bg", "--s1"]],
-    ['.sev[data-sev="P1"]', '.sev[data-sev="P1"]', ["--bg", "--s1"]],
-    ['.sev[data-sev="P2"]', '.sev[data-sev="P2"]', ["--bg", "--s1"]],
+    // Changed expectation: severity is a word in its colour on the finding's card, no longer a tinted chip, so it is
+    // read straight on its grounds: the panel (fixed and dismissed), the card, and the card on hover.
+    ['.sev[data-sev="P1"]', null, ["--bg", "--s1", "--s2"]],
+    ['.sev[data-sev="P2"]', null, ["--bg", "--s1", "--s2"]],
   ];
   const short: string[] = [];
   for (const theme of ["light", "dark"] as const) {

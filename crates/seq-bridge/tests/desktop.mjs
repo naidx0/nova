@@ -1323,7 +1323,26 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     .concat(actions)
     .join("\n");
   for (const name of ["history.list", "history.import", "history.batches", "history.undo"]) assert.ok(handlers(rust).has(name), name);
-  assert.deepEqual(contracts(rpc), handlers(rust));
+  // Window subscriptions run in socket order before dispatch. Count exact method branches in run(), not test
+  // clients, method prefixes or unrelated string comparisons.
+  const socketHandlers = (code) =>
+    [...code.matchAll(/^\s*if method == "([\w.]+)" \{/gm)].map((m) => m[1]);
+  assert.deepEqual(
+    socketHandlers('  if method == "one" {\n  if method.starts_with("two.") {\n  if name == "three" {'),
+    ["one"],
+  );
+  const run = read("../src/main.rs").split("\nasync fn run()")[1].split("\n}\n")[0];
+  assert.deepEqual(contracts(rpc), new Set([...handlers(rust), ...socketHandlers(run)]));
+});
+
+test("the socket accepts window watch changes and rejects invalid subscriptions", async (t) => {
+  const { call } = await session(t);
+  const watch = (threads) => call("watch_threads", { threads });
+  assert.equal(typeof await watch(["1", "2"]), "boolean");
+  await assert.rejects(watch(["1", "2", "3"]), /up to two threads/);
+  await assert.rejects(watch(["0"]), /Invalid thread/);
+  await assert.rejects(watch([1]), /Invalid thread/);
+  assert.equal(await watch([]), true);
 });
 
 test("the Connect contract is typed and dispatched", async (t) => {

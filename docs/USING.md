@@ -305,13 +305,15 @@ have different names and paths. If that computer has several matching checkouts,
 computer the one you used last is chosen first. A fork with the same name stays separate and shows its owner.
 Without a Git remote, choosing another computer uses its work folder.
 
-The sidebar shows each thread’s project name. A thin outline marks a thread that runs on another computer.
+Each sidebar row shows the project and the name and icon of the computer that runs the thread.
 If that computer is offline, the row says **offline**. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
 ### Replying from another computer
 
-Update both computers and keep the computer that owns the thread online.
+Update both computers and keep the computer that owns the thread online. Open a synced thread to follow its
+reply and commands live. Click **Steps** or a work row to fold the history. The current command stays visible.
+If a computer looks offline, open **Settings > Computers & Mesh** and choose **Refresh computers**.
 
 - Send a message. The original computer runs it in the thread’s project folder, with its provider account,
   permissions, model and effort. You can reply without installing that provider here.
@@ -364,8 +366,9 @@ use a token of your own, open **Use an access token instead**.
 
 ## Updates
 
-Nova checks for updates at startup and every four hours while it is open. When a release is available,
-select the cloud button above Usage in the sidebar to see the version and release notes.
+Open **Settings > General** to see the installed version and choose **Check for updates**. Nova also checks
+at startup, every four hours and when you return to the window at least 15 minutes after the last check.
+When a release is available, select the cloud button above Usage in the sidebar to see the version and release notes.
 
 Choose **Update this computer** to install it. Nova verifies the download, restarts and reopens your thread.
 Closing the update window leaves your current version installed.
@@ -375,6 +378,14 @@ You can follow their progress in the window. Use **Update this computer** separa
 you’re on.
 
 ## Usage by account
+
+Each ring on the **Usage** button uses its provider's colour and shows the lowest percentage left across that
+plan's windows. If more than three plans report, the three with the least left appear on the button.
+
+Hover over the rings or focus them with the keyboard to see every reporting account, its plan, and the time of
+the last reading. Each window shows how much is left, its pace and when it resets, where available. Click the
+rings to keep the card open. Click again, click outside or press **Escape** to close it. Choose **Open Usage**
+for the full breakdown.
 
 In **Command Center > Usage**, choose **Tokens**, then **Account** under **Breakdown**. Pick the past 24 hours
 or 7, 30 or 90 days. The table ranks accounts by tokens processed on this computer. Removing an account or

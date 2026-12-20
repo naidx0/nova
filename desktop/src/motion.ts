@@ -5,7 +5,7 @@
 //
 // Low power motion steps each loop's whole iteration at 20 fps, one frame per 50ms with its keyframe curves kept, and
 // puts every start and delay on one shared 50ms grid, so all the glyphs change on the same frames. A loop that steps
-// itself (a reel's frames, the shimmer's 30 steps) keeps its own easing at both settings. Reduced motion runs no loop.
+// itself (a reel's frames) keeps its own easing at both settings. The CSS shimmer follows the same grid in low power.
 //
 // Nothing caps how many loops run: every one is a transform or opacity loop on the compositor, so a sidebar full of
 // working threads costs the main thread nothing.
@@ -47,7 +47,7 @@ function run(loop: Live) {
       iterations: Infinity,
       pseudoElement: loop.pseudoElement,
     });
-  // Starting on the grid also starts loops made together, such as the shimmer's window and copy, in step.
+  // Starting on the grid keeps loops made together in step.
   loop.animation.startTime = grid(Number(loop.animation.startTime ?? document.timeline.currentTime));
 }
 

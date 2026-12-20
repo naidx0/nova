@@ -145,10 +145,10 @@ test("a sidebar row whose computer is not online says offline; an online one and
   // A local thread, or a fleet not read yet, marks nothing.
   assert.equal(ownerOffline(fleet, null, true), false);
   assert.equal(ownerOffline([], "pine", false), false);
-  // The row draws the word alone, never the computer's name; the open synced row names its repository.
+  // The row draws the word beside the computer's name; the open synced row names its repository.
   const main = source("src/main.tsx");
   assert.match(main, /const offline = ownerOffline\(machines, t\.machine_key, fleetRead\);/);
-  assert.match(main, /\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
+  assert.match(main, /\{offline && <span className="ownerOffline">offline<\/span>\}/);
   assert.doesNotMatch(main, /Folder unavailable/);
 });
 
@@ -272,4 +272,34 @@ test("a Connect notice never covers the composer: it sits above the composer are
   assert.match(toast, /bottom: calc\(anchor\(top, var\(--space-8\)\) \+ var\(--space-12\)\);/);
   assert.doesNotMatch(toast, /bottom: 20px/);
   assert.match(source("src/main.tsx"), /<div className="measure composerArea">/);
+});
+
+test("a live copy can use an online owner while the list catches up, never a revoked one", async () => {
+  const { copyOwner } = await import("../src/connect");
+  const active = { key: "desk", state: "Active", online: false, connection: {} };
+  const host = { thread: "7", online: true };
+  assert.equal(copyOwner([], "desk", "7", host)?.online, true);
+  assert.equal(copyOwner([active], "desk", "7", host)?.online, true);
+  assert.equal(copyOwner([], "desk", "8", host), undefined);
+  assert.equal(copyOwner([{ ...active, state: "Revoked" }], "desk", "7", host), undefined);
+  assert.equal(copyOwner([{ ...active, this: true }], "desk", "7", host), undefined);
+});
+
+test("closing a native preview invalidates even an in-flight load before the next tab draws", async () => {
+  const { previewQueue } = createRequire(import.meta.url)("../preview.cjs");
+  const shown: string[] = [];
+  let release!: () => void;
+  const load = new Promise<void>((resolve) => { release = resolve; });
+  const show = previewQueue(async (name: string, current: () => boolean) => {
+    await load;
+    if (current()) shown.push(name);
+  }, () => shown.push("closed"));
+  const stale = show("old");
+  await new Promise(resolve => setImmediate(resolve));
+  show(null);
+  assert.deepEqual(shown, ["closed"]);
+  release();
+  await stale;
+  await show("new");
+  assert.deepEqual(shown, ["closed", "new"]);
 });

@@ -312,6 +312,31 @@ pub fn dispatch(
                     source["truncated"] = json!(true);
                 }
             }
+            // The open watch owns streamed rows until it releases them to the synced transcript.
+            let channel = api
+                .live
+                .get()
+                .and_then(|l| l.peers.get())
+                .and_then(|p| p.env());
+            if let Some(env) = channel {
+                let uids = env.live_uids(tid);
+                if !uids.is_empty() {
+                    let ids = api.reads(move |db| -> R<_> {
+                        let mut ids = std::collections::BTreeSet::new();
+                        for uid in uids {
+                            if let Some(id) = db.message_with_uid(&uid).map_err(e)? {
+                                ids.insert(id);
+                            }
+                        }
+                        Ok(ids)
+                    })?;
+                    rows.retain(|m| {
+                        !matches!(m.kind.as_str(), "text" | "step")
+                            || m.role == "user"
+                            || !ids.contains(&m.id)
+                    });
+                }
+            }
             let mut messages = json!(&rows);
             if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
                 let authors = api
@@ -326,7 +351,7 @@ pub fn dispatch(
                     }
                 }
             }
-            json!({"preview_uid":preview_uid,"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
+            json!({"live_status":channel.and_then(|env| env.live_status(tid)),"preview_uid":preview_uid,"imported":imported,"checkpoint":api.continuation_pick(tid)?,"pilot":pilot,"members":members,"detail":api.v2_thread_detail(s("thread")?)?,"messages":messages,"artifacts":artifacts,"host":files::host_state(api,&p)})
         }
         "artifact" => {
             let id = p["id"].as_i64().ok_or("Missing artifact")?;
