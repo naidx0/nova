@@ -182,7 +182,13 @@ pub(crate) fn speed_args(s: &Store, reg: &Registry, provider: &str, model: &str)
 
 /// A signed reply continues the owner's current seat. Only a thread without a previous
 /// model may take a default, and only for the provider the owner agreed to run.
-pub(crate) fn reply_pick(s: &Store, reg: &Registry, thread: i64, provider: &str) -> R<V2ModelPick> {
+pub(crate) fn reply_pick(
+    s: &Store,
+    reg: &Registry,
+    thread: i64,
+    provider: &str,
+    requested: Option<(&str, Option<String>)>,
+) -> R<V2ModelPick> {
     let side = s
         .thread_side(thread)
         .map_err(crate::e)?
@@ -191,7 +197,9 @@ pub(crate) fn reply_pick(s: &Store, reg: &Registry, thread: i64, provider: &str)
     let p = reg
         .provider(provider)
         .ok_or("The thread's provider is unavailable on its computer.")?;
-    let (model, effort) = if side.model.is_empty() {
+    let (model, effort) = if let Some((id, effort)) = requested {
+        (p.model(id), effort)
+    } else if side.model.is_empty() {
         if let Some(d) = kept_default(s).filter(|d| d.provider == provider) {
             (p.model(&d.model), d.effort)
         } else {

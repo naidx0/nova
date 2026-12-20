@@ -1582,7 +1582,9 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   name or key select this computer. The app checks the live list at dispatch. Unknown, ambiguous, unpaired, offline
   and disabled destinations are refused before creating a thread. The standalone harness refuses remote destinations.
 - The lead's workspace must allow the provider and the linked computer must offer it. The agent runs in the folder
-  selected there. Delegation counts across computers. A lead at depth 0 starts a child at depth 1, and a child at
+  selected there. The target validates the model and effort against its CLI catalog before opening a session.
+  When the call neither names nor inherits a model, the signed machine delegate carries `@default` and the
+  target uses its default for that provider or the first available model. Delegation counts across computers. A lead at depth 0 starts a child at depth 1, and a child at
   depth 1 starts one at depth 2, where further delegation is refused. A remote request cannot
   also specify a teammate, local folder or read-only child. A friend's run, a run from another computer and a run
   restricted to reads cannot discover or select linked computers. The child, task, destination and model marker are stored together.
@@ -5790,10 +5792,11 @@ the old host's maker card and is declined rather than moved (and open codes live
 hand-off drops them like any restart).
 
 **Continue a synced coding thread.** A V2 reply to a copy targets the online owner from the device circle.
-For a synced reply the desktop omits `provider` and sends empty `model` and `effort` strings. The signed
-`continue` route requires the original thread UID and carries no folder override or Pilot. Its required model
-field is `@thread` so older hosts refuse it. The owner ignores model and effort from all continuation envelopes,
-including older senders. It looks up its own thread's current model and effort against its CLI catalog. A thread
+By default the desktop omits `provider` and sends empty `model` and `effort` strings. An explicit pick sends
+the original provider, the chosen host model ID and its effort. This changes only the thread on the next turn.
+The signed `continue` route requires the original thread UID and carries no folder override or Pilot. Its model
+field is `@thread` to resume, or `@thread:<id>` to change the model, so older hosts refuse both. Unmarked
+models from older senders resume the owner's selection. The host checks its own CLI catalog at turn start. A thread
 without a model takes the owner's default for its provider or that provider's first model. An unavailable saved
 model or a provider mismatch refuses the reply. Other routes still honor the explicit pick. The owner
 resolves its own top-level coding thread and uses its original provider and local project folder, independently

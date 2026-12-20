@@ -45,6 +45,48 @@ impl RunPlan {
     }
 }
 
+/// A machine delegate names a model only the receiving CLI may know. Resolve here before
+/// making a thread or opening a session. A missing choice takes this provider's host default.
+pub(super) fn resolve_delegate(live: &crate::live::Live, plan: &mut RunPlan) -> Result<(), String> {
+    use sequence_core::providers::{agent_for, delegate_args_in_registry};
+    let reg = crate::Api::models_for(Some(live));
+    let p = reg
+        .provider(&plan.provider)
+        .ok_or("That provider is unavailable on this computer.")?;
+    if plan.model.as_deref() == Some("@default") {
+        let store = live.store.lock().map_err(crate::e)?;
+        let kept = crate::v2_bridge::defaults::read_defaults(&store, &reg)
+            .default
+            .filter(|d| d.provider == plan.provider);
+        let model = kept
+            .as_ref()
+            .and_then(|d| p.model(&d.model))
+            .or_else(|| p.models.first())
+            .ok_or("No available model on this computer.")?;
+        plan.model = Some(model.id.clone());
+        plan.effort = plan
+            .effort
+            .take()
+            .or_else(|| kept.and_then(|d| d.effort))
+            .or_else(|| model.recommended.clone());
+    }
+    let run = delegate_args_in_registry(
+        &reg,
+        &plan.provider,
+        plan.model.as_deref(),
+        plan.effort.as_deref(),
+        true,
+    )?;
+    if run.model.as_deref().and_then(|m| p.model(m)).is_none()
+        || agent_for(&plan.provider, run.model.as_deref()) != plan.provider
+    {
+        return Err("Choose an available model on the selected computer.".into());
+    }
+    plan.model = run.model;
+    plan.effort = run.effort;
+    Ok(())
+}
+
 /// The words inside a peer frame (`<peer-message ...>` ... `</peer-message>`); the agent still gets the whole frame.
 pub fn inner_text(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("<peer-message") else {

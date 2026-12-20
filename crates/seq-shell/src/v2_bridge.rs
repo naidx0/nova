@@ -1492,7 +1492,23 @@ impl Api {
         // What the prompt leaves out comes from this computer's defaults: a new thread naming no model starts on the
         // default, a named model with no effort runs at the one last chosen for it.
         let reg = Api::models_for(self.live.get().map(Arc::as_ref));
-        if let Some(provider) = &req.provider {
+        // A synced thread's model may exist only in its owner's CLI. Never borrow this computer's
+        // per-model effort when sending a choice there.
+        let hosted_pick = if let Some(tid) = req
+            .thread_id
+            .as_deref()
+            .and_then(|id| id.trim().parse::<i64>().ok())
+            .filter(|_| model.is_some() && req.provider.is_some())
+        {
+            self.store
+                .lock()
+                .map_err(crate::e)?
+                .thread_owner(tid)?
+                .is_some()
+        } else {
+            false
+        };
+        if let Some(provider) = req.provider.as_ref().filter(|_| !hosted_pick) {
             if reg
                 .provider(provider)
                 .and_then(|p| p.model(model.as_deref()?))
@@ -1501,7 +1517,7 @@ impl Api {
                 return Err("The selected model is no longer available from this provider. Choose another model.".into());
             }
         }
-        let (default, effort) = if model.is_some() && effort.is_some() {
+        let (default, effort) = if hosted_pick || (model.is_some() && effort.is_some()) {
             (None, effort)
         } else if new_thread || model.is_some() {
             let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -1573,6 +1589,9 @@ impl Api {
                         || s.thread_teammate(tid).is_some());
                 (thread, s.thread_owner(tid)?, pilot_dm, working)
             };
+            if hosted_pick && owner.is_none() {
+                return Err("The thread's computer changed. Open the thread again.".into());
+            }
             let agent = req.provider.unwrap_or_else(|| {
                 resolve_agent_for_model(&reg, model.as_deref().unwrap_or(""), Some(&thread.agent))
             });
@@ -1612,7 +1631,11 @@ impl Api {
                     );
                 }
                 if let Some(model) = &model {
-                    crate::peers::runner::sent_model(&computer.name, &agent, model)?;
+                    if !sequence_core::providers::safe_model_id(model)
+                        || sequence_core::providers::agent_for(&agent, Some(model)) != agent
+                    {
+                        return Err("Choose a model from the thread's provider.".into());
+                    }
                 }
                 let uid = {
                     let s = self.store.lock().map_err(crate::e)?;

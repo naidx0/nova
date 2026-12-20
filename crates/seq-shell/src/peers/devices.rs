@@ -3899,8 +3899,7 @@ impl Machine {
     }
 
     /// The signed-envelope body of an ask to the linked computer `k`: its route, the provider of `agent` there, the
-    /// explicit model (the person's pick, else that provider's first listed: never left for the other computer to
-    /// choose), effort, mode, and the folder picked there.
+    /// explicit model or owner selection, effort, mode, and the folder picked there.
     #[allow(clippy::too_many_arguments)]
     fn ask_envelope(
         &self,
@@ -3926,7 +3925,13 @@ impl Machine {
         let (model, effort) = match pick.and_then(|p| p.model.clone()) {
             // The wire requires a nonempty model. Older hosts must refuse instead of running
             // a default from the asking computer. Only the owner resolves a continuation.
-            _ if matches!(target, DeviceTarget::Continue(_)) => ("@thread".into(), None),
+            Some(m) if matches!(target, DeviceTarget::Continue(_)) => {
+                (format!("@thread:{m}"), pick.and_then(|p| p.effort.clone()))
+            }
+            None if matches!(target, DeviceTarget::Continue(_)) => ("@thread".into(), None),
+            None if matches!(target, DeviceTarget::Machine(Some(_))) => {
+                ("@default".into(), pick.and_then(|p| p.effort.clone()))
+            }
             Some(m) => (m, pick.and_then(|p| p.effort.clone())),
             None => {
                 let ask = ModelAsk {

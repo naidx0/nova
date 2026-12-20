@@ -1217,10 +1217,14 @@ pub(crate) async fn start_checked_turn(
     // Resolve a linked reply after the previous turn settles. The controller's catalogue and
     // the model field of an older signed envelope have no say over the owner's session.
     let reply = remote.and_then(|req| req.continuation());
-    let (model, effort) = if reply.is_some() {
+    let (model, effort) = if let Some(env) = reply {
         let reg = Api::models_for(app.live.get().map(Arc::as_ref));
         let s = app.store.lock().map_err(e)?;
-        let pick = crate::v2_bridge::defaults::reply_pick(&s, &reg, thread_id, &agent)?;
+        let requested = env
+            .model
+            .strip_prefix("@thread:")
+            .map(|m| (m, env.effort.clone()));
+        let pick = crate::v2_bridge::defaults::reply_pick(&s, &reg, thread_id, &agent, requested)?;
         (Some(pick.model), pick.effort)
     } else {
         (model, effort)

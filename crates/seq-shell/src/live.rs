@@ -1129,7 +1129,7 @@ impl Live {
         }
         // Kept for the agent that may take this turn over at a limit (`take_over`): the same folder, model and effort.
         let (model, effort) = asked_in_args(agent, &extra);
-        let reply_model = reply_mark.is_some() && model.is_some();
+        let device_model = model.is_some() && (reply_mark.is_some() || self.hub.is_device(run_id));
         self.starts.guard().insert(
             run_id.to_string(),
             TurnStart {
@@ -1145,11 +1145,11 @@ impl Live {
             },
         );
         spec.args = agent_args(agent, extra);
-        // Preserve account endpoint overrides without replacing a synced reply's saved model.
+        // Preserve account endpoint overrides without replacing a linked computer's selected model.
         spec.args.extend(
             self.accounts
                 .with(|a| {
-                    a.cli_args_for_model(&account_id, reply_model)
+                    a.cli_args_for_model(&account_id, device_model)
                         .unwrap_or_default()
                 })
                 .unwrap_or_default(),
