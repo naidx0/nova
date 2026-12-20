@@ -488,6 +488,19 @@ test("choosing a provider to add lists each with its logo", () => {
   for (const id of ["claude", "codex", "kiro"]) assert.match(html, new RegExp('data-logo="' + id + '"'));
 });
 
+test("configure explains each shipped provider with its program and actual model availability", () => {
+  const registry = JSON.parse(text("../crates/core/src/providers.json"));
+  for (const provider of registry.providers) {
+    const html = renderToStaticMarkup(<pages.ProviderSetup provider={provider} name="" rename={() => {}}
+      busy="" back={() => {}} cancel={() => {}} check={() => {}} connect={() => {}} />);
+    assert.ok(html.includes(provider.plan), provider.id);
+    assert.ok(html.includes("<code>" + provider.bin[0] + "</code>"), provider.id);
+    assert.doesNotMatch(html, /Applications\//);
+    if (provider.models.length) assert.ok(html.includes(provider.models[0].label || provider.models[0].name), provider.id);
+    else assert.match(html, /after you connect/);
+  }
+});
+
 test("the configure step names the account, says whether the CLI is ready, and can sign in, go back or cancel", () => {
   const props = { name: "", rename: () => {}, busy: "", back: () => {}, cancel: () => {}, check: () => {}, connect: () => {} };
   const ready = renderToStaticMarkup(

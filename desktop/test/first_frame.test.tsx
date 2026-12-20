@@ -149,7 +149,12 @@ before(async () => {
       if (op === "accounts_recover") { global.recovered = args.account_id; return null; }
       if (op === "accounts_connect") { global.loginRequest = args; return null; }
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
-      if (op === "account") return "work";
+      if (op === "account") {
+        if (global.recordAccount) global.catalog.accounts = [{ provider: args.provider, accounts: [
+          { id: "work", provider: args.provider, name: args.label, is_default: true, sign_in: "signed_in", connected_as: "cli_sign_in" },
+        ] }];
+        return "work";
+      }
       if (op === "cli_updates") return [];
       if (op === "project_checkouts") {
         if (global.holdCheckouts) await new Promise(resolve => global.finishCheckouts = resolve);
@@ -209,7 +214,7 @@ before(async () => {
       if (op === "files") return ["main.ts"];
       if (op === "remote_jobs") return { jobs: [], available: false };
       if (op === "branch") return "main";
-      if (op === "access") return null;
+      if (op === "access") return global.access?.[args.provider] || null;
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
       // A list, as the engine answers it: the Workspace page's Starter Team maps it, and an empty object crashed the
       // page whenever it arrived before a test moved on.
@@ -680,6 +685,58 @@ test("a discovered default cannot start a chat until Add succeeds on this comput
   assert.ok(await send.isEnabled());
   assert.equal(await box.inputValue(), "Keep this draft");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("a CLI-only catalog is discovered after first sign-in and can recover without losing the draft", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.recordAccount = true;
+    engine.catalog = {
+      providers: [{ id: "opencode", name: "OpenCode", plan: "OpenCode", bin: ["opencode"], models: [] }],
+      accounts: [], configured: [], defaults: {},
+    };
+    engine.startEngine();
+  });
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("first");
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  const button = (name: string) => sheet.getByRole("button", { name, exact: true });
+  await button("Add provider").click();
+  await button("OpenCode").click();
+  assert.equal(await app.evaluate(() => (globalThis as any).refreshed), undefined);
+  await button("Use CLI account").click();
+  await sheet.locator('.providerCard[data-provider="opencode"]').waitFor();
+  await button("Refresh models").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).refreshed), ["opencode"]);
+  await sheet.locator(".providerPanel").getByText(/^No models reported/).waitFor();
+  await sheet.getByText("1 signed in", { exact: true }).waitFor();
+  await button("Refresh models").click();
+  await sheet.getByText("No models reported by the connected providers.", { exact: true }).waitFor();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog.providers[0].models = [{ id: "remote", name: "Remote", efforts: [] }];
+    engine.catalog.providers[0].source = "cli";
+    engine.access = { opencode: { provider: "opencode", default: "ask", selected: "ask", modes: [
+      { id: "ask", label: "Ask", detail: "Check before changes" },
+      { id: "read", label: "Inspect", detail: "Only read files" },
+    ] } };
+  });
+  await button("Retry discovery").click();
+  await sheet.getByText("As the CLI lists them").waitFor();
+  await sheet.getByLabel("OpenCode access for new threads").click();
+  await page.getByRole("option", { name: "Inspect" }).click();
+  await sheet.getByText("Only read files").waitFor();
+  await page.getByTitle("Close settings").click();
+  assert.equal(await box.inputValue(), "first");
+  await page.getByTitle("Send", { exact: true }).click();
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.model, "remote");
+  assert.equal(payload.permission_mode, "read");
 });
 
 test("an unfinished sign-in stays outside the provider list until explicit recovery", async t => {

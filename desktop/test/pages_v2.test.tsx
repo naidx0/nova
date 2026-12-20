@@ -801,6 +801,8 @@ test("Connect offers three sign-ins, the headless command and a device challenge
   }
   const headless = renderToStaticMarkup(<pages.Headless />);
   assert.match(headless, /seq-bridge connect/);
+  assert.match(headless, /--providers codex,claude/);
+  assert.match(headless, /SEQUENCE_ID_URL/);
   assert.match(headless, /^<details class="connectHeadless"><summary>Headless server<\/summary>/, "closed until asked for");
 });
 
@@ -1388,8 +1390,9 @@ test("an unavailable update explains what to do without offering a dead button",
   const html = renderToStaticMarkup(
     <pages.CliUpdateRows
       cli={{ name: "codex", available: true, version: "0.1.0", latest: "0.2.0", auto: false, can_update: false, update_note: note }}
-      name="Codex" busy="" update={() => {}} />,
+      name="Codex" busy="" update={() => {}} auto={() => {}} />,
   );
+  assert.doesNotMatch(html, /Update automatically/);
   assert.match(html, /Version 0\.2\.0 is available\./);
   assert.ok(html.includes(note));
   assert.doesNotMatch(html, /Update now|Update to/);

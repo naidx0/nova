@@ -40,6 +40,10 @@ finish connecting its account. Checking a CLI or refreshing its models leaves yo
 has an account from an earlier automatic import, choose **Add** beside it to use it on this computer.
 
 In **Settings > Providers**, open a provider row to manage accounts, models and CLI updates.
+When a provider has no built-in models, Nova checks its CLI after you connect. If the list is empty,
+check the sign-in on that computer and choose **Retry discovery**. When the CLI offers permission modes,
+**Access for new threads** changes only that provider's starting mode. Existing threads keep their own settings.
+Automatic updates appear only for installations Nova can update.
 Choose **Hide** beside a provider to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
 it back. To keep the row and hide only its models, open the row and turn off **In the model picker**.

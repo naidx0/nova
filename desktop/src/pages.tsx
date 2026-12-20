@@ -4191,6 +4191,8 @@ export function ProviderSetup({
   connect: () => void;
 }) {
   const canSignIn = !!provider.login?.length;
+  const program = provider.bin?.find(bin => !/[\\/]/.test(bin));
+  const preview = provider.models.slice(0, 3).map(m => m.label || m.name);
   const signedIn = probe?.auth?.status === "authenticated";
   const who = probe?.auth?.email || probe?.auth?.label;
   const status = !probe
@@ -4210,6 +4212,16 @@ export function ProviderSetup({
           <b>{provider.name}</b>
         </span>
       </div>
+      <p className="accountMeta">
+        {provider.plan && <span>Provider plan: {provider.plan}</span>}
+        {program && <span>CLI: <code>{program}</code></span>}
+      </p>
+      <p className="py-3">
+        {preview.length
+          ? (provider.source === "cli" ? "Reported models: " : "Built-in models: ") + preview.join(", ") +
+            (provider.models.length > preview.length ? " and " + (provider.models.length - preview.length) + " more" : "")
+          : "Nova checks for models after you connect."}
+      </p>
       <label className="line">
         Account name
         <input
@@ -4316,7 +4328,11 @@ function ProviderDetail({
   autoUpdate,
   defaults,
   setDefault,
+  accessDefaults,
+  retry,
 }: {
+  accessDefaults?: ProviderAccess;
+  retry: () => void;
   id: string;
   provider?: Provider;
   accounts: Data[];
@@ -4341,6 +4357,10 @@ function ProviderDetail({
   const name = provider?.name || label(id);
   const models = provider?.models || [];
   const list = providerModels(models);
+  const access = useQuery<Modes | null>(accessDefaults && models.length ? "access" : "", {
+    provider: id, model: models[0]?.id || "",
+  });
+  const mode = currentMode(access.data, accessDefaults?.modes || {}, undefined, id);
   const shown = !hidden?.includes(id);
   const flip = (key: string) =>
     hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
@@ -4349,6 +4369,7 @@ function ProviderDetail({
   return (
     <section className="providerPanel" id="provider-panel" data-provider={id} aria-label={name}>
       <div className="line">
+        {!models.length && <b>Provider settings</b>}
         {hide && !!models.length && (
           <span>
             <span className="muted">In the model picker</span>
@@ -4570,6 +4591,21 @@ function ProviderDetail({
           );
         })}
       </section>
+      {provider && !models.length && (
+        <Row title="No models reported" note={"Check the " + name + " sign-in on this computer, then try again."}>
+          <button className="sq row" disabled={!!busy} onClick={retry}>Retry discovery</button>
+        </Row>
+      )}
+      {mode && accessDefaults && access.data && (
+        <section className="group">
+          <Row title="Access for new threads" note={mode.detail}>
+            <SelectPill label={name + " access for new threads"} value={mode.id}
+              options={access.data.modes.map(m => ({ value: m.id, label: m.label }))}
+              onChange={value => accessDefaults.set(id, value)} />
+          </Row>
+        </section>
+      )}
+      {access.error && <p role="status">{access.error}</p>}
       {!!models.length && (
         <>
           <div className="line">
@@ -4661,7 +4697,7 @@ export function CliUpdateRows({
           </button>
         )}
       </Row>
-      {auto && (
+      {auto && cli.can_update && (
         <Row title="Update automatically" note={"Installs a new version of " + name + " once no chat is using it."}>
           <Toggle name={"Update " + name + " automatically"} checked={cli.auto} change={() => auto(!cli.auto)} />
         </Row>
@@ -4669,6 +4705,11 @@ export function CliUpdateRows({
     </>
   );
 }
+
+type ProviderAccess = {
+  modes: Record<string, string>;
+  set: (provider: string, mode: string) => void;
+};
 
 type ProviderSelection = {
   added: string[];
@@ -4687,7 +4728,9 @@ export function ProviderSettings({
   hidden = [],
   hide,
   defaults,
+  accessDefaults,
 }: ProviderSelection & {
+  accessDefaults?: ProviderAccess;
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
@@ -4739,6 +4782,11 @@ export function ProviderSettings({
       working("");
     }
   }
+  async function discover(id: string) {
+    const result = await rpc("models_refresh", { force: true, providers: [id] });
+    refresh();
+    return result.providers.find(p => p.id === id)?.models.length || 0;
+  }
   async function connected(account_id?: string) {
     const label = naming.current;
     if (account_id && label) {
@@ -4752,6 +4800,10 @@ export function ProviderSettings({
     clear();
     show("Account connected");
     refresh();
+    if (active && !active.models.length) {
+      working("Checking models");
+      if (!await discover(active.id)) show("Account connected. The CLI reported no models.");
+    }
   }
   useEffect(
     () =>
@@ -4849,16 +4901,17 @@ export function ProviderSettings({
             run("Refreshing", async () => {
               const result = await rpc("models_refresh", { force: true, providers: listed });
               refresh();
-              const live = result.providers.filter(
-                (p) => listed.includes(p.id) && p.source === "cli",
-              );
+              const available = result.providers.filter(p => listed.includes(p.id) && p.models.length);
+              const live = available.filter(p => p.source === "cli");
               show(
                 live.length
                   ? live.reduce((n, p) => n + p.models.length, 0) +
                       " models from " +
                       live.length +
                       (live.length === 1 ? " CLI" : " CLIs")
-                  : "No CLI models reported. Showing built-in models.",
+                  : available.length
+                    ? "No CLI models reported. Showing built-in models."
+                    : "No models reported by the connected providers.",
               );
             })
           }
@@ -5101,6 +5154,10 @@ export function ProviderSettings({
               {open === item && (
                 <ProviderDetail
                   id={open}
+                  accessDefaults={accessDefaults}
+                  retry={() => run("Checking models", async () => {
+                    if (!await discover(open)) show("The CLI still reports no models.");
+                  })}
                   provider={providers.find((p) => p.id === open)}
                   accounts={accountsOf(open)}
                   hidden={hidden}
@@ -5410,6 +5467,7 @@ export function Settings({
               accounts={accounts}
               refresh={refresh}
               {...selection}
+              accessDefaults={{ modes: prefs.modes, set: (id, mode) => save({ modes: { ...prefs.modes, [id]: mode } }) }}
               hide={(hidden) => save({ hidden })}
               defaults={defaults}
             />
@@ -5651,8 +5709,10 @@ export function Pairing() {
 export function Headless() {
   return <details className="connectHeadless">
     <summary>Headless server</summary>
-    <p>Run this on a VPS to link it to your account.</p>
+    <p>Set <code>SEQUENCE_ID_URL</code> to your account server. Run this on the host and keep it running.</p>
     <CopyValue value="seq-bridge connect" name="command" />
+    <p>By default the host offers all supported CLIs it detects. To limit this session, list the provider IDs you want.</p>
+    <CopyValue value="seq-bridge connect --providers codex,claude" name="limited command" />
   </details>;
 }
 
