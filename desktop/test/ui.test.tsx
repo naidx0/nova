@@ -2303,8 +2303,10 @@ test("coloured code numbers and review severities read at 4.5:1 or more on their
   const words: [string, string | null, string[]][] = [
     [".tok-number", null, ["--bg", "--s1"]],
     ['.jsonValue[data-kind="number"]', null, ["--bg", "--s1"]],
-    ['.sev[data-sev="P1"]', '.sev[data-sev="P1"]', ["--bg", "--s1"]],
-    ['.sev[data-sev="P2"]', '.sev[data-sev="P2"]', ["--bg", "--s1"]],
+    // Changed expectation: severity is a word in its colour on the finding's card, no longer a tinted chip, so it is
+    // read straight on its grounds: the panel (fixed and dismissed), the card, and the card on hover.
+    ['.sev[data-sev="P1"]', null, ["--bg", "--s1", "--s2"]],
+    ['.sev[data-sev="P2"]', null, ["--bg", "--s1", "--s2"]],
   ];
   const short: string[] = [];
   for (const theme of ["light", "dark"] as const) {

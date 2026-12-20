@@ -2050,6 +2050,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 error: changes.error,
                 hidden: !!popup,
                 traces: messages,
+                project: current && { name: projectName(current.workspace), branch: branchName, mark: markOf(current).mark },
               }}
             >
               {child && (

@@ -871,7 +871,8 @@ try {
   await btn("Changes");
   await click("Review these changes before you merge");
   const review = page.locator(".benchPane[data-tool=Review] .review");
-  await review.getByRole("button", { name: "Review changes" }).waitFor();
+  // Changed expectation: the tool opens on its brief, whose one solid action is Start review (was Review changes).
+  await review.getByRole("button", { name: "Start review" }).waitFor();
   // The suggested reviewer is another agent than the writer's (Claude here); this review picks Claude's own model.
   assert.notEqual(await review.locator(".model").innerText(), "No reviewer");
   await snap("review-idle");
@@ -887,7 +888,7 @@ try {
   };
   await toggleReviewers();
   await review.getByText("No reviewer", { exact: true }).waitFor();
-  assert.ok(await review.getByRole("button", { name: "Review changes" }).isDisabled());
+  assert.ok(await review.getByRole("button", { name: "Start review" }).isDisabled());
   await snap("review-offline");
   await toggleReviewers();
   await review.locator(".model").click();
@@ -901,27 +902,37 @@ try {
   const again = review.getByRole("button", { name: "Review again" });
   writeFileSync(reviewReply, "I could not finish the review.");
   writeFileSync(reviewReply + ".hold", "");
-  await review.getByRole("button", { name: "Review changes" }).click();
+  await review.getByRole("button", { name: "Start review" }).click();
   await review.locator(".reviewState").waitFor();
-  assert.ok(await again.isDisabled());
+  // While it reads, nothing can start another review: the Cancel on the live line is its one action.
+  assert.equal(await review.locator(".reviewBar").count(), 0);
   await snap("review-running");
   rmSync(reviewReply + ".hold");
   await review.locator(".reviewError").waitFor();
   await snap("review-failed");
   writeFileSync(reviewReply, JSON.stringify({ findings: [] }));
-  await again.click();
+  // Changed expectation: a stop offers Retry (was Review again), as the approved design asks.
+  await review.getByRole("button", { name: "Retry" }).click();
   await review.locator(".reviewClean").waitFor();
   await snap("review-nothing-left");
   writeFileSync(reviewReply, findingsReply);
   await again.click();
   await review.locator(".finding").nth(2).waitFor();
-  assert.deepEqual(await review.locator(".finding > .sev").allInnerTexts(), ["P1", "P2", "P3"]);
+  // Changed expectation: severity reads as its word in its colour, never a P1 to P3 chip.
+  assert.deepEqual(await review.locator(".finding > .sev").allInnerTexts(), ["Must fix", "Worth a look", "Note"]);
   // The scope is the folder's uncommitted change against HEAD, the files the earlier steps left included.
   assert.match(await review.locator(".reviewScope").innerText(), /^\d+ files changed, \+\d+ -\d+, \d+ uncommitted on \S+$/);
   await review.getByRole("checkbox", { name: "Choose A missing section throws before it is checked" }).check();
   await review.getByRole("checkbox", { name: "Choose The workspace name is fixed to Studio" }).check();
   await review.getByRole("button", { name: "Fix selected (2)" }).waitFor();
   await snap("review");
+  // The map is the change: pressing a file's tile shows only that file's findings, pressing it again all of them.
+  const tile = review.locator('.mapTile[aria-label^="navigation.ts  "]');
+  await tile.click();
+  assert.equal(await review.locator(".finding").count(), 2);
+  await snap("review-file");
+  await tile.click();
+  assert.equal(await review.locator(".finding").count(), 3);
   const answered = await page.locator(".transcript article").count();
   await review.getByRole("button", { name: "Fix selected (2)" }).click();
   await review.locator(".finding[data-status=fixing]").nth(1).waitFor();

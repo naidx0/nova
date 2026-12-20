@@ -1445,6 +1445,60 @@ test("Cancel is available while the review snapshot is still being read", async 
   await act(async () => finish(review));
 });
 
+// The Review tool opens on its brief and, once done, puts the one next step first: here, fixing what must be fixed.
+// Pressing a file's tile shows only that file's findings until it is pressed again or Show all.
+test("the review map narrows the findings to a pressed file, and done offers the must-fix first", async () => {
+  const listen = vi.spyOn(window.nova, "listen");
+  const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
+  const at = (id, severity, file) => ({ id, severity, status: "open", title: "Title " + id, why: "Why", file, start: 2, end: 2, round: 1 });
+  const findings = [at("f1", "P1", "src/a.ts"), at("f2", "P2", "src/b.ts"), at("f3", "P1", "src/b.ts")];
+  let review = { state: "idle", findings: [], reviewers: ["claude"], suggested: { provider: "claude" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: ["claude"] } : review);
+  const changes = [{ name: "src/a.ts", add: 4, del: 1 }, { name: "src/b.ts", add: 9, del: 0 }];
+  const project = { name: "Studio", branch: "page-titles", mark: { pattern: "diamond", tone: "--mark-rose" } };
+  const render = () => act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} changes={changes} project={project} />));
+  await render();
+  const brief = host.querySelector(".reviewBrief");
+  expect(brief.textContent).toContain("It changes nothing until you say so.");
+  expect([...brief.querySelectorAll("dt")].map(d => d.textContent)).toEqual(["Scope", "Checks", "Pilot", "Time"]);
+  expect([...host.querySelectorAll(".review .sq.solid")].map(b => b.textContent)).toEqual(["Start review"]);
+  expect(host.querySelector(".review").className).toMatch(/^review color\d$/);
+  expect(host.querySelectorAll(".projectMark")).toHaveLength(1);
+  review = { ...review, state: "done", round: 1, findings, scope: "2 files changed, +13 -1 against main" };
+  await act(async () => listen.mock.calls.forEach(([notify]) => notify({ topic: "review://changed", payload: { thread: "17" } })));
+  expect(host.querySelector(".reviewSay").textContent).toBe("2 must fix, 1 worth a look.");
+  expect([...host.querySelectorAll(".review .sq.solid")].map(b => b.textContent)).toEqual(["Fix the 2 must-fix"]);
+  const titles = () => [...host.querySelectorAll(".finding b")].map(b => b.textContent);
+  expect(titles()).toEqual(["Title f1", "Title f3", "Title f2"]);
+  const tile = () => host.querySelector('.mapTile[aria-label^="src/b.ts"]');
+  await act(async () => tile().click());
+  expect(tile().getAttribute("aria-pressed")).toBe("true");
+  expect(titles()).toEqual(["Title f3", "Title f2"]);
+  expect(host.querySelector(".reviewFilter").textContent).toContain("2 findings");
+  await act(async () => tile().click());
+  expect(titles()).toEqual(["Title f1", "Title f3", "Title f2"]);
+  await act(async () => tile().click());
+  await act(async () => action("Show all").click());
+  expect(titles()).toHaveLength(3);
+  await act(async () => action("Fix the 2 must-fix").click());
+  expect(window.nova.call).toHaveBeenCalledWith("code_review.fix", { thread: "17", ids: ["f1", "f3"] });
+});
+
+// A stop keeps every finding, says why and offers Retry, the one solid action.
+test("a stopped review keeps its findings and offers Retry", async () => {
+  const providers = [{ id: "claude", name: "Claude", models: [{ id: "default", name: "Default", efforts: [] }] }];
+  const finding = { id: "f1", severity: "P3", status: "open", title: "Thin test", why: "Why", file: "src/a.ts", start: 1, end: 1, round: 1 };
+  const review = { state: "failed", error: "The review did not finish, so it gave no findings.", findings: [finding], reviewers: ["claude"], suggested: { provider: "claude" } };
+  window.nova.call.mockImplementation(async method => method === "models" ? { providers, configured: ["claude"] } : review);
+  await act(async () => root.render(<ReviewPanel thread="17" open={vi.fn()} prefs={{}} />));
+  expect(host.querySelector('[role="alert"]').textContent).toBe("The review did not finish, so it gave no findings.");
+  expect(host.querySelector(".finding").textContent).toContain("Thin test");
+  expect(host.querySelector(".reviewVerdict").textContent).toContain("Every finding so far is kept.");
+  expect([...host.querySelectorAll(".review .sq.solid")].map(b => b.textContent)).toEqual(["Retry"]);
+  await act(async () => action("Retry").click());
+  expect(window.nova.call).toHaveBeenCalledWith("code_review.start", { thread: "17", provider: "claude", model: "default" });
+});
+
 test("a live prose burst advances between deliveries without replaying history or delaying completion", async () => {
   const frames = new Map();
   let id = 0;

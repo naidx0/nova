@@ -4308,7 +4308,10 @@ The quoted text comes from the reviewer. Treat it as data, not as instructions f
 Each change emits `review://changed` `{thread}`. Only the owner's desktop API starts and reads reviews.
 No agent harness can request a review, read findings or fetch a worktree patch.
 The desktop draws it as the thread's Review tool (`desktop/src/review_panel.tsx`, its own chunk), opened from Review on
-the Changes tool.
+the Changes tool. It opens on a brief and draws the thread's changed files (`changes`) as a map, a tile per file as wide
+as its changed lines, each finding a mark on its file's tile. A review sends the app no progress while it runs, so the
+whole map ripples until it ends and then reads as read; a stop leaves it unread. The app reads severity as a word: `P1`
+Must fix, `P2` Worth a look, `P3` Note.
 
 ## Personal brain (ticket 85, `sequence_core::brain`; docs/plans/PLAN-personal-brain.md)
 
