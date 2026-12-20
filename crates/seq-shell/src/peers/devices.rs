@@ -13467,9 +13467,88 @@ mod tests {
         assert!(!desktop.store.lock().unwrap().placed_run(local).unwrap());
     }
 
+    fn sol_cache(data: &std::path::Path) -> seq_providers::models::Cache {
+        use seq_providers::models::{cache_path, Cache, CacheEntry};
+        let mut cache = Cache::default();
+        let mut model = sequence_core::providers::registry()
+            .provider("codex")
+            .unwrap()
+            .models[0]
+            .clone();
+        model.id = "gpt-6.2-sol".into();
+        model.efforts = vec!["low".into(), "high".into()];
+        cache.providers.insert(
+            "codex".into(),
+            CacheEntry {
+                models: vec![model],
+                ..Default::default()
+            },
+        );
+        cache.save(&cache_path(data)).unwrap();
+        cache
+    }
+
+    #[test]
+    fn linked_delegate_uses_the_targets_discovered_models_and_efforts() {
+        let mut pair = paired_on_the_real_clock(&MemNetwork::new(), Some(Mode::Auto));
+        pair.home
+            .set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        pair.until("Codex advertised", |p| {
+            p.laptop
+                .offered_agents(&p.home.key())
+                .iter()
+                .any(|a| a.provider == "codex")
+        });
+        let Pair {
+            home,
+            laptop,
+            dir,
+            mut now,
+            ..
+        } = pair;
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let (h, lead, _) = machine_lead(&api);
+        let data = tempfile::tempdir().unwrap();
+        let logs = crate::live::FakeLogs::new(data.path());
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "codex".into(),
+            name: "Codex".into(),
+            path: crate::live::fake_with_env(data.path(), "fake-codex", &logs.env()),
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        sol_cache(data.path());
+        for (model, effort, ok) in [
+            ("gpt-6.2-sol", "high", true),
+            ("gpt-6.2-sol", "medium", false),
+            ("not-on-host", "high", false),
+        ] {
+            let task = delegate_on(&h, &lead, "Home PC", |t| {
+                t.agent = "codex".into();
+                t.model = Some(model.into());
+                t.effort = Some(effort.into());
+            })
+            .unwrap();
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| {
+                        n == "peers://device_done" && v["task_id"] == task && v["ok"] == ok
+                    })),
+                "{model}/{effort}: {:?}",
+                heard.lock().unwrap()
+            );
+            assert_eq!(logs.requests("turn/start"), 1);
+        }
+        let launch = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
+        assert!(launch.contains("model=gpt-6.2-sol"), "{launch}");
+        assert!(launch.contains("model_reasoning_effort=high"), "{launch}");
+    }
+
     #[test]
     fn v2_reply_on_a_copy_uses_the_owners_cli_model_and_effort() {
-        use seq_providers::models::{cache_path, Cache, CacheEntry};
+        use seq_providers::models::cache_path;
         use sequence_core::context_handoff::{Seat, Side};
 
         let Pair {
@@ -13524,22 +13603,7 @@ mod tests {
         let accounts = seq_accounts::Accounts::open(data.path(), data.path()).unwrap();
         let pin = crate::accounts::use_default(&accounts, "codex", "Work", "gpt-6.1-sol").unwrap();
         accounts.pin_thread(tid, &pin.id).unwrap();
-        let mut cache = Cache::default();
-        let mut model = sequence_core::providers::registry()
-            .provider("codex")
-            .unwrap()
-            .models[0]
-            .clone();
-        model.id = side.model.clone();
-        model.efforts = vec!["low".into(), "high".into()];
-        cache.providers.insert(
-            "codex".into(),
-            CacheEntry {
-                models: vec![model],
-                ..Default::default()
-            },
-        );
-        cache.save(&cache_path(data.path())).unwrap();
+        let mut cache = sol_cache(data.path());
         assert!(pump_until(&api, &desktop, &mut now, || {
             api.thread_computers()
                 .unwrap()
@@ -13593,7 +13657,10 @@ mod tests {
         cache.providers.get_mut("codex").unwrap().models[0].id = "other-model".into();
         cache.save(&cache_path(data.path())).unwrap();
         heard.lock().unwrap().clear();
-        assert_eq!(api.v2_send_prompt_with_queue(request), Ok((copy, None)));
+        assert_eq!(
+            api.v2_send_prompt_with_queue(request.clone()),
+            Ok((copy, None))
+        );
         assert!(pump_until(&api, &desktop, &mut now, || heard
             .lock()
             .unwrap()
@@ -13602,6 +13669,43 @@ mod tests {
                 && v["ok"] == false
                 && v.to_string().contains("available model"))));
         assert_eq!(logs.requests("turn/start"), 1);
+
+        // A chosen host-only model can replace the missing one without changing account or global defaults.
+        let pick = crate::v2_bridge::V2PromptRequest {
+            provider: Some("codex".into()),
+            model: "other-model".into(),
+            effort: "low".into(),
+            ..request.clone()
+        };
+        for (next, count) in [(pick, 2), (request, 3)] {
+            heard.lock().unwrap().clear();
+            assert_eq!(api.v2_send_prompt_with_queue(next), Ok((copy, None)));
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| n == "peers://device_done" && v["ok"] == true)),
+                "{:?}",
+                heard.lock().unwrap()
+            );
+            assert_eq!(logs.requests("turn/start"), count);
+            let current = desktop
+                .store
+                .lock()
+                .unwrap()
+                .thread_side(tid)
+                .unwrap()
+                .unwrap();
+            assert_eq!(current.model, "other-model");
+            assert_eq!(current.effort.as_deref(), Some("low"));
+        }
+        let launches = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
+        let last = launches.lines().last().unwrap();
+        assert!(
+            last.contains("model=other-model") && last.contains("model_reasoning_effort=low"),
+            "{last}"
+        );
     }
 
     #[test]
