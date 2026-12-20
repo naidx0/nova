@@ -605,7 +605,10 @@ mod tests {
     fn profile_art_is_independent_of_color() {
         let dir = tempfile::tempdir().unwrap();
         let api = api(dir.path());
-        for art in ["planet", "triple", "galaxy", "initial"] {
+        for art in [
+            "planet", "triple", "galaxy", "ringed", "crescent", "comet", "eclipse", "nebula",
+            "initial",
+        ] {
             let patch = json!({"profile":{"art":art,"portrait":"black","name":"Ada"}});
             settings(&api, Some(&patch)).unwrap();
             assert_eq!(settings(&api, None).unwrap()["profile"], patch["profile"]);
@@ -620,7 +623,9 @@ mod tests {
     fn profile_portrait_accepts_only_known_colors() {
         let dir = tempfile::tempdir().unwrap();
         let api = api(dir.path());
-        for color in ["purple", "azure", "mint", "black"] {
+        for color in [
+            "purple", "azure", "mint", "amber", "coral", "rose", "silver", "black",
+        ] {
             let patch = json!({"profile": {"name": "Ada", "portrait": color}});
             settings(&api, Some(&patch)).unwrap();
             assert_eq!(settings(&api, None).unwrap()["profile"], patch["profile"]);

@@ -5323,3 +5323,15 @@ fn desktop_profile_local_override_survives_rebuild_and_remote_names() {
         }
     }
 }
+
+#[test]
+fn desktop_profile_space_choices_are_field_specific() {
+    for art in ["ringed", "crescent", "comet", "eclipse", "nebula"] {
+        assert!(Store::valid_desktop_portrait("art", art));
+        assert!(!Store::valid_desktop_portrait("portrait", art));
+    }
+    for color in ["amber", "coral", "rose", "silver"] {
+        assert!(Store::valid_desktop_portrait("portrait", color));
+        assert!(!Store::valid_desktop_portrait("art", color));
+    }
+}

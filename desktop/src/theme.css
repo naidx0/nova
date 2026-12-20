@@ -3392,19 +3392,31 @@ img.avatar {
   flex: none;
   object-fit: cover;
 }
-.avatar[data-portrait="azure"] {
+[data-portrait="azure"] {
   --avatar-mid: var(--mark-azure);
 }
-.avatar[data-portrait="mint"] {
+[data-portrait="mint"] {
   --avatar-mid: var(--mark-jade);
 }
-.avatar:is([data-portrait="azure"], [data-portrait="mint"]) {
+[data-portrait="amber"] {
+  --avatar-mid: var(--mark-amber);
+}
+[data-portrait="coral"] {
+  --avatar-mid: var(--mark-ember);
+}
+[data-portrait="rose"] {
+  --avatar-mid: var(--mark-rose);
+}
+[data-portrait="silver"] {
+  --avatar-mid: var(--mark-slate);
+}
+[data-portrait]:not([data-portrait="purple"], [data-portrait="black"]) {
   --avatar-bg: color-mix(in srgb, var(--avatar-mid) 18%, var(--avatar-black-bg));
   --avatar-hi: color-mix(in srgb, var(--avatar-mid) 32%, var(--avatar-black-hi));
 }
-.avatar[data-portrait="black"] {
-  --avatar-bg: var(--avatar-black-bg);
+[data-portrait="black"] {
   --avatar-mid: var(--avatar-black-mid);
+  --avatar-bg: var(--avatar-black-bg);
   --avatar-hi: var(--avatar-black-hi);
 }
 .avatar.initial {
@@ -3422,27 +3434,41 @@ img.avatar {
   font-size: var(--f13);
 }
 /* Settings > General > Profile. */
-.portraitChoices {
-  display: flex;
-  gap: var(--space-4);
+.group > .line:has(.profileArt, .profileColors) {
+  flex-wrap: wrap;
+  padding-block: var(--space-8);
+  gap: var(--space-8);
 }
-.portraitChoices button {
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: calc(var(--control-lg) + var(--space-16));
-  padding: var(--space-6);
-  font-size: var(--f11);
-  border-radius: var(--r-ctl);
+.line > div:has(> .profileArt, > .profileColors) {
+  width: min(100%, calc(10 * var(--control-lg)));
+  max-width: 100%;
+  container-type: inline-size;
 }
-.portraitChoices button[aria-pressed="true"] {
-  color: var(--t1);
-  background: var(--s1);
-  box-shadow: inset 0 0 0 var(--hairline) var(--t1);
+.segs:is(.profileArt, .profileColors) {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.portraitChoices .avatar {
-  width: var(--control-sm);
-  height: var(--control-sm);
+.segs.profileColors {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+:root .segs.profileColors button {
+  padding: var(--space-4);
+  gap: var(--space-6);
+  font-size: var(--f12);
+}
+.profileColors button::before {
+  content: "";
+  width: var(--space-12);
+  height: var(--space-12);
   border-radius: var(--pill);
+  background: var(--avatar-mid);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line);
+}
+@container (width < 340px) {
+  .segs.profileColors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .profilePhoto .avatar {
   width: 40px;

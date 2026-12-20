@@ -6519,8 +6519,9 @@ use a string `thread` while shell operations take numeric `thread_id`.
   direction-override, line separator or paragraph separator character (it is stored as sent), and `photo` is a
   `data:image/png`, `image/jpeg` or `image/webp` URL of whole base64 quanta, at most 32 KB (the app crops and shrinks a
   chosen file of up to 16 MB to 128 px first). SVG, any other URL and any other field are refused.
-  `portrait` selects the color (`"purple"`, `"black"`, `"azure"` or `"mint"`, default purple).
-  `art` selects `"planet"`, `"triple"` (three planets), `"galaxy"` or `"initial"` (N without a name).
+  `portrait` selects the color (`"purple"`, `"black"`, `"azure"`, `"mint"`, `"amber"`, `"coral"`, `"rose"` or `"silver"`, default purple).
+  `art` selects `"planet"`, `"triple"` (three planets), `"galaxy"`, `"ringed"`, `"crescent"`, `"comet"`, `"eclipse"`,
+  `"nebula"` or `"initial"` (N without a name).
   Without `art`, a name alone shows its initial. All other profiles without `art` show the original planet.
   A local photo takes precedence over both choices.
   A field left out is unset: the app sends the whole object, so Remove photo drops `photo`.

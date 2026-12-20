@@ -329,6 +329,40 @@ function portraitPaths(art: string) {
           if (Math.hypot(dx, dy) <= radius && dx + dy < radius * (0.5 + dot))
             shade = dx + dy < -dot * 3 ? 2 : 1;
         }
+      } else if (art === "ringed") {
+        // Tilt the orbit and hide its far side behind the globe.
+        const t = u * 0.91 - v * 0.42, h = v * 0.91 + u * 0.42;
+        const orbit = Math.hypot(t, h * 3);
+        if (Math.hypot(u, v) < 7.6) shade = u + v < -dot * 4 ? 2 : 1;
+        if (h > 0 && orbit > 8 && orbit < 10) shade = 0;
+        if ((h > 0 || !shade) && orbit >= 10 && orbit < 13.5) shade = h > 0 || dot ? 2 : 1;
+      } else if (art === "crescent") {
+        const rim = Math.hypot(u - 5, v + 4);
+        if (Math.hypot(u, v) < 10.5 && rim > 9.8) shade = rim > 12 + dot * 2 ? 2 : 1;
+        if (Math.abs(x - 18) + Math.abs(y - 9) <= 1 || (x === 21 && y === 14)) shade = 2;
+        if ((x === 14 && y === 12) || (x === 12 && y === 6)) shade = 1;
+      } else if (art === "comet") {
+        const head = Math.hypot(x - 9, y - 18);
+        const t = x - 9, trail = Math.abs(y - 18 + t * t / 17 + t * 0.32);
+        if (t > 0 && Math.hypot(u, v) < 13 && trail < 5 - t / 4 + dot * 2)
+          shade = trail < 3 - t / 6 && (dot || trail < 0.7) ? 2 : 1;
+        if (head < 5 + dot) shade = head < 3.6 ? 2 : 1;
+      } else if (art === "eclipse") {
+        const r = Math.hypot(u, v);
+        if (r >= 7.8 && r < 10 + dot * 2 + Math.sin(8 * Math.atan2(v, u)))
+          shade = r < 9 + dot * 0.6 ? 2 : 1;
+        if (Math.hypot(x - 20, y - 8) < 2) shade = 2;
+      } else if (art === "nebula") {
+        const cloud = Math.min(
+          Math.hypot(u + 6, v - 3), Math.hypot(u + 1, v + 2) - 1,
+          Math.hypot(u - 2, v - 2), Math.hypot(u - 6, v + 3),
+        );
+        const band = Math.abs(v + u / 2 + 2 * Math.sin(u / 3));
+        if (cloud < 4 + dot * 2) shade = band < 1 + dot && cloud < 3 ? 2 : 1;
+        for (const [cx, cy] of [[8, 9], [18, 18], [19, 7]]) {
+          const d = Math.abs(x - cx) + Math.abs(y - cy);
+          if (d <= 2) shade = d <= 1 ? 2 : 0;
+        }
       } else {
         shade = (planet[1][y] >> x) & 1 ? 2 : (planet[0][y] >> x) & 1;
       }

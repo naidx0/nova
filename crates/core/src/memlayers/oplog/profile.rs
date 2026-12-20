@@ -141,8 +141,21 @@ impl Store {
     pub fn valid_desktop_portrait(field: &str, value: &str) -> bool {
         matches!(
             (field, value),
-            ("portrait", "purple" | "black" | "azure" | "mint")
-                | ("art", "planet" | "triple" | "galaxy" | "initial")
+            (
+                "portrait",
+                "purple" | "black" | "azure" | "mint" | "amber" | "coral" | "rose" | "silver"
+            ) | (
+                "art",
+                "planet"
+                    | "triple"
+                    | "galaxy"
+                    | "ringed"
+                    | "crescent"
+                    | "comet"
+                    | "eclipse"
+                    | "nebula"
+                    | "initial"
+            )
         )
     }
 

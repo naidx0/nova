@@ -323,3 +323,10 @@ test("linking by code: the first computer stays up until the second notes it is 
   const long = (one + two).split("\n").filter((l) => /^wait \d+$/.test(l) && Number(l.split(" ")[1]) > 5000);
   assert.deepEqual(long, [], "no fixed pause stands in for a handshake");
 });
+
+test("profile proof waits for the new art and palette in the rail before shooting", () => {
+  const src = fs.readFileSync(path.join(REPO, "desktop/test/capture.mjs"), "utf8");
+  const proof = /select\("Ringed"\)[^]*?select\("Amber"\)[^]*?data-art="ringed"\]\[data-portrait="amber"[^]*?profile-art-/;
+  assert.match(src, proof);
+  assert.doesNotMatch(src.replace('select("Amber")', 'select("Mint")'), proof);
+});

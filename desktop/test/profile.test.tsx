@@ -178,14 +178,14 @@ test("the rail's badge and the profile menu wear the profile, and Edit profile o
   assert.match(main, /function openSettings\(tab = "Appearance"\) \{\s*settingsTab\(tab\);\s*menu\("Settings"\);/);
 });
 
-test("Profile offers Purple and Black for the pixel portrait and defaults to Purple", () => {
-  for (const portrait of [undefined, "purple", "black"] as const) {
+test("Profile previews each selected palette and defaults to Purple", () => {
+  for (const portrait of [undefined, ...profile.colors] as const) {
     const active = portrait ?? "purple";
     const form = renderToStaticMarkup(<pages.ProfileFields profile={{ portrait }} save={() => {}} />);
     assert.match(form, /role="group" aria-label="Pixel portrait"/);
     // Art style buttons preview the active color; Color segments select the palette independently.
     assert.match(form, new RegExp(`aria-pressed="true"><svg class="avatar" data-art="planet" data-portrait="${active}"[^]*?</svg>Planet</button>`));
-    for (const color of ["Purple", "Black", "Azure", "Mint"]) {
+    for (const color of ["Purple", "Black", "Azure", "Mint", "Amber", "Coral", "Rose", "Silver"]) {
       const selected = active === color.toLowerCase();
       assert.match(form, new RegExp(`aria-pressed="${selected}">${color}</button>`));
     }
@@ -210,9 +210,9 @@ test("a chosen portrait survives name and photo edits, and the photo takes prece
 });
 
 test("art and color persist independently beneath a photo and render distinct motifs", () => {
-  for (const portrait of ["purple", "black", "azure", "mint"] as const) {
+  for (const portrait of ["purple", "black", "azure", "mint", "amber", "coral", "rose", "silver"] as const) {
     const paths = new Set<string>();
-    for (const art of ["planet", "triple", "galaxy", "initial"] as const) {
+    for (const art of ["planet", "triple", "galaxy", "ringed", "crescent", "comet", "eclipse", "nebula", "initial"] as const) {
       const profile = { name: "Ada", art, portrait };
       const saved = pages.savedProfile({ ...profile, photo: PNG });
       assert.deepEqual(saved, { ...profile, photo: PNG });
@@ -220,12 +220,16 @@ test("art and color persist independently beneath a photo and render distinct mo
       const face = renderToStaticMarkup(<Avatar profile={profile} />);
       assert.ok(face.includes(`data-portrait="${portrait}"`));
       if (art === "initial") assert.match(face, />A</);
-      else paths.add(face.match(/<path d="([^"]+)"/)![1]);
+      else {
+        const layers = [...face.matchAll(/<path d="([^"]+)"/g)];
+        assert.equal(layers.length, 2);
+        paths.add(layers[0][1]);
+      }
     }
-    assert.equal(paths.size, 3);
+    assert.equal(paths.size, 8);
   }
   assert.deepEqual(pages.savedProfile({ art: "unknown" } as any), {});
   const form = renderToStaticMarkup(<pages.ProfileFields profile={{ name: "Ada" }} save={() => {}} />);
   assert.match(form, /aria-label="Art style"/);
-  for (const label of ["Planet", "Triple planets", "Galaxy", "Initial"]) assert.ok(form.includes(label));
+  for (const label of ["Planet", "Triple planets", "Galaxy", "Ringed", "Crescent", "Comet", "Eclipse", "Nebula", "Initial"]) assert.ok(form.includes(label));
 });

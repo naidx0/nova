@@ -4097,7 +4097,11 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
 // Settings > General > Profile: the photo and display name the rail and the profile menu show.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
   const art = profileArt(profile);
-  const labels = { planet: "Planet", triple: "Triple planets", galaxy: "Galaxy", initial: "Initial" };
+  const labels = {
+    planet: "Planet", triple: "Triple planets", galaxy: "Galaxy",
+    ringed: "Ringed", crescent: "Crescent", comet: "Comet",
+    eclipse: "Eclipse", nebula: "Nebula", initial: "Initial",
+  };
   const color = isPortrait(profile.portrait) ? profile.portrait : "purple";
   const colorName = (name: string) => name[0].toUpperCase() + name.slice(1);
   const [draft, rename] = useState<string>();
@@ -4161,12 +4165,19 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
         </div>
       </Row>
       <Row title="Color">
-        <Segments
-          name="Pixel portrait"
-          options={colors.map(colorName)}
-          value={colorName(color)}
-          onChange={(choice) => save(savedProfile({ ...profile, photo: undefined, art, portrait: colors.find((c) => colorName(c) === choice) }))}
-        />
+        <div className="segs profileColors" role="group" aria-label="Pixel portrait">
+          {colors.map((portrait) => (
+            <button
+              type="button"
+              key={portrait}
+              data-portrait={portrait}
+              aria-pressed={!profile.photo && portrait === color}
+              onClick={() => save(savedProfile({ ...profile, photo: undefined, art, portrait }))}
+            >
+              {colorName(portrait)}
+            </button>
+          ))}
+        </div>
       </Row>
       <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
         <input

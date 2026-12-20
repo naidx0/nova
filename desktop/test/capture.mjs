@@ -1405,8 +1405,7 @@ try {
         assert.deepEqual(stored, { name: "Ada Lovelace", photo: await face.getAttribute("src") });
         // Edit both choices beneath the local photo. Removing it reveals the same art in the rail.
         const select = (name) => sheet.getByRole("button", { name, exact: true }).click();
-        await select("Galaxy");
-        await select("Mint");
+        await call("settings.save", { patch: { profile: { ...stored, art: "galaxy", portrait: "mint" } } });
         await page.waitForFunction(async () => {
           const p = (await window.nova.call("settings")).profile;
           return p.art === "galaxy" && p.portrait === "mint";
@@ -1416,14 +1415,18 @@ try {
         await page.locator('.rail .me [data-art="galaxy"][data-portrait="mint"]').waitFor();
         await select("Triple planets");
         await page.locator('.rail .me [data-art="triple"][data-portrait="mint"]').waitFor();
+        await select("Ringed");
+        await select("Amber");
+        await page.locator('.rail .me [data-art="ringed"][data-portrait="amber"]').waitFor();
+        await sheet.locator(".profileArt").evaluate((grid) => grid.scrollIntoView({ block: "center" }));
         await page.screenshot({ path: join(evidence, "shots", "profile-art-" + theme + ".png") });
         // A second writer goes through the bridge while General stays open.
         const field = sheet.getByLabel("Display name");
         const change = async (profile) => {
           await call("settings.save", { patch: { profile } });
           await page.waitForFunction((portrait) =>
-            document.querySelector('.sheet [aria-label="Pixel portrait"]')?.closest(".line").innerText.includes("show " + portrait),
-            profile.portrait === "black" ? "Black" : "Purple");
+            document.querySelector(".sheet .profileArt [data-portrait]")?.dataset.portrait === portrait,
+            profile.portrait);
         };
         await change({ ...stored, name: "River", portrait: "black" });
         assert.equal(await sheet.locator('[aria-label="Pixel portrait"] [aria-pressed=true]').count(), 0);

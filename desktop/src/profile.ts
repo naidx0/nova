@@ -1,8 +1,8 @@
 // The person's synced name and pixel portrait, and local photo (Settings > General > Profile; `profile` in
 // `settings.save`, docs/CORE-API.md). Only what the launch chunk draws lives here; Settings cleans a name and shrinks a
 // photo (pages.tsx), and the bridge checks the same rules (crates/seq-bridge/src/views.rs).
-export const colors = ["purple", "black", "azure", "mint"] as const;
-export const styles = ["planet", "triple", "galaxy", "initial"] as const;
+export const colors = ["purple", "black", "azure", "mint", "amber", "coral", "rose", "silver"] as const;
+export const styles = ["planet", "triple", "galaxy", "ringed", "crescent", "comet", "eclipse", "nebula", "initial"] as const;
 export type Profile = {
   name?: string;
   photo?: string;
