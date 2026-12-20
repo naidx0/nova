@@ -5794,14 +5794,15 @@ hand-off drops them like any restart).
 
 **Continue a synced coding thread.** A V2 reply to a copy targets the online owner from the device circle.
 By default the desktop omits `provider` and sends empty `model` and `effort` strings. An explicit pick sends
-the original provider, the chosen host model ID and its effort. This changes only the thread on the next turn.
+the chosen host provider, model ID and effort. This changes only the thread on the next turn.
 The signed `continue` route requires the original thread UID and carries no folder override or Pilot. Its model
 field is `@thread` to resume, or `@thread:<id>` to change the model, so older hosts refuse both. Unmarked
 models from older senders and provider-less hints resume the owner's selection. The host checks its own CLI catalog at turn start. A thread
 without a model takes the owner's default for its provider or that provider's first model. An unavailable saved
-model or a provider mismatch refuses the reply. Other routes still honor the explicit pick. The owner
-resolves its own top-level coding thread and uses its original provider and local project folder, independently
-of the link's default work folder. The stored folder must pass the work folder checks, resolve to itself and
+model or an unoffered provider refuses the reply. Other routes still honor the explicit pick. The owner
+resolves its own top-level coding thread and hands off to an explicitly chosen provider in its original project folder, independently
+of the link's default work folder. The thread op carries the provider once the new session takes the message.
+The owner keeps the model and effort in its handoff ledger and returns them through `owner_models`. The stored folder must pass the work folder checks, resolve to itself and
 match the project key the owner synced. A remote pin, another host or a worktree prevents continuation.
 The owner keeps the thread UID and host identity with the placement until the next local turn, so a warm or
 new agent rechecks the thread’s route and project after waiting for a slot or a usage limit.
@@ -6152,6 +6153,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 |---|---|---|
 | `owner_folder` | `{thread,machine_key}`, local copy id and expected owner key (a mismatch returns null) | The owner’s exact folder for display only, or null for local, unknown, absent, refused or offline. Only the open copy asks, by owner machine key and `Store::thread_uid`, never the row’s room uid. The desktop drops the path and ignores late replies after 60 seconds without a new owner refresh. Never a project, local link root or system action. |
 | `owner_dev_actions` | `{thread,machine_key,folder}` from the open copy | Count of running Nova dev actions in that exact owner folder. A mismatched owner or folder, refusal, offline or unsupported host returns null. The display path is compared as text here, never opened locally or sent to the host. |
+| `machine_models` | `{machine_key,thread?}` | The admitted computer's offered catalog for a new or pinned thread, in the same shape as `owner_models`. For a pin, `current` is the last successful choice kept here for this computer and thread. Null if unavailable or the pin changed. |
 | `owner_models` | `{thread,machine_key}` from the open copy | The owner's catalog for that copy's picker: `{providers:[{id,name,source,models:[Model]}],effort_labels,current}`, `Model` as `list_models` gives it (id, name, label, desc, context, efforts, recommended, speeds) and `current` the owner's `Store::thread_side` (`{agent,model?,effort?}`, the same as `detail.seat`) or null. Null for a local thread, a mismatched owner, refusal, offline or an owner without the method: unknown, never an empty catalog. Read only: a pick still goes through the send. |
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `output_handler_roots` | `{}` | Paths excluded from Open With, including projects, thread folders, worktrees and Nova stores. |
@@ -6227,7 +6229,8 @@ when the thread otherwise runs here.
 |---|---|---|
 | `connect.thread_folder` | `{thread}`, portable uid | The owned, non-imported thread’s existing absolute worktree folder, else its project when there is no worktree. Missing or secret folders return null or refusal. Requires the same circle and admission as file reads. |
 | `connect.thread_dev_actions` | `{thread}`, portable uid | The owning desktop resolves the same folder as `connect.thread_folder` and returns `{folder,running}` for active project actions of kind `dev`. Requires current admission and circle membership. A missing registry or undisplayable folder gives null. No commands, output, ports or run ids. |
-| `connect.thread_models` | `{thread}`, portable uid | `OwnerModels` for the owned, non-imported thread: `list_models` cut to the providers this computer offers in a link's chat plus the thread's own agent, each as `{id,name,source,models}`; `effort_labels`; and `current`, the seat it runs the thread on. Spawns nothing. No CLI paths, launch or sign-in args, versions, accounts or folders. Requires current admission and circle membership. |
+| `connect.models` | `{}` | Same admitted, filtered catalog as `connect.thread_models` without a thread lookup. `current` is null. |
+| `connect.thread_models` | `{thread}`, portable uid | `OwnerModels` for the owned, non-imported thread: `list_models` cut to the providers this computer offers in a link's chat, each as `{id,name,source,models}`; `effort_labels`; and `current`, the seat it runs the thread on. Spawns nothing. No CLI paths, launch or sign-in args, versions, accounts or folders. Requires current admission and circle membership. |
 | `connect.thread_file` | `{thread,path,offset}`, `thread` the portable uid | `{path,mime,offset,total,data}` |
 | `connect.artifacts` | `{thread}` | artifact rows with `turn`, newest kept within 256 KiB of JSON |
 | `connect.artifact` | `{thread,id,offset}` | a page as `connect.thread_file`'s; only an artifact of that thread |

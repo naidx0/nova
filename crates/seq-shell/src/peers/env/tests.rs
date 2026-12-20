@@ -380,6 +380,10 @@ fn optional_shell_push_does_not_negotiate_ping_support() {
             due + 1,
         );
         let w = &mut view.shells.get_mut(&key).unwrap().w;
+        if let Some(at) = w.ping {
+            go(w, WatchEvent::Probe { at });
+            assert_eq!(w.watch, Some(1));
+        }
         let at = w.keep.unwrap();
         go(w, WatchEvent::Probe { at });
         go(w, WatchEvent::Probe { at: at + PING_MS });

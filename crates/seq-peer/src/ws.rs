@@ -366,6 +366,28 @@ async fn connect_once(
     socket(link, tcp, out, inbox).await
 }
 
+// One deadline per handshake step, even if a newer relay sends optional messages.
+async fn handshake_frame(
+    stream: &mut (impl futures_util::Stream<Item = tokio_tungstenite::tungstenite::Result<Message>>
+              + Unpin),
+) -> Option<FromRelay> {
+    tokio::time::timeout(STEP, async {
+        loop {
+            match stream.next().await?.ok()? {
+                Message::Ping(_) | Message::Pong(_) => continue,
+                Message::Text(t) => match crate::json_from_str(&t).ok()? {
+                    FromRelay::Unknown => continue,
+                    frame => return Some(frame),
+                },
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     link: &Link,
     stream: S,
@@ -383,16 +405,7 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
         Err(_) => return link.failed("the WebSocket handshake timed out".into()),
     };
     let (mut sink, mut stream) = ws.split();
-    let next = |m: Option<Result<Message, _>>| match m {
-        Some(Ok(Message::Text(t))) => crate::json_from_str::<FromRelay>(t.as_str()).ok(),
-        _ => None,
-    };
-    // A relay that accepts the socket and then says nothing must not hold the link (and its retries) forever.
-    let first = tokio::time::timeout(STEP, stream.next())
-        .await
-        .ok()
-        .flatten();
-    let Some(FromRelay::Challenge { nonce, .. }) = next(first) else {
+    let Some(FromRelay::Challenge { nonce, .. }) = handshake_frame(&mut stream).await else {
         return link.failed("the relay sent no challenge".into());
     };
     let hello = ToRelay::Hello {
@@ -406,11 +419,7 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     ) {
         return link.failed("the relay did not take the hello".into());
     }
-    let answer = tokio::time::timeout(STEP, stream.next())
-        .await
-        .ok()
-        .flatten();
-    let peers = match next(answer) {
+    let peers = match handshake_frame(&mut stream).await {
         Some(FromRelay::Ready { peers }) => peers,
         Some(FromRelay::Error { code }) => {
             return link.failed(format!("the relay refused: {code}"))

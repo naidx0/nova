@@ -165,7 +165,6 @@ pub(super) fn step(w: &Watched, event: Event) -> (Watched, Vec<Effect>) {
             n.keep = n.watch.map(|_| keep_at(at));
         }
         Event::Read { at } => {
-            n.answers |= n.ping.is_some();
             n.up = true;
             n.probe = None;
             n.ping = None;

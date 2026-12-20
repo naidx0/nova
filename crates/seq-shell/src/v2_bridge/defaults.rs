@@ -192,7 +192,7 @@ pub(crate) fn reply_pick(
     let side = s
         .thread_side(thread)
         .map_err(crate::e)?
-        .filter(|side| side.agent == provider)
+        .filter(|side| requested.is_some() || side.agent == provider)
         .ok_or("The thread's provider changed. Continue on its own computer.")?;
     let p = reg
         .provider(provider)

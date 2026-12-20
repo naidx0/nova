@@ -186,6 +186,40 @@ pub struct OwnerModels {
     pub current: Option<sequence_core::context_handoff::Side>,
 }
 
+/// A new thread or one pinned to a computer has no owned copy there to query by UID.
+pub fn machine_models(api: &Api, id: Option<i64>, expected_key: &str) -> Option<OwnerModels> {
+    let peers = peers_of(api).ok()?;
+    let key = KeyId::from_hex(expected_key)?;
+    let value = ask_within(
+        &peers,
+        key,
+        "connect.models",
+        json!({}),
+        Duration::from_secs(5),
+    )
+    .ok()?;
+    let mut models: OwnerModels = serde_json::from_value(value).ok()?;
+    peers.connect.check(&peers, key).ok()?;
+    if !super::env::links(&peers).contains_key(&key) {
+        return None;
+    }
+    models.current = if let Some(id) = id {
+        let s = api.store.lock().ok()?;
+        if super::devices::run_on(&s, id).as_deref() != Some(expected_key)
+            || s.thread_owner(id).ok()?.is_some()
+        {
+            return None;
+        }
+        let uid = s.thread_uid(id).ok()??;
+        s.kv(&format!("machine_model.{expected_key}.{uid}"))
+            .ok()?
+            .and_then(|v| crate::json_from_str(&v).ok())
+    } else {
+        None
+    };
+    Some(models)
+}
+
 /// The owner's catalog for the copy `id` while `expected_key` still owns it; any refusal, mismatch or offline is `None`.
 pub fn owner_models(api: &Api, id: i64, expected_key: &str) -> Option<OwnerModels> {
     let h = host_of(api, id).ok()??;

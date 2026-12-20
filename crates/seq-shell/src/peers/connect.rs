@@ -208,9 +208,11 @@ impl Connect {
             self.check(peers, from)?;
             return Ok(json!({"folder":path, "running":running}));
         }
-        if method == "connect.thread_models" {
-            let uid = args["thread"].as_str().ok_or("Missing thread")?;
-            let current = {
+        if matches!(method, "connect.thread_models" | "connect.models") {
+            let current = if method == "connect.models" {
+                None
+            } else {
+                let uid = args["thread"].as_str().ok_or("Missing thread")?;
                 let db = store.lock().map_err(e)?;
                 let id = sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
                 db.thread_side(id).map_err(e)?
@@ -219,9 +221,7 @@ impl Connect {
                 .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
             let reg = crate::Api::list_models();
             let providers = (reg.providers.into_iter())
-                .filter(|p| {
-                    offered.contains(&p.id) || current.as_ref().is_some_and(|c| c.agent == p.id)
-                })
+                .filter(|p| offered.contains(&p.id))
                 .map(|p| super::thread_files::OwnerProvider {
                     id: p.id,
                     name: p.name,
