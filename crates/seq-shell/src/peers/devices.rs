@@ -13494,6 +13494,24 @@ mod tests {
     }
 
     #[test]
+    fn only_a_personal_synced_reply_can_delegate_onward() {
+        use seq_mcp::Harness;
+        let pair = paired_on_the_real_clock(&MemNetwork::new(), Some(Mode::Auto));
+        let (api, _) = session_app(pair.laptop, pair.dir.path(), vec![]);
+        let (h, lead, _) = machine_lead(&api);
+        let live = api.live.get().unwrap();
+        let machines = || crate::rt::block_on(h.machines(&lead));
+        assert_eq!(machines().len(), 1);
+        live.hub
+            .set_run_device(&lead.run_id, Mode::Auto, 1000, None);
+        assert!(machines().is_empty());
+        live.bind_reply(&lead.run_id, "test-reply".into());
+        assert_eq!(machines().len(), 1);
+        live.hub.set_run_plan(&lead.run_id);
+        assert!(machines().is_empty());
+    }
+
+    #[test]
     fn linked_delegate_uses_the_targets_discovered_models_and_efforts() {
         let mut pair = paired_on_the_real_clock(&MemNetwork::new(), Some(Mode::Auto));
         pair.home
@@ -13518,7 +13536,12 @@ mod tests {
         let cli = sequence_core::detect::DetectedCli {
             kind: "codex".into(),
             name: "Codex".into(),
-            path: crate::live::fake_with_env(data.path(), "fake-codex", &logs.env()),
+            // The shared-project instructions contain "publish", a fake Codex trigger.
+            path: crate::live::fake_with_env(
+                data.path(),
+                "fake-codex",
+                &[logs.env(), vec![("FAKE_CODEX_PLAIN", "1".into())]].concat(),
+            ),
         };
         let (desktop, _) = session_app(home, data.path(), vec![cli]);
         sol_cache(data.path());

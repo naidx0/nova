@@ -176,6 +176,7 @@ before(async () => {
       if (op === "machines" && global.catalog) return { machines: [{ this: true, key: "local", form: global.localForm, providers: global.catalog.providers }, ...(global.hosts || [])] };
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
+      if (op === "owner_models") return global.ownerModels?.[args.thread] || null;
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
@@ -1564,6 +1565,52 @@ for (const theme of ["light", "dark"]) test("a synced reply leaves the model to 
   assert.equal(payload.provider, undefined);
   assert.equal(payload.project, undefined);
   assert.equal(payload.machine, undefined);
+});
+
+for (const theme of ["light", "dark"]) test("a synced picker changes only the owner's selected thread in " + theme, async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.hosts = [{ key: "desk", name: "Desk", online: true, providers: [{ id: "codex" }] }];
+    engine.catalog = { configured: ["codex"], providers: [
+      { id: "codex", name: "Codex", models: [{ id: "local", name: "Local only", efforts: [] }] },
+    ], defaults: { efforts: { "codex/gpt-6.2-sol": "low" } } };
+    const models = [
+      { id: "old", name: "Original", efforts: ["low"] },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", efforts: ["low", "high"], recommended: "high" },
+    ];
+    engine.ownerModels = { "4": { provider: "codex", model: "old", effort: "low", models } };
+    const copy = { workspace: "Studio", status: "Idle", copy: true, agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" };
+    engine.startEngine([{ ...copy, id: "4", title: "Trace" }, { ...copy, id: "5", title: "Another" }]);
+  });
+  if (theme === "dark") {
+    await page.getByTitle("Account", { exact: true }).click();
+    await page.getByRole("button", { name: "Dark", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  }
+  await page.locator(".threadLink").getByText("Trace", { exact: true }).click();
+  const button = page.locator(".composeBar .model");
+  await button.filter({ hasText: "Original" }).click({ timeout: 4000 });
+  await page.locator(".picker .pickModel").click();
+  const rows = page.locator(".picker .modelRow button.grow");
+  assert.deepEqual(await rows.allTextContents(), ["Original", "GPT-6.2 Sol"]);
+  const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
+  await page.waitForFunction(() => document.querySelector(".picker")?.getAnimations().length === 0);
+  await page.screenshot({ path: join(shots, "owner-picker-" + theme + ".png") });
+  await rows.filter({ hasText: "GPT-6.2 Sol" }).click();
+  await page.keyboard.press("Escape");
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.deepEqual([payload.thread_id, payload.provider, payload.model, payload.effort], ["4", "codex", "gpt-6.2-sol", "high"]);
+  assert.equal(payload.permission_mode, undefined);
+  assert.equal(await app.evaluate(() => (globalThis as any).savedDefault), undefined);
+  await page.locator(".threadLink").getByText("Another", { exact: true }).click();
+  await button.waitFor({state:"hidden",timeout:3000});
 });
 
 test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {
