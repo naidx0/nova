@@ -1,5 +1,5 @@
 import { Activity, ChevronRight } from "./icons";
-import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shortCount } from "./message";
 import type { Data, Provider } from "./api";
 import { place } from "./menu";
@@ -91,17 +91,17 @@ export const windowLabel = (w: Data) =>
 
 // One plan window on one line: its name, a bar of what is left, the percent left and when it resets. The bar's tick is
 // what even pace would leave; the pace verdict rides in the title, and the figure turns amber when ahead of it.
-export function PlanWindow({ provider, w, now = Date.now(), compact = false, detailed = false }: {
-  provider: string; w: Data; now?: number; compact?: boolean; detailed?: boolean;
+export function PlanWindow({ provider, w, now = Date.now(), compact = false, rail = false }: {
+  provider: string; w: Data; now?: number; compact?: boolean; rail?: boolean;
 }) {
   const p = pace(w, now);
   const left = leftOf(w);
   const even = p.tick === undefined ? undefined : 100 - p.tick;
   const name = windowLabel(w);
   const reset = resetLabel(w.resets_at, now, compact);
-  const fraction = detailed && left === 0 && w.used_pct < 100;
+  const fraction = rail && left === 0 && w.used_pct < 100;
   return (
-    <div className={"um is-" + p.k} title={detailed ? undefined : name + ": " + left + "% left" + (p.line ? ". " + p.line : "")}>
+    <div className={"um is-" + p.k} title={rail ? undefined : name + ": " + left + "% left" + (p.line ? ". " + p.line : "")}>
       <span className="um-l">{name}</span>
       <span className="quotaBar" data-provider={provider.split("@")[0]} role="meter"
         aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
@@ -110,7 +110,6 @@ export function PlanWindow({ provider, w, now = Date.now(), compact = false, det
         {even !== undefined && <b className="quotaPace" style={{ left: even + "%" }} title={"Even pace leaves " + Math.round(even) + "%"} />}
       </span>
       <span className="um-f">{fraction ? "<1% left" : <Figure value={left} suffix="% left" />}</span>
-      {detailed && <small className="um-pace">{p.k !== "unknown" && p.line}</small>}
       {reset && (
         <small className="um-reset" title={resetLabel(w.resets_at, now) + ", " + new Date(w.resets_at).toLocaleString()}>
           {reset}
@@ -133,12 +132,14 @@ export function compactAt(provider?: string, max?: number, reported?: number) {
 const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 import { windowsOf, reportsLimit } from "./quota_windows";
 export { windowsOf, reportsLimit } from "./quota_windows";
+const weekly = (w: Data) => w.id === "weekly" || w.id === "weekly:all_models" ||
+  (!String(w.id).startsWith("weekly:") && /\bweekly\b/i.test(w.label));
 // Match the bridge's meters projection when the rail falls back to raw limits.
 // Model-specific windows belong in the Usage breakdown.
 function railAccount(a: Data): Data {
   const unknown = a.state?.state === "unknown" || a.state?.why;
   const windows = unknown ? [] : windowsOf(a).filter((w) =>
-    !w.id || w.id === "five_hour" || w.id === "weekly" || w.id === "weekly:all_models",
+    !w.id || w.id === "five_hour" || weekly(w),
   );
   return { ...a, windows };
 }
@@ -174,8 +175,8 @@ function describe(accounts: Data[], percent: (w: Data) => number | string = w =>
   );
 }
 // The three tightest plans fit on the rail. The card and accessible name keep every plan.
-function RailRings({ plans }: { plans: { provider: string; left: number }[] }) {
-  const rings = plans.length > 3 ? plans.sort((a, b) => a.left - b.left).slice(0, 3) : plans;
+const RailRings = memo(function RailRings({ plans }: { plans: { provider: string; left: number }[] }) {
+  const rings = plans.length > 3 ? plans.slice().sort((a, b) => a.left - b.left).slice(0, 3) : plans;
   return (
     <svg className="railRings" viewBox="-18 -18 36 36" aria-hidden="true" fill="none" strokeWidth="3.5">
       {rings.map(({ provider, left }, i) => {
@@ -189,15 +190,25 @@ function RailRings({ plans }: { plans: { provider: string; left: number }[] }) {
       })}
     </svg>
   );
-}
+});
 
-export function Quota({ limits, providers, open }: Props & { providers?: Provider[] }) {
+function railUsage(limits: Data[]) {
   const accounts = limits.map(railAccount);
-  const plans = accounts.flatMap(a => a.windows.length
-    ? [{ provider: a.provider, left: Math.min(...a.windows.map(railLeft)) }] : []);
+  const plans = accounts.flatMap(({ provider, windows }) => {
+    if (!windows.length) return [];
+    const week = windows.find(weekly);
+    return [{ provider, left: week ? railLeft(week) : Math.min(...windows.map(railLeft)) }];
+  });
   const description = describe(accounts, w => railPercent(railLeft(w)));
   const lowest = Math.min(...plans.map(p => p.left));
   const summary = plans.length > 1 ? "Lowest: " + railPercent(lowest) + "% left across " + plans.length + " plans. " : "";
+  return { accounts, plans, label: "Usage " + summary + description };
+}
+
+export const Quota = memo(function Quota({ limits, providers, open }: Props & { providers?: Provider[] }) {
+  // Refresh expired windows on the next minute tick even if the readings haven't changed.
+  const minute = Math.floor(Date.now() / 60000);
+  const { accounts, plans, label } = useMemo(() => railUsage(limits), [limits, minute]);
   const [mode, show] = useState<"" | "peek" | "pinned">("");
   const timer = useRef(0);
   const button = useRef<HTMLButtonElement>(null);
@@ -249,7 +260,7 @@ export function Quota({ limits, providers, open }: Props & { providers?: Provide
       }}
       onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
       <button ref={button} className="usageMeter" aria-haspopup="dialog" aria-expanded={visible}
-        aria-label={"Usage " + summary + description}
+        aria-label={label}
         onFocus={e => { if (!visible && e.currentTarget.matches(":focus-visible")) show("peek"); }}
         onClick={() => {
           clearTimeout(timer.current);
@@ -259,13 +270,12 @@ export function Quota({ limits, providers, open }: Props & { providers?: Provide
       </button>
       {visible && (
         <div ref={card} popover="manual" className="menu usagePop" role="dialog" tabIndex={-1} aria-label="Plan usage">
-          <div className="menu-h">Plan usage</div>
-          <UsageList limits={accounts} providers={providers} detailed open={() => { close(); open(); }} />
+          <UsageList limits={accounts} providers={providers} rail open={() => { close(); open(); }} />
         </div>
       )}
     </div>
   );
-}
+});
 
 export function contextPercent(detail?: Data) {
   if (!(detail?.context_max > 0) || !Number.isFinite(detail?.context_used)) return;
@@ -320,27 +330,23 @@ export function Footer({
   );
 }
 
-type BreakdownProps = { limits: Data[]; providers?: Provider[]; detailed?: boolean };
-export function PlanBreakdown({ limits, providers, detailed }: BreakdownProps) {
+type BreakdownProps = { limits: Data[]; providers?: Provider[]; rail?: boolean };
+export function PlanBreakdown({ limits, providers, rail }: BreakdownProps) {
   const now = Date.now();
   const shown = limits.filter(reportsLimit);
   if (!shown.length) return <p className="muted usageNone">No plan limits reported</p>;
   return shown.map((a) => {
     const windows = windowsOf(a);
     const provider = a.provider.split("@")[0];
-    const stamp = a.state?.observed_at || Math.max(0, ...windows.map(w => w.observed_at || 0));
+    if (rail) windows.sort((a, b) => Number(weekly(b)) - Number(weekly(a)));
     return (
       <section key={a.provider + "/" + a.account_id} className="usageAccount">
         <div className="usageWho">
-          {detailed && <i className="usageInk" data-provider={provider} />}
           <b>{providers?.find((p) => p.id === a.provider)?.name || nameOf(provider)}</b>
           <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
-          {detailed && stamp > 0 && (
-            <time title={new Date(stamp).toLocaleString()}>Updated {new Date(stamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
-          )}
         </div>
         {windows.map((w) => (
-          <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} compact={!detailed} detailed={detailed} />
+          <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} compact rail={rail} />
         ))}
         {!windows.length && <p className="muted">Reset since the last reading</p>}
       </section>
@@ -348,10 +354,13 @@ export function PlanBreakdown({ limits, providers, detailed }: BreakdownProps) {
   });
 }
 
-export function UsageList({ limits, providers, open, detailed }: BreakdownProps & { open: () => void }) {
+const RailBreakdown = memo(PlanBreakdown);
+
+export function UsageList({ limits, providers, open, rail }: BreakdownProps & { open: () => void }) {
+  const Breakdown = rail ? RailBreakdown : PlanBreakdown;
   return (
     <>
-      <PlanBreakdown limits={limits} providers={providers} detailed={detailed} />
+      <Breakdown limits={limits} providers={providers} rail={rail} />
       <button className="wide usageOpen" onClick={open}>
         <Activity />
         Open Usage

@@ -768,7 +768,7 @@ test("the rail popover details every account, including those beyond the three r
     ],
   }));
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
-  const card = renderToStaticMarkup(<UsageList limits={limits} open={none} detailed />);
+  const card = renderToStaticMarkup(<UsageList limits={limits} open={none} rail />);
   const sections = card.split('<section ').slice(1);
   assert.equal(sections.length, limits.length);
   assert.equal(rail.match(/pathLength="100"/g)?.length, 3);

@@ -608,32 +608,14 @@ main,
   position: fixed;
   inset: auto;
   margin: 0;
-  width: min(28rem, 90vw);
+  width: min(calc(21 * var(--space-16)), 90vw);
   max-height: calc(100dvh - 2 * var(--space-8));
   color: var(--t1);
   font-variant-numeric: tabular-nums;
   animation-name: side;
 }
 .usagePop .usageAccount {
-  grid-template-columns: auto minmax(48px, 1fr) auto auto auto;
-  padding-block: var(--space-12);
-}
-.usageWho .usageInk {
-  align-self: center;
-  flex: none;
-  width: var(--space-8);
-  height: var(--space-8);
-  border-radius: var(--pill);
-  background: var(--quota);
-}
-.usageWho time,
-.um-pace {
-  color: var(--t2);
-  font-size: var(--f11);
-  white-space: nowrap;
-}
-.usageWho time {
-  margin-left: auto;
+  padding-block: var(--space-8);
 }
 .usagePop .um-reset {
   text-align: right;
