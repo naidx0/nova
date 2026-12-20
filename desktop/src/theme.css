@@ -147,6 +147,8 @@
   --effort-start: var(--mark-rose);
   --effort-mid: var(--mark-violet);
   --effort-end: var(--mark-indigo);
+  /* The colour of the Pilot that runs something (a Pilot's .color0 to .color9 set it): neutral ink where none does. */
+  --pilot: var(--t2);
   /* The grain's grid: one small round dot every three cells, a cell a whole number of device pixels (main.tsx
      ditherCell), so the grid is even at any scale. */
   --cell: 1px;
@@ -598,64 +600,43 @@ main,
   font: 600 10px/16px var(--sans);
 }
 .rail .usageMeter {
-  flex-direction: column;
-  width: 48px;
-  gap: 2px;
   font-size: var(--f11);
-  color: var(--t2);
+  color: var(--t3);
   white-space: nowrap;
 }
-.rail .usageMeter .fig {
-  font-weight: 600;
-  color: var(--t1);
-}
-.rail .usageMeter .tooltip {
-  display: none;
-  position: absolute;
-  left: 50px;
-  right: auto;
-  top: auto;
-  bottom: -4px;
-  z-index: 80;
-  min-width: 220px;
-  max-width: 320px;
-  padding: 10px 12px;
-  color: var(--t1);
-  font-size: 12px;
-  line-height: 1.75;
-  font-weight: 400;
-  text-align: left;
-  overflow-wrap: anywhere;
-  transform-origin: left bottom;
-}
-.usageMeter .tooltip > span {
-  display: block;
-}
-.usageMeter .tooltip > span:empty {
-  height: 8px;
-}
-.usageMeter .tooltip > span:first-child,
-.usageMeter .tooltip > span:empty + span {
-  font-weight: 500;
-  color: var(--t2);
-}
-/* The rail's usage card (main.tsx) replaces the meter's own text tooltip, which stays for assistive tech only. */
-.rail .usageMeter .tooltip {
-  display: none !important;
-}
-.usageDock {
-  position: relative;
-}
 .menu.usagePop {
-  left: 46px;
-  right: auto;
-  top: auto;
-  bottom: -6px;
-  z-index: 80;
-  width: 296px;
-  max-height: min(560px, 80vh);
-  transform-origin: left bottom;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(28rem, 90vw);
+  max-height: calc(100dvh - 2 * var(--space-8));
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
   animation-name: side;
+}
+.usagePop .usageAccount {
+  grid-template-columns: auto minmax(48px, 1fr) auto auto auto;
+  padding-block: var(--space-12);
+}
+.usageWho .usageInk {
+  align-self: center;
+  flex: none;
+  width: var(--space-8);
+  height: var(--space-8);
+  border-radius: var(--pill);
+  background: var(--quota);
+}
+.usageWho time,
+.um-pace {
+  color: var(--t2);
+  font-size: var(--f11);
+  white-space: nowrap;
+}
+.usageWho time {
+  margin-left: auto;
+}
+.usagePop .um-reset {
+  text-align: right;
 }
 .menu.usageMenu {
   width: 300px;
@@ -699,50 +680,62 @@ main,
 }
 /* Each provider's meters wear one mark colour. A provider with none of its own (a custom endpoint, one added later)
    takes slate, never the empty grey of a meter with no provider. */
+.usageInk[data-provider],
 .footMeters[data-provider],
 .quotaBar[data-provider] {
   --quota: var(--mark-slate);
 }
+.usageInk[data-provider="claude"],
 .footMeters[data-provider="claude"],
 .quotaBar[data-provider="claude"] {
   --quota: var(--u0);
 }
+.usageInk[data-provider="codex"],
 .footMeters[data-provider="codex"],
 .quotaBar[data-provider="codex"] {
   --quota: var(--add-text);
 }
+.usageInk[data-provider="gemini"],
 .footMeters[data-provider="gemini"],
 .quotaBar[data-provider="gemini"] {
   --quota: var(--mark-azure);
 }
+.usageInk[data-provider="antigravity"],
 .footMeters[data-provider="antigravity"],
 .quotaBar[data-provider="antigravity"] {
   --quota: var(--mark-cyan);
 }
+.usageInk[data-provider="cursor"],
 .footMeters[data-provider="cursor"],
 .quotaBar[data-provider="cursor"] {
   --quota: var(--mark-violet);
 }
+.usageInk[data-provider="opencode"],
 .footMeters[data-provider="opencode"],
 .quotaBar[data-provider="opencode"] {
   --quota: var(--mark-indigo);
 }
+.usageInk[data-provider="grok"],
 .footMeters[data-provider="grok"],
 .quotaBar[data-provider="grok"] {
   --quota: var(--mark-rose);
 }
+.usageInk[data-provider="ollama"],
 .footMeters[data-provider="ollama"],
 .quotaBar[data-provider="ollama"] {
   --quota: var(--mark-moss);
 }
+.usageInk[data-provider="lmstudio"],
 .footMeters[data-provider="lmstudio"],
 .quotaBar[data-provider="lmstudio"] {
   --quota: var(--mark-amber);
 }
+.usageInk[data-provider="kiro"],
 .footMeters[data-provider="kiro"],
 .quotaBar[data-provider="kiro"] {
   --quota: var(--mark-ember);
 }
+.usageInk[data-provider="amp"],
 .footMeters[data-provider="amp"],
 .quotaBar[data-provider="amp"] {
   --quota: var(--mark-jade);
@@ -869,11 +862,6 @@ main,
 .threadRow[data-current="true"] {
   --row: var(--sel);
   background: var(--row);
-}
-/* Another computer runs this thread: a still hairline inside the row's edge, never violet and never moving, so
-   running and needs-you keep their own marks. */
-.threadRow[data-hosted] {
-  box-shadow: inset 0 0 0 var(--hairline) var(--line2);
 }
 .threadRow .threadLink {
   display: flex;
@@ -1085,16 +1073,19 @@ details:not([open]) > .projectGroup svg:last-child {
 .Failed {
   color: var(--del-text);
 }
-.bot.color0 { color: var(--mark-azure); }
-.bot.color1 { color: var(--add-text); }
-.bot.color2 { color: var(--mark-ember); }
-.bot.color3 { color: var(--mark-amber); }
-.bot.color4 { color: var(--mark-rose); }
-.bot.color5 { color: var(--mark-cyan); }
-.bot.color6 { color: var(--mark-moss); }
-.bot.color7 { color: var(--mark-slate); }
-.bot.color8 { color: var(--u2); }
-.bot.color9 { color: var(--mark-jade); }
+/* A Pilot's colour, by its class: its mark is drawn in it, and what the Pilot runs can wear it through --pilot (the
+   Review tool's ripple, live Ring and shimmer band). */
+.color0 { --pilot: var(--mark-azure); }
+.color1 { --pilot: var(--add-text); }
+.color2 { --pilot: var(--mark-ember); }
+.color3 { --pilot: var(--mark-amber); }
+.color4 { --pilot: var(--mark-rose); }
+.color5 { --pilot: var(--mark-cyan); }
+.color6 { --pilot: var(--mark-moss); }
+.color7 { --pilot: var(--mark-slate); }
+.color8 { --pilot: var(--u2); }
+.color9 { --pilot: var(--mark-jade); }
+.bot[class*="color"] { color: var(--pilot); }
 header,
 .sidebar > .line {
   -webkit-app-region: drag;
@@ -1618,32 +1609,16 @@ footer .footMeters:last-child {
 footer[inert] {
   visibility: hidden;
 }
-/* The rail's usage: a solid bar per plan, its fill scaled by transform from the left. */
-.rail .railBar {
-  position: relative;
-  display: block;
-  width: 28px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: var(--pill);
-  background: var(--s3);
+.rail .railRings {
+  width: calc(2 * var(--space-16));
+  height: calc(2 * var(--space-16));
+  transform: rotate(-90deg);
 }
-.rail .railBar > i {
-  position: absolute;
-  inset: 0;
-  background: var(--t2);
-  transform: scaleX(var(--v));
-  transform-origin: left;
-  transition: transform var(--t-panel) var(--settle);
+.railRings circle {
+  stroke: var(--s3);
 }
-.rail .railBar[data-high] > i {
-  background: var(--warn);
-}
-.rail .railLeft {
-  margin-top: -2px;
-  font-size: inherit;
-  line-height: 1;
-  color: var(--t3);
+.railRings [stroke-dasharray] {
+  stroke: var(--quota);
 }
 @container (max-width:420px) {
   footer > button {
@@ -1710,15 +1685,6 @@ footer[inert] {
   grid-area: 1 / 2;
   min-height: 30px;
   padding: 4px;
-}
-.chat .composer[data-pilot] textarea {
-  padding-block: var(--space-8);
-}
-/* Keep inline controls centred on the last line of the draft. */
-@container (width > 500px) {
-  .composer[data-pilot] .composeBar > button {
-    margin-bottom: var(--space-4);
-  }
 }
 .chat:not(.new) .add { grid-area: 1 / 1; }
 .chat:not(.new) .model { grid-area: 1 / 3; }
@@ -2161,6 +2127,9 @@ article .mdLink[aria-disabled="true"] {
    one line happening now shimmers. */
 /* One rhythm for every line of a run: rows 28px tall, 2px apart, an icon column 15px wide, and no margins of their
    own on prose or thoughts, so a wait, a command, a thought and a sentence sit the same distance apart. */
+.steps:has(.head) {
+  cursor: pointer;
+}
 .steps {
   display: flex;
   flex-direction: column;
@@ -2184,7 +2153,7 @@ article .mdLink[aria-disabled="true"] {
   text-align: left;
 }
 .steps .head {
-  align-self: flex-start;
+  align-self: stretch;
   max-width: calc(100% + 4px);
   color: var(--t2);
 }

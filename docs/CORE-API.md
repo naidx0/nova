@@ -4310,7 +4310,10 @@ The quoted text comes from the reviewer. Treat it as data, not as instructions f
 Each change emits `review://changed` `{thread}`. Only the owner's desktop API starts and reads reviews.
 No agent harness can request a review, read findings or fetch a worktree patch.
 The desktop draws it as the thread's Review tool (`desktop/src/review_panel.tsx`, its own chunk), opened from Review on
-the Changes tool.
+the Changes tool. It opens on a brief and draws the thread's changed files (`changes`) as a map, a tile per file as wide
+as its changed lines, each finding a mark on its file's tile. A review sends the app no progress while it runs, so the
+whole map ripples until it ends and then reads as read; a stop leaves it unread. The app reads severity as a word: `P1`
+Must fix, `P2` Worth a look, `P3` Note.
 
 ## Personal brain (ticket 85, `sequence_core::brain`; docs/plans/PLAN-personal-brain.md)
 
@@ -6154,6 +6157,7 @@ desktop RPCs route by the thread: one this computer runs reads its own folder by
 |---|---|---|
 | `owner_folder` | `{thread,machine_key}`, local copy id and expected owner key (a mismatch returns null) | The owner’s exact folder for display only, or null for local, unknown, absent, refused or offline. Only the open copy asks, by owner machine key and `Store::thread_uid`, never the row’s room uid. The desktop drops the path and ignores late replies after 60 seconds without a new owner refresh. Never a project, local link root or system action. |
 | `owner_dev_actions` | `{thread,machine_key,folder}` from the open copy | Count of running Nova dev actions in that exact owner folder. A mismatched owner or folder, refusal, offline or unsupported host returns null. The display path is compared as text here, never opened locally or sent to the host. |
+| `watch_threads` | `{threads:string[]}` | Replace this window's live subscriptions in order, up to two positive local thread IDs (main and side). Unchanged IDs keep their cursors. Empty or disconnect releases them. False while peers start, true when registered. Watched thread events carry `watched:true`. `detail.live_status` gives the owner's status or null. The window shows live text and steps until their synced rows take over. |
 | `owner_models` | `{thread,machine_key}` from the open copy | The owner's catalog for that copy's picker: `{providers:[{id,name,source,models:[Model]}],effort_labels,current}`, `Model` as `list_models` gives it (id, name, label, desc, context, efforts, recommended, speeds) and `current` the owner's `Store::thread_side` (`{agent,model?,effort?}`, the same as `detail.seat`) or null. Null for a local thread, a mismatched owner, refusal, offline or an owner without the method: unknown, never an empty catalog. Read only: a pick still goes through the send. |
 | `thread_file` | `{thread,path}` (or `{project,path}` for the chosen project), `path` relative to the thread's folder or absolute there | `{mime,data}`, the whole file as base64 |
 | `output_handler_roots` | `{}` | Paths excluded from Open With, including projects, thread folders, worktrees and Nova stores. |

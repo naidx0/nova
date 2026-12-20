@@ -3,6 +3,7 @@ import { Menu, Item, under, type Point } from "./menu";
 import { lazy, Suspense } from "react";
 import { openPage } from "./turn_files";
 import {
+  ArrowUp,
   FileCode2,
   ChevronRight,
   X,
@@ -60,6 +61,7 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
+import type { ReviewProject } from "./review_panel";
 import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
 import { osNotice } from "./notice";
 import { fileKind } from "./file_kind";
@@ -489,11 +491,12 @@ export function Browser({
   // Every load starts clear; the host says again if it fails.
   useEffect(() => fail(undefined), [html, url, trail.load]);
   useEffect(() => askSignin(undefined), [html, url, trail.load]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (hidden || (!url && !page)) return;
+    let visible = true;
     const sync = () => {
       // A resize or a theme flip can arrive after the pane has gone and before this effect is cleaned up.
-      if (!host.current) return;
+      if (!visible || !host.current) return;
       const bounds = host.current.getBoundingClientRect();
       const { x, y, width: across } = bounds;
       const height = Math.floor(bounds.height);
@@ -524,6 +527,7 @@ export function Browser({
     // The slot moving without a new size (the chat column dragged, a panel opening) is no resize.
     const follow = followRect(() => host.current, sync);
     return () => {
+      visible = false;
       resync.current = undefined;
       follow();
       observer.disconnect();
@@ -900,6 +904,7 @@ export function Workbench({
   traces,
   children,
   error,
+  project,
 }: {
   scope: Data;
   working: boolean;
@@ -916,6 +921,8 @@ export function Workbench({
   traces: Data[];
   children?: React.ReactNode;
   error?: string;
+  // The thread's project and branch, for the Review tool's map.
+  project?: ReviewProject;
 }) {
   const { tool, name } = panel;
   const artifact = panel.html != null || panel.markdown != null || tool === "Preview";
@@ -1031,7 +1038,7 @@ export function Workbench({
       case "Review":
         return reviewable ? (
           <Suspense fallback={<small>Opening review...</small>}>
-            <ReviewPanel working={working} thread={scope.thread} open={open} prefs={prefs} />
+            <ReviewPanel working={working} thread={scope.thread} open={open} prefs={prefs} changes={changes} project={project} />
           </Suspense>
         ) : (
           <p>Open a thread on this computer to review its changes.</p>
@@ -1214,6 +1221,64 @@ const stateIcon: Record<string, React.ComponentType> = {
   Done: CheckCircle,
   Stopped: Square,
 };
+// One hold per visible copy. A side panel change keeps the primary watch and its stream cursor.
+export function WatchThreads({ thread, side }: { thread: string; side?: string }) {
+  useEffect(() => () => { void rpc("watch_threads", { threads: [] }).catch(() => {}); }, []);
+  useEffect(() => {
+    const threads = side ? [thread, side] : [thread];
+    let closed = false, retry: ReturnType<typeof setTimeout>;
+    const watch = () => {
+      clearTimeout(retry);
+      void rpc("watch_threads", { threads }).then(ready => {
+        if (ready === false && !closed) retry = setTimeout(watch, 3000);
+      }, () => {});
+    };
+    watch();
+    const off = window.nova.listen(({ topic }) => { if (topic === "online") watch(); });
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      off();
+    };
+  }, [thread, side]);
+  return null;
+}
+
+// The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
+export function SideComposer({ title, running, send }: {
+  title: string;
+  running: boolean;
+  send: (text: string) => Promise<unknown>;
+}) {
+  const [say, type] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = () => {
+    if (!say.trim() || busy) return;
+    setBusy(true);
+    // A send that fails keeps the words; the caller says why.
+    send(say).then(() => type(""), () => {}).finally(() => setBusy(false));
+  };
+  return (
+    <form className="composer sideComposer" onSubmit={(e) => {
+      e.preventDefault();
+      submit();
+    }}>
+      <textarea rows={1} value={say} aria-label={"Message " + title}
+        placeholder={running ? "Steer this side thread" : "Follow up on this side thread"}
+        onChange={(e) => type(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+        }} />
+      <button type="submit" className="primary send" aria-label="Send" disabled={!say.trim() || busy}>
+        <ArrowUp />
+      </button>
+    </form>
+  );
+}
+
 // A thread's side threads, from a button in its header: their list floats under it, so nothing sits over the chat.
 export function SideThreads({ agents, pending, open }: { agents: Data[]; pending: Data[]; open: (p: Panel) => void }) {
   const [at, aim] = useState<Point>();

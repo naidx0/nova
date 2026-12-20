@@ -69,7 +69,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Modes, type Point } from "./menu";
-import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
+import { Admit, arrived, ConnectContext, copyOwner, destinations, HandoffItem, JoinedNotice, menuSignIn, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -138,7 +138,9 @@ let view: typeof import("./thread") | undefined;
 const loadThread = () => import("./thread").then((m) => (view = m));
 function Transcript({ liveId, ...props }: Omit<React.ComponentProps<typeof import("./thread").Transcript>, "live"> & { liveId: string }) {
   const stream = useLive(liveId, value => value);
-  return view ? <view.Transcript {...props} live={stream?.text || ""} breaks={stream?.breaks} phases={stream?.phases} finished={stream?.finished} /> : <div className="scroll transcript"><div className="measure" /></div>;
+  const steps = stream?.finished ? undefined : stream?.steps;
+  const messages = useMemo(() => steps ? [...props.messages, ...steps] : props.messages, [props.messages, steps]);
+  return view ? <view.Transcript {...props} messages={messages} live={stream?.text || ""} breaks={stream?.breaks} phases={stream?.phases} finished={stream?.finished} /> : <div className="scroll transcript"><div className="measure" /></div>;
 }
 const Approval = (props: React.ComponentProps<typeof import("./thread").Approval>) =>
   view ? <view.Approval {...props} /> : null;
@@ -171,10 +173,10 @@ const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads
 // The project's one-click actions load with the first coding thread, not at launch.
 const ActionsButton = lazy(() => import("./actions").then((m) => ({ default: m.ActionsButton })));
 // The in-app update and secondary popups ride the same after-first-paint load (workbench.tsx re-exports them).
+const WatchThreads = lazy(() => loadBench().then(m => ({ default: m.WatchThreads })));
 const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
 const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
 import { windowsOf } from "./quota_windows";
-const PlanBreakdown = lazy(() => import("./quota").then(m => ({ default: m.PlanBreakdown })));
 const Session = lazy(() => import("./session"));
 // The model picker draws only once it is opened: it loads after the first paint, and with it the Run on menu's rows.
 let pickerChunk: typeof import("./picker") | undefined;
@@ -425,18 +427,6 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
     .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
 }
 export { olderModels };
-function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
-  return (
-    <Suspense fallback={null}>
-      <PlanBreakdown limits={limits} providers={providers} />
-      <button className="wide usageOpen" onClick={open}>
-        <Activity />
-        Open Usage
-        <ChevronRight className="ml-auto" />
-      </button>
-    </Suspense>
-  );
-}
 type Mark = { pattern: string; tone: string };
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
 type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy" | "machine_key" | "thread_uid"> & { id?: string };
@@ -595,40 +585,7 @@ export function drawerMoves(slide: (next: (d: Drawer) => Drawer) => void, timer:
 // A follow-up to a side thread goes to that thread: an empty model and effort keep the ones it runs on, and a running
 // side thread takes it as a steer (the bridge's send).
 export const sideSend = (id: string, text: string) => ({ thread_id: id, worktree: false, model: "", effort: "", text: text.trim() });
-// The prompt box under a side thread: Enter sends, Shift+Enter breaks the line.
-export function SideComposer({ title, running, send }: {
-  title: string;
-  running: boolean;
-  send: (text: string) => Promise<unknown>;
-}) {
-  const [say, type] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = () => {
-    if (!say.trim() || busy) return;
-    setBusy(true);
-    // A send that fails keeps the words; the caller says why.
-    send(say).then(() => type(""), () => {}).finally(() => setBusy(false));
-  };
-  return (
-    <form className="composer sideComposer" onSubmit={(e) => {
-      e.preventDefault();
-      submit();
-    }}>
-      <textarea rows={1} value={say} aria-label={"Message " + title}
-        placeholder={running ? "Steer this side thread" : "Follow up on this side thread"}
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            submit();
-          }
-        }} />
-      <button type="submit" className="primary send" aria-label="Send" disabled={!say.trim() || busy}>
-        <ArrowUp />
-      </button>
-    </form>
-  );
-}
+const SideComposer = lazy(() => loadBench().then(m => ({ default: m.SideComposer })));
 function Thumbnail({ file }: { file: File }) {
   const img = useRef<HTMLImageElement>(null);
   useEffect(() => {
@@ -646,7 +603,7 @@ function stored(value: string | null) {
     return {};
   }
 }
-export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; meters: typeof import("./quota") }) {
+export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?: Launch; meters: typeof import("./quota") }) {
   const [edit, setEdit] = useState("");
   const [roomLink, setRoomLink] = useState("");
   const roomDialog = ["Join room", "Share room", "Share", "Invite person"].includes(edit);
@@ -723,12 +680,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // The model picker opens on effort; the model name opens the full list, and the permission glyph the modes.
   const [moding, showModes] = useState(false);
   const modeTrigger = useRef<HTMLButtonElement>(null);
-  const peekTimer = useRef(0);
-  const [peeking, peek] = useState(false);
-  const hover = (on: boolean) => {
-    clearTimeout(peekTimer.current);
-    peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
-  };
   // Overview docks beside the chat where the centred column, its gutters and Overview fit (overviewFits): the column and
   // the composer keep the pane's centre and never narrow. Elsewhere Overview is a drawer over a veiled chat.
   // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
@@ -922,7 +873,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   useEffect(() => queries.forget(), [workspace]);
   const identity = { workspace, session: shared || undefined };
   const detail = useQuery(thread ? "detail" : "", { thread }, 0, identity);
-  const streaming = useLive(thread, stream => !!stream?.text);
+  const streaming = useLive(thread, stream => !stream?.finished && !!(stream?.text || stream?.steps?.length));
   const seat: Data | undefined = detail.data?.detail.seat;
   const [kept, pin] = useState<{ thread?: string; pick: Data }>();
   const newThread = page === "New thread";
@@ -964,7 +915,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : hostState, [copied, thread, hostState, ownerFolder, owner?.key]);
   const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
   const remote = copied || !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
-  const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
+  const chosen = copied && remoteKey && thread
+    ? copyOwner(machines, remoteKey, thread, !detail.error && link.status?.bound ? hostState : undefined)
+    : remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
   const remoteStart = newThread && remote;
   // A repository chosen from another computer's projects, with no checkout here.
   const [elsewhere, away] = useState<string>();
@@ -1171,11 +1124,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     (q) => String(q.item.thread_id) === thread,
   );
   opened.current = thread;
+  const disconnected = copied && detail.data?.live_status === "off";
   const running = threadRunning(thread, {
     status: current?.status,
-    streaming,
+    streaming: streaming && !disconnected,
     asked: !!asking[thread || ""],
-    detail: detail.data?.detail,
+    detail: disconnected ? undefined : detail.data?.detail,
   });
   // Once the detail shows the run, it carries the thread from there.
   const launched = !!thread && detail.data?.detail.thread_id === thread && detail.data.detail.turn_started_at_ms != null;
@@ -1404,8 +1358,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   }
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    setMotion(!!(prefs as Data).lowPower);
-  }, [prefs, theme]);
+  }, [theme]);
+  useLayoutEffect(() => setMotion(!!prefs.lowPower), [prefs.lowPower]);
   useEffect(() => {
     let frame = 0;
     const schedule = (flush: () => void) => { frame = requestAnimationFrame(flush); };
@@ -1641,7 +1595,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const hostName = chosen?.name || (current as Data)?.machine_name || "The other computer";
   const unoffered = replaced ? "The checkout changed. Choose the project again."
     : needsCheckout && checkouts.error ? "Could not check this project. Refresh to try again."
-    : !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
+    : !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined
+    : !chosen && (!fleetRead || (copied && !detail.data && !detail.error)) ? "Checking connection…"
+    : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : copied ? undefined
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
@@ -1791,6 +1747,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       // Sent: from here the thread reads what it runs on from the store, never this pick.
       pin(undefined);
       if (!thread) {
+        open(undefined);
         setThread(tid);
         if (multi && machine === "local") form("Share");
         multiplayer(false);
@@ -1834,8 +1791,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     function row(t: Thread & Data) {
       const { key, mark } = markOf(t);
-      // Another computer runs it: the row wears a quiet ring instead of that computer's name, form and folder.
       const hosted = !!(t.machine_key || t.copy);
+      const host = t.machine_key ? machines.find(m => m.key === t.machine_key) : undefined;
+      const OwnerIcon = machineIcon(hosted ? host?.form : localForm || "monitor");
       const offline = ownerOffline(machines, t.machine_key, fleetRead);
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
@@ -1850,7 +1808,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <div
           key={t.id}
           className="threadRow"
-          data-hosted={hosted || undefined}
           onContextMenu={(e) => {
             if (!t.imported && targets.length && !sending) {
               e.preventDefault();
@@ -1913,9 +1870,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               )}
             </span>
             <span className="truncate rowTitle">{t.title}</span>
-            {hosted && <span className="sr-only">{"On " + (t.machine_name || "another computer")}</span>}
             <span className="rowMeta">
-              {hosted && offline && <span className="ownerOffline">offline</span>}
+              <OwnerIcon />
+              <span className="truncate">{t.machine_name || host?.name || (hosted ? "Another computer" : "This computer")}</span>
+              {offline && <span className="ownerOffline">offline</span>}
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}
@@ -2025,7 +1983,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const previewUid = detail.data?.preview_uid;
   const sidePreviewUid = sideData.data?.preview_uid;
   const navigation = useRef(0);
-  useEffect(() => { navigation.current++; }, [thread, page, previewUid, child?.id, sidePreviewUid]);
+  useLayoutEffect(() => { navigation.current++; }, [thread, page, previewUid, child?.id, sidePreviewUid]);
   const followLink = useCallback(async (url: string, side?: { id: string; uid?: string | null }) => {
     const id = ++navigation.current;
     try {
@@ -2084,6 +2042,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 error: changes.error,
                 hidden: !!popup,
                 traces: messages,
+                project: current && { name: projectName(current.workspace), branch: branchName, mark: markOf(current).mark },
               }}
             >
               {child && (
@@ -2218,7 +2177,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         if (
           popup &&
           !["Settings", "Search", "Archive", "Rename", "Clone", "New local"].includes(popup) &&
-          !(e.target as Element).closest(".menu,[data-trigger],.usageDock")
+          !(e.target as Element).closest(".menu,[data-trigger]")
         )
           menu("");
       }}
@@ -2287,17 +2246,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <div className="grow" />
         <Suspense fallback={null}>
           {launch && <UpdateHost thread={thread} page={page} />}
+          {copied && thread && <WatchThreads thread={thread} side={child?.id} />}
         </Suspense>
-        <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
-          <Suspense fallback={null}><Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} /></Suspense>
-          {(peeking || popup === "Usage") && (
-            <div className="menu usagePop" role="dialog" aria-label="Plan usage"
-              onKeyDown={(e) => e.key === "Escape" && menu("")}>
-              <div className="menu-h">Plan usage</div>
-              <UsageList limits={limits} providers={providers} open={() => go("Usage")} />
-            </div>
-          )}
-        </div>
+        <Quota limits={limits} providers={providers} open={() => go("Usage")} />
         <button
           title="Looking Glass"
           onClick={() => {
@@ -2964,7 +2915,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         : undefined} />
                   </Suspense>
                 )}
-                <div className="composer" data-pilot={!!pilot || undefined}
+                <div className="composer"
                   onDragOver={(e) => {
                     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
                   }}
