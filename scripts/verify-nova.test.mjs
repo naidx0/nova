@@ -160,7 +160,8 @@ function desktopScenes(src, pr = "") {
   scenes.push(...values("tab").map(t => t.toLowerCase()), ...values("r").map(r => "usage-" + r));
   const themeLoops = source => [...source.matchAll(/^([ ]*)for \(const theme of \["light", "dark"\]\) \{([\s\S]*?)^\1\}/gm)];
   const loops = themeLoops(src);
-  assert.equal(loops.length, 7, "snap, file card menu, toast, search, profile, update and settings each shoot both themes");
+  // PR #617 added a dedicated light/dark loop for the workspace switcher (both chromes) and profile icon picker.
+  assert.equal(loops.length, 8, "snap, file card menu, toast, search, profile, update, workspace/profile icons and settings each shoot both themes");
   assert.match(loops[0][2], /name \+ "-" \+ theme \+ "\.png"/);
   assert.match(loops[1][2], /scene \+ "-" \+ theme \+ "\.png"/);
   const menus = [...src.matchAll(/await shootMenu\(.*?, "([\w-]+)"\);/g)].map(m => m[1]);
@@ -168,8 +169,12 @@ function desktopScenes(src, pr = "") {
   scenes.push(...menus);
   for (const [, , body] of loops.slice(1)) {
     scenes.push(...[...body.matchAll(/"(\w[\w-]*)-" \+ theme \+ "\.png"/g)].map(m => m[1]));
+    scenes.push(...[...body.matchAll(/`(\w[\w-]*)-\$\{theme\}\.png`/g)].map(m => m[1]));
   }
-  assert.match(loops.at(-1)[2], /name\.split\(" "\)\[0\]\.toLowerCase\(\) \+ "-settings-" \+ theme \+ "\.png"/);
+  assert.match(src, /`workspaces-\$\{chrome\}-\$\{theme\}\.png`/);
+  scenes.push(...values("chrome").map(c => "workspaces-" + c));
+  assert.match(loops.at(-2)[2], /name\.split\(" "\)\[0\]\.toLowerCase\(\) \+ "-settings-" \+ theme \+ "\.png"/);
+  assert.match(loops.at(-1)[2], /`workspaces-\$\{chrome\}-\$\{theme\}\.png`/);
   scenes.push(...values("name").map(n => n.split(" ")[0].toLowerCase() + "-settings"));
   const panel = themeLoops(pr).flatMap(([, , body]) =>
     [...body.matchAll(/await shot\(`([\w-]+)-\$\{theme\}`\)/g)].map(m => m[1]));
@@ -190,10 +195,10 @@ test("the desktop driver captures the complete scene set in both themes and unkn
     "connectors", "continuity", "control", "files", "footer-usage", "general-settings", "grain", "images", "import-projects", "import-thread", "inline-files", "keybinds-settings", "limit",
     "limit-paused", "live-work", "machines", "memory", "mentions", "missing-file-menu",
     "models", "new", "open-with-menu", "overview", "overview-drawer", "permissions", "picker", "picker-speed", "picture", "pilots", "pilots-settings",
-    "plugins", "profile", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-file", "review-fixing", "review-idle",
+    "plugins", "profile", "profile-icons", "profile-photo", "providers-grid", "providers-settings", "prs", "question", "quota-tooltip", "review", "review-failed", "review-file", "review-fixing", "review-idle",
     "review-long-text", "review-nothing-left", "review-offline", "review-running", "routines", "search", "settings", "skills",
     "terminal-find-pty", "toast", "traces", "transcript-menu", "update", "usage", "usage-30d", "usage-90d", "worked-for",
-    "worked-for-previews", "worked-for-previews-open",
+    "worked-for-previews", "worked-for-previews-open", "workspaces-macos", "workspaces-windows",
   ]);
   assert.throws(() => desktopScenes(src.replace('["light", "dark"]', '["light"]')), /both themes/);
   assert.throws(() => desktopScenes(src.replace('"chip-menu"', '"transcript-menu"')), /duplicate scene/);

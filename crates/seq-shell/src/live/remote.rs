@@ -10,6 +10,7 @@ pub(super) struct RemoteSide {
     pub(super) title: String,
     pub(super) tx: watch::Sender<TaskResult>,
     pub(super) binding: Option<RemoteBinding>,
+    pub(super) machine_pick: Option<sequence_core::context_handoff::Side>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -286,9 +287,20 @@ impl Live {
                 title,
                 tx,
                 binding: None,
+                machine_pick: None,
             },
         );
         Ok((tid, task_id))
+    }
+
+    pub(crate) fn mark_machine_pick(&self, task: &str, pick: &crate::peers::devices::DevicePick) {
+        if let (Some(r), Some(model)) = (self.remote.guard().get_mut(task), &pick.model) {
+            r.machine_pick = Some(sequence_core::context_handoff::Side {
+                agent: pick.provider.clone(),
+                model: model.clone(),
+                effort: pick.effort.clone(),
+            });
+        }
     }
 
     /// One event of a remote side thread's run, shown in its thread like a local one's. The model the run reports, when
@@ -516,6 +528,7 @@ impl Live {
                 title: saved.title,
                 tx: watch::channel(TaskResult::new(task_id, TaskStatus::Running, "")).0,
                 binding: Some(receipt),
+                machine_pick: None,
             }
         };
         let saved = {
@@ -538,6 +551,21 @@ impl Live {
         if !committed {
             // Unknown, mismatched, missing, duplicate or conflicting receipts never synthesize a terminal result.
             return Ok(false);
+        }
+        if let Some(pick) = r
+            .machine_pick
+            .as_ref()
+            .filter(|_| status == TaskStatus::Done)
+        {
+            let s = self.store.guard();
+            if crate::peers::devices::run_on(&s, r.parent).as_deref() == Some(peer_key) {
+                if let Ok(Some(uid)) = s.thread_uid(r.parent) {
+                    let _ = s.set_kv(
+                        &format!("machine_model.{peer_key}.{uid}"),
+                        &json!(pick).to_string(),
+                    );
+                }
+            }
         }
         self.remote.guard().remove(task_id);
         // The stream Exit is withheld until the same transaction has stored the child result and final status.

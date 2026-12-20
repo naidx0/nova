@@ -729,6 +729,7 @@ pub fn dispatch(
             Value::Null
         }
         "machines" => views::machines(api)?,
+        "runs" => json!(api.v2_runs_snapshot()?),
         "prs" => {
             if p["refresh"] == true {
                 api.v2_github_forget();
@@ -916,6 +917,11 @@ pub fn dispatch(
             id()?,
             &s("machine_key")?,
             &s("folder")?
+        )),
+        "machine_models" => json!(seq_shell::peers::thread_files::machine_models(
+            api,
+            p["thread"].as_str().map(|_| id()).transpose()?,
+            &s("machine_key")?
         )),
         "owner_models" => json!(seq_shell::peers::thread_files::owner_models(
             api,

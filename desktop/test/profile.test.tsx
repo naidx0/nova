@@ -182,8 +182,11 @@ test("Profile offers Purple and Black for the pixel portrait and defaults to Pur
   for (const portrait of [undefined, "purple", "black"] as const) {
     const form = renderToStaticMarkup(<pages.ProfileFields profile={{ portrait }} save={() => {}} />);
     assert.match(form, /role="group" aria-label="Pixel portrait"/);
-    assert.ok(form.includes(`aria-pressed="${portrait !== "black"}">Purple</button>`));
-    assert.ok(form.includes(`aria-pressed="${portrait === "black"}">Black</button>`));
+    // Each labelled button now includes the actual portrait before its caption.
+    for (const color of ["Purple", "Black"]) {
+      const selected = (portrait ?? "purple") === color.toLowerCase();
+      assert.match(form, new RegExp(`aria-pressed="${selected}"><svg class="avatar" data-portrait="${color.toLowerCase()}"[^]*?</svg>${color}</button>`));
+    }
   }
 });
 

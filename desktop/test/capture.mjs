@@ -288,8 +288,8 @@ try {
         await checkBars(".usagePop:popover-open");
         assert.equal(await page.locator(".usageMeter").innerText(), "");
         assert.ok(await page.locator(".railRings g").evaluateAll((rings) => rings.length > 0 && rings.every((g) => {
-          const dot = document.querySelector('.usagePop .usageInk[data-provider="' + g.dataset.provider + '"]');
-          return dot && getComputedStyle(g.lastElementChild).stroke === getComputedStyle(dot).backgroundColor;
+          const fill = document.querySelector('.usagePop .quotaBar[data-provider="' + g.dataset.provider + '"] > i');
+          return fill && getComputedStyle(g.lastElementChild).stroke === getComputedStyle(fill).backgroundColor;
         })));
         await page.waitForTimeout(500);
       } else {
@@ -1462,10 +1462,11 @@ try {
         const change = async (profile) => {
           await call("settings.save", { patch: { profile } });
           await page.waitForFunction((portrait) =>
-            document.querySelector('.sheet [aria-label="Pixel portrait"] [aria-pressed=true]')?.textContent === portrait,
+            document.querySelector('.sheet [aria-label="Pixel portrait"]')?.closest(".line").innerText.includes("show " + portrait),
             profile.portrait === "black" ? "Black" : "Purple");
         };
         await change({ ...stored, name: "River", portrait: "black" });
+        assert.equal(await sheet.locator('[aria-label="Pixel portrait"] [aria-pressed=true]').count(), 0);
         assert.equal(await field.inputValue(), "River");
         await field.fill("Draft");
         await change({ photo: stored.photo, portrait: "purple" });
@@ -1811,6 +1812,67 @@ try {
   await page.getByText("Imported from Claude Code", { exact: true }).waitFor();
   await page.getByText("Undo", { exact: true }).waitFor({ state: "hidden" });
   await snap("import-thread");
+  // Exercise both chrome layouts even on a single-platform runner.
+  const switcher = page.getByTitle("Switch workspace", { exact: true });
+  const spaces = page.getByRole("group", { name: "Switch workspace" });
+  const platform = await page.locator("html").getAttribute("data-platform");
+  for (const theme of ["light", "dark"]) {
+    await setTheme(theme);
+    for (const chrome of ["windows", "macos"]) {
+      await page.evaluate(p => document.documentElement.dataset.platform = p, chrome);
+      await switcher.click();
+      await spaces.locator("[data-current]:focus").waitFor();
+      await page.screenshot({ path: join(evidence, "shots", `workspaces-${chrome}-${theme}.png`), animations: "disabled" });
+      const box = await spaces.boundingBox(), anchor = await switcher.boundingBox();
+      assert.ok(box.x > anchor.x + anchor.width && box.y >= anchor.y, JSON.stringify({ chrome, box, anchor }));
+      await page.keyboard.press("End");
+      assert.equal(await spaces.locator(":focus").innerText(), "New workspace");
+      await page.keyboard.press("Escape");
+      await page.locator(".identity:focus").waitFor();
+    }
+    await page.evaluate(p => document.documentElement.dataset.platform = p, platform);
+    await switcher.click();
+    await page.locator(".rail").click({ position: { x: 2, y: 100 } });
+    await spaces.waitFor({ state: "hidden" });
+    await click("Account");
+    await btn("Change icon");
+    const icons = page.getByRole("group", { name: "Pixel portrait" });
+    await icons.getByRole("button", { name: "Black" }).click();
+    await page.locator('.rail .me [data-portrait="black"]').waitFor();
+    let saved = (await call("settings")).profile;
+    for (let i = 0; i < 30 && saved.portrait !== "black"; i++) {
+      await page.waitForTimeout(100);
+      saved = (await call("settings")).profile;
+    }
+    assert.equal(saved.portrait, "black");
+    assert.equal(saved.photo, undefined);
+    await page.screenshot({ path: join(evidence, "shots", `profile-icons-${theme}.png`), animations: "disabled" });
+    await icons.getByRole("button", { name: "Initial" }).click();
+    await page.locator(".rail .me .initial").waitFor();
+    await click("Close settings");
+  }
+  await switcher.click();
+  const original = await spaces.locator("[data-current]").innerText();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Workspace name").fill("Atelier");
+  await page.keyboard.press("Enter");
+  await page.locator('form[aria-label="New workspace"] .primary:focus').waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator('form[aria-label="New workspace"]').waitFor({ state: "hidden" });
+  await page.locator(".sidebar b").filter({ hasText: "Atelier" }).waitFor();
+  await click("Settings");
+  await page.locator(".sheet nav").getByText("General", { exact: true }).click();
+  await page.locator(".sheet .line").filter({ hasText: "Current workspace" }).getByText("Atelier").waitFor();
+  await click("Close settings");
+  await switcher.click();
+  await spaces.locator("[data-current]").filter({ hasText: "Atelier" }).waitFor();
+  await spaces.getByRole("button", { name: original }).click();
+  await spaces.waitFor({ state: "hidden" });
+  await switcher.click();
+  assert.equal(await spaces.locator("[data-current]").innerText(), original);
+  await switcher.click();
+  await spaces.waitFor({ state: "hidden" });
   assert.ok(existsSync(join(evidence, "spawns.jsonl")));
   console.log("Verified isolated Electron session", evidence);
 } catch (err) {

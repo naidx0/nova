@@ -493,6 +493,98 @@ test("speed offers Default and only the speeds the model's CLI advertises, each 
   assert.ok(rule(".menu .speedSlots .item"), "speed rows are menu items");
 });
 
+test("the model list shows each provider's plan left once, in its heading, and no bar without a reading", () => {
+  const now = Date.now(), hour = 3600000;
+  const model = (id: string) => ({ id, name: id, efforts: [] });
+  const providers = [
+    { id: "claude", name: "Claude Code", plan: "", models: [model("opus"), model("sonnet")] },
+    { id: "codex", name: "Codex", plan: "", models: [model("gpt")] },
+    { id: "gemini", name: "Gemini", plan: "", models: [model("pro")] },
+  ] as never;
+  const limits = [
+    { provider: "claude", account_id: "work", plan: "Max plan",
+      session: { id: "five_hour", label: "5h", used_pct: 38, window_mins: 300, resets_at: now + 2 * hour },
+      weekly: { id: "weekly", label: "Weekly", used_pct: 21, window_mins: 10080, resets_at: now + 72 * hour } },
+    // Another Claude account is not the one this thread runs on.
+    { provider: "claude", account_id: "home", session: { id: "five_hour", used_pct: 90, window_mins: 300, resets_at: now + hour } },
+    { provider: "codex", account_id: "c", session: { id: "five_hour", used_pct: 80.4, window_mins: 300, resets_at: now + 4 * hour } },
+    // A reading the engine marks unknown is no reading: no bar, never 0%.
+    { provider: "gemini", account_id: "g", state: { state: "unknown" },
+      session: { id: "five_hour", used_pct: 10, window_mins: 300, resets_at: now + hour } },
+  ];
+  const sub = (id?: string) => (id === "claude" ? { id: "work", plan: "Max plan" } : undefined);
+  const list = renderToStaticMarkup(
+    <picker.ModelPicker providers={providers} effort="" selectModel={none} close={none} sub={sub} limits={limits} />,
+  );
+  const heads = [...list.matchAll(/<h4>([^]*?)<\/h4>/g)].map((m) => m[1]);
+  assert.equal(heads.length, 3);
+  assert.equal([...list.matchAll(/class="quotaBar"/g)].length, 2, "one bar per provider that reported, never per model");
+  assert.doesNotMatch(list.slice(list.indexOf("modelRow")), /<\/h4>[^]*?class="modelRow"[^]*?quotaBar[^]*?<\/button>/);
+  // Claude's thread account: its tightest window, 38% used, leaves 62%, behind an even pace (2 of 5 hours left).
+  assert.match(heads[0], /^Claude Code<small>Max plan<\/small><span class="planLeft is-under" title="5h: 62% left\. Behind pace">/);
+  assert.match(heads[0], /<span class="quotaBar" data-provider="claude" role="meter"[^>]*aria-valuenow="62"/);
+  assert.match(heads[0], /--fill:0\.62/);
+  assert.match(heads[0], /<b class="quotaPace" style="left:(40|39\.99\d*)%" title="Even pace leaves 40%"/);
+  assert.match(heads[0], /<span class="planLeftFigure">62% left<\/span>/);
+  // Codex runs ahead of pace: the figure turns amber.
+  assert.match(heads[1], /class="planLeft is-ahead"[^]*data-provider="codex"[^]*>20% left</);
+  assert.doesNotMatch(heads[2], /planLeft|quotaBar/);
+  // On another computer the plans are that computer's: no bar from this one's readings.
+  const away = renderToStaticMarkup(
+    <picker.ModelPicker providers={providers} effort="" selectModel={none} close={none} sub={sub} />,
+  );
+  assert.doesNotMatch(away, /planLeft|quotaBar/);
+  assert.match(rule(".planLeft .quotaBar"), /width: 56px/);
+  assert.match(css, /\.planLeft:is\(\.is-ahead, \.is-out\) \.planLeftFigure \{\n\s*color: var\(--warn\);/);
+});
+
+test("a Run on row says whether the computer is online, what runs there now and how much of its memory is in use", () => {
+  const now = new Date(2026, 11, 20, 18, 0).getTime();
+  const caps = (total: number, free: number) => ({ os: "linux", ram_total_mb: total, ram_free_mb: free });
+  const row = (machine: any, more: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(<picker.ComputerRow label={machine.name} machine={machine} now={now} {...more} />);
+  const work = { thread_id: "t1", title: "Review PR #482", status: "Working", pilot: null };
+  const birch = row({ name: "Birch", online: true, capabilities: caps(16384, 9830), running: [work] }, { live: true });
+  assert.match(birch, /<small class="truncate"><span class="computerLine"><span class="computerState online">Online<\/span>/);
+  // What runs there: a live Ring and the thread's title.
+  assert.match(birch, /<span class="computerRun"><span class="spin spn-ring"[^]*?<span class="truncate">Review PR #482<\/span><\/span>/);
+  // Its memory: the reading over a neutral bar, never a provider's colour.
+  assert.match(birch, /<span class="computerMemory" title="Memory in use"><span>6\.4 of 16 GB<\/span><span class="memoryBar" style="--fill:0\.4"><i><\/i><\/span><\/span>/);
+  assert.doesNotMatch(birch, /data-provider|disabled/);
+  // A Ring moves only where the menu lets it: past three live ones, and for a run not working, it rests.
+  assert.match(row({ name: "Birch", online: true, running: [work] }), /<span class="spin rest"/);
+  assert.match(row({ name: "Birch", online: true, running: [{ ...work, status: "Waiting" }] }, { live: true }), /<span class="spin rest"/);
+  // A second run reads as a count beside the first.
+  assert.match(row({ name: "Birch", online: true, running: [work, { ...work, title: "Docs" }] }), />Review PR #482<\/span><span>\+1<\/span>/);
+  // Past 85% in use the reading and its bar turn amber.
+  const busy = row({ name: "Build box", online: true, capabilities: caps(65536, 5734), running: [] });
+  assert.match(busy, /<span class="computerMemory" title="Memory in use, nearly full" data-warn="true"><span>58\.4 of 64 GB<\/span>/);
+  assert.match(busy, /<span>Nothing running<\/span>/);
+  // A computer that never sent its total, or sent no card, shows no bar: never a guessed reading. Not knowing what
+  // runs there says nothing about it.
+  for (const capabilities of [{ os: "linux", ram_free_mb: 2048 }, { os: "linux", ram_total_mb: 16384, ram_free_mb: 0 }, null]) {
+    const older = row({ name: "Elm", online: true, capabilities });
+    assert.doesNotMatch(older, /computerMemory|memoryBar|Nothing running/);
+    assert.match(older, />Online<\/span><\/span><\/small>/);
+  }
+  // Offline: still listed, dimmed by being disabled, cannot be chosen, and no stale memory reading.
+  const pine = row({ name: "Pine", online: false, seen_at: now - 3 * 3600000, capabilities: caps(32768, 30000) });
+  assert.match(pine, /<button type="button" class="item" aria-label="Pine" disabled=""/);
+  assert.match(pine, /<span class="computerState">Offline since 3:00 PM<\/span><\/span>/);
+  assert.doesNotMatch(pine, /Online|computerMemory|Nothing running/);
+  // A row that must say which checkout, or why it cannot be chosen, says that in place of its state.
+  const path = row({ name: "Birch", online: true, capabilities: caps(16384, 9830), running: [work] }, { hint: "D:/Work/checkout" });
+  assert.match(path, /<small class="truncate">D:\/Work\/checkout<\/small>/);
+  assert.doesNotMatch(path, /computerLine/);
+  assert.match(path, /6\.4 of 16 GB/);
+  assert.match(rule(".computerState.online"), /color: var\(--add-text\);/);
+  assert.match(rule(".memoryBar"), /height: 4px;/);
+  assert.match(rule(".memoryBar > i"), /background: var\(--t2\);/);
+  assert.match(rule(".computerMemory[data-warn] .memoryBar > i"), /background: var\(--warn\);/);
+  // The chosen row's check takes its place at the end, so the other rows keep that room and the bars line up.
+  assert.match(rule(".computers .item:not([data-current]) > .computerMemory"), /margin-right: 24px;/);
+});
+
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
   const slider = renderToStaticMarkup(<picker.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
   assert.match(slider, /role="radiogroup" aria-label="Effort"/);
@@ -738,15 +830,14 @@ test("the effort slider hands its pointer to the drag, with the level it starts 
     assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
 });
 
-test("the rail's usage is a ring per plan showing its lowest remaining quota", () => {
+test("the rail's usage is a ring per plan showing weekly quota before session quota", () => {
   const limits = [
-    { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
+    { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 95 }, { label: "Weekly", used_pct: 62 }] },
     { account_id: "two", provider: "codex", windows: [{ label: "Session", used_pct: 84 }] },
     { account_id: "three", provider: "antigravity", windows: [{ label: "Daily", used_pct: 12.5 }] },
   ];
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
   assert.doesNotMatch(rail, /class="meter"/);
-  // The rail now uses rings. Each arc still shows what is left of the tightest window.
   assert.doesNotMatch(rail, /railBar/);
   assert.match(rail, /class="railRings"[^>]*aria-hidden="true"/);
   assert.deepEqual([...rail.matchAll(/stroke-dasharray="([\d.]+) 100"/g)].map(m => m[1]), ["38", "16", "88"]);
@@ -778,20 +869,19 @@ test("the rail popover details every account, including those beyond the three r
     ],
   }));
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
-  const card = renderToStaticMarkup(<UsageList limits={limits} open={none} detailed />);
+  const card = renderToStaticMarkup(<UsageList limits={limits} open={none} rail />);
   const sections = card.split('<section ').slice(1);
   assert.equal(sections.length, limits.length);
   assert.equal(rail.match(/pathLength="100"/g)?.length, 3);
   sections.forEach((section, i) => {
     const provider = limits[i].provider.split("@")[0];
     assert.ok(rail.includes("Studio " + i));
-    assert.ok(section.includes('class="usageInk" data-provider="' + provider + '"'));
+    assert.doesNotMatch(section, /usageInk|<time|Updated |(?:Above|Behind|On) pace|>Resets in /);
     assert.match(section, new RegExp(provider + "[^]*Studio " + i + "[^]*Pro", "i"));
-    assert.match(section, /<time[^>]*>Updated /);
     assert.equal(section.match(/role="meter"/g)?.length, 2);
-    assert.match(section, /Session[^]*16% left[^]*>Above pace<[^]*>Resets in 2h 0m</);
-    assert.match(section, /Weekly[^]*80% left[^]*>Resets in 2d 0h</);
-    assert.equal(section.match(/Resets in 2d 0h<\/small>/g)?.length, 1);
+    assert.equal(section.split('class="quotaBar" data-provider="' + provider + '"').length - 1, 2);
+    assert.match(section, /Weekly[^]*80% left[^]*>2d 0h<[^]*Session[^]*16% left[^]*>2h 0m</);
+    assert.equal(section.match(/>2d 0h<\/small>/g)?.length, 1);
   });
   assert.match(card, /Open Usage/);
 });
@@ -1946,15 +2036,12 @@ test("a model picked inside a thread stays with that thread and only New thread 
   assert.match(source, /if \(effort && lands === "default"\)\s*call\("default"/);
 });
 
-test("a send that moves a thread to another agent hands it over at once, and a thread on another computer keeps its agent", () => {
-  // Picking the model in the composer was the answer: the send itself carries the handoff, with no second ask.
-  assert.equal(app.switchNote("claude", "codex"), undefined);
-  assert.equal(app.switchNote("claude", "claude", "Studio"), undefined);
-  assert.equal(app.switchNote("codex", "claude", "Studio"), "Studio runs this thread on Codex. Pick Codex to send.");
+test("a provider switch hands off on send, including a provider offered by the selected computer", () => {
+  // The host catalog replaces the old restriction to the first agent on a linked thread.
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
-  assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = !copied && away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
+  assert.doesNotMatch(send, /handoff_preview|warn\(\{|switchNote/);
+  assert.match(send, /provider: copied \? threadChoice\?\.provider : provider\.id/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 
@@ -1977,7 +2064,7 @@ test("a chosen computer offers only its own providers in the model picker", () =
   assert.equal(app.offered(list, undefined), list);
   // Hosts use their own offers against the catalog. Send and the model picker share this same list.
   assert.match(source, /providers=\{choices\} model=\{model\}/);
-  assert.match(source, /offered\(catalog, chosen\?\.providers \|\| \[\]\)\.filter\(p => !seat\?\.agent \|\| p\.id === seat\.agent\)/);
+  assert.match(source, /if \(remote\) return \(hostModels\?\.providers \|\| \[\]\)/);
 });
 
 test("the plan gauges under an open thread follow that thread's own agent", () => {

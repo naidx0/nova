@@ -380,8 +380,8 @@ pub fn select_target_machine(
 }
 
 /// What this computer can run, as the presence heartbeat's opaque `capabilities` tokens: `provider:<id>`, `acp:<id>`,
-/// `repo:<folder name>` (a name, never a path), `os:`, `arch:`, `ram:<MiB>`. Only tokens a heartbeat validates, at most
-/// [`seq_peer::pilot::MAX_PRESENCE_CAPABILITIES`].
+/// `repo:<folder name>` (a name, never a path), `os:`, `arch:`, `ram:<free MiB>`, `ram_total:<MiB>`. Only tokens a
+/// heartbeat validates, at most [`seq_peer::pilot::MAX_PRESENCE_CAPABILITIES`].
 pub(crate) fn capability_tokens(c: &seq_clis::MachineCapabilities) -> Vec<String> {
     let repo = |r: &String| {
         let n = norm_repo(r);
@@ -389,7 +389,10 @@ pub(crate) fn capability_tokens(c: &seq_clis::MachineCapabilities) -> Vec<String
     };
     let mut t: Vec<String> = [format!("os:{}", c.os), format!("arch:{}", c.arch)]
         .into_iter()
-        .chain([format!("ram:{}", c.ram_free_mb)])
+        .chain([
+            format!("ram:{}", c.ram_free_mb),
+            format!("ram_total:{}", c.ram_total_mb),
+        ])
         .chain(
             c.installed_providers
                 .iter()
@@ -418,11 +421,15 @@ pub(crate) fn capabilities_of_tokens(tokens: &[String]) -> Option<seq_clis::Mach
         let Some((k, v)) = t.split_once(':') else {
             continue;
         };
-        told |= matches!(k, "os" | "arch" | "ram" | "provider" | "acp" | "repo");
+        told |= matches!(
+            k,
+            "os" | "arch" | "ram" | "ram_total" | "provider" | "acp" | "repo"
+        );
         match k {
             "os" => c.os = v.into(),
             "arch" => c.arch = v.into(),
             "ram" => c.ram_free_mb = v.parse().unwrap_or(0),
+            "ram_total" => c.ram_total_mb = v.parse().unwrap_or(0),
             "provider" => c.installed_providers.push(v.into()),
             "acp" => c.acp_agents.push(v.into()),
             "repo" => c.known_repos.push(v.into()),
@@ -2135,12 +2142,15 @@ impl Machine {
             .cloned()
             .collect();
         let repos = self.work_folder().map(|f| f.display().to_string());
-        let caps = seq_clis::MachineCapabilities::from_parts(
-            providers,
-            acp,
-            repos,
-            seq_clis::capabilities::ram_free_mb(),
-        );
+        let caps = seq_clis::MachineCapabilities {
+            ram_total_mb: seq_clis::capabilities::ram_total_mb(),
+            ..seq_clis::MachineCapabilities::from_parts(
+                providers,
+                acp,
+                repos,
+                seq_clis::capabilities::ram_free_mb(),
+            )
+        };
         let changed = (self.dev.local_capabilities.as_ref())
             .is_none_or(|old| capability_tokens(old) != capability_tokens(&caps));
         self.dev.local_capabilities = Some(caps);
@@ -13594,7 +13604,10 @@ mod tests {
             ..
         } = circled();
         now = now.max(now_ms());
-        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        home.set_device_agents(vec![
+            ("codex".into(), "Codex".into(), "codex".into()),
+            ("claude".into(), "Claude".into(), "claude".into()),
+        ]);
         let folder = home.work_folder().unwrap();
         let s = sequence_core::Store::memory_db().unwrap();
         let tid = s
@@ -13633,7 +13646,12 @@ mod tests {
             name: "Codex".into(),
             path: crate::live::fake_with_env(data.path(), "fake-codex", &logs.env()),
         };
-        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        let claude = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "Claude".into(),
+            path: crate::live::fake_with_env(data.path(), "fake-claude", &logs.env()),
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli, claude]);
         *desktop.store.lock().unwrap() = s;
         let accounts = seq_accounts::Accounts::open(data.path(), data.path()).unwrap();
         let pin = crate::accounts::use_default(&accounts, "codex", "Work", "gpt-6.1-sol").unwrap();
@@ -13712,7 +13730,7 @@ mod tests {
             effort: "low".into(),
             ..request.clone()
         };
-        for (next, count) in [(pick, 2), (request, 3)] {
+        for (next, count) in [(pick, 2), (request.clone(), 3)] {
             heard.lock().unwrap().clear();
             assert_eq!(api.v2_send_prompt_with_queue(next), Ok((copy, None)));
             assert!(
@@ -13741,6 +13759,39 @@ mod tests {
             last.contains("model=other-model") && last.contains("model_reasoning_effort=low"),
             "{last}"
         );
+
+        // Use the exact Sonnet ID in the host registry, including its context suffix.
+        let switch = crate::v2_bridge::V2PromptRequest {
+            provider: Some("claude".into()),
+            model: "claude-sonnet-4-6[1m]".into(),
+            effort: "high".into(),
+            ..request.clone()
+        };
+        for next in [switch, request] {
+            heard.lock().unwrap().clear();
+            assert_eq!(api.v2_send_prompt_with_queue(next), Ok((copy, None)));
+            assert!(
+                pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, v)| n == "peers://device_done" && v["ok"] == true)),
+                "{:?}",
+                heard.lock().unwrap()
+            );
+            let host = desktop.store.lock().unwrap();
+            let current = host.thread_side(tid).unwrap().unwrap();
+            assert_eq!(current.agent, "claude");
+            assert_eq!(current.model, "claude-sonnet-4-6[1m]");
+            assert_eq!(current.effort.as_deref(), Some("high"));
+            host.log_linked_conversations().unwrap();
+            let viewer = api.store.lock().unwrap();
+            viewer
+                .mem_apply(&host.mem_ops_since(&dev, 0).unwrap())
+                .unwrap();
+            assert_eq!(viewer.thread(copy).unwrap().unwrap().agent, "claude");
+        }
+        assert_eq!(logs.requests("turn/start"), 3);
     }
 
     #[test]
@@ -14496,6 +14547,12 @@ mod tests {
         assert!(api.list_threads().unwrap().is_empty());
         assert_eq!(logs.requests("turn/start"), 0);
 
+        sol_cache(data.path());
+        let req = crate::v2_bridge::V2PromptRequest {
+            provider: Some("codex".into()),
+            model: "gpt-6.2-sol".into(),
+            ..req
+        };
         let tid = api.v2_send_prompt(req.clone()).unwrap();
         assert!(
             pump(&|| heard
@@ -17052,6 +17109,26 @@ mod tests {
         assert!(p.home.live_runs_of(&lk.to_hex()).is_empty());
     }
 
+    /// A heartbeat carries the computer's total memory beside what is free, so a linked computer can show how full it
+    /// is. One from a computer that never sent its total reads 0 (unknown), never a guess.
+    #[test]
+    fn capability_tokens_carry_total_memory() {
+        let caps = seq_clis::MachineCapabilities {
+            ram_total_mb: 16_384,
+            ..seq_clis::MachineCapabilities::from_parts(["claude"], [""; 0], ["/w/nova"], 6_144)
+        };
+        let tokens = capability_tokens(&caps);
+        assert!(tokens.contains(&"ram:6144".to_string()), "{tokens:?}");
+        assert!(
+            tokens.contains(&"ram_total:16384".to_string()),
+            "{tokens:?}"
+        );
+        let heard = capabilities_of_tokens(&tokens).unwrap();
+        assert_eq!((heard.ram_free_mb, heard.ram_total_mb), (6_144, 16_384));
+        let older = capabilities_of_tokens(&["os:linux".into(), "ram:2048".into()]).unwrap();
+        assert_eq!((older.ram_free_mb, older.ram_total_mb), (2_048, 0));
+    }
+
     /// A computer's heartbeat tells its linked computers what it can run (the agent CLIs it offers), so an ask for a
     /// provider it does not run is refused before anything is sent (`route_to_target`). Taken only from that
     /// computer about itself, and forgotten when the link ends.
@@ -17071,6 +17148,11 @@ mod tests {
         assert!(caps.is_advertised());
         assert_eq!(caps.installed_providers, vec!["claude".to_string()]);
         assert_eq!(caps.os, std::env::consts::OS);
+        assert_eq!(
+            caps.ram_total_mb,
+            seq_clis::capabilities::ram_total_mb(),
+            "and how much memory it has"
+        );
         assert!(route_to_target(&caps, "claude").is_ok());
         assert_eq!(
             route_to_target(&caps, "codex").unwrap_err(),

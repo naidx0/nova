@@ -25,7 +25,7 @@ pub use defaults::{V2ModelDefaults, V2ModelPick};
 pub use mesh::{V2MeshMachine, V2MeshProject, V2MeshThread, V2MeshThreads};
 pub use stations::{
     V2FleetMachine, V2FleetRun, V2FleetSnapshot, V2GithubNote, V2GithubPr, V2GithubSnapshot,
-    V2MemorySnapshot, V2UsageSnapshot,
+    V2MemorySnapshot, V2Run, V2RunsSnapshot, V2UsageSnapshot,
 };
 
 /// Fallback routing label for PR work actions when no Pilot is installed in the customer's store.
@@ -1499,21 +1499,33 @@ impl Api {
         let reg = Api::models_for(self.live.get().map(Arc::as_ref));
         // A synced thread's model may exist only in its owner's CLI. Never borrow this computer's
         // per-model effort when sending a choice there.
-        let hosted_pick = if let Some(tid) = req
+        let remote_device = req.machine.as_deref().map(str::trim).filter(|m| {
+            !m.is_empty()
+                && !m.eq_ignore_ascii_case("local")
+                && !m.eq_ignore_ascii_case("this computer")
+        });
+        let route = req
             .thread_id
             .as_deref()
-            .and_then(|id| id.trim().parse::<i64>().ok())
             .filter(|_| model.is_some() && req.provider.is_some())
+            .and_then(|id| id.trim().parse::<i64>().ok())
+            .map(|id| self.run_route(id));
+        use crate::peers::devices::RunRoute;
+        let hosted_pick = matches!(route, Some(RunRoute::Elsewhere(_)));
+        let machine_pick = matches!(route, Some(RunRoute::Machine(_) | RunRoute::Device(_)))
+            || (remote_device.is_some() && model.is_some() && req.provider.is_some());
+        if (hosted_pick || machine_pick)
+            && !model
+                .as_deref()
+                .is_some_and(sequence_core::providers::safe_model_id)
         {
-            self.store
-                .lock()
-                .map_err(crate::e)?
-                .thread_owner(tid)?
-                .is_some()
-        } else {
-            false
-        };
-        if let Some(provider) = req.provider.as_ref().filter(|_| !hosted_pick) {
+            return Err("Choose an available model on the selected computer.".into());
+        }
+        if let Some(provider) = req
+            .provider
+            .as_ref()
+            .filter(|_| !hosted_pick && !machine_pick)
+        {
             if reg
                 .provider(provider)
                 .and_then(|p| p.model(model.as_deref()?))
@@ -1522,21 +1534,17 @@ impl Api {
                 return Err("The selected model is no longer available from this provider. Choose another model.".into());
             }
         }
-        let (default, effort) = if hosted_pick || (model.is_some() && effort.is_some()) {
-            (None, effort)
-        } else if new_thread || model.is_some() {
-            let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
-            defaults::prompt_pick(&s, &reg, req.provider.as_deref(), model.as_deref(), effort)
-        } else {
-            (None, effort)
-        };
+        let (default, effort) =
+            if hosted_pick || machine_pick || (model.is_some() && effort.is_some()) {
+                (None, effort)
+            } else if new_thread || model.is_some() {
+                let s = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                defaults::prompt_pick(&s, &reg, req.provider.as_deref(), model.as_deref(), effort)
+            } else {
+                (None, effort)
+            };
         let model = model.or_else(|| default.as_ref().map(|d| d.model.clone()));
 
-        let remote_device = req.machine.as_deref().map(str::trim).filter(|m| {
-            !m.is_empty()
-                && !m.eq_ignore_ascii_case("local")
-                && !m.eq_ignore_ascii_case("this computer")
-        });
         if remote_device.is_some() && (!new_thread || req.worktree) {
             return Err(
                 "Choose a linked computer when starting a new thread without a local worktree."
@@ -1619,6 +1627,8 @@ impl Api {
                     &agent,
                     picked_mode.as_deref().or(saved.as_deref()),
                 )?;
+            } else if machine_pick {
+                return Err("The thread's computer changed. Open the thread again.".into());
             } else if !pilot_dm {
                 if let Some(live) = self.live.get() {
                     live.require_provider(&agent)?;
@@ -1630,7 +1640,7 @@ impl Api {
                 }
                 use crate::peers::devices::{DevicePick, DeviceTarget};
                 let computer = self.online_thread_owner(&owner)?;
-                if req.worktree || project.is_some() || agent != thread.agent {
+                if req.worktree || project.is_some() || (!hosted_pick && agent != thread.agent) {
                     return Err(
                         "Continue with the original agent and folder on that computer.".into(),
                     );

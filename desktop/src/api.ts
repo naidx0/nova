@@ -578,6 +578,9 @@ export type PairCode = {
   expires_at: number;
   qr: boolean[][];
 };
+/** One turn of a coding thread, as the `runs` station reads it (docs/CORE-API.md "Command Center stations"). */
+export type Run = { thread_id: string; started_at_ms: number; ended_at_ms: number | null; result: string; asks: number[] };
+
 export type Machine = {
   key: string;
   name: string;
@@ -1162,6 +1165,7 @@ export interface DesktopRpc {
   answer: [Answer, boolean];
   usage: [NoArgs, UsageSnapshot];
   machines: [NoArgs, { machines: Machine[]; online: number }];
+  runs: [NoArgs, { runs: Run[] }];
   devices_link: [{ code: string; submit?: boolean }, Data];
   accounts_add: [
     { provider: string; label: string } & (
@@ -1187,6 +1191,7 @@ export interface DesktopRpc {
   // `before` is null for a thread another computer runs: its file comes from there, its git is not asked.
   read: [ProjectScope & { name: string }, { before: string | null; after: string }];
   owner_folder: [{ thread: string; machine_key: string }, string | null];
+  machine_models: [{ thread?: string; machine_key: string }, DesktopRpc["owner_models"][1]];
   watch_threads: [{ threads: string[] }, boolean];
   owner_models: [{ thread: string; machine_key: string }, {
     providers: Pick<Provider, "id" | "name" | "source" | "models">[];

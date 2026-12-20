@@ -202,7 +202,88 @@ pub struct V2MemorySnapshot {
     pub docs: Vec<DocItem>,
 }
 
+/// One turn of a coding thread, as the Control timeline draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2Run {
+    pub thread_id: String,
+    pub started_at_ms: i64,
+    /// `None` while the turn still runs.
+    pub ended_at_ms: Option<i64>,
+    /// `finished`, `failed`, `stopped` or `open`.
+    pub result: String,
+    /// When the turn asked the person for an approval (ms), oldest first.
+    pub asks: Vec<i64>,
+}
+
+/// The runs station: the turns of the last day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct V2RunsSnapshot {
+    pub runs: Vec<V2Run>,
+}
+
+/// How far back the runs station reads.
+const RUNS_WINDOW_MS: i64 = 86_400_000;
+
 impl Api {
+    /// The runs station: the turns of every top-level coding thread that ran in the last day.
+    pub fn v2_runs_snapshot(&self) -> R<V2RunsSnapshot> {
+        self.runs_since(super::now_ms() - RUNS_WINDOW_MS)
+    }
+
+    /// [`Api::v2_runs_snapshot`] from `since` (ms). A turn a follow-up took over ends where the next one starts; an
+    /// open turn on a thread at rest ends at the thread's last move, with the thread's own result.
+    pub(crate) fn runs_since(&self, since: i64) -> R<V2RunsSnapshot> {
+        let snap = self.sidebar_summary_snapshot();
+        let threads: Vec<(i64, i64, String)> = snap
+            .threads
+            .iter()
+            .filter(|t| super::coding_row(t) && t.updated_at >= since)
+            .map(|t| (t.id, t.updated_at, t.status.clone()))
+            .collect();
+        let turns = self.reads(move |s| {
+            threads
+                .into_iter()
+                .map(|(id, at, status)| Ok((id, at, status, s.turn_outcomes_since(id, since)?)))
+                .collect::<sequence_core::store::Result<Vec<_>>>()
+                .map_err(crate::e)
+        })?;
+        let mut runs = vec![];
+        for (id, updated_at, status, turns) in turns {
+            let status = ThreadStatus::parse(&status);
+            let live = status.is_some_and(ThreadStatus::is_working);
+            let next: Vec<Option<i64>> = turns
+                .iter()
+                .skip(1)
+                .map(|t| Some(t.started_at))
+                .chain([None])
+                .collect();
+            for (t, next) in turns.into_iter().zip(next) {
+                let (ended_at_ms, result) = match (t.ended_at, next) {
+                    (Some(at), _) => (Some(at), t.result),
+                    (None, Some(at)) => (Some(at), "finished".into()),
+                    (None, None) if live => (None, t.result),
+                    (None, None) => (
+                        Some(updated_at.max(t.started_at)),
+                        match status {
+                            Some(ThreadStatus::Failed) => "failed",
+                            Some(ThreadStatus::Stopped) => "stopped",
+                            _ => "finished",
+                        }
+                        .into(),
+                    ),
+                };
+                runs.push(V2Run {
+                    thread_id: id.to_string(),
+                    started_at_ms: t.started_at,
+                    ended_at_ms,
+                    result,
+                    asks: t.asks,
+                });
+            }
+        }
+        Ok(V2RunsSnapshot { runs })
+    }
+
     /// The Fleet station: every linked computer, what it can run, what runs and queues there.
     pub fn v2_fleet_snapshot(&self) -> R<V2FleetSnapshot> {
         self.fleet_with(seq_clis::machine_capabilities)
@@ -700,6 +781,56 @@ mod tests {
             me.running
         );
         assert_eq!(me.queued, 1);
+    }
+
+    /// Control's timeline: every coding thread's turns since a moment, with the moments they asked the person. A turn
+    /// the store left open on a thread at rest ends when the thread last moved; one a follow-up took over ends where
+    /// the next begins; a thread untouched since then is not read.
+    #[test]
+    fn runs_station_reads_each_threads_turns_since_a_moment() {
+        let api = test_api();
+        let (failed, live, rest, steered) = {
+            let s = api.store.lock().unwrap();
+            let thread = |title: &str| {
+                s.create_thread_as(title, "claude", None, "chat", Some("/w/nova"))
+                    .unwrap()
+            };
+            let failed = thread("Failed");
+            s.add_message(failed, "user", "text", "go").unwrap();
+            s.add_message(failed, "agent", "error", "bad").unwrap();
+            let live = thread("Live");
+            s.add_message(live, "user", "text", "go").unwrap();
+            s.add_message(live, "agent", "approval", "{\"id\":\"q\"}")
+                .unwrap();
+            s.set_status(live, "running").unwrap();
+            let rest = thread("Rest");
+            s.add_message(rest, "user", "text", "go").unwrap();
+            s.set_status(rest, "done").unwrap();
+            let steered = thread("Steered");
+            s.add_message(steered, "user", "text", "go").unwrap();
+            s.add_message(steered, "user", "text", "and this").unwrap();
+            s.add_message(steered, "agent", "done", "{}").unwrap();
+            (failed, live, rest, steered)
+        };
+        let snap = api.runs_since(0).unwrap();
+        let runs = |id: i64| -> Vec<&V2Run> {
+            snap.runs
+                .iter()
+                .filter(|r| r.thread_id == id.to_string())
+                .collect()
+        };
+        assert_eq!(runs(failed)[0].result, "failed");
+        assert!(runs(failed)[0].ended_at_ms.is_some());
+        assert_eq!(runs(live)[0].result, "open");
+        assert_eq!(runs(live)[0].ended_at_ms, None);
+        assert_eq!(runs(live)[0].asks.len(), 1);
+        assert_eq!(runs(rest)[0].result, "finished");
+        assert!(runs(rest)[0].ended_at_ms.is_some());
+        let steps = runs(steered);
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].ended_at_ms, Some(steps[1].started_at_ms));
+        assert_eq!(steps[1].result, "finished");
+        assert!(api.runs_since(i64::MAX).unwrap().runs.is_empty());
     }
 
     #[test]

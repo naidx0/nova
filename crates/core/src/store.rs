@@ -179,6 +179,8 @@ pub struct TurnOutcome {
     pub steps: i64,
     /// finished | failed | stopped | open
     pub result: String,
+    /// When the turn asked the person for an approval (ms), oldest first.
+    pub asks: Vec<i64>,
 }
 
 /// The kinds a thread can have. Anything else is refused, so a typo never makes a thread vanish from every list.
@@ -3855,6 +3857,17 @@ impl Store {
         }
         Ok(true)
     }
+    pub(crate) fn publish_thread_agent(&self, thread_id: i64, agent: &str) -> Result<()> {
+        // A synced reply routes by the thread row. Publish the provider only once
+        // its session takes the message, using the existing thread-change trigger.
+        self.conn.execute(
+            "UPDATE threads SET agent=?2 WHERE id=?1 AND agent<>?2 AND kind='chat'
+             AND parent_id IS NULL AND imported IS NULL
+             AND NOT EXISTS (SELECT 1 FROM sync_thread_owner WHERE id=?1)",
+            params![thread_id, agent],
+        )?;
+        Ok(())
+    }
     /// Turn a thread into another kind ("Make this a project"). `false` when there is no such thread.
     pub fn set_thread_kind(&self, id: i64, kind: &str) -> Result<bool> {
         kind_ok(kind)?;
@@ -4276,10 +4289,33 @@ impl Store {
     /// One record per turn of `thread_id`, read from its stored messages. The persisted `exit` event closes the turn
     /// as finished, failed or stopped, including when an app restart settles an orphaned run.
     pub fn turn_outcomes(&self, thread_id: i64) -> Result<Vec<TurnOutcome>> {
-        let mut s = self.conn.prepare_cached(
-            "SELECT role,kind,body,created_at FROM messages WHERE thread_id=?1 ORDER BY id",
+        self.turns_from(thread_id, 0)
+    }
+
+    /// [`Store::turn_outcomes`] for the turns still open or ended at or after `since` (ms): read from the last prompt
+    /// at or before `since`, so a turn that began earlier keeps its start and a long thread is not read whole.
+    pub fn turn_outcomes_since(&self, thread_id: i64, since: i64) -> Result<Vec<TurnOutcome>> {
+        let from: i64 = self.conn.query_row(
+            "SELECT COALESCE(MAX(id),0) FROM messages
+             WHERE thread_id=?1 AND role='user' AND kind='text' AND created_at<=?2",
+            params![thread_id, since],
+            |r| r.get(0),
         )?;
-        let rows = s.query_map([thread_id], |r| {
+        let mut out = self.turns_from(thread_id, from)?;
+        out.retain(|t| t.ended_at.is_none_or(|at| at >= since));
+        Ok(out)
+    }
+
+    /// The turns of `thread_id` from message `from` on. Only the rows that open, step, ask in or close a turn are
+    /// read, and only an exit's body.
+    fn turns_from(&self, thread_id: i64, from: i64) -> Result<Vec<TurnOutcome>> {
+        let mut s = self.conn.prepare_cached(
+            "SELECT role,kind,CASE WHEN kind='exit' THEN body ELSE '' END,created_at FROM messages
+             WHERE thread_id=?1 AND id>=?2
+               AND ((role='user' AND kind='text') OR kind IN ('step','done','error','exit','approval'))
+             ORDER BY id",
+        )?;
+        let rows = s.query_map(params![thread_id, from], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -4296,6 +4332,7 @@ impl Store {
                     ended_at: None,
                     steps: 0,
                     result: "open".into(),
+                    asks: vec![],
                 });
                 continue;
             }
@@ -4304,6 +4341,7 @@ impl Store {
             };
             match kind.as_str() {
                 "step" if cur.result == "open" => cur.steps += 1,
+                "approval" if cur.result == "open" => cur.asks.push(at),
                 "done" if cur.result == "open" => {
                     cur.result = "finished".into();
                     cur.ended_at = Some(at);
@@ -10495,6 +10533,57 @@ mod tests {
             ["finished", "failed", "stopped"]
         );
         assert!(rows.iter().all(|r| r.ended_at.is_some()));
+    }
+
+    /// The Control timeline reads a day of turns: those still open or ended since then, each with its start (even
+    /// before the day) and the moments it asked the person.
+    #[test]
+    fn turn_outcomes_since_reads_the_turns_that_reach_the_window() {
+        let s = Store::memory_db().unwrap();
+        let thread = s.create_thread("t", "claude", None).unwrap();
+        let at = |role: &str, kind: &str, body: &str, ms: i64| {
+            s.conn
+                .execute(
+                    "INSERT INTO messages(thread_id,role,kind,body,created_at) VALUES(?1,?2,?3,?4,?5)",
+                    params![thread, role, kind, body, ms],
+                )
+                .unwrap();
+        };
+        let exit = |code: i32| {
+            crate::json_to_string(&AgentEvent::Exit {
+                code: Some(code),
+                duration_ms: 1,
+                stderr_tail: String::new(),
+                termination: None,
+            })
+            .unwrap()
+        };
+        at("user", "text", "long ago", 100);
+        at("agent", "exit", &exit(0), 200);
+        at("user", "text", "across the edge", 900);
+        at("agent", "approval", "{\"id\":\"q1\"}", 950);
+        at("agent", "exit", &exit(1), 1_100);
+        at("user", "text", "now", 1_500);
+        at("agent", "approval", "{\"id\":\"q2\"}", 1_600);
+        let turns = s.turn_outcomes_since(thread, 1_000).unwrap();
+        assert_eq!(
+            turns
+                .iter()
+                .map(|t| (t.started_at, t.ended_at, t.result.as_str(), t.asks.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (900, Some(1_100), "failed", vec![950]),
+                (1_500, None, "open", vec![1_600]),
+            ]
+        );
+        assert_eq!(
+            s.turn_outcomes(thread).unwrap().len(),
+            3,
+            "the whole thread still reads every turn"
+        );
+        assert!(s.turn_outcomes_since(thread, 2_000).unwrap()[0]
+            .ended_at
+            .is_none());
     }
 
     #[test]
