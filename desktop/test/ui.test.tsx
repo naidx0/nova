@@ -189,7 +189,10 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.match(rule(".gaugeReading"), /white-space: nowrap;/, "the reading never wraps");
   assert.doesNotMatch(footer, /usageRing|solidBar/);
   // The underline carries the reading without a surrounding box.
-  assert.match(rule("footer > button"), /font: 400 var\(--f11\)\/1\.3 var\(--sans\)/);
+  // Changed expectation: the strip read at 11px, the smallest type in the window, under the one place a person looks
+  // while writing; the branch, what is left and the context now read at 12px, the size of every other quiet line.
+  assert.match(rule("footer"), /font-size: var\(--f12\);/);
+  assert.match(rule("footer > button"), /font: 400 var\(--f12\)\/1\.3 var\(--sans\)/);
   assert.match(rule("footer > button"), /border-radius: var\(--r-xs\)/);
   assert.match(rule("footer > button:not(:disabled):is(:hover, :focus-visible)"), /background: var\(--s1\)/);
   assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
@@ -2249,4 +2252,68 @@ test("a side thread's file links open the parent's Files only when it works in t
   assert.equal(app.sideFiles(row, files), null, "no machine name is not proof it runs here");
   assert.equal(app.sideFiles(remote, files), null);
   assert.match(source, /<ProjectFiles\.Provider value=\{sideFiles\(child, projectFiles\)\}>\s*<Transcript\s+key=\{child\.id\}/);
+});
+
+// Small coloured words a turn or its review shows: a number in code or JSON, and a finding's severity. Each is read
+// against the grounds it sits on, through its tint, in both themes. The Claude clay (--u0) alone reads at 4.2:1 on white.
+test("coloured code numbers and review severities read at 4.5:1 or more on their grounds in light and dark", () => {
+  const sheets = ["theme.css", "file_preview.css", "review_panel.css"]
+    .map((name) => readFileSync(new URL("../src/" + name, import.meta.url), "utf8").replace(/\r\n/g, "\n"));
+  const declared = (selector: string, prop: string) => {
+    for (const sheet of sheets) {
+      const at = sheet.indexOf("\n" + selector + " {\n");
+      if (at >= 0) return sheet.slice(at, sheet.indexOf("\n}", at)).match(new RegExp("\\n  " + prop + ": ([^;]+);"))![1];
+    }
+    throw Error(selector);
+  };
+  const tokens = (name: "light" | "dark") => {
+    const at = name === "light" ? css.indexOf(":root {") : css.indexOf(':root[data-theme="dark"] {');
+    return Object.fromEntries([...css.slice(at, css.indexOf("\n}", at)).matchAll(/\n  (--[\w-]+): ([^;]+);/g)].map((m) => [m[1], m[2]]));
+  };
+  type RGBA = [number, number, number, number];
+  // A colour value as the sheet writes it: a hex, rgba(), var() or an sRGB color-mix() of those.
+  const paint = (value: string, ink: Record<string, string>): RGBA => {
+    value = value.trim();
+    if (value === "transparent") return [0, 0, 0, 0];
+    let m = value.match(/^#([0-9a-f]{6})$/i);
+    if (m) return [0, 2, 4].map((i) => parseInt(m![1].slice(i, i + 2), 16)).concat(1) as RGBA;
+    m = value.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/);
+    if (m) return [+m[1], +m[2], +m[3], +m[4]];
+    m = value.match(/^var\((--[\w-]+)\)$/);
+    if (m) return paint(ink[m[1]], ink);
+    m = value.match(/^color-mix\(in srgb, (.+) (\d+)%, (.+)\)$/);
+    if (m) {
+      const [a, b, p] = [paint(m[1], ink), paint(m[3], ink), +m[2] / 100];
+      const alpha = a[3] * p + b[3] * (1 - p);
+      return [0, 1, 2].map((i) => (a[i] * a[3] * p + b[i] * b[3] * (1 - p)) / alpha).concat(alpha) as RGBA;
+    }
+    throw Error("unread colour " + value);
+  };
+  const over = (top: RGBA, under: RGBA): RGBA => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1) as RGBA;
+  const lum = (c: RGBA) => c.slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: RGBA, b: RGBA) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  // What is drawn, its tint if it has one, and the grounds it sits on.
+  const words: [string, string | null, string[]][] = [
+    [".tok-number", null, ["--bg", "--s1"]],
+    ['.jsonValue[data-kind="number"]', null, ["--bg", "--s1"]],
+    ['.sev[data-sev="P1"]', '.sev[data-sev="P1"]', ["--bg", "--s1"]],
+    ['.sev[data-sev="P2"]', '.sev[data-sev="P2"]', ["--bg", "--s1"]],
+  ];
+  const short: string[] = [];
+  for (const theme of ["light", "dark"] as const) {
+    const ink = tokens(theme);
+    for (const [selector, tinted, grounds] of words)
+      for (const ground of grounds) {
+        const under = tinted ? over(paint(declared(tinted, "background"), ink), paint(ink[ground], ink)) : paint(ink[ground], ink);
+        const r = ratio(over(paint(declared(selector, "color"), ink), under), under);
+        if (r < 4.5) short.push(`${theme} ${selector} on ${ground} ${r.toFixed(2)}`);
+      }
+  }
+  assert.deepEqual(short, []);
+  // Negative control: the clay alone, on white, falls short.
+  assert.ok(ratio(paint("var(--u0)", tokens("light")), paint("#ffffff", tokens("light"))) < 4.5);
 });
