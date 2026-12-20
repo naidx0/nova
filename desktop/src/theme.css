@@ -28,8 +28,8 @@
   --line: rgba(0, 0, 0, 0.07);
   --line2: rgba(0, 0, 0, 0.13);
   --t1: #141414;
-  --t2: #525252;
-  --t3: #6e6e6e;
+  --t2: #474747;
+  --t3: #5e5e5e;
   --sky: #6e56cf;
   --skyw: rgba(110, 86, 207, 0.09);
   --onsky: #ffffff;
@@ -123,7 +123,7 @@
   --avatar-black-bg: #141414;
   --avatar-black-mid: #878787;
   --avatar-black-hi: #f5f5f5;
-  --quiet: #5c5c5c;
+  --quiet: #575757;
   /* Project mark tones (icons.tsx `tones`): ten accents, distinct in hue and even in weight on a white sidebar. */
   --mark-slate: #56677d;
   --mark-azure: #2563d9;
@@ -156,21 +156,21 @@
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #141414;
-  --bg2: #0e0e0e;
-  --s1: #1f1f1f;
-  --s2: #262626;
-  --s3: #303030;
-  --line: rgba(255, 255, 255, 0.07);
-  --line2: rgba(255, 255, 255, 0.13);
+  --bg: #101010;
+  --bg2: #0a0a0a;
+  --s1: #1a1a1a;
+  --s2: #222222;
+  --s3: #2c2c2c;
+  --line: rgba(255, 255, 255, 0.08);
+  --line2: rgba(255, 255, 255, 0.14);
   --t1: #f5f5f5;
-  --t2: #b0b0b0;
-  --t3: #878787;
+  --t2: #bdbdbd;
+  --t3: #999999;
   --sky: #a594ff;
   --skyw: rgba(165, 148, 255, 0.13);
-  --onsky: #0e0e0e;
-  --sel: #242424;
-  --hov: #1b1b1b;
+  --onsky: #0a0a0a;
+  --sel: #1f1f1f;
+  --hov: #161616;
   --live: rgba(245, 245, 245, 0.035);
   --plan: #a594ff;
   --planw: rgba(165, 148, 255, 0.15);
@@ -188,11 +188,11 @@
   --u0: #d97757;
   --u1: #8e8e93;
   --u2: #6f86d9;
-  --card18: #1a1a1a;
+  --card18: #151515;
   --thumb18: #f5f5f5;
   --shadow: 0 12px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --quiet: #a8a8a8;
-  --pop: #141414;
+  --quiet: #adadad;
+  --pop: #101010;
   --pop-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
   --mark-slate: #98a8bd;
   --mark-azure: #6ea4ff;
@@ -834,7 +834,7 @@ main,
   height: 14px;
   width: 14px;
 }
-/* A row whose computer is not online: its name quiet, and the word offline after it. The row keeps its own state. */
+/* A row whose computer is not online says so in one word. The row keeps its own state. */
 .rowMeta .ownerOffline {
   flex: none;
   color: var(--quiet);
@@ -869,6 +869,11 @@ main,
 .threadRow[data-current="true"] {
   --row: var(--sel);
   background: var(--row);
+}
+/* Another computer runs this thread: a still hairline inside the row's edge, never violet and never moving, so
+   running and needs-you keep their own marks. */
+.threadRow[data-hosted] {
+  box-shadow: inset 0 0 0 var(--hairline) var(--line2);
 }
 .threadRow .threadLink {
   display: flex;

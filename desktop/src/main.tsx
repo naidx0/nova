@@ -70,7 +70,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, OwnerName, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
+import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -973,9 +973,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const lands = pickScope(thread, newThread);
   const fleet = useQuery<DesktopRpc["machines"][1]>("machines");
   const localForm = fleet.data?.machines?.find(m => m.this)?.form;
-  const remoteForms = useMemo(() => new Map(
-    fleet.data?.machines?.filter(m => !m.this).map(m => [m.key, m.form]),
-  ), [fleet.data]);
   const jobs = useQuery<DesktopRpc["remote_jobs"][1]>("remote_jobs");
   const link = useConnect();
   // The profile menu offers GitHub's sign-in only where the account server set it up.
@@ -1862,9 +1859,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     function row(t: Thread & Data) {
       const { key, mark } = markOf(t);
-      const form = t.machine_key ? remoteForms.get(t.machine_key) : null;
-      const OwnerIcon = t.machine_key || t.copy ? machineIcon(form) : machineIcon(localForm || "monitor");
-      const folder = t.copy && thread === t.id ? ownerFolder : undefined;
+      // Another computer runs it: the row wears a quiet ring instead of that computer's name, form and folder.
+      const hosted = !!(t.machine_key || t.copy);
+      const offline = ownerOffline(machines, t.machine_key, fleetRead);
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
       const diff =
@@ -1878,6 +1875,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <div
           key={t.id}
           className="threadRow"
+          data-hosted={hosted || undefined}
           onContextMenu={(e) => {
             if (!t.imported && targets.length && !sending) {
               e.preventDefault();
@@ -1926,8 +1924,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             onClick={() => go("Thread", t.id)}
           >
             <span className="rowMeta">
-              {t.copy && <FolderOpen />}
-              <span className="truncate grow" title={folder}>{projectName(t.workspace)}</span>
+              <span className="truncate grow">{projectName(t.workspace)}</span>
               {state !== "Idle" && <span className={"status " + state}>
                 <Status status={state} />
                 {live ? <Shimmer text={state} /> : state === "NeedsYou" ? "Needs you" : state}
@@ -1941,10 +1938,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               )}
             </span>
             <span className="truncate rowTitle">{t.title}</span>
+            {hosted && <span className="sr-only">{"On " + (t.machine_name || "another computer")}</span>}
             <span className="rowMeta">
-              <OwnerIcon />
-              <OwnerName name={t.machine_name || "This computer"}
-                offline={ownerOffline(machines, t.machine_key, fleetRead)} />
+              {hosted && offline && <span className="ownerOffline">offline</span>}
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}
