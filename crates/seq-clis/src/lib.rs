@@ -13,7 +13,7 @@ pub mod managed;
 mod resolve;
 pub use capabilities::{
     capabilities_from_detected, clear_capabilities_cache, machine_capabilities, ram_free_mb,
-    MachineCapabilities,
+    ram_total_mb, MachineCapabilities,
 };
 pub use job::*;
 pub use resolve::*;

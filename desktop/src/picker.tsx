@@ -1,9 +1,12 @@
-// The shared model picker and the single-provider default menu load after the first paint.
+// The shared model picker, the single-provider default menu and the Run on menu's computer rows load after the first
+// paint.
 import { useEffect, useRef, useState } from "react";
 import { effortLabel, modelLabels, olderModels, samePick, type Data, type Model, type Prefs, type Provider } from "./api";
-import { ArrowLeft, Check, ChevronRight, Lightning, ModeGlyph, Reset, Star } from "./icons";
+import { ArrowLeft, Check, ChevronRight, Lightning, ModeGlyph, Reset, Ring, Star } from "./icons";
 import { Item, Menu, type Mode, type Modes, type Point } from "./menu";
 import { effortName, modelChoice, modelLabel, rank, SEARCH_FROM, useScore } from "./roster";
+import { PlanLeft } from "./quota";
+import { machineWord } from "./connect";
 // A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
 // the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
 export function ModeSlots({ access, current, pick, step }: {
@@ -133,7 +136,7 @@ export function Speeds({ speeds, value, pick }: {
 }
 // The composer and Pilot editor share the picker. Only the composer changes account defaults and picks a speed.
 export function ModelPicker({
-  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
+  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub, limits,
   mode, moding = false, showModes = () => {}, modeTrigger, children, speed = "", pickSpeed,
 }: {
   provider?: Provider;
@@ -148,6 +151,8 @@ export function ModelPicker({
   stars?: string[];
   save?: (patch: Partial<Prefs>) => void;
   sub?: (id: string) => Data | undefined;
+  // This computer's plan readings; left out when the thread runs on another computer, whose plans these are not.
+  limits?: Data[];
   mode?: Mode;
   moding?: boolean;
   showModes?: (on: boolean) => void;
@@ -211,11 +216,14 @@ export function ModelPicker({
                 const old = olderModels(p.models);
                 const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
                 const shown = olderOpen.includes(p.id) || (provider?.id === p.id && !!model && old.has(model.id));
+                const account = sub?.(p.id);
                 return (
                   <section key={p.id} className="pickProvider">
                     <h4>
                       {p.name}
-                      <small>{sub?.(p.id)?.plan || sub?.(p.id)?.name || p.plan}</small>
+                      <small>{account?.plan || account?.name || p.plan}</small>
+                      {limits && <PlanLeft provider={p.id} plans={limits.filter((a) =>
+                        a.provider === p.id && (!account?.id || a.account_id === account.id))} />}
                     </h4>
                     {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
                     {rest.some((m) => old.has(m.id)) && (
@@ -462,5 +470,46 @@ export function ModelEffortMenu({
         </div>
       )}
     </Menu>
+  );
+}
+
+// Memory in GB to a tenth, a whole number without its ".0".
+const gb = (mb: number) => String(Math.round(mb / 102.4) / 10);
+
+/** A computer in the Run on menu: whether it is online, what runs there now (a Ring and the first thread's title), and
+ *  how much of its memory is in use, a neutral bar under the reading that turns amber past 85%. A row that must say
+ *  which checkout, or why it cannot be chosen, says that in place of its state. An offline computer stays listed,
+ *  dimmed, and cannot be chosen; it shows no reading, nor does one that never sent its memory. `live` lets the Ring
+ *  move, for at most three rows in view. */
+export function ComputerRow({ machine, live = false, now = Date.now(), hint, disabled, ...item }:
+  React.ComponentProps<typeof Item> & { machine?: Data; live?: boolean; now?: number }) {
+  const online = !!machine?.this || !!machine?.online;
+  const runs: Data[] | undefined = machine?.running;
+  // 0 is unknown for either: no reading.
+  const free = Number(machine?.capabilities?.ram_free_mb) || 0;
+  const total = free > 0 ? Number(machine?.capabilities?.ram_total_mb) || 0 : 0;
+  const used = Math.max(0, total - free);
+  const share = total > 0 ? used / total : 0;
+  const warn = share > 0.85;
+  return (
+    <Item {...item} disabled={disabled || !online} hint={hint ?? (
+      <span className="computerLine">
+        <span className={online ? "computerState online" : "computerState"}>
+          {online ? "Online" : machineWord({ online: false, seen_at: machine?.seen_at, ...machine?.connection }, now).word}
+        </span>
+        {online && runs && (runs.length ? (
+          <span className="computerRun">
+            <Ring still={!live || runs[0].status !== "Working"} />
+            <span className="truncate">{runs[0].title}</span>
+            {runs.length > 1 && <span>+{runs.length - 1}</span>}
+          </span>
+        ) : <span>Nothing running</span>)}
+      </span>
+    )} aside={online && total > 0 && (
+      <span className="computerMemory" title={"Memory in use" + (warn ? ", nearly full" : "")} data-warn={warn || undefined}>
+        <span>{gb(used) + " of " + gb(total) + " GB"}</span>
+        <span className="memoryBar" style={{ "--fill": Math.round(share * 1000) / 1000 } as React.CSSProperties}><i /></span>
+      </span>
+    )} />
   );
 }

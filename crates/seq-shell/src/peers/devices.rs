@@ -380,8 +380,8 @@ pub fn select_target_machine(
 }
 
 /// What this computer can run, as the presence heartbeat's opaque `capabilities` tokens: `provider:<id>`, `acp:<id>`,
-/// `repo:<folder name>` (a name, never a path), `os:`, `arch:`, `ram:<MiB>`. Only tokens a heartbeat validates, at most
-/// [`seq_peer::pilot::MAX_PRESENCE_CAPABILITIES`].
+/// `repo:<folder name>` (a name, never a path), `os:`, `arch:`, `ram:<free MiB>`, `ram_total:<MiB>`. Only tokens a
+/// heartbeat validates, at most [`seq_peer::pilot::MAX_PRESENCE_CAPABILITIES`].
 pub(crate) fn capability_tokens(c: &seq_clis::MachineCapabilities) -> Vec<String> {
     let repo = |r: &String| {
         let n = norm_repo(r);
@@ -389,7 +389,10 @@ pub(crate) fn capability_tokens(c: &seq_clis::MachineCapabilities) -> Vec<String
     };
     let mut t: Vec<String> = [format!("os:{}", c.os), format!("arch:{}", c.arch)]
         .into_iter()
-        .chain([format!("ram:{}", c.ram_free_mb)])
+        .chain([
+            format!("ram:{}", c.ram_free_mb),
+            format!("ram_total:{}", c.ram_total_mb),
+        ])
         .chain(
             c.installed_providers
                 .iter()
@@ -418,11 +421,15 @@ pub(crate) fn capabilities_of_tokens(tokens: &[String]) -> Option<seq_clis::Mach
         let Some((k, v)) = t.split_once(':') else {
             continue;
         };
-        told |= matches!(k, "os" | "arch" | "ram" | "provider" | "acp" | "repo");
+        told |= matches!(
+            k,
+            "os" | "arch" | "ram" | "ram_total" | "provider" | "acp" | "repo"
+        );
         match k {
             "os" => c.os = v.into(),
             "arch" => c.arch = v.into(),
             "ram" => c.ram_free_mb = v.parse().unwrap_or(0),
+            "ram_total" => c.ram_total_mb = v.parse().unwrap_or(0),
             "provider" => c.installed_providers.push(v.into()),
             "acp" => c.acp_agents.push(v.into()),
             "repo" => c.known_repos.push(v.into()),
@@ -2135,12 +2142,15 @@ impl Machine {
             .cloned()
             .collect();
         let repos = self.work_folder().map(|f| f.display().to_string());
-        let caps = seq_clis::MachineCapabilities::from_parts(
-            providers,
-            acp,
-            repos,
-            seq_clis::capabilities::ram_free_mb(),
-        );
+        let caps = seq_clis::MachineCapabilities {
+            ram_total_mb: seq_clis::capabilities::ram_total_mb(),
+            ..seq_clis::MachineCapabilities::from_parts(
+                providers,
+                acp,
+                repos,
+                seq_clis::capabilities::ram_free_mb(),
+            )
+        };
         let changed = (self.dev.local_capabilities.as_ref())
             .is_none_or(|old| capability_tokens(old) != capability_tokens(&caps));
         self.dev.local_capabilities = Some(caps);
@@ -17052,6 +17062,26 @@ mod tests {
         assert!(p.home.live_runs_of(&lk.to_hex()).is_empty());
     }
 
+    /// A heartbeat carries the computer's total memory beside what is free, so a linked computer can show how full it
+    /// is. One from a computer that never sent its total reads 0 (unknown), never a guess.
+    #[test]
+    fn capability_tokens_carry_total_memory() {
+        let caps = seq_clis::MachineCapabilities {
+            ram_total_mb: 16_384,
+            ..seq_clis::MachineCapabilities::from_parts(["claude"], [""; 0], ["/w/nova"], 6_144)
+        };
+        let tokens = capability_tokens(&caps);
+        assert!(tokens.contains(&"ram:6144".to_string()), "{tokens:?}");
+        assert!(
+            tokens.contains(&"ram_total:16384".to_string()),
+            "{tokens:?}"
+        );
+        let heard = capabilities_of_tokens(&tokens).unwrap();
+        assert_eq!((heard.ram_free_mb, heard.ram_total_mb), (6_144, 16_384));
+        let older = capabilities_of_tokens(&["os:linux".into(), "ram:2048".into()]).unwrap();
+        assert_eq!((older.ram_free_mb, older.ram_total_mb), (2_048, 0));
+    }
+
     /// A computer's heartbeat tells its linked computers what it can run (the agent CLIs it offers), so an ask for a
     /// provider it does not run is refused before anything is sent (`route_to_target`). Taken only from that
     /// computer about itself, and forgotten when the link ends.
@@ -17071,6 +17101,11 @@ mod tests {
         assert!(caps.is_advertised());
         assert_eq!(caps.installed_providers, vec!["claude".to_string()]);
         assert_eq!(caps.os, std::env::consts::OS);
+        assert_eq!(
+            caps.ram_total_mb,
+            seq_clis::capabilities::ram_total_mb(),
+            "and how much memory it has"
+        );
         assert!(route_to_target(&caps, "claude").is_ok());
         assert_eq!(
             route_to_target(&caps, "codex").unwrap_err(),

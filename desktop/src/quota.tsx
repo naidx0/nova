@@ -103,12 +103,7 @@ export function PlanWindow({ provider, w, now = Date.now(), compact = false, rai
   return (
     <div className={"um is-" + p.k} title={rail ? undefined : name + ": " + left + "% left" + (p.line ? ". " + p.line : "")}>
       <span className="um-l">{name}</span>
-      <span className="quotaBar" data-provider={provider.split("@")[0]} role="meter"
-        aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
-        aria-valuetext={(fraction ? "<1" : left) + "% left"} style={{ "--fill": left / 100 } as React.CSSProperties}>
-        <i />
-        {even !== undefined && <b className="quotaPace" style={{ left: even + "%" }} title={"Even pace leaves " + Math.round(even) + "%"} />}
-      </span>
+      <QuotaBar provider={provider} name={name} left={left} even={even} text={(fraction ? "<1" : left) + "% left"} />
       <span className="um-f">{fraction ? "<1% left" : <Figure value={left} suffix="% left" />}</span>
       {reset && (
         <small className="um-reset" title={resetLabel(w.resets_at, now) + ", " + new Date(w.resets_at).toLocaleString()}>
@@ -116,6 +111,24 @@ export function PlanWindow({ provider, w, now = Date.now(), compact = false, rai
         </small>
       )}
     </div>
+  );
+}
+
+// A plan window's bar: filled to what is left in the provider's colour, its tick at what even pace would leave.
+function QuotaBar({ provider, name, left, even, text = left + "% left" }: {
+  provider: string;
+  name: string;
+  left: number;
+  even?: number;
+  text?: string;
+}) {
+  return (
+    <span className="quotaBar" data-provider={provider.split("@")[0]} role="meter"
+      aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
+      aria-valuetext={text} style={{ "--fill": left / 100 } as React.CSSProperties}>
+      <i />
+      {even !== undefined && <b className="quotaPace" style={{ left: even + "%" }} title={"Even pace leaves " + Math.round(even) + "%"} />}
+    </span>
   );
 }
 
@@ -182,6 +195,21 @@ function describe(accounts: Data[], percent: (w: Data) => number | string = w =>
         );
       })
       .join("\n\n") || "Plan quota unavailable"
+  );
+}
+// A provider's plan left, once, beside its name in the model list: its tightest window's bar and percent left, the
+// rail's reading. No reading, or one the engine marks unknown, shows nothing: never a guessed 0%.
+export function PlanLeft({ provider, plans, now = Date.now() }: { provider: string; plans: Data[]; now?: number }) {
+  const w = plans.flatMap((a) => railAccount(a).windows).sort((a, b) => b.used_pct - a.used_pct)[0];
+  if (!w) return null;
+  const p = pace(w, now);
+  const left = railLeft(w);
+  const name = windowLabel(w) || "Plan";
+  return (
+    <span className={"planLeft is-" + p.k} title={name + ": " + railPercent(left) + "% left" + (p.line ? ". " + p.line : "")}>
+      <QuotaBar provider={provider} name={name} left={left} even={p.tick === undefined ? undefined : 100 - p.tick} />
+      <span className="planLeftFigure">{railPercent(left)}% left</span>
+    </span>
   );
 }
 // The three tightest plans fit on the rail. The card and accessible name keep every plan.

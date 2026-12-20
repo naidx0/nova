@@ -178,8 +178,9 @@ const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost }
 const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
 import { windowsOf } from "./quota_windows";
 const Session = lazy(() => import("./session"));
-// The model picker draws only once it is opened: it loads after the first paint.
-const loadPicker = () => import("./picker");
+// The model picker draws only once it is opened: it loads after the first paint, and with it the Run on menu's rows.
+let pickerChunk: typeof import("./picker") | undefined;
+const loadPicker = () => import("./picker").then((m) => (pickerChunk = m));
 const Picker = lazy(() => loadPicker().then((m) => ({ default: m.ModelPicker })));
 const ModeSlots = lazy(() => loadPicker().then((m) => ({ default: m.ModeSlots })));
 const ModelPicker = (props: React.ComponentProps<typeof import("./picker").ModelPicker>) => (
@@ -187,6 +188,9 @@ const ModelPicker = (props: React.ComponentProps<typeof import("./picker").Model
     <Picker {...props} />
   </Suspense>
 );
+// The Run on menu opens only once the chunk is in, so its rows draw with it, in one frame.
+const ComputerRow = (props: React.ComponentProps<typeof import("./picker").ComputerRow>) =>
+  pickerChunk && <pickerChunk.ComputerRow {...props} />;
 // The Ctrl+K palette is cmdk's Command, for its keyboard, focus and screen-reader wiring. It is not needed at
 // launch, so it loads after the first paint, or the first time the palette opens.
 let palette: Pick<typeof import("cmdk"), "Command"> | undefined;
@@ -439,17 +443,17 @@ type Checkouts = DesktopRpc["project_checkouts"][1];
 const projectList = (key: string) => ({ key, command: "projects_list", args: {} });
 
 // Each computer answers independently. A slow peer must not hold up the rest of the menu.
-function ProjectComputer({ host, origin, selected, choose }: {
-  host: Data; origin: string; selected?: string; choose: (path: string) => void;
+function ProjectComputer({ host, origin, selected, choose, live }: {
+  host: Data; origin: string; selected?: string; choose: (path: string) => void; live?: boolean;
 }) {
   const { data, error } = useQuery<Checkouts>(host.online ? "env_call" : "", projectList(host.key));
   const matches = data?.projects?.filter(p => p.remote === origin && p.path.trim());
   const icon = machineIcon(host.form);
   if (error || !host.online || !matches?.length) return (
-    <Item icon={icon} label={host.name} disabled hint={!host.online ? "Offline" : error ? "Unavailable"
-      : !data ? "Checking…" : "Open this repo there first"} />
+    <ComputerRow machine={host} live={live} icon={icon} label={host.name} disabled hint={!host.online ? undefined
+      : error ? "Unavailable" : !data ? "Checking…" : "Open this repo there first"} />
   );
-  return matches.map(p => <Item key={p.path} icon={icon} label={host.name}
+  return matches.map(p => <ComputerRow key={p.path} machine={host} live={live} icon={icon} label={host.name}
     hint={matches.length > 1 ? p.path : undefined} title={p.path}
     current={selected === p.path} onClick={() => choose(p.path)} />);
 }
@@ -895,6 +899,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   }) : legacy;
   // A thread's computer reads offline only once a fleet has been read: before that nothing is known either way.
   const fleetRead = link.rows.length > 0 || !!fleet.data;
+  // The Run on menu: this computer's own row, and at most three Rings moving, the first computers with a run working.
+  const thisComputer: Data = machines.find((m) => m.this) || { this: true };
+  const moving = machines.filter((m) => (m.this || m.online) && m.running?.[0]?.status === "Working")
+    .slice(0, 3).map((m) => m.key);
   const current = home.workbench.threads.find((t) => t.id === thread);
   const hostState = detail.data?.host;
   const copied = !!current?.copy && !shared;
@@ -1536,8 +1544,10 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   }
   useScore(popup === "Search" || mention?.[1] === "@");
   const [, paletteIn] = useState(!!palette);
+  const [, pickerIn] = useState(!!pickerChunk);
   useEffect(() => {
     if (popup === "Search" && !palette) void loadPalette().then(() => paletteIn(true));
+    if (popup === "Machine" && !pickerChunk) void loadPicker().then(() => pickerIn(true));
   }, [popup]);
   const suggestions = [...groups.values()].flat();
   const suggesting = !!suggestions.length && !popup && text !== quiet;
@@ -2735,12 +2745,14 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                     {addProject}
                   </Menu>
                 )}
-                {popup === "Machine" && (
-                  <Menu label="Computer" at={setupAt} close={() => menu("")}>
+                {popup === "Machine" && pickerChunk && (
+                  <Menu label="Computer" className="computers" at={setupAt} close={() => menu("")}>
                     <div className="menu-h">Run on</div>
                     {localCheckouts.length > 1 ? localCheckouts.map(path => (
-                      <Item
+                      <ComputerRow
                         key={path}
+                        machine={thisComputer}
+                        live={moving.includes(thisComputer.key)}
                         icon={machineIcon(localForm || "monitor")}
                         label="This computer"
                         hint={path}
@@ -2752,7 +2764,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                         }}
                       />
                     )) : (
-                      <Item
+                      <ComputerRow
+                        machine={thisComputer}
+                        live={moving.includes(thisComputer.key)}
                         icon={machineIcon(localForm || "monitor")}
                         label="This computer"
                         current={machine === "local"}
@@ -2764,17 +2778,20 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                     {machines
                       .filter((m) => !m.this && (!m.connection || m.state === "Active"))
                       .map((m) => origin ? (
-                        <ProjectComputer key={m.key} host={m} origin={origin}
+                        <ProjectComputer key={m.key} host={m} origin={origin} live={moving.includes(m.key)}
                           selected={machine === m.key ? hostFolder : undefined} choose={path => {
                             branch(false);
                             changeDestination(m.key, { key: m.key, origin, path });
                           }} />
                       ) : (
-                        <Item
+                        <ComputerRow
                           key={m.key}
+                          machine={m}
+                          live={moving.includes(m.key)}
                           icon={machineIcon(m.form)}
                           label={m.name}
-                          hint={!m.online ? "Offline" : checkouts.error ? "Project unavailable" : localPath && !localCheckout ? "Checking project…" : "Work folder"}
+                          hint={!m.online ? undefined : checkouts.error ? "Project unavailable"
+                            : localPath && !localCheckout ? "Checking project…" : undefined}
                           title={m.online ? workFolder(m.key) : undefined}
                           disabled={!m.online || (!!localPath && (!localCheckout || !!checkouts.error))}
                           current={machine === m.key}
@@ -2790,6 +2807,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                   <ModelPicker
                     provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
+                    limits={remote ? undefined : limits}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     speed={speedModel ? keptSpeed(models.data?.defaults, provider, speedModel) : ""}
                     pickSpeed={speedModel && ((speed) =>
