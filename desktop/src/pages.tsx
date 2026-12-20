@@ -3101,7 +3101,7 @@ function WorkspaceFlow({
               >
                 {step ? "Back" : "Cancel"}
               </button>
-              <button className="primary" disabled={busy}>
+              <button key={step} autoFocus={last && newWorkspace} className="primary" disabled={busy}>
                 {busy
                   ? "Saving…"
                   : !last
@@ -4085,7 +4085,8 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
 }
 // Settings > General > Profile: the photo and display name the rail and the profile menu show.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
-  const usesInitial = profile.name && !isPortrait(profile.portrait);
+  const selected = profile.portrait ?? (profile.name ? undefined : "purple");
+  const fallback = selected === "black" ? "Black" : selected ? "Purple" : "your initial";
   const [draft, rename] = useState<string>();
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
@@ -4131,16 +4132,24 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           )}
         </span>
       </Row>
-      <Row
-        title="Pixel portrait"
-        note={profile.photo ? "Your photo takes priority" : usesInitial ? "Choose a color to replace your initial" : undefined}
-      >
-        <Segments
-          name="Pixel portrait"
-          options={["Purple", "Black"]}
-          value={usesInitial ? "" : profile.portrait === "black" ? "Black" : "Purple"}
-          onChange={(color) => save(savedProfile({ ...profile, portrait: color === "Black" ? "black" : "purple" }))}
-        />
+      <Row title="Profile icon" note={profile.photo ? `Remove the photo to show ${fallback}, or choose an icon to replace it` : "Shown on all your computers"}>
+        <div className="portraitChoices" role="group" aria-label="Pixel portrait">
+          {(["purple", "black", undefined] as const).map((portrait) => {
+            if (!portrait && !profile.name) return null;
+            const label = portrait === "purple" ? "Purple" : portrait ? "Black" : "Initial";
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={!profile.photo && portrait === selected}
+                onClick={() => save(savedProfile({ name: profile.name, portrait }))}
+              >
+                <Avatar profile={{ name: profile.name, portrait }} />
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </Row>
       <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
         <input
@@ -5247,6 +5256,7 @@ export function Settings({
   importProjects,
   historyFailure,
   undoImport,
+  workspaceName,
   start = "Appearance",
 }: {
   prefs: Prefs;
@@ -5267,6 +5277,7 @@ export function Settings({
   historyFailure?: string;
   undoImport?: (batch: string) => void;
   // The tab it opens on: Edit profile in the profile menu opens General.
+  workspaceName?: string;
   start?: string;
 }) {
   const [destination, set] = useState(start);
@@ -5313,7 +5324,7 @@ export function Settings({
           </label>
           {Object.entries(sections)
             .filter(([name]) =>
-              (name + (name === "General" ? " version updates" : name === "Appearance" ? " motion low power theme"
+              (name + (name === "General" ? " version updates profile icon avatar photo portrait display name" : name === "Appearance" ? " motion low power theme"
                 : name === "Computers & Mesh" ? " devices sync connection" : "")).toLowerCase().includes(filter.trim().toLowerCase()),
             )
             .map(([name, Icon]) => (
@@ -5343,7 +5354,7 @@ export function Settings({
               <h3>Workspace</h3>
               <section className="group">
                 <Row
-                  title={home.spaces[0]?.name || "Personal"}
+                  title={workspaceName || "Personal"}
                   note="Current workspace"
                 >
                   <code>

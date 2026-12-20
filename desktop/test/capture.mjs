@@ -310,7 +310,7 @@ try {
       await target.click({ button: theme === "light" ? "left" : "right" });
       await menu.waitFor();
       const header = menu.locator(".menu-h");
-      await header.filter({ hasText: "Checking fileâ€¦" }).waitFor({ state: "hidden" });
+      await header.filter({ hasText: "Checking file…" }).waitFor({ state: "hidden" });
       assert.ok(await menu.isVisible(), `${scene} (${theme}): menu closed before the file check finished`);
       const status = await header.allTextContents();
       if (scene === "missing-file-menu") {
@@ -974,7 +974,7 @@ try {
       b.offsetHeight === 22 && getComputedStyle(b).borderWidth === "0px" &&
       (fill ? fill.offsetHeight === 1 && fill.getBoundingClientRect().top >= reading.bottom &&
         Math.abs(fill.getBoundingClientRect().width - b.clientWidth * parseFloat(b.style.getPropertyValue("--fill")) / 100) < 1
-        : b.innerText.includes("â€”"));
+        : b.innerText.includes("—"));
   })));
   await foot.evaluate((el) => { el.style.width = "280px"; });
   assert.ok(await foot.evaluate((el) => el.scrollWidth <= el.clientWidth), "narrow footer stays inside the chat");
@@ -982,7 +982,7 @@ try {
     const sample = el.cloneNode(true);
     const reading = sample.querySelector(".gaugeReading");
     // The plan shows what is left, "N% left". Context still has a label.
-    if (!/^(\d+% left|â€”)$/.test(reading.textContent)) return false;
+    if (!/^(\d+% left|—)$/.test(reading.textContent)) return false;
     reading.textContent = "100% left";
     const context = sample.querySelector(".context .gaugeReading");
     context.lastChild.textContent = "100%";
@@ -1381,10 +1381,11 @@ try {
         const change = async (profile) => {
           await call("settings.save", { patch: { profile } });
           await page.waitForFunction((portrait) =>
-            document.querySelector('.sheet [aria-label="Pixel portrait"] [aria-pressed=true]')?.textContent === portrait,
+            document.querySelector('.sheet [aria-label="Pixel portrait"]')?.closest(".line").innerText.includes("show " + portrait),
             profile.portrait === "black" ? "Black" : "Purple");
         };
         await change({ ...stored, name: "River", portrait: "black" });
+        assert.equal(await sheet.locator('[aria-label="Pixel portrait"] [aria-pressed=true]').count(), 0);
         assert.equal(await field.inputValue(), "River");
         await field.fill("Draft");
         await change({ photo: stored.photo, portrait: "purple" });
@@ -1769,8 +1770,14 @@ try {
   await page.keyboard.press("Enter");
   await page.getByLabel("Workspace name").fill("Atelier");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
-  await page.locator(".workspaceList").waitFor();
+  await page.locator('form[aria-label="New workspace"] .primary:focus').waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator('form[aria-label="New workspace"]').waitFor({ state: "hidden" });
+  await page.locator(".sidebar b").filter({ hasText: "Atelier" }).waitFor();
+  await click("Settings");
+  await page.locator(".sheet nav").getByText("General", { exact: true }).click();
+  await page.locator(".sheet .line").filter({ hasText: "Current workspace" }).getByText("Atelier").waitFor();
+  await click("Close settings");
   await switcher.click();
   await spaces.locator("[data-current]").filter({ hasText: "Atelier" }).waitFor();
   await spaces.getByRole("button", { name: original }).click();

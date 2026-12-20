@@ -2201,7 +2201,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           {Array.from(String(space?.name || "Personal"))[0]}
         </button>
         {popup === "Workspaces" && (
-          <Menu label="Switch workspace" className="left-full! ml-1 top-2! bottom-auto! origin-top-left!" close={() => menu("")}>
+          <Menu label="Switch workspace" className="workspaceMenu" close={() => menu("")}>
             <div className="menu-h">Workspaces</div>
             {home.spaces.map((s) => (
               <Item key={s.id} icon={LayoutGrid} label={s.name} current={s.id === space?.id}
@@ -2296,13 +2296,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               return (
                 <>
                   <div className="who">
-                    <Avatar profile={prefs.profile} />
+                    <button title="Change icon" onClick={() => openSettings("General")}>
+                      <Avatar profile={prefs.profile} />
+                    </button>
                     <span className="itemText">
                       <b className="truncate">{named || me.name}</b>
                       <small className="truncate">{named && me.signedIn ? me.name : me.detail}</small>
                     </span>
                   </div>
-                  <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
+                  <Item icon={PenLine} label="Edit profile" hint="Change icon or display name" onClick={() => openSettings("General")} />
                   {/* Only request a provider the account server offers. */}
                   {!me.signedIn && !link.error && {
                     github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect" onClick={signIn} />,
@@ -3253,6 +3255,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               defaults: models.data?.defaults,
               home,
               machines,
+              workspaceName: space?.name,
               start: settingsAt,
               historyFailure,
               runSetup: historySheet === "background" ? undefined : () => { menu(""); showHistory("setup"); },
