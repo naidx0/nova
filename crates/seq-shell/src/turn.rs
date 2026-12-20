@@ -1522,7 +1522,7 @@ pub(crate) async fn start_checked_turn(
     // nothing: the handoff waits for the next ordinary message.
     let seat = match app.live.get() {
         Some(lv)
-            if !peer
+            if (!peer || (device && reply.is_some()))
                 && !command
                 && mate.is_none()
                 && dm_mate.is_none()
@@ -1597,10 +1597,9 @@ pub(crate) async fn start_checked_turn(
         let goal = if peer { None } else { s.goal_note(thread_id) };
         // Another seat gets a `context_handoff` row before the person's message, once its text is known to fit beside
         // the message and the memory; when it cannot, the message is kept, the row says why and the send fails.
-        let checkpoint_folders = project
-            .as_deref()
-            .zip(work.as_deref())
-            .filter(|_| listed && seat.is_some() && !unattended && !pilot_thread && who.is_none());
+        let checkpoint_folders = project.as_deref().zip(work.as_deref()).filter(|_| {
+            !peer && listed && seat.is_some() && !unattended && !pilot_thread && who.is_none()
+        });
         let handing = match &seat {
             Some(seat) => {
                 s.settle_orphan_context_handoffs(thread_id).map_err(e)?;

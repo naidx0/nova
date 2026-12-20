@@ -1645,10 +1645,12 @@ impl Api {
                     s.thread_uid(tid)?
                         .ok_or("The original thread is unavailable.")?
                 };
+                // A provider-less model from a legacy client is a hint, not a request to change
+                // the owner's selection. The explicit picker always names both.
                 let pick = DevicePick {
                     provider: agent,
-                    model,
-                    effort,
+                    model: model.filter(|_| hosted_pick),
+                    effort: effort.filter(|_| hosted_pick),
                 };
                 let place = seq_peer::social::DevicePlace {
                     thread: Some(uid),

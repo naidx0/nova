@@ -1586,8 +1586,9 @@ harness passes them on, and the child CLI starts with the flags for them (`seque
   When the call neither names nor inherits a model, the signed machine delegate carries `@default` and the
   target uses its default for that provider or the first available model. Delegation counts across computers. A lead at depth 0 starts a child at depth 1, and a child at
   depth 1 starts one at depth 2, where further delegation is refused. A remote request cannot
-  also specify a teammate, local folder or read-only child. A friend's run, a run from another computer and a run
-  restricted to reads cannot discover or select linked computers. The child, task, destination and model marker are stored together.
+  also specify a teammate, local folder or read-only child. A verified personal reply on its original host may
+  delegate to a linked computer under the host's usual approval and workspace rules. Other remote runs,
+  friends and read-only runs cannot discover or select linked computers. The child, task, destination and model marker are stored together.
   Even after the receipt expires, `thread message`, `session_prompt` and desktop `send` cannot queue or resume the
   remote child locally. Delegate the next step to the linked computer.
 - For remote work, `await` includes `machine` and the rows in `v2_thread_detail.subagents[]` and `thread_sessions`
@@ -5796,7 +5797,7 @@ By default the desktop omits `provider` and sends empty `model` and `effort` str
 the original provider, the chosen host model ID and its effort. This changes only the thread on the next turn.
 The signed `continue` route requires the original thread UID and carries no folder override or Pilot. Its model
 field is `@thread` to resume, or `@thread:<id>` to change the model, so older hosts refuse both. Unmarked
-models from older senders resume the owner's selection. The host checks its own CLI catalog at turn start. A thread
+models from older senders and provider-less hints resume the owner's selection. The host checks its own CLI catalog at turn start. A thread
 without a model takes the owner's default for its provider or that provider's first model. An unavailable saved
 model or a provider mismatch refuses the reply. Other routes still honor the explicit pick. The owner
 resolves its own top-level coding thread and uses its original provider and local project folder, independently
