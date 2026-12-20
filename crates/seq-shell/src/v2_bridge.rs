@@ -118,6 +118,11 @@ pub struct V2SubagentRow {
     pub parent_folder: bool,
 }
 
+/// The refusal of a follow-up queued here for a thread another computer runs: the queue is this computer's.
+const QUEUED_ELSEWHERE: &str =
+    "This thread runs on another computer, so a message cannot wait in line for it here. \
+                                Send it again once the current reply ends.";
+
 /// How a thread's subagents stand: every one is counted once, as running (queued and waiting too), stopped,
 /// failed or done (finished, or idle at rest).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1597,7 +1602,7 @@ impl Api {
             }
             if let Some(owner) = owner {
                 if queued.is_some() {
-                    return Err("This thread belongs to another computer.".into());
+                    return Err(QUEUED_ELSEWHERE.into());
                 }
                 use crate::peers::devices::{DevicePick, DeviceTarget};
                 let computer = self.online_thread_owner(&owner)?;
@@ -2217,6 +2222,19 @@ enum ThreadNotice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A follow-up queued for a thread another computer runs is refused with what to do, not only whose it is.
+    #[test]
+    fn a_queued_follow_up_for_another_computers_thread_says_what_to_do() {
+        assert!(
+            QUEUED_ELSEWHERE.contains("another computer"),
+            "{QUEUED_ELSEWHERE}"
+        );
+        assert!(
+            QUEUED_ELSEWHERE.contains("Send it again"),
+            "{QUEUED_ELSEWHERE}"
+        );
+    }
     use sequence_core::approval::{ApprovalHub, Mode};
     use sequence_core::teammates::Teammate;
     use std::path::PathBuf;

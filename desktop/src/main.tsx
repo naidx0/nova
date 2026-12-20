@@ -70,7 +70,7 @@ import { setMotion } from "./motion";
 import * as places from "./history";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { Menu, Item, currentMode, modeForSend, pointOf, under, type Mode, type Modes, type Point } from "./menu";
-import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, previewUrl, profileOf, promptLocation, useConnect, useOwnerFolder } from "./connect";
+import { Admit, arrived, ConnectContext, destinations, HandoffItem, JoinedNotice, menuSignIn, OwnerName, ownerOffline, seenWords, previewUrl, profileOf, promptLocation, remoteOff, useConnect, useOwnerFolder } from "./connect";
 import mark from "../../docs/design/v2/brand/orbital-aperture.svg?raw";
 import {
   call,
@@ -993,6 +993,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         : stats?.providers,
     };
   }) : legacy;
+  // A thread's computer reads offline only once a fleet has been read: before that nothing is known either way.
+  const fleetRead = link.rows.length > 0 || !!fleet.data;
   const current = home.workbench.threads.find((t) => t.id === thread);
   const hostState = detail.data?.host;
   const copied = current?.copy && !shared;
@@ -1944,9 +1946,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
             <span className="truncate rowTitle">{t.title}</span>
             <span className="rowMeta">
               <OwnerIcon />
-              <span className="truncate">
-                {t.machine_name || "This computer"}
-              </span>
+              <OwnerName name={t.machine_name || "This computer"}
+                offline={ownerOffline(machines, t.machine_key, fleetRead)} />
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}
@@ -2727,7 +2728,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                 </div>
               ) : (
                 <>
-                  <OfflineBanner host={detail.data?.host} />
+                  <OfflineBanner host={detail.data?.host} name={chosen?.name || (current as Data)?.machine_name}
+                    seen={seenWords(link.rows.find((m) => m.key === current?.machine_key)?.seen_at)}
+                    check={() => { void link.refreshStatus(); queries.refresh(["detail"], thread); }}
+                    computers={() => go("Machines")} />
                   <Transcript
                     key={thread}
                     thread={thread}
@@ -2787,13 +2791,15 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <ChevronDown />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={worktree} disabled={submitting || machine !== "local"} title="Run in a new git worktree" onClick={() => { editDraft(); branch(!worktree); }}>
+                    <button aria-pressed={worktree} disabled={submitting || machine !== "local"}
+                      title={machine === "local" ? "Run in a new git worktree" : remoteOff.worktree} onClick={() => { editDraft(); branch(!worktree); }}>
                       <Worktree />
                       New worktree
                       <span className="toggle" aria-hidden />
                     </button>
                     <i aria-hidden />
-                    <button aria-pressed={multi && machine === "local"} disabled={submitting || machine !== "local"} onClick={() => { editDraft(); multiplayer(!multi); }}>
+                    <button aria-pressed={multi && machine === "local"} disabled={submitting || machine !== "local"}
+                      title={machine === "local" ? undefined : remoteOff.multiplayer} onClick={() => { editDraft(); multiplayer(!multi); }}>
                       {machine === "local" && multi ? "Multiplayer" : "Private"}<span className="toggle" aria-hidden />
                     </button>
                   </div>
@@ -3253,12 +3259,12 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       })()}
       {pending && !sending && page !== "Machines" && popup !== "Settings" && (
         <section className="connectToast" role="status">
-          <div className="flex items-center gap-2"><Monitor /><b>{pending.name} wants to connect</b></div>
-          <p>{pending.linked ? "It is already linked to this computer." : "Type the code " + pending.name + " shows"}</p>
           <div className="flex items-center gap-2">
-            <button onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
-            <Admit machine={pending} busy={link.busy} update={link.update} />
+            <Monitor /><b>{pending.name} wants to connect</b>
+            <button className="ml-auto" onClick={() => dismiss([...dismissed, pending.key])}>Dismiss</button>
           </div>
+          <p>{pending.linked ? "It is already linked to this computer." : "Type the code " + pending.name + " shows"}</p>
+          <Admit machine={pending} busy={link.busy} update={link.update} />
         </section>
       )}
       {link.joined && <JoinedNotice threads={arrived(home.workbench.threads)} close={link.seenJoined} />}

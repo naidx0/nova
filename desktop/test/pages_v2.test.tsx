@@ -1036,6 +1036,27 @@ test("Machines shows transport, latency, provider and active runs with the onlin
     assert.ok(html.includes(word), word);
 });
 
+test("every computer row shows exactly one state word, and its reason", () => {
+  const states = ["this", "online", "connecting", "allow", "waiting", "offline", "update", "removed"] as const;
+  const rows = states.map((status, i) => {
+    const m = { ...peer, key: "k" + i, name: "Box " + i, this: status === "this" || status === "waiting",
+      state: status === "removed" ? "Revoked" : status === "allow" || status === "waiting" ? "Pending" : "Active",
+      online: ["this", "online", "update"].includes(status), status, reason: "Reason " + i, seen_at: null,
+      version: "0.9.0" } as import("../src/api").ConnectMachine;
+    return { ...m, connection: m, providers: [], running: [], queued: 0 };
+  });
+  const html = renderToStaticMarkup(<fleet.ConnectContext.Provider value={{ status: { bound: true } } as any}>
+    <pages.Station {...{ home, providers, machines: rows, page: "Machines" } as any} />
+  </fleet.ConnectContext.Provider>);
+  const cards = html.split('<section class="connectCard"').slice(1);
+  assert.equal(cards.length, states.length);
+  const words = /This computer|Online|Connecting|Waiting for you to allow it|Waiting to be allowed|Offline|Needs an update|Access removed/g;
+  cards.forEach((card, i) => {
+    assert.equal(card.replace(/<[^>]+>/g, " ").match(words)?.length, 1, states[i] + ": " + card.match(words));
+    assert.ok(card.includes("Reason " + i), states[i]);
+  });
+});
+
 const job = (over: Record<string, unknown> = {}) => ({
   id: "j1", peer: "peer", peer_name: "Build host", sent: true, state: "running", check: null,
   revision: "0123456789abcdef0123456789abcdef01234567", ...over,

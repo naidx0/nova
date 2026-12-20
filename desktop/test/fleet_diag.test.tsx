@@ -126,3 +126,50 @@ test("the Machines card loads Test connection lazily, so the launch chunk does n
   const main = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(main, /fleet_diag/);
 });
+
+const { machineWord } = await import("../src/connect");
+const row = (over: Partial<import("../src/api").ConnectMachine>): import("../src/api").ConnectMachine => ({
+  key: KEY, name: "Studio", this: false, state: "Active", online: false, transport: null, rtt_ms: null, os: null,
+  providers: [], status: "offline", reason: "Studio is asleep.", seen_at: null, ...over,
+});
+
+test("each computer state reads as one plain word with its own tone", () => {
+  const now = new Date(2026, 11, 18, 15, 0).getTime();
+  const words = {
+    this: ["This computer", "green"], online: ["Online", "green"], connecting: ["Connecting", "muted"],
+    allow: ["Waiting for you to allow it", "NeedsYou"], waiting: ["Waiting to be allowed", "NeedsYou"],
+    offline: ["Offline", "muted"], update: ["Needs an update (0.9.0)", "NeedsYou"], removed: ["Access removed", "red"],
+  } as const;
+  for (const [status, [word, tone]] of Object.entries(words)) {
+    const m = row({ status: status as any, version: "0.9.0", online: status === "online" || status === "update" });
+    assert.deepEqual(machineWord(m, now), { word, tone }, status);
+  }
+  // Last seen today is a time, earlier a date.
+  const today = new Date(2026, 11, 18, 9, 5).getTime();
+  assert.equal(machineWord(row({ seen_at: today }), now).word, "Offline since 9:05 AM");
+  assert.equal(machineWord(row({ seen_at: new Date(2026, 11, 2, 9, 5).getTime() }), now).word, "Offline since Dec 2");
+  // A row with no state from the bridge, or one it does not know, is never online unless the link says so.
+  assert.deepEqual(machineWord(row({ status: undefined, online: true }), now), { word: "Online", tone: "green" });
+  assert.deepEqual(machineWord(row({ status: undefined, online: false }), now), { word: "Offline", tone: "muted" });
+  assert.deepEqual(machineWord(row({ status: "later" as any, online: true }), now), { word: "Offline", tone: "muted" });
+});
+
+test("Copy diagnostics puts the computer, its state, its reason and the test result on the clipboard", async () => {
+  const report = { ...reachable, reachable: false, transport: "mailbox" as const, rtt_ms: null, providers: [],
+    problem: "Studio is offline.", hint: "Open the app on Studio." };
+  const text = diag.diagnostics({ name: "Studio", word: "Offline", reason: "Studio is asleep." }, report);
+  for (const part of ["Studio", "State: Offline", "Studio is asleep.", "Reachable: no", "Path: No live link",
+    "Version: 1.2.3", "OS: windows"])
+    assert.ok(text.includes(part), part);
+  // A refusal or an exception can contain private connection details. Only show those in the app.
+  assert.doesNotMatch(text, /Problem:|Hint:|Studio is offline|Open the app on Studio/);
+  const unsafe = diag.diagnostics({ name: "Studio", word: "Online", reason: "" }, {
+    ...reachable, problem: "private error", hint: "private hint", version: "private version",
+    os: "private platform", providers: ["private provider"],
+  });
+  assert.doesNotMatch(unsafe, /private/);
+  assert.match(unsafe, /Reachable: yes/);
+  const html = renderToStaticMarkup(<diag.PingReport report={report} about={{ name: "Studio", word: "Offline", reason: "" }} />);
+  assert.match(html, /Copy diagnostics/);
+  assert.doesNotMatch(renderToStaticMarkup(<diag.PingReport report={report} />), /Copy diagnostics/);
+});

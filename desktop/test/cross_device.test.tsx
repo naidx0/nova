@@ -105,14 +105,64 @@ test("a prompt shows its pasted pictures in place of their paths; with the host 
   );
 });
 
-test("a remote thread whose computer is off says so once, calmly, at its top; online or local it says nothing", () => {
-  assert.equal(
-    renderToStaticMarkup(<OfflineBanner host={offline} />),
-    '<div class="hostOffline" role="status"><b>Host computer offline</b><span>This thread runs on another computer. It shows here again once that computer is back.</span></div>',
-  );
-  assert.equal(renderToStaticMarkup(<OfflineBanner host={online} />), "");
-  assert.equal(renderToStaticMarkup(<OfflineBanner host={null} />), "");
-  assert.match(source("src/main.tsx"), /<OfflineBanner host=\{detail\.data\?\.host\} \/>\s*<Transcript\s+key=\{thread\}/);
+test("a remote thread whose computer is off names it, says what still works and offers a way forward", () => {
+  const checks: string[] = [];
+  const banner = (host: any, seen?: string) => <OfflineBanner host={host} name="Pine" seen={seen}
+    check={() => checks.push("check")} computers={() => checks.push("computers")} />;
+  const html = renderToStaticMarkup(banner(offline, "9:05 AM"));
+  assert.match(html, /^<div class="hostOffline" role="status">/);
+  assert.match(html, /<b>Pine is offline<\/b>/);
+  // Send is disabled offline. The draft stays here until the person sends it.
+  assert.match(html, /Last seen 9:05 AM\. You can read this thread\. Keep your draft and press Send when Pine is online\./);
+  assert.match(html, />Check again</);
+  assert.match(html, />Open Computers</);
+  assert.doesNotMatch(renderToStaticMarkup(banner(offline)), /Last seen/);
+  // Check again asks for Connect's status again; Open Computers goes to the list.
+  const tree = OfflineBanner({ host: offline, name: "Pine", check: () => checks.push("check"),
+    computers: () => checks.push("computers") }) as any;
+  const buttons = tree.props.children.at(-1).props.children;
+  buttons[0].props.onClick();
+  buttons[1].props.onClick();
+  assert.deepEqual(checks, ["check", "computers"]);
+  assert.equal(renderToStaticMarkup(banner(online)), "");
+  assert.equal(renderToStaticMarkup(banner(null)), "");
+  // The open thread draws it with its computer's name, and Check again re-reads Connect's status.
+  const main = source("src/main.tsx");
+  assert.match(main, /<OfflineBanner host=\{detail\.data\?\.host\} name=\{chosen\?\.name \|\| \(current as Data\)\?\.machine_name\}/);
+  assert.match(main, /check=\{\(\) => \{ void link\.refreshStatus\(\);/);
+  assert.match(main, /computers=\{\(\) => go\("Machines"\)\} \/>\s*<Transcript\s+key=\{thread\}/);
+});
+
+test("a sidebar row whose computer is not online mutes that computer's name and says offline; an online one does not", async () => {
+  const { OwnerName, ownerOffline } = await import("../src/connect");
+  const fleet = [
+    { key: "pine", online: false }, { key: "birch", online: true }, { key: "here", this: true, online: true },
+  ];
+  // Positive and negative control, then fail closed: once the fleet is read, a computer it does not list is offline.
+  assert.equal(ownerOffline(fleet, "pine", true), true);
+  assert.equal(ownerOffline(fleet, "birch", true), false);
+  assert.equal(ownerOffline(fleet, "gone", true), true);
+  // A local thread, or a fleet not read yet, marks nothing.
+  assert.equal(ownerOffline(fleet, null, true), false);
+  assert.equal(ownerOffline([], "pine", false), false);
+  const off = renderToStaticMarkup(<OwnerName name="Pine" offline />);
+  assert.equal(off, '<span class="truncate muted">Pine</span><span class="ownerOffline">offline</span>');
+  const on = renderToStaticMarkup(<OwnerName name="Birch" offline={false} />);
+  assert.equal(on, '<span class="truncate">Birch</span>');
+  // The row draws it, and the open synced row names its repository instead of an error when the path is unread.
+  const main = source("src/main.tsx");
+  assert.match(main, /<OwnerName name=\{t\.machine_name \|\| "This computer"\}\s+offline=\{ownerOffline\(machines, t\.machine_key, fleetRead\)\} \/>/);
+  assert.doesNotMatch(main, /Folder unavailable/);
+});
+
+test("with another computer picked, New worktree and Multiplayer say why they are off", async () => {
+  const { remoteOff } = await import("../src/connect");
+  assert.match(remoteOff.worktree, /This computer/);
+  assert.match(remoteOff.multiplayer, /This computer/);
+  const main = source("src/main.tsx");
+  // The picker also locks both choices while it verifies the submitted checkout.
+  assert.match(main, /disabled=\{submitting \|\| machine !== "local"\}\s+title=\{machine === "local" \? "Run in a new git worktree" : remoteOff\.worktree\}/);
+  assert.match(main, /disabled=\{submitting \|\| machine !== "local"\}\s+title=\{machine === "local" \? undefined : remoteOff\.multiplayer\}/);
 });
 
 test("the offline banner and a pasted picture's place wear theme tokens only", () => {

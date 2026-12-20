@@ -1,7 +1,7 @@
 import { fileKind } from "./file_kind";
 import { preventRepeat, useAnswer } from "./answer";
 import { OutputCard } from "./output_menu";
-import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, offeredSignIns, type ConnectServer } from "./connect";
+import { adoptConnect, Admit, ConnectContext, inviteFor, linkUse, machineWord, offeredSignIns, type ConnectServer } from "./connect";
 import { Plugins } from "./plugins";
 import { createPortal } from "react-dom";
 import { Fragment, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
@@ -6274,21 +6274,24 @@ export function ConnectPanel({ machines, active, pairing }: {
       const os = card?.os || peer?.os || m.capabilities?.os;
       const providers: Data[] = card ? card.installed_clis.map((id) => ({ id })) : m.providers || [];
       const ram = m.capabilities?.ram_free_mb;
+      const shown = machineWord(peer ?? { online: !!m.online, seen_at: m.seen_at });
       return <section className="connectCard" key={m.key}>
         <div className="connectActions">
           <span className="connectIcon"><Computer /></span>
           <div className="min-w-0 grow">
             <b className="block truncate" title={m.name}>{m.name}</b>
-            <p>{[m.this ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
+            <p>{[m.this && !peer ? "This computer" : m.form_label, os === "macos" ? "macOS" : os && label(os), m.capabilities?.arch]
               .filter(Boolean).join(" / ")}</p>
           </div>
           {card && !m.this ? <Badge>{rungName(card.transport_rung)}</Badge>
             : (peer?.transport || m.transport) && !m.this && <Badge>{peer?.transport || label(m.transport)}</Badge>}
           {peer?.rtt_ms != null && <code>{peer.rtt_ms} ms</code>}
-          <span className={m.online ? "machineState green" : "machineState muted"}>{m.online ? "Online" : "Offline"}</span>
+          <span className={"machineState " + shown.tone}>{shown.word}</span>
         </div>
+        {peer?.reason && <p className="connectReason">{peer.reason}</p>}
         {peer && <div className="connectActions">
-          <MachineIdentity machine={peer} />
+          {peer.state === "Pending" ? <MachineIdentity machine={peer} />
+            : <details className="connectDetail"><summary>Details</summary><MachineIdentity machine={peer} /></details>}
           {link.status?.bound && !peer.this && (peer.state === "Active"
             ? <button className="pill" onClick={() => confirm(peer)}>Revoke</button>
             : <Admit machine={peer} busy={link.busy} update={link.update} />)}
@@ -6304,7 +6307,8 @@ export function ConnectPanel({ machines, active, pairing }: {
           {failed && <small className="red" role="alert">{failed}</small>}
         </div>
         {active && m.this && <WorkFolder />}
-        {!m.this && peer?.state === "Active" && <Suspense fallback={null}><TestConnection key={m.key} machine={m.key} /></Suspense>}
+        {!m.this && peer?.state === "Active" && <Suspense fallback={null}><TestConnection key={m.key} machine={m.key}
+          about={{ name: m.name, word: shown.word, reason: peer.reason || "" }} /></Suspense>}
         {active && <>
           <div className="connectStats">
             <span>Active runs <b>{m.running.length}</b></span>

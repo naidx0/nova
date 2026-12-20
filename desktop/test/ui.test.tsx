@@ -1941,7 +1941,8 @@ test("sidebar threads keep their agent's mark and the composer model button show
   const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
   assert.ok(bottom, "the row's bottom line");
   // Linked rows lead with the owner's reported form. Local rows use this computer's form when available.
-  assert.match(bottom, /^\s*<OwnerIcon \/>\s*<span className="truncate">\s*\{t\.machine_name \|\| "This computer"\}/);
+  // The computer's name is drawn by OwnerName, which adds "offline" while that computer is not online.
+  assert.match(bottom, /^\s*<OwnerIcon \/>\s*<OwnerName name=\{t\.machine_name \|\| "This computer"\}/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
   assert.equal(bottom.match(/<Glyph/g)?.length, 1);
   const mark = rule(".rowMeta .glyph");

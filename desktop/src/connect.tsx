@@ -24,6 +24,50 @@ export function useOwnerFolder(thread: string | undefined, owner: ConnectMachine
   return online && reply && reply.thread === thread && reply.owner === owner ? reply.path : undefined;
 }
 
+const STATE_WORDS = {
+  this: ["This computer", "green"], online: ["Online", "green"], connecting: ["Connecting", "muted"],
+  allow: ["Waiting for you to allow it", "NeedsYou"], waiting: ["Waiting to be allowed", "NeedsYou"],
+  offline: ["Offline", "muted"], update: ["Needs an update", "NeedsYou"], removed: ["Access removed", "red"],
+} as const;
+
+/** The one word a computer's row shows, and its tone. A state this app does not know reads Offline (fail closed). */
+export function machineWord(m: Pick<ConnectMachine, "status" | "online" | "seen_at" | "version">, now = Date.now()) {
+  const status = m.status ?? (m.online ? "online" : "offline");
+  const [word, tone] = Object.hasOwn(STATE_WORDS, status) ? STATE_WORDS[status] : STATE_WORDS.offline;
+  if (status === "update" && m.version) return { word: word + " (" + m.version + ")", tone };
+  if (word === "Offline" && m.seen_at) return { word: "Offline since " + seenWords(m.seen_at, now), tone };
+  return { word, tone };
+}
+
+/** When a computer was last seen: a time today, else a date; nothing when unknown. */
+export function seenWords(at?: number | null, now = Date.now()) {
+  if (!at) return undefined;
+  const d = new Date(at);
+  return d.toDateString() === new Date(now).toDateString()
+    ? d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** Whether a thread's computer is not online, once the fleet has been read: a computer it does not list is not online
+ *  (fail closed), and a local thread (no key) never is marked. */
+export function ownerOffline(machines: { key?: string; online?: boolean }[], key: string | null | undefined, read: boolean) {
+  return !!key && read && !machines.find((m) => m.key === key)?.online;
+}
+
+/** A sidebar row's computer: muted, with "offline" after it, while that computer is not online. */
+export function OwnerName({ name, offline }: { name: string; offline: boolean }) {
+  return <>
+    <span className={"truncate" + (offline ? " muted" : "")}>{name}</span>
+    {offline && <span className="ownerOffline">offline</span>}
+  </>;
+}
+
+/** Why the composer's local-only toggles are off while another computer is picked. */
+export const remoteOff = {
+  worktree: "Another computer runs this in its own work folder. Pick This computer to use a new worktree.",
+  multiplayer: "Multiplayer threads run on this computer. Pick This computer to share one.",
+};
+
 export function useConnect() {
   const [status, setStatus] = useState<ConnectStatus>();
   const [rows, setRows] = useState<ConnectMachine[]>([]);
@@ -219,7 +263,7 @@ export function Admit({ machine, busy, update }: {
     return update(connect.admit(machine.key, code)).catch(() => undefined);
   }}>
     <input name="code" required autoComplete="off" spellCheck={false} maxLength={40}
-      placeholder="Code shown on that computer" aria-label={"Code shown on " + machine.name} />
+      placeholder="Verification code" aria-label={"Code shown on " + machine.name} />
     <button className="primary" disabled={busy}>Admit</button>
   </form>;
 }

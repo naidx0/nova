@@ -88,13 +88,21 @@ export const FileRefresh = createContext(0);
 // file of the same name on this computer. `online`: that computer is linked now.
 export type ThreadHost = { thread: string; online: boolean; folder?: string; owner?: string };
 export const Host = createContext<ThreadHost | null | undefined>(null);
-// At the top of a thread another computer runs while that computer cannot be reached: what it shows may be behind.
-export function OfflineBanner({ host }: { host?: ThreadHost | null }) {
+// At the top of a thread another computer runs while that computer cannot be reached: who it is, when it was last
+// seen, what still works here, and a way forward. Nothing here implies a live link.
+export function OfflineBanner({ host, name, seen, check, computers }: {
+  host?: ThreadHost | null; name?: string; seen?: string; check: () => void; computers: () => void;
+}) {
   if (!host || host.online) return null;
   return (
     <div className="hostOffline" role="status">
-      <b>Host computer offline</b>
-      <span>This thread runs on another computer. It shows here again once that computer is back.</span>
+      <b>{(name || "The other computer") + " is offline"}</b>
+      <span>{(seen ? "Last seen " + seen + ". " : "") + "You can read this thread. Keep your draft and press Send when " +
+        (name || "it") + " is online."}</span>
+      <div className="hostOfflineActions">
+        <button type="button" className="pill" onClick={check}>Check again</button>
+        <button type="button" className="pill" onClick={computers}>Open Computers</button>
+      </div>
     </div>
   );
 }

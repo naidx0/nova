@@ -6099,11 +6099,19 @@ one with a user, a query or a fragment is refused.
 `ConnectStatus` carries `signed_in`, `bound`, nullable `person` and `machine`, `pending` machine rows for an
 approver, and `online_count` including this computer. While waiting for admission, refresh status every two
 seconds. Signing in and becoming active are separate steps. The desktop sends `connect://status` on background
-refreshes. Each `ConnectMachine` carries `key,name,this,fingerprint,online,state,transport,os,providers,rtt_ms,version`,
-except that another computer's pending row has no `fingerprint`: its code is read off that computer. That row carries
-`linked` instead, true when this computer already links it (by the person's GitHub account or a pairing code), and
-then the approver offers one Allow (`connect.allow`) in place of the typed code.
-State is Active, Pending or Revoked. Transport is Direct P2P or Relay when known. The fleet call probes online
+refreshes. Each `ConnectMachine` carries
+`key,name,this,fingerprint,online,state,status,reason,seen_at,transport,os,providers,rtt_ms,version`, except that
+another computer's pending row has no `fingerprint`: its code is read off that computer.
+That row carries `linked` instead. When true, the computers are already linked and the approver can choose Allow
+(`connect.allow`) in place of typing the code.
+State is Active, Pending or Revoked: the account's word. `status` is the one state the row shows, derived in the bridge
+from the account state, whether a device link to it exists, whether that link is live and the release it answered with:
+`this`, `online`, `connecting` (admitted, the link is not up yet), `allow` (it waits for this computer's allow),
+`waiting` (this computer waits for another's allow), `offline`, `update` (online on an older release than this
+computer) or `removed`. Any case outside those, such as a session this computer could not confirm, is `offline`, never
+`online`; `online` is true exactly when `status` is `this`, `online` or `update`. `reason` is one plain sentence saying
+why and what to do. `seen_at` is when the device link last heard from it, in milliseconds, or null when unknown (only
+the fleet call fills it). Transport is Direct P2P or Relay when known. The fleet call probes online
 computers over the sealed channel for OS, providers, the Nova release it runs (`version`) and round-trip time in milliseconds. Unknown measurements
 are null and unknown providers are an empty list.
 

@@ -855,6 +855,12 @@ export type ConnectMachine = {
   linked?: boolean;
   state: "Active" | "Pending" | "Revoked";
   online: boolean;
+  /** The one state the row shows, derived in the bridge (docs/CORE-API.md); absent on a row from before Connect. */
+  status?: "this" | "online" | "connecting" | "allow" | "waiting" | "offline" | "update" | "removed";
+  /** Why it is in that state and what to do, one plain sentence. */
+  reason?: string;
+  /** When the device link last heard from it (ms), when known. */
+  seen_at?: number | null;
   transport: "Direct P2P" | "Relay" | null;
   rtt_ms: number | null;
   os: string | null;

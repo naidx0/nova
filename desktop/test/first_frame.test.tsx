@@ -1143,7 +1143,9 @@ test("linked sidebar rows use the owner's reported form by key, even offline", a
   assert.match(await icon("Plan") || "", /^M224,72H208V64/, "generic computer");
   assert.equal(await icon("Unresolved"), await icon("Plan"));
   assert.equal(await icon("Local"), await icon("Review"));
-  assert.equal(await row("Build").locator(".rowMeta").last().innerText(), "Studio");
+  // Build's computer is offline, so its name is followed by "offline"; Review's is online and reads its name alone.
+  assert.equal(await row("Build").locator(".rowMeta").last().innerText(), "Studio\noffline");
+  assert.equal(await row("Review").locator(".rowMeta").last().innerText(), "Studio");
   assert.match(await row("Build").locator(".rowMeta").first().locator("svg path").first().getAttribute("d") || "", /^M216,72H130/, "folder");
 });
 

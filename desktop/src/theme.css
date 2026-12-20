@@ -834,6 +834,11 @@ main,
   height: 14px;
   width: 14px;
 }
+/* A row whose computer is not online: its name quiet, and the word offline after it. The row keeps its own state. */
+.rowMeta .ownerOffline {
+  flex: none;
+  color: var(--quiet);
+}
 /* The agent's mark closes a thread row's bottom line, pinned right under the time; the computer keeps the left. */
 .rowMeta .glyph {
   height: 13px;
@@ -1895,6 +1900,12 @@ footer[inert] {
 .hostOffline b {
   color: var(--t1);
   font-weight: 500;
+}
+.hostOfflineActions {
+  display: flex;
+  gap: 8px;
+  flex-basis: 100%;
+  margin-top: 6px;
 }
 .prompt[data-fold] {
   --fade: 0px;
@@ -6333,6 +6344,9 @@ header .tb.actionsButton[data-state="failed"] > svg {
   border: 1px solid var(--line2);
   box-shadow: var(--pop-shadow);
   font-size: var(--f13);
+}
+.connectToast button {
+  white-space: nowrap;
 }
 .connectToast p {
   color: var(--t2);
