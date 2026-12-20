@@ -2,7 +2,7 @@
 //!
 //! Checkpoint 4 publishes [`MachineCapabilities`] on the peer presence channel so a Pilot is never
 //! routed to a computer that lacks the needed CLI. The probe is cached and cheap: CLI detection is
-//! reused from [`crate::detect`], and free RAM is a single OS call.
+//! reused from [`crate::detect`], and free and total RAM are one OS call each.
 
 use sequence_core::sync::Mutex;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// What this computer can run for mesh routing: installed agent CLIs, ACP agents, known repos, OS,
-/// arch, and free RAM.
+/// arch, and free and total RAM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineCapabilities {
     pub installed_providers: Vec<String>,
@@ -21,6 +21,9 @@ pub struct MachineCapabilities {
     pub os: String,
     pub arch: String,
     pub ram_free_mb: u64,
+    /// Physical RAM in MiB; 0 when unknown (an older computer never sends it).
+    #[serde(default)]
+    pub ram_total_mb: u64,
     /// False until this computer advertised a snapshot. Missing on the wire reads as false, so an
     /// unknown machine is never treated as able to run a provider.
     #[serde(default)]
@@ -43,6 +46,7 @@ impl MachineCapabilities {
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             ram_free_mb,
+            ram_total_mb: 0,
             advertised: true,
         }
     }
@@ -56,6 +60,7 @@ impl MachineCapabilities {
             os: String::new(),
             arch: String::new(),
             ram_free_mb: 0,
+            ram_total_mb: 0,
             advertised: false,
         }
     }
@@ -71,8 +76,13 @@ pub fn ram_free_mb() -> u64 {
     ram_free_bytes().map(|b| b / (1024 * 1024)).unwrap_or(0)
 }
 
+/// Total physical RAM in mebibytes. Returns 0 when the OS probe is unavailable.
+pub fn ram_total_mb() -> u64 {
+    ram_total_bytes().map(|b| b / (1024 * 1024)).unwrap_or(0)
+}
+
 #[cfg(windows)]
-fn ram_free_bytes() -> Option<u64> {
+fn memory_status() -> Option<windows::Win32::System::SystemInformation::MEMORYSTATUSEX> {
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut status = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -81,64 +91,94 @@ fn ram_free_bytes() -> Option<u64> {
     // SAFETY: `status` is a live MEMORYSTATUSEX whose dwLength is its own size, as the call requires.
     unsafe { GlobalMemoryStatusEx(&mut status) }
         .ok()
-        .map(|()| status.ullAvailPhys)
+        .map(|()| status)
+}
+
+#[cfg(windows)]
+fn ram_free_bytes() -> Option<u64> {
+    memory_status().map(|s| s.ullAvailPhys)
+}
+
+#[cfg(windows)]
+fn ram_total_bytes() -> Option<u64> {
+    memory_status().map(|s| s.ullTotalPhys)
+}
+
+/// The value of one `/proc/meminfo` line (`key` with its colon), in bytes.
+#[cfg(any(target_os = "linux", test))]
+fn meminfo_bytes(text: &str, key: &str) -> Option<u64> {
+    let rest = text.lines().find_map(|line| line.strip_prefix(key))?;
+    let kb: u64 = rest
+        .trim()
+        .strip_suffix("kB")
+        .unwrap_or(rest)
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb.saturating_mul(1024))
 }
 
 #[cfg(target_os = "linux")]
 fn ram_free_bytes() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    for line in text.lines() {
-        let Some(rest) = line.strip_prefix("MemAvailable:") else {
-            continue;
-        };
-        let kb: u64 = rest
-            .trim()
-            .strip_suffix("kB")
-            .unwrap_or(rest)
-            .trim()
-            .parse()
-            .ok()?;
-        return Some(kb.saturating_mul(1024));
+    meminfo_bytes(
+        &std::fs::read_to_string("/proc/meminfo").ok()?,
+        "MemAvailable:",
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn ram_total_bytes() -> Option<u64> {
+    meminfo_bytes(&std::fs::read_to_string("/proc/meminfo").ok()?, "MemTotal:")
+}
+
+#[cfg(target_os = "macos")]
+fn sysctl_int(name: &std::ffi::CStr) -> Option<u64> {
+    let mut buf = [0u8; 8];
+    let mut len = buf.len() as libc::size_t;
+    // SAFETY: `buf` is a live 8-byte buffer and `len` is its byte size; `name` is NUL-terminated.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            buf.as_mut_ptr().cast::<libc::c_void>(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
     }
-    None
+    match len {
+        4 => Some(u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64),
+        8 => Some(u64::from_ne_bytes(buf)),
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
 fn ram_free_bytes() -> Option<u64> {
-    let read_int = |name: &std::ffi::CStr| -> Option<u64> {
-        let mut buf = [0u8; 8];
-        let mut len = buf.len() as libc::size_t;
-        // SAFETY: `buf` is a live 8-byte buffer and `len` is its byte size; `name` is NUL-terminated.
-        let rc = unsafe {
-            libc::sysctlbyname(
-                name.as_ptr(),
-                buf.as_mut_ptr().cast::<libc::c_void>(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        if rc != 0 {
-            return None;
-        }
-        match len {
-            4 => Some(u32::from_ne_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64),
-            8 => Some(u64::from_ne_bytes(buf)),
-            _ => None,
-        }
-    };
     // SAFETY: sysconf only reads system configuration.
     let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     if page_size <= 0 {
         return None;
     }
     // Avoid `_SC_AVPHYS_PAGES`, which does not exist on Darwin.
-    let pages = read_int(c"vm.page_free_count")?;
+    let pages = sysctl_int(c"vm.page_free_count")?;
     pages.checked_mul(page_size as u64)
+}
+
+#[cfg(target_os = "macos")]
+fn ram_total_bytes() -> Option<u64> {
+    sysctl_int(c"hw.memsize")
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn ram_free_bytes() -> Option<u64> {
+    None
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn ram_total_bytes() -> Option<u64> {
     None
 }
 
@@ -161,14 +201,17 @@ fn acp_kinds(kinds: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Assemble capabilities from an already-run detect list and known repos. Pure besides `ram_free_mb`.
+/// Assemble capabilities from an already-run detect list and known repos. Pure besides the RAM probes.
 pub fn capabilities_from_detected(
     detected: &[sequence_core::detect::DetectedCli],
     known_repos: impl IntoIterator<Item = impl Into<String>>,
 ) -> MachineCapabilities {
     let installed = agent_kinds(detected);
     let acp = acp_kinds(&installed);
-    MachineCapabilities::from_parts(installed, acp, known_repos, ram_free_mb())
+    MachineCapabilities {
+        ram_total_mb: ram_total_mb(),
+        ..MachineCapabilities::from_parts(installed, acp, known_repos, ram_free_mb())
+    }
 }
 
 struct Cache {
@@ -286,6 +329,47 @@ mod tests {
         let parsed: MachineCapabilities = serde_json::from_str(bare).unwrap();
         assert!(!parsed.is_advertised());
         assert_eq!(parsed.installed_providers, ["claude"]);
+    }
+
+    #[test]
+    fn meminfo_reads_total_and_available_in_bytes() {
+        let text = "MemTotal:       16303052 kB\nMemFree:         1048576 kB\nMemAvailable:    6291456 kB\n";
+        assert_eq!(meminfo_bytes(text, "MemTotal:"), Some(16_303_052 * 1024));
+        assert_eq!(meminfo_bytes(text, "MemAvailable:"), Some(6_291_456 * 1024));
+        assert_eq!(meminfo_bytes(text, "SwapTotal:"), None);
+        assert_eq!(meminfo_bytes("MemTotal: lots kB\n", "MemTotal:"), None);
+    }
+
+    /// A computer that never said its total (an older one) reads 0: unknown, never a guess.
+    #[test]
+    fn total_ram_travels_with_the_snapshot_and_reads_zero_when_never_sent() {
+        let caps = MachineCapabilities {
+            ram_total_mb: 16_384,
+            ..MachineCapabilities::from_parts(["claude"], [""; 0], [""; 0], 4096)
+        };
+        let json = serde_json::to_value(&caps).unwrap();
+        assert_eq!(json["ram_total_mb"], 16_384);
+        let back: MachineCapabilities = serde_json::from_value(json).unwrap();
+        assert_eq!(back.ram_total_mb, 16_384);
+        let older = r#"{"installed_providers":[],"acp_agents":[],"known_repos":[],"os":"test","arch":"test","ram_free_mb":1,"advertised":true}"#;
+        let parsed: MachineCapabilities = serde_json::from_str(older).unwrap();
+        assert_eq!(parsed.ram_total_mb, 0);
+        assert_eq!(MachineCapabilities::unknown().ram_total_mb, 0);
+        assert_eq!(
+            MachineCapabilities::from_parts(["claude"], [""; 0], [""; 0], 1).ram_total_mb,
+            0,
+            "from_parts probes nothing"
+        );
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn ram_total_mb_probe_reports_at_least_what_is_free() {
+        let total = ram_total_mb();
+        assert!(total > 0, "a supported OS reports its memory");
+        assert!(total >= ram_free_mb(), "{total} vs {}", ram_free_mb());
+        let detected = capabilities_from_detected(&[], [""; 0]);
+        assert_eq!(detected.ram_total_mb, total);
     }
 
     #[test]
