@@ -294,6 +294,14 @@ A Pilot is drawn as a geometric silhouette with two eyes, on a 100 by 100 grid, 
 - **Moods move the eyes and body**, not the colour: idle, working (reading, writing, searching, handing off), waiting
   (a small cue at the top right) and a short happy hop when work finishes.
 - People are never drawn as Pilots: a person keeps their own avatar.
+- **What a Pilot runs can wear its colour.** Its colour class also sets `--pilot`, so the motion that says it runs (the
+  Review tool's ripple, live Ring and shimmer band) is in the colour of who runs it. Running is still shown by motion,
+  never by a colour alone, and violet stays for a person needed.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| A Pilot's colour, for what it runs | `.color0` | `--pilot: var(--mark-azure)` |
+| Its mark, drawn in it | `.bot[class*="color"]` | `color: var(--pilot)` |
 
 ## The mark
 
