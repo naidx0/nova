@@ -100,8 +100,8 @@ export function OfflineBanner({ host, name, seen, check, computers }: {
       <span>{(seen ? "Last seen " + seen + ". " : "") + "You can read this thread. Keep your draft and press Send when " +
         (name || "it") + " is online."}</span>
       <div className="hostOfflineActions">
-        <button type="button" className="pill" onClick={check}>Check again</button>
-        <button type="button" className="pill" onClick={computers}>Open Computers</button>
+        <button type="button" className="sq row" onClick={check}>Check again</button>
+        <button type="button" className="sq row" onClick={computers}>Open Computers</button>
       </div>
     </div>
   );
