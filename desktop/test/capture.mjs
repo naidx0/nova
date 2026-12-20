@@ -708,6 +708,8 @@ try {
   await page.mouse.move(700, 400);
   await page.waitForTimeout(450);
   assert.ok(await page.locator(".usagePop").isVisible(), "a click pins the usage card");
+  await page.locator(".usagePop .usageWho").first().click();
+  assert.ok(await page.locator(".usagePop").isVisible(), "inspecting a plan keeps the card pinned");
   assert.equal(await page.locator("textarea").getAttribute("placeholder"), "Send a follow-up\u2026");
   await page.locator(".usageMeter").click();
   await page.mouse.move(700, 400);
