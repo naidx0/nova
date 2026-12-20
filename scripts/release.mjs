@@ -158,14 +158,14 @@ export function uploads(out) {
 
 /** The commands that would publish it: a draft (which installs never read) until every file is up, then public. Written
  * for this computer's shell: a POSIX shell, or on Windows PowerShell, whose 5.1 has no `&&`. */
-export function ghCommand({ repo, tag, version, out, platform = process.platform }) {
+export function ghCommand({ repo, tag, version, out, windowsOnly = false, platform = process.platform }) {
   const ps = platform === "win32";
   const q = (s) => (/^[\w./@:+=-]+$/.test(s) ? s : ps ? `'${s.replace(/'/g, "''")}'` : `'${s.replace(/'/g, "'\\''")}'`);
   const real = (p) => { try { return realpathSync(p); } catch { return p; } };
   const rel = (p) => (path.relative(real(process.cwd()), real(p)) || p).split(path.sep).join("/");
   const files = uploads(out).map((f) => q(rel(f)));
   const create = ["gh release create", q(tag), "--repo", q(repo), "--title", q(`Nova ${version}`), "--notes-file", q(rel(path.join(out, "notes.md"))), "--draft", ...files].join(" ");
-  const edit = ["gh release edit", q(tag), "--repo", q(repo), "--draft=false --latest"].join(" ");
+  const edit = ["gh release edit", q(tag), "--repo", q(repo), windowsOnly ? "--draft=false --latest=false" : "--draft=false --latest"].join(" ");
   return ps ? `${create}; if ($LASTEXITCODE -eq 0) { ${edit} }` : `${create} && ${edit}`;
 }
 
@@ -178,6 +178,7 @@ function parse(argv) {
     if (a === "--repo") o.repo = val();
     else if (a === "--mac-dir") o.macDir = path.resolve(val());
     else if (a === "--win-dir") o.winDir = path.resolve(val());
+    else if (a === "--windows-only") o.windowsOnly = true;
     else if (a === "--no-windows") o.windows = false;
     else if (a === "--base-url") o.baseUrl = val();
     else if (a === "--out") o.out = path.resolve(val());
@@ -187,6 +188,9 @@ function parse(argv) {
     }
     else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
     else rest.push(a);
+  }
+  if (o.windowsOnly && (!o.winDir || o.macDir || !o.windows)) {
+    throw new Error("--windows-only requires --win-dir without --mac-dir or --no-windows");
   }
   if (rest.length !== 1) throw new Error("usage: node scripts/release.mjs <version> [--mac-dir <dir>] [--win-dir <dir> | --no-windows]");
   o.version = rest[0].replace(/^v/, "");
@@ -270,30 +274,33 @@ function buildWindows(dest) {
  * release-cred.ps1's) and the keys its app would hold. */
 export function main(argv, opts = {}) {
   const o = parse(argv);
-  if (process.platform === "win32" && !o.macDir) throw new Error("on Windows, hand in the Mac archives with --mac-dir <dir>: scripts/release-local.sh builds them only on a Mac (docs/SIGNING.md)");
+  if (process.platform === "win32" && !o.macDir && !o.windowsOnly) throw new Error("on Windows, hand in the Mac archives with --mac-dir <dir>: scripts/release-local.sh builds them only on a Mac (docs/SIGNING.md)");
   const declared = appVersion(readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"));
   if (declared !== o.version) throw new Error(`the app is ${declared} (Cargo.toml); bump it to ${o.version} first`);
   const notesFile = path.join(ROOT, "docs/release-notes", `v${o.version}.md`);
   if (!existsSync(notesFile)) throw new Error(`write ${path.relative(ROOT, notesFile)} first`);
-  if (!o.macDir && git("status", "--porcelain", "--untracked-files=no")) throw new Error("commit first: a release is built from a commit");
+  if (!o.macDir && !o.windowsOnly && git("status", "--porcelain", "--untracked-files=no")) throw new Error("commit first: a release is built from a commit");
 
-  if (o.macDir) {
+  if (o.windowsOnly) {
+    mkdirSync(o.out, { recursive: true });
+    if (readdirSync(o.out).length) throw new Error("Choose an empty --out directory for a Windows-only release");
+  } else if (o.macDir) {
     rmSync(o.out, { recursive: true, force: true });
     mkdirSync(o.out, { recursive: true });
     for (const n of readdirSync(o.macDir).filter((n) => /\.(zip|tar\.gz)$/.test(n))) copyFileSync(path.join(o.macDir, n), path.join(o.out, n));
   } else {
     run("sh", [path.join(ROOT, "scripts/release-local.sh")], { cwd: ROOT, env: { ...process.env, SEQ_RELEASE_OUT: o.out } });
   }
-  if (!existsSync(path.join(o.out, archive(MAC)))) throw new Error(`no ${archive(MAC)} in ${o.out}`);
+  if (!o.windowsOnly && !existsSync(path.join(o.out, archive(MAC)))) throw new Error(`no ${archive(MAC)} in ${o.out}`);
 
-  const files = { [MAC]: path.join(o.out, archive(MAC)) };
+  const files = o.windowsOnly ? {} : { [MAC]: path.join(o.out, archive(MAC)) };
   if (o.windows) {
     if (o.winDir) copyFileSync(path.join(o.winDir, archive(WIN)), path.join(o.out, archive(WIN)));
     else buildWindows(o.out);
     files[WIN] = path.join(o.out, archive(WIN));
   }
 
-  for (const n of ["install.sh", "install.ps1", "install-node.sh"]) copyFileSync(path.join(ROOT, "scripts", n), path.join(o.out, n));
+  for (const n of o.windowsOnly ? ["install.ps1"] : ["install.sh", "install.ps1", "install-node.sh"]) copyFileSync(path.join(ROOT, "scripts", n), path.join(o.out, n));
   const notes = readFileSync(notesFile, "utf8");
   writeFileSync(path.join(o.out, "notes.md"), notes);
   writeFileSync(path.join(o.out, "nova.json"), `${JSON.stringify(manifest({ version: o.version, notes: summary(notes), baseUrl: o.baseUrl, files }), null, 2)}\n`);
@@ -324,7 +331,7 @@ export function main(argv, opts = {}) {
 
   console.log(`\nNova ${o.version} is ready in ${path.relative(process.cwd(), o.out) || "."} (nothing was published, tagged or uploaded).`);
   console.log("To publish it, after checking it, run:\n");
-  console.log(`  ${ghCommand({ repo: o.repo, tag: o.tag, version: o.version, out: o.out })}\n`);
+  console.log(`  ${ghCommand(o)}\n`);
 }
 
 export function cli(argv, opts) {
