@@ -75,13 +75,7 @@
     "where": "To build: the Overview",
     "light": "build-overview-light.jpg",
     "dark": "build-overview-dark.jpg",
-    "alt": "The Overview with Now, Running, Changed and one plan"
-  },
-  "build-endings": {
-    "where": "To build: run endings",
-    "light": "build-endings-light.jpg",
-    "dark": "build-endings-dark.jpg",
-    "alt": "A run that ends on its reply, a facts line and a pull request to review"
+    "alt": "The Overview beside a coding thread"
   },
   "build-review": {
     "where": "To build: review in the open",
@@ -95,12 +89,6 @@
     "dark": "build-timeline-dark.jpg",
     "alt": "Control's timeline with a lane per computer and a row per thread"
   },
-  "build-picker": {
-    "where": "To build: the picker cost line",
-    "light": "build-picker-light.jpg",
-    "dark": "build-picker-dark.jpg",
-    "alt": "The model picker with one line on what a turn costs"
-  },
   "build-computers": {
     "where": "To build: computers",
     "light": "build-computers-light.jpg",
@@ -112,5 +100,17 @@
     "light": "build-dither-light.jpg",
     "dark": "build-dither-dark.jpg",
     "alt": "The grain from the mark at 0% to solid at 100%"
+  },
+  "build-plan": {
+    "where": "To build: the agent plan",
+    "light": "build-plan-light.jpg",
+    "dark": "build-plan-dark.jpg",
+    "alt": "A run whose agent wrote a plan, shown as one row with its list"
+  },
+  "build-models": {
+    "where": "To build: plan left in the model list",
+    "light": "build-models-light.jpg",
+    "dark": "build-models-dark.jpg",
+    "alt": "The model list with one usage bar per provider"
   }
 }

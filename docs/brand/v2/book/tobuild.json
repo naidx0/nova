@@ -1,36 +1,35 @@
 {
-  "intro": "Each design here was prototyped, rated and refined against main. None is in the app yet. Build it to these rules, with the app's tokens and surfaces, and nothing more.",
+  "intro": "Each design here was prototyped, rated and refined against main. Build it to these rules, with the app's tokens and surfaces, and nothing more.",
   "how": "When one ships, shoot it light and dark, move its rules into the blueprints in BRAND.md with their rows, and take its page out of this chapter.",
   "later": "Agents in orbit is parked. It returns as the swarm view, where a run's agents and how they are orchestrated show at once, and then as the view of a team working together.",
   "pages": [
     {
       "name": "Overview",
-      "title": "The Overview, a little more complete.",
+      "title": "The Overview, lighter.",
       "still": "build-overview",
       "mode": "light",
-      "body": "Today's column of flat cards, plus what keeps running on its own. Now folds to its live line, and usage shows only the plan this thread draws on.",
+      "body": "Today's order and cards, with less in them. One sentence sums up the thread when there is room, and the plan shown is the one this thread draws on.",
       "rules": [
-        "Now leads: one live line (glyph, shimmer, clock) over the agent, model and steps. Its caret folds the card to that line.",
-        "Agents appears only with subagents, a lane each. Past four, they fold to one line of Pilots.",
-        "Running is what keeps going on its own: servers with uptime, long commands with their last line, and the computer they load.",
-        "Changed is files and the pull request: three files with their counts, then Review all, and one row per pull request with a dot per check.",
-        "Plan usage is the plan this thread draws on: its windows as 8 px bars with the pace tick, one plain verdict, then Context.",
-        "Done settles in place. Glyphs stop, numbers and order stay, and one quiet line says how long it ran."
+        "No card for the live line: it is already in the chat.",
+        "One plain sentence at the top when the panel has room; it hides when it does not.",
+        "Environment holds what changed: the branch with its counts, three files, then Review all.",
+        "Output: what the run keeps running and what it printed, with its last line.",
+        "Agents stays the list of sessions running.",
+        "Plan usage shows only the plan this thread's model draws on; no match shows nothing."
       ]
     },
     {
-      "name": "Run endings",
-      "title": "A run ends on its reply.",
-      "still": "build-endings",
+      "name": "Agent plan",
+      "title": "A plan, only when the agent writes one.",
+      "still": "build-plan",
       "mode": "light",
-      "body": "Running stays the app's own, as main draws it. A plan shows only when the agent writes one, and done, failed and stopped each end without a card.",
+      "body": "A pitch for the streaming work. The engine already carries the agent's plan as one event; the run can show it as one row and its list.",
       "rules": [
-        "Nova adds no chrome to a run: steps in order, one shimmering live line, the waiting line, the files card, the reply.",
-        "A plan belongs to the agent: one row in the run with its list under it, only when the agent writes one, updated in place.",
-        "Done ends on the reply, then one --t3 facts line: how long, the files, the test command's verdict, the pull request.",
-        "Violet only when a person is needed: one line under the facts with its one action, PR #12 is waiting for your review.",
-        "Failed says what failed: the cause in --del-text, the last three lines of output in Geist Mono, what was kept, and Retry.",
-        "Stopped is neutral: Stopped by you, where it was, what was kept, and Continue. Never red, never violet."
+        "Claude Code's task list, Codex's plan and an ACP agent's plan already arrive as one whole-list plan event.",
+        "Draw it as one Updated the plan row among the steps, with 3 of 5 done at its right and the list under it.",
+        "It updates in place and holds still. Nova never makes a plan of its own.",
+        "A done item is a check in --t3, the one in hand --t1 with a half circle, the rest open circles.",
+        "No plan, no row. The rest of the run stays as the streaming work draws it."
       ]
     },
     {
@@ -42,10 +41,10 @@
       "rules": [
         "The map is the diff's shape: a tile per file, as wide as its changed lines, its added share over its removed share in --add-text and --del-text tints.",
         "Grain is progress: faint dots not read, a ripple where the Pilot reads now, a solid tint once read.",
-        "The ripple, the Ring and the shimmer wear the working Pilot's own colour.",
         "Severity is a word in its colour, never a chip: Must fix --del-text, Worth a look --warn, Note --t3. Violet only for your call.",
         "Findings are flat --s1 cards: severity and place, a 500 title, one line of why, the fix in --t3.",
-        "Done is one sentence and one solid action. A stop keeps every finding, says why and offers Retry."
+        "Easy to use: a tile opens its file's findings, a finding opens its file at the line, the next action is the solid one.",
+        "A stop keeps every finding, says why and offers Retry."
       ]
     },
     {
@@ -53,29 +52,26 @@
       "title": "What runs where, thread by thread.",
       "still": "build-timeline",
       "mode": "light",
-      "body": "Control's timeline gives each computer a lane and each coding thread a row, grouped by project. A Pilot shows only where a Pilot ran the work.",
+      "body": "Control's timeline gives each computer a lane and each coding thread a row, grouped by project, and holds up when a lot is running.",
       "rules": [
-        "A lane per computer. Inside it, a project's threads sit together, in the sidebar's order, under its mark and name.",
-        "A thread keeps its row: its project mark and title over a 12 px bar, and its later runs continue on that row.",
+        "A lane per computer. Inside it, a project's threads sit together under its mark and name.",
+        "A thread keeps its row: its project mark and title over a thin bar; later runs continue on that row.",
         "Running is grain drifting toward now, done a quiet fill, failed a 2 px --del-text edge, scheduled a dashed ghost.",
-        "A person needed is a still violet tick with a --planw wash to now. Once answered, the tick turns --t3.",
-        "A Pilot's mark sits beside the title only on a routine. The provider and model live in the hover panel.",
-        "The lists under it lead with the thread: its mark and title, then its state and computer."
+        "A person needed is a still violet tick with a --planw wash to now.",
+        "It scales: a lane shows a few threads and folds the rest, a busy project folds to one row, an idle computer is one line.",
+        "A Pilot's mark sits beside a title only on a routine."
       ]
     },
     {
-      "name": "Picker cost line",
-      "title": "A choice says what it costs.",
-      "still": "build-picker",
-      "mode": "dark",
-      "body": "The picker keeps today's anatomy: the bolt, the mode, the effort track and Speed. One quiet line under the track says what a turn costs.",
+      "name": "Plan left",
+      "title": "Choose a model with its plan in view.",
+      "still": "build-models",
+      "mode": "light",
+      "body": "The model list shows each provider's plan left once, in its heading, so the choice is made with the usage in view.",
       "rules": [
-        "One --t3 line under the track: the time a turn takes and its share of the window. It follows the knob.",
-        "The line turns --warn when three turns or fewer fit.",
-        "A model row reads its name, then its speed (only when not the CLI's default) and its context in --t3. The chosen one wears the violet check.",
-        "Plan left shows once per provider, in its group heading, as one 8 px bar with the pace tick.",
-        "A permission mode is one row: its glyph, its name and one line on what it allows.",
-        "Only running things move in a menu. Arrows move, Enter chooses, Esc closes and returns focus."
+        "One 8 px usage bar per provider heading, in the provider's colour, with the pace tick and the percent left.",
+        "Never a bar per model. No data, no bar.",
+        "The effort track, Speed and modes stay as they are."
       ]
     },
     {
@@ -83,13 +79,12 @@
       "title": "Where it runs, and its memory.",
       "still": "build-computers",
       "mode": "light",
-      "body": "The computer menu becomes the one view of where work runs: each computer's state, what runs there now and how much memory it has left.",
+      "body": "The Run on menu becomes the one view of where work runs: each computer's state, what runs there now and its memory.",
       "rules": [
         "Each row: the computer, Online in --add-text or when it went offline, and what runs there now, a Ring and the thread's title.",
         "Memory is a 4 px --t2 bar under its reading, 6.2 of 16 GB. It turns --warn past 85%.",
-        "An offline computer stays listed, dimmed, and cannot be chosen; the arrow keys skip it.",
-        "A busy computer's reading steps every few seconds and holds still with reduced motion.",
-        "No lens and no toggle. The branch button opens a plain list."
+        "A computer that never reported its memory shows no bar.",
+        "An offline computer stays listed, dimmed, and cannot be chosen."
       ]
     },
     {
