@@ -17,8 +17,8 @@ getrandom = "0.4"
 # The exit sweep of private config dirs a session still holds (`ClaudeMcpConfigFile`).
 libc = "0.2"
 rmcp = { version = "3.9", default-features = false, features = ["server", "client", "transport-io", "macros"] }
-seq-providers = { version = "0.3.9", path = "../seq-providers" }
-sequence-core = { version = "0.3.9", path = "../core" }
+seq-providers = { version = "0.4.0", path = "../seq-providers" }
+sequence-core = { version = "0.4.0", path = "../core" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
