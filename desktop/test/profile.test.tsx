@@ -203,3 +203,24 @@ test("a chosen portrait survives name and photo edits, and the photo takes prece
   assert.deepEqual(pages.savedProfile(invalid), {});
   assert.equal(renderToStaticMarkup(<Avatar profile={invalid} />), renderToStaticMarkup(<Avatar />));
 });
+
+test("art and color persist independently beneath a photo and render distinct motifs", () => {
+  for (const portrait of ["purple", "black", "azure", "mint"] as const) {
+    const paths = new Set<string>();
+    for (const art of ["planet", "triple", "galaxy", "initial"] as const) {
+      const profile = { name: "Ada", art, portrait };
+      const saved = pages.savedProfile({ ...profile, photo: PNG });
+      assert.deepEqual(saved, { ...profile, photo: PNG });
+      assert.match(renderToStaticMarkup(<Avatar profile={saved} />), /<img/);
+      const face = renderToStaticMarkup(<Avatar profile={profile} />);
+      assert.ok(face.includes(`data-portrait="${portrait}"`));
+      if (art === "initial") assert.match(face, />A</);
+      else paths.add(face.match(/<path d="([^"]+)"/)![1]);
+    }
+    assert.equal(paths.size, 3);
+  }
+  assert.deepEqual(pages.savedProfile({ art: "unknown" } as any), {});
+  const form = renderToStaticMarkup(<pages.ProfileFields profile={{ name: "Ada" }} save={() => {}} />);
+  assert.match(form, /aria-label="Art style"/);
+  for (const label of ["Planet", "Triple planets", "Galaxy", "Initial"]) assert.ok(form.includes(label));
+});
