@@ -224,7 +224,7 @@ impl Api {
                     None,
                     None,
                     emit.clone(),
-                    false,
+                    None,
                     None,
                     None,
                     &retry.mentions,

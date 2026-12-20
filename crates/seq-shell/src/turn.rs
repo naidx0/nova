@@ -852,6 +852,7 @@ impl Api {
             }),
             false,
             None,
+            None,
         )
         .await?;
         reservation.launched();
@@ -1007,6 +1008,7 @@ pub(crate) async fn start_bound_turn(
         None,
         false,
         None,
+        None,
     )
     .await
 }
@@ -1032,6 +1034,7 @@ pub(crate) async fn start_checked_turn(
     mut launch: Option<Continuation>,
     direct: bool,
     claim: Option<ClaimedTurn<'_>>,
+    timed_reply: Option<String>,
 ) -> R<()> {
     let turn_started = seq_accounts::now_ms();
     let who = source.author();
@@ -1104,7 +1107,10 @@ pub(crate) async fn start_checked_turn(
     if listed {
         match app.run_route(thread_id) {
             route
-                if resume.is_some() && !matches!(route, crate::peers::devices::RunRoute::Local) =>
+                if (resume.is_some()
+                    || timed_reply.is_some()
+                    || remote.and_then(|r| r.continuation()).is_some())
+                    && !matches!(route, crate::peers::devices::RunRoute::Local) =>
             {
                 return Err("Continue this run on its own computer.".into());
             }
@@ -1347,6 +1353,7 @@ pub(crate) async fn start_checked_turn(
         .map(|c| c.run_id.clone())
         .or(supplied_run_id)
         .unwrap_or_else(|| app.runs.run_id(thread_id, &agent));
+    let reply = remote.and_then(|req| req.continuation());
     let depth = remote
         .and_then(|r| r.envelope.as_ref())
         .map_or(0, |e| e.route.depth());
@@ -1521,8 +1528,25 @@ pub(crate) async fn start_checked_turn(
     let path_of = |k: &str| found.iter().find(|d| d.kind == k).map(|d| d.path.clone());
     let chat = app.live.get().cloned().zip(path_of(&agent));
     let mut starting = None;
+    let reply_mark;
     let (recall, history, since, mem, hist, failover_on, cont, continue_log, goal, handing, mark) = {
         let s = app.store.lock().unwrap();
+        reply_mark = if resume.is_some() {
+            s.kv(&sequence_core::store::placed_run_key(thread_id))
+                .map_err(e)?
+                .filter(|v| v.starts_with(crate::peers::commands::REPLY_MARK))
+        } else {
+            reply
+                .map(crate::peers::commands::reply_mark)
+                .transpose()?
+                .or(timed_reply)
+        };
+        if reply_mark
+            .as_deref()
+            .is_some_and(|mark| !crate::peers::commands::same_reply(&s, thread_id, mark))
+        {
+            return Err("The original thread is unavailable.".into());
+        }
         if let Some(c) = resume {
             app.check_continuation(&s, thread_id, &c.run, &agent)?;
             if seat.is_none()
@@ -1810,7 +1834,7 @@ pub(crate) async fn start_checked_turn(
                 let reg = crate::Api::models_for(Some(&lv));
                 let key = defaults::local_key(Some(&lv));
                 let s = app.store.lock().unwrap_or_else(|e| e.into_inner());
-                if defaults::local_speed_thread(&s, thread_id, key.as_deref()).unwrap_or(false) {
+                if defaults::local_coding_thread(&s, thread_id, key.as_deref()).unwrap_or(false) {
                     extra.extend(defaults::speed_args(&s, &reg, &agent, m));
                 }
             }
@@ -1822,6 +1846,9 @@ pub(crate) async fn start_checked_turn(
             // The thread's warm session when nothing that shaped it changed, else a native resume,
             // else a fresh session.
             bind_stop(&run_id);
+            if let Some(mark) = &reply_mark {
+                lv.bind_reply(&run_id, mark.clone());
+            }
             let opened = match lv
                 .open_chat_stoppable(
                     &agent,
@@ -1838,6 +1865,17 @@ pub(crate) async fn start_checked_turn(
                 .await
             {
                 Ok(opened) => opened,
+                Err(error)
+                    if reply_mark.as_deref().is_some_and(|mark| {
+                        !app.store
+                            .lock()
+                            .is_ok_and(|s| crate::peers::commands::same_reply(&s, thread_id, mark))
+                    }) =>
+                {
+                    // Do not settle the deleted turn into a new thread with the same number.
+                    app.runs.finish(&run_id);
+                    return Err(error);
+                }
                 Err(error) if error == live::OPEN_STOPPED => {
                     if handing.is_some() {
                         context_handoff::unsent(

@@ -197,7 +197,7 @@ impl Api {
             None,
             Some(mate.id),
             emit,
-            false,
+            None,
             None,
             picked,
             &[],

@@ -1513,10 +1513,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         const id = String(payload.thread_id);
         if (payload.ok === false) {
           const why = payload.text || "The other computer could not finish this request.";
-          const help = /has no work folder yet|outside the linked computer's work folder/.test(why)
-            ? " On the computer that owns this thread, open Machines and choose the original project as the work folder."
-            : "";
-          setRefusals(prev => ({ ...prev, [id]: why + help }));
+          setRefusals(prev => ({ ...prev, [id]: why }));
         }
         queries.refresh(["home", "detail"], id);
       }

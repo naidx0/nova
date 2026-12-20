@@ -97,24 +97,33 @@ impl Live {
         thread_id: i64,
         depth: u32,
         stop: Option<&mut oneshot::Receiver<()>>,
+        reply_mark: Option<&str>,
     ) -> Result<sequence_core::agent_slots::Slot, String> {
         let slots = sequence_core::agent_slots::global();
         if let Some(slot) = slots.try_acquire(depth) {
             return Ok(slot);
         }
-        let prior = self
-            .store
-            .guard()
-            .thread(thread_id)
-            .ok()
-            .flatten()
-            .map(|t| t.status);
+        // Only signed replies carry a fixed identity. A local thread can sync for the first time while waiting.
+        let current = |s: &sequence_core::Store| {
+            reply_mark.is_none_or(|mark| crate::peers::commands::same_reply(s, thread_id, mark))
+        };
+        let prior = {
+            let s = self.store.guard();
+            if !current(&s) {
+                return Err("The original thread is unavailable.".into());
+            }
+            let prior = s.thread(thread_id).ok().flatten().map(|t| t.status);
+            let _ = s.set_status(thread_id, "queued");
+            prior
+        };
         let restore = |live: &Live| {
             if let Some(status) = prior.as_deref() {
-                let _ = live.store.guard().set_status(thread_id, status);
+                let s = live.store.guard();
+                if current(&s) {
+                    let _ = s.set_status(thread_id, status);
+                }
             }
         };
-        let _ = self.store.guard().set_status(thread_id, "queued");
         let notify = || {
             let _ = self.events.send(
                 "thread://agent_slot",

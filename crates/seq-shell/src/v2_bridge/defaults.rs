@@ -155,8 +155,8 @@ pub(crate) fn local_key(live: Option<&crate::live::Live>) -> Option<String> {
     live?.peers.get()?.with_quiet(|m| Ok(m.key().to_hex())).ok()
 }
 
-/// Recheck the stored route under the same lock as the speed read or write, even for an offline host.
-pub(crate) fn local_speed_thread(s: &Store, id: i64, local: Option<&str>) -> R<bool> {
+/// A top-level coding thread whose stored route still belongs to this computer, even if a remote host is offline.
+pub(crate) fn local_coding_thread(s: &Store, id: i64, local: Option<&str>) -> R<bool> {
     Ok(s.thread(id).map_err(crate::e)?.is_some_and(|t| {
         t.parent_id.is_none() && !t.archived && matches!(t.kind.as_str(), "chat" | "project")
     }) && s.thread_owner(id)?.is_none()
@@ -265,7 +265,7 @@ impl Api {
             let key = local_key(live.as_deref());
             let s = store.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(id) = thread_id {
-                if !local_speed_thread(
+                if !local_coding_thread(
                     &s,
                     id.parse().map_err(|_| "Invalid thread id")?,
                     key.as_deref(),

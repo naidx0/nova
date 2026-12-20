@@ -1553,7 +1553,8 @@ test("a linked refusal after send succeeds stays with the sending thread", async
   assert.equal(await alert.count(), 0);
   await visit("Remote");
   await alert.filter({ hasText: payload.text }).waitFor({ timeout: 3000 });
-  assert.match(await alert.innerText(), /Machines/);
+  // A synced reply uses its owner's own project. Even an older host's refusal needs no global setup advice.
+  assert.doesNotMatch(await alert.innerText(), /Machines|choose the original project/i);
   await box.fill("first");
   await box.press("Enter");
   await page.locator(".composer .send[aria-busy=true]").waitFor();
@@ -1585,6 +1586,7 @@ test("Machines changes only this computer's work folder after an explicit choice
   const local = page.locator(".connectCard").filter({ hasText: "This computer" });
   assert.equal(await local.getByRole("button", { name: "Choose work folder" }).count(), 1);
   assert.doesNotMatch(await local.innerText(), /other-project/);
+  assert.match(await local.innerText(), /Replies use the thread’s own project folder/);
   await choose.click();
   await choose.click();
   await local.getByRole("alert").filter({ hasText: "Folder denied" }).waitFor();

@@ -1607,7 +1607,7 @@ impl Api {
             role,
             teammate,
             emit,
-            false,
+            None,
             None,
             None,
             &[],
@@ -1616,7 +1616,7 @@ impl Api {
         .await
     }
 
-    /// [`Api::run_agent`]; `resumed` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
+    /// [`Api::run_agent`]; `resume` (the timed resume of a turn a usage limit ended) goes on with the run it continues,
     /// a placed one too. `sent_for`: a message the app queued, who queued it and the run it was sent for
     /// ([`sequence_core::approval::Origin`]): its turn keeps that run's seat, and a friend's never goes to a linked
     /// computer, which takes what it is sent as the owner's own.
@@ -1634,7 +1634,7 @@ impl Api {
         role: Option<String>,
         teammate: Option<String>,
         emit: Emit,
-        resumed: bool,
+        resume: Option<crate::chat::TimedResume>,
         sent_for: Option<(String, Option<sequence_core::approval::Origin>)>,
         picked: Option<crate::dm::Picked>,
         mentions: &[sequence_core::store::ThreadMention],
@@ -1649,9 +1649,17 @@ impl Api {
                 .then(sequence_core::approval::Origin::unknown)
         });
         let friend = origin.as_ref().is_some_and(|o| o.friend);
+        let resumed = resume.is_some();
+        let reply_mark = resume.and_then(|r| r.reply_mark);
         // Run here (T75): a thread routed to a linked computer runs its turn there, through that computer's
         // pilot; a pin whose Pilot row was deleted refuses plainly (665), never a quiet local turn.
         match self.run_route(thread_id) {
+            route
+                if reply_mark.is_some()
+                    && !matches!(route, crate::peers::devices::RunRoute::Local) =>
+            {
+                return Err("Continue this run on its own computer.".into());
+            }
             crate::peers::devices::RunRoute::Machine(_)
             | crate::peers::devices::RunRoute::Device(_)
                 if friend =>
@@ -1837,6 +1845,7 @@ impl Api {
             && turn.model.is_some();
         crate::turn::start_checked_turn(
             self, turn, emit, None, None, source, origin, None, picked, None, direct, claim,
+            reply_mark,
         )
         .await
     }

@@ -205,6 +205,14 @@ pub struct RunRequest {
     pub hosted: bool,
 }
 
+impl RunRequest {
+    pub(crate) fn continuation(&self) -> Option<&seq_peer::PilotEnvelope> {
+        self.envelope
+            .as_ref()
+            .filter(|e| e.route == seq_peer::PilotRoute::Continue)
+    }
+}
+
 struct Hosted {
     s: HostSession,
     t: Box<dyn Transport>,
@@ -2037,9 +2045,13 @@ impl Machine {
                 };
             let run = run_id(&p.message_id, &p.agent);
             let key = format!("{}/{run}", p.chat_id);
+            // A signed continuation only names a thread. The runner resolves it in the owner's store.
+            let continuation = envelope
+                .as_ref()
+                .is_some_and(|e| e.route == seq_peer::PilotRoute::Continue);
             // Started again at launch: where its ask placed it, kept with the run (a verified envelope already fills
             // `folder`, so merge any missing fields from the saved placement without overriding the envelope's folder).
-            if let Some(saved) = self.placed.get(&key) {
+            if let Some(saved) = self.placed.get(&key).filter(|_| !continuation) {
                 if place.thread.is_none() {
                     place.thread.clone_from(&saved.thread);
                 }
@@ -2112,7 +2124,7 @@ impl Machine {
             if let Some(why) = refused {
                 self.stream_refused(&p.chat_id, &run, &p.agent, &why);
             }
-            if self.device_of_chat(&p.chat_id).is_some() {
+            if !continuation && self.device_of_chat(&p.chat_id).is_some() {
                 let why = match placed {
                     Some(Err(why)) => Some(why),
                     _ => self.work_folder_refusal(project.as_deref()),
@@ -2522,6 +2534,17 @@ impl Machine {
         self.send_shown(chat, run, &agent, hosted, shown, now);
         if done {
             self.run_done(chat, run, now);
+        }
+    }
+
+    /// The original project is only known after the store lookup, before any agent event.
+    pub(super) fn protect_reply_folder(&mut self, req: &RunRequest, folder: &Path) {
+        let display = self
+            .chat_meta(&req.chat_id)
+            .map(|m| m.display())
+            .unwrap_or_default();
+        if let Some(a) = self.active.get_mut(&(req.chat_id.clone(), req.run.clone())) {
+            a.stream = Stream::new(Hide::new(Some(folder), &display, self.home.as_deref()));
         }
     }
 

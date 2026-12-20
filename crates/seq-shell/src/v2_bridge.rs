@@ -1856,7 +1856,7 @@ impl Api {
                             None,
                             None,
                             emit,
-                            false,
+                            None,
                             None,
                             None,
                             &req.mentions,

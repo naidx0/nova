@@ -546,6 +546,7 @@ fn tap_out(watchers: &[Tap], thread: i64, ev: &AgentEvent, uid: Option<String>, 
 #[derive(Clone, Default, Debug, PartialEq)]
 struct TurnStart {
     agent: String,
+    reply_mark: Option<String>,
     provider_pinned: bool,
     project: Option<PathBuf>,
     model: Option<String>,
@@ -688,6 +689,15 @@ impl Live {
         if bound.get(&thread_id).is_some_and(|b| b.token == token) {
             bound.remove(&thread_id);
         }
+    }
+
+    /// The thread number and its stored mark can both be recycled while the turn waits for an agent.
+    pub(crate) fn bind_reply(&self, run_id: &str, mark: String) {
+        self.starts
+            .guard()
+            .entry(run_id.to_owned())
+            .or_default()
+            .reply_mark = Some(mark);
     }
 
     /// "Switch now" on a turn waiting in its pause: its take-over of `agent` opens on `account`, the one `agent` was just
@@ -1083,7 +1093,12 @@ impl Live {
         let account_id = account.account_id.clone();
         // A take-over runs on the account its candidate was checked on (signed in, plan and usage): one changed since
         // the check (a new pin or default) refuses it.
-        let checked = (self.starts.guard().get(run_id)).and_then(|s| s.checked.get(agent).cloned());
+        let (checked, reply_mark) = self
+            .starts
+            .guard()
+            .get(run_id)
+            .map(|s| (s.checked.get(agent).cloned(), s.reply_mark.clone()))
+            .unwrap_or_default();
         // The turn the limit card's "Switch now" started: the account its target was checked on, taken once.
         let switched = if let Opening::Continuation(expected) = how {
             Some(expected.to_owned())
@@ -1118,6 +1133,7 @@ impl Live {
             run_id.to_string(),
             TurnStart {
                 agent: agent.to_string(),
+                reply_mark: reply_mark.clone(),
                 provider_pinned: matches!(how, Opening::Continuation(_)),
                 project: project.clone(),
                 model,
@@ -1218,9 +1234,12 @@ impl Live {
         if let Some(key) = &key {
             // A placed run takes the thread's warm agent only in a folder this computer still shares, as it is now
             // (`peers::commands::vet_placed_open`); refused, that agent closes.
-            if let Err(error) =
-                crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)
-            {
+            if let Err(error) = crate::peers::commands::vet_placed_open(
+                &self.store,
+                thread_id,
+                &spec.cwd,
+                reply_mark.as_deref(),
+            ) {
                 let taken = self.sessions.take(key, std::time::Instant::now());
                 self.close_warm(taken.close.into_iter().chain(taken.hit).collect())
                     .await;
@@ -1345,12 +1364,17 @@ impl Live {
         let started = async {
             // The machine-wide agent slot (ticket 1054): idle warm CLIs give theirs up first, then the turn waits.
             let slot = self
-                .agent_slot(thread_id, depth, stop.as_deref_mut())
+                .agent_slot(thread_id, depth, stop.as_deref_mut(), reply_mark.as_deref())
                 .await?;
             spec.keepalive.push(Arc::new(slot));
             // A run another of the person's computers placed in a folder here starts only in a folder this computer
             // still shares, checked now that the slot is held (`peers::commands::vet_placed_open`).
-            crate::peers::commands::vet_placed_open(&self.store, thread_id, &spec.cwd)?;
+            crate::peers::commands::vet_placed_open(
+                &self.store,
+                thread_id,
+                &spec.cwd,
+                reply_mark.as_deref(),
+            )?;
             let (mut session, resumed) = open_native_session(spec, Some(self)).await?;
             // A provider removed during initialization must not receive the turn.
             if let Err(error) = self.require_provider(agent) {

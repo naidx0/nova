@@ -1778,7 +1778,7 @@ async fn a_turn_waiting_for_a_slot_closes_one_warm_session_however_late_its_slot
         "control: every slot a turn may take is held by a warm session"
     );
     let slot = live
-        .agent_slot(thread + 1, 0, None)
+        .agent_slot(thread + 1, 0, None, None)
         .await
         .expect("the turn gets the closed session's slot");
     assert_eq!(
@@ -1788,6 +1788,43 @@ async fn a_turn_waiting_for_a_slot_closes_one_warm_session_however_late_its_slot
     );
     drop(slot);
     live.close_sessions();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn first_sync_while_waiting_for_a_slot_restores_the_local_status() {
+    let dir = scratch("warm-slot-sync");
+    let app = live_app(&dir, vec![]);
+    let live = &app.live;
+    let slots = sequence_core::agent_slots::global();
+    let held: Vec<_> = std::iter::from_fn(|| slots.try_acquire(0)).collect();
+    let id = live
+        .store
+        .guard()
+        .create_thread("Local", "claude", None)
+        .unwrap();
+    // The turn receipt marks it running before a slot wait. Queued -> idle is an illegal status move.
+    let status = || live.store.guard().thread(id).unwrap().unwrap().status;
+    assert_eq!(status(), "idle");
+    live.store.guard().set_status(id, "running").unwrap();
+    assert_eq!(status(), "running");
+    assert_eq!(live.store.guard().thread_uid(id).unwrap(), None);
+    let waiting = live.agent_slot(id, 0, None, None);
+    tokio::pin!(waiting);
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("no slot is free"),
+        _ = tokio::task::yield_now() => {}
+    }
+    assert_eq!(status(), "queued");
+    live.store
+        .guard()
+        .sync_uid("thread", &id.to_string())
+        .unwrap();
+    assert!(live.store.guard().thread_uid(id).unwrap().is_some());
+    drop(held);
+    drop(waiting.await.unwrap());
+    assert_eq!(status(), "running");
     let _ = std::fs::remove_dir_all(dir);
 }
 

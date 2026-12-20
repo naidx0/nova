@@ -6208,7 +6208,7 @@ function WorkFolder() {
   return <div className="connectActions col-span-full">
     <div className="min-w-0 flex-1">
       <b className="block truncate" title={local.folder}>{local.folder || "No work folder"}</b>
-      <p>All linked computers can see this path and request work here. Choose the thread’s original project folder.</p>
+      <p>Linked computers can see this path and request work here. Replies use the thread’s own project folder.</p>
     </div>
     <button className="pill" disabled={busy} onClick={choose}>
       {local.folder ? "Change work folder" : "Choose work folder"}

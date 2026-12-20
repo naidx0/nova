@@ -2712,6 +2712,19 @@ impl Store {
         uid_known(&self.conn, "thread", &id.to_string()).map_err(db)
     }
 
+    /// The project last logged for this computer's own thread. A remote reply must not fill a missing
+    /// key from the disk it is trying to verify.
+    pub fn synced_thread_project(&self, id: i64) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT project FROM sync_thread_project WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)
+    }
+
     /// The thread here that portable id `uid` names, if it is here.
     pub fn thread_with_uid(&self, uid: &str) -> Result<Option<i64>, String> {
         let local = known_local(&self.conn, "thread", uid).map_err(db)?;

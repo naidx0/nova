@@ -288,17 +288,19 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 For a new thread, choose the project, then select the computer that should run it. The project list shows each
 Git repository open in Nova on this computer or on a linked computer once. A repository open only on another
 computer starts there. A computer without a checkout says **Open this repo there first**. The checkout folders can
-have different names and paths. If that computer has several matching checkouts, pick the folder you want; on this
-computer the one you used last is chosen first. A fork
-with the same name stays separate and shows its owner. Without a Git remote, choosing another computer uses its
-work folder.
+have different names and paths. If that computer has several matching checkouts, pick the folder you want. On this
+computer the one you used last is chosen first. A fork with the same name stays separate and shows its owner.
+Without a Git remote, choosing another computer uses its work folder.
 
 The sidebar shows the project name and the computer for each thread. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
-To reply from a synced copy, open **Command Center > Machines** on the computer that owns the thread. Under
-**This computer**, select **Choose work folder** or **Change work folder** and pick the original project folder.
-This sets one work folder for all linked computers. If the host refused a reply, send it again after choosing the folder.
+To reply from a synced copy, send a message while the computer that owns the thread is online. It runs the reply
+in the thread’s original project folder. If the folder is missing or the repository has changed, Nova refuses the
+reply. Continue worktree threads on their own computer.
+
+For requests without a project, open **Command Center > Machines** on the computer that will run them. Under
+**This computer**, select **Choose work folder** or **Change work folder**. All linked computers can see this path.
 
 Select **Continue on…** in a thread or right-click its sidebar row to copy the conversation to another online
 computer. The original stays here. Files, git changes and provider sessions stay on the source computer.

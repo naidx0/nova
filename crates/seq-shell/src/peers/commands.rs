@@ -1446,6 +1446,69 @@ pub(crate) fn share_tap(
     })
 }
 
+/// The owner chooses the project. Never recover it from a sender's placement or from the device default.
+fn reply_project(s: &sequence_core::Store, id: i64, home: Option<&Path>) -> R<std::path::PathBuf> {
+    let why = "The original project folder is unavailable.";
+    if s.thread_worktree(id).map_err(crate::e)?.is_some() {
+        return Err("Continue this worktree thread on its own computer.".into());
+    }
+    let project = s
+        .thread(id)
+        .map_err(crate::e)?
+        .and_then(|t| t.project)
+        .ok_or(why)?;
+    let path = Path::new(&project);
+    let real = super::devices::vet_work_folder(path, home)?;
+    if real != path
+        || sequence_core::envapi::thread::display_folder(&real).is_none()
+        || s.synced_thread_project(id)? != Some(sequence_core::memlayers::project_key(&project))
+    {
+        return Err(why.into());
+    }
+    Ok(real)
+}
+
+fn reply_target(
+    peers: &Peers,
+    store: &Mutex<sequence_core::Store>,
+    req: &RunRequest,
+    env: &seq_peer::PilotEnvelope,
+    provider: &str,
+) -> R<(i64, std::path::PathBuf)> {
+    let from = req.prompt.from_key;
+    let (local, home) = peers.with_quiet(|m| {
+        m.check_device_offer(&req.chat_id, &from, provider)?;
+        if m.device_of_chat(&req.chat_id) != Some(from)
+            || !m.social.circle().is_some_and(|c| c.is_member(&from))
+        {
+            return Err("Only your linked computer can continue this thread.".into());
+        }
+        Ok((m.key().to_hex(), m.home.clone()))
+    })?;
+    let gone = "The original thread is unavailable.";
+    let uid = req
+        .place
+        .thread
+        .as_deref()
+        .filter(|uid| Some(*uid) == env.origin_thread_uid.as_deref())
+        .ok_or(gone)?;
+    let s = store.lock().map_err(crate::e)?;
+    let id = s.thread_with_uid(uid)?.ok_or(gone)?;
+    let t = s.thread(id).map_err(crate::e)?.ok_or(gone)?;
+    if s.thread_uid(id)?.as_deref() != Some(uid)
+        || !crate::v2_bridge::defaults::local_coding_thread(&s, id, Some(&local))?
+        || t.kind != "chat"
+        || s.imported_key(id).map_err(crate::e)?.is_some()
+        || t.agent != provider
+        || req.pilot.is_some()
+        || req.place.folder.is_some()
+        || env.work_folder.is_some()
+    {
+        return Err(gone.into());
+    }
+    Ok((id, reply_project(&s, id, home.as_deref())?))
+}
+
 /// The store thread a peer prompt runs in here: the owner's own thread for a guest's prompt in a shared thread's chat;
 /// for a linked computer's thread, a thread of its own here named as it is there (`place.thread`), so each of the
 /// person's threads keeps its own conversation and session; else the chat agent's thread. Made once (in `folder`, with
@@ -1459,55 +1522,16 @@ pub(crate) fn run_thread(
     folder: &Path,
 ) -> Result<i64, String> {
     let (chat, agent) = (req.chat_id.as_str(), req.prompt.agent.as_str());
-    // Queued and restored requests can outlive the offer the sender saw.
-    peers.with_quiet(|m| m.check_device_offer(chat, &req.prompt.from_key, provider))?;
     let asked = req.place.thread.as_deref();
-    if let Some(env) = req
-        .envelope
-        .as_ref()
-        .filter(|e| e.route == seq_peer::PilotRoute::Continue)
-    {
-        // Only a signed ask from another of this person's computers can resume an existing session.
-        let from = req.prompt.from_key;
-        let own = peers.with_quiet(|m| {
-            Ok(m.device_of_chat(chat) == Some(from)
-                && m.social
-                    .circle()
-                    .is_some_and(|circle| circle.is_member(&from)))
-        })?;
-        let uid = asked
-            .filter(|uid| own && Some(*uid) == env.origin_thread_uid.as_deref())
-            .ok_or("Only your linked computer can continue this thread.")?;
-        let s = store.lock().map_err(crate::e)?;
-        let gone = "The original thread is unavailable.";
-        let id = s.thread_with_uid(uid)?.ok_or(gone)?;
-        let t = s.thread(id).map_err(crate::e)?.ok_or(gone)?;
-        if s.thread_uid(id)?.as_deref() != Some(uid)
-            || s.thread_owner(id)?.is_some()
-            || t.kind != "chat"
-            || t.parent_id.is_some()
-            || t.archived
-            || s.dm_teammate(id).map_err(crate::e)?.is_some()
-            || s.thread_teammate(id).is_some()
-            || s.imported_key(id).map_err(crate::e)?.is_some()
-            || t.agent != provider
-            || req.pilot.is_some()
-        {
-            return Err(gone.into());
-        }
-        if t.project
-            .as_deref()
-            .and_then(|p| super::devices::real_path(Path::new(p)))
-            .as_deref()
-            != Some(folder)
-        {
-            return Err("This thread is outside the linked computer's work folder.".into());
-        }
-        if s.thread_worktree(id).map_err(crate::e)?.is_some() {
-            return Err("Continue this worktree thread on its own computer.".into());
+    if let Some(env) = req.continuation() {
+        let (id, expected) = reply_target(peers, store, req, env, provider)?;
+        if expected != folder {
+            return Err("The original project folder is unavailable.".into());
         }
         return Ok(id);
     }
+    // Queued and restored requests can outlive the offer the sender saw.
+    peers.with_quiet(|m| m.check_device_offer(chat, &req.prompt.from_key, provider))?;
     if let Some(t) = store.lock().ok().and_then(|s| guest_thread(&s, chat)) {
         return Ok(t);
     }
@@ -1606,11 +1630,33 @@ pub(crate) fn vet_placed_open(
     store: &Mutex<sequence_core::Store>,
     thread: i64,
     cwd: &Path,
+    expected_reply: Option<&str>,
 ) -> Result<(), String> {
-    let s = store.lock().unwrap();
+    let s = store.lock().map_err(crate::e)?;
     match s.placed_run(thread) {
+        Ok(false) if expected_reply.is_some() => Err("The original thread is unavailable.".into()),
         Ok(false) => Ok(()),
         Ok(true) => {
+            // A slot or a usage limit may have kept this reply waiting while the checkout changed.
+            let actual = s
+                .kv(&sequence_core::store::placed_run_key(thread))
+                .map_err(crate::e)?;
+            if expected_reply.is_some() && expected_reply != actual.as_deref() {
+                return Err("The original thread is unavailable.".into());
+            }
+            if let Some(mark) = actual.as_deref().and_then(|v| v.strip_prefix(REPLY_MARK)) {
+                let (local, uid) = mark
+                    .split_once('/')
+                    .ok_or("The original thread is unavailable.")?;
+                if s.thread_uid(thread)?.as_deref() != Some(uid)
+                    || !crate::v2_bridge::defaults::local_coding_thread(&s, thread, Some(local))?
+                    || s.imported_key(thread).map_err(crate::e)?.is_some()
+                    || reply_project(&s, thread, None)? != seq_clis::strip_verbatim(cwd)
+                {
+                    return Err("The original project folder is unavailable.".into());
+                }
+                return Ok(());
+            }
             let at = match s.thread_worktree(thread) {
                 Ok(Some((dir, from))) if std::fs::canonicalize(&dir).is_ok_and(|d| d == cwd) => {
                     from
@@ -1626,18 +1672,70 @@ pub(crate) fn vet_placed_open(
     }
 }
 
+pub(crate) const REPLY_MARK: &str = "reply:";
+
+pub(crate) fn same_reply(s: &sequence_core::Store, thread: i64, mark: &str) -> bool {
+    let Some((_, uid)) = mark
+        .strip_prefix(REPLY_MARK)
+        .and_then(|v| v.split_once('/'))
+    else {
+        return false;
+    };
+    s.thread_uid(thread).ok().flatten().as_deref() == Some(uid)
+        && s.kv(&sequence_core::store::placed_run_key(thread))
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(mark)
+}
+
+pub(crate) fn reply_mark(env: &seq_peer::PilotEnvelope) -> R<String> {
+    let uid = env
+        .origin_thread_uid
+        .as_deref()
+        .ok_or("The original thread is unavailable.")?;
+    Ok(format!("{REPLY_MARK}{}/{uid}", env.target_key.to_hex()))
+}
+
 /// Marks `thread`'s current run as placed or not (`Store::set_placed_run`): `start_run` sets it for a placed run and
 /// removes it for one that is not, and it outlasts a restart, so the resume after a usage limit is covered too
 /// ([`vet_placed_open`]).
-fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, placed: bool) -> R<()> {
-    (store.lock().unwrap())
-        .set_placed_run(thread, placed)
+fn mark_placed(store: &Mutex<sequence_core::Store>, thread: i64, req: &RunRequest) -> R<()> {
+    let s = store.lock().map_err(crate::e)?;
+    if let Some(env) = req.continuation() {
+        let mark = reply_mark(env)?;
+        if s.thread_uid(thread)? != env.origin_thread_uid {
+            return Err("The original thread is unavailable.".into());
+        }
+        return s
+            .set_kv(&sequence_core::store::placed_run_key(thread), &mark)
+            .map_err(crate::e);
+    }
+    s.set_placed_run(thread, req.place.folder.is_some())
         .map_err(|e| format!("Could not keep where this run was placed: {e}"))
 }
 
 /// A peer prompt for this machine's agent: the app's own run path (`start_turn`) in the chat agent's thread here,
 /// with this person's settings for it; its events go back to the chat through the glue.
-pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunRequest) {
+pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, mut req: RunRequest) {
+    if let Some(env) = req.continuation() {
+        match reply_target(&peers, &live.store, &req, env, &req.provider) {
+            Ok((_, folder)) => {
+                let _ = peers.with_quiet(|m| {
+                    m.protect_reply_folder(&req, &folder);
+                    Ok(())
+                });
+                req.project = Some(folder);
+            }
+            Err(why) => {
+                let _ = peers.with(|m| {
+                    m.fail_run(&req.chat_id, &req.run, &why, now_ms());
+                    Ok(())
+                });
+                return;
+            }
+        }
+    }
     let settings =
         (live.store.lock().ok()).and_then(|s| sequence_core::groupchat::settings_model(&s, None));
     let mut plan = match super::runner::plan(&req, settings) {
@@ -1701,7 +1799,7 @@ pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, req: RunReq
                 return;
             }
         };
-        if let Err(why) = mark_placed(&app.store, thread_id, req.place.folder.is_some()) {
+        if let Err(why) = mark_placed(&app.store, thread_id, &req) {
             let _ = peers.with(|m| {
                 m.run_failed(&chat, &run, &why, now_ms());
                 Ok(())

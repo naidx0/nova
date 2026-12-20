@@ -5692,19 +5692,25 @@ mod tests {
 
     /// A launcher for the fake claude CLI with FAKE_SPAWN_LOG set for that one program (never this test process).
     fn laptop_claude(dir: &Path) -> PathBuf {
+        laptop_claude_with_limit(dir, false)
+    }
+
+    fn laptop_claude_with_limit(dir: &Path, limited: bool) -> PathBuf {
         let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/fake-bins/fake-claude");
         let log = laptop_spawns(dir);
         let (path, body) = if cfg!(windows) {
             let body = format!(
-                "@echo off\r\nset FAKE_SPAWN_LOG={}\r\npython \"{}\" %*\r\n",
+                "@echo off\r\n{}set FAKE_SPAWN_LOG={}\r\npython \"{}\" %*\r\n",
+                if limited { "set FAKE_LIMIT=1\r\n" } else { "" },
                 log.display(),
                 script.display()
             );
             (dir.join("laptop-claude.cmd"), body)
         } else {
             let body = format!(
-                "#!/bin/sh\nexport FAKE_SPAWN_LOG='{}'\nexec python3 '{}' \"$@\"\n",
+                "#!/bin/sh\n{}export FAKE_SPAWN_LOG='{}'\nexec python3 '{}' \"$@\"\n",
+                if limited { "export FAKE_LIMIT=1\n" } else { "" },
                 log.display(),
                 script.display()
             );
@@ -13273,25 +13279,255 @@ mod tests {
     }
 
     #[test]
+    fn signed_replies_use_each_owner_project_without_a_work_folder() {
+        let mut pair = circled();
+        let chat = pair.chat();
+        let mut meta = pair.home.chat_meta(&chat).unwrap().clone();
+        meta.project = None;
+        pair.home.set_chat_meta(&chat, meta);
+        pair.home.dev.folder = None;
+        pair.home.social.set_work_folder(None);
+        assert!(pair.home.work_folder().is_none());
+        let key = pair.home.key().to_hex();
+        let data = tempfile::tempdir().unwrap();
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "claude".into(),
+            name: "claude".into(),
+            path: laptop_claude(data.path()),
+        };
+        let (desktop, _) = session_app(pair.home, data.path(), vec![cli]);
+        let (api, heard) = session_app(pair.laptop, pair.dir.path(), vec![]);
+        let base = real_path(pair.dir.path()).unwrap();
+        let projects = [base.join("first"), base.join("second")];
+        let mut now = pair.now.max(now_ms());
+        let mut replies = vec![];
+        let mut make = |folder: &Path| {
+            let s = desktop.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Build", "claude", None, "chat", folder.to_str())
+                .unwrap();
+            s.add_message(id, "user", "text", "first prompt").unwrap();
+            s.log_linked_conversations().unwrap();
+            let uid = s.thread_uid(id).unwrap().unwrap();
+            replies.push((id, uid));
+            id
+        };
+        for folder in &projects {
+            std::fs::create_dir(folder).unwrap();
+            make(folder);
+        }
+        make(&base.join("missing"));
+        make(base.ancestors().last().unwrap());
+        make(&base);
+        let system = if cfg!(windows) {
+            PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        } else {
+            PathBuf::from("/etc")
+        };
+        make(&system);
+        let fork = base.join("fork");
+        std::fs::create_dir_all(fork.join(".git")).unwrap();
+        let change = |user: &str| {
+            std::fs::write(
+                fork.join(".git/config"),
+                format!("[remote \"origin\"]\nurl = https://example.test/{user}/project.git\n"),
+            )
+            .unwrap()
+        };
+        change("original");
+        make(&fork);
+        change("different");
+        let remote = make(&projects[0]);
+        desktop
+            .store
+            .lock()
+            .unwrap()
+            .set_kv(&run_on_key(remote), &key)
+            .unwrap();
+        // A signed ask can name a synced copy the asking computer made. It cannot run here.
+        {
+            let s = api.store.lock().unwrap();
+            let id = s
+                .create_thread_as("Elsewhere", "claude", None, "chat", projects[0].to_str())
+                .unwrap();
+            s.add_message(id, "user", "text", "other").unwrap();
+            s.log_linked_conversations().unwrap();
+            let owner = desktop.store.lock().unwrap();
+            owner
+                .mem_apply(&s.mem_ops_since(&s.mem_device().unwrap(), 0).unwrap())
+                .unwrap();
+            let uid = s.thread_uid(id).unwrap().unwrap();
+            let copy = owner.thread_with_uid(&uid).unwrap().unwrap();
+            assert!(owner.thread_owner(copy).unwrap().is_some());
+            replies.push((copy, uid));
+        }
+        desktop
+            .peers()
+            .unwrap()
+            .with(|m| {
+                m.set_home(Some(base));
+                Ok(())
+            })
+            .unwrap();
+        let local = replies[0].0;
+        for (i, (id, uid)) in replies.into_iter().enumerate() {
+            api.peers()
+                .unwrap()
+                .with(|m| {
+                    m.device_ask_routed(
+                        &key,
+                        "claude",
+                        "continue",
+                        Mode::Ask,
+                        None,
+                        None,
+                        None,
+                        DevicePlace {
+                            thread: Some(uid),
+                            ..Default::default()
+                        },
+                        DeviceTarget::Continue(id),
+                        now,
+                    )
+                })
+                .unwrap();
+            let done = || {
+                heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(name, v)| name == "peers://device_done" && v["thread_id"] == id)
+                    .map(|(_, v)| v.clone())
+            };
+            assert!(pump_until(&api, &desktop, &mut now, || done().is_some()));
+            let result = done().unwrap();
+            assert_eq!(result["ok"], i < projects.len(), "{i}: {result}");
+            let log = std::fs::read_to_string(laptop_spawns(data.path())).unwrap();
+            let starts: Vec<_> = log
+                .lines()
+                .map(|l| {
+                    let event: Value = serde_json::from_str(l).unwrap();
+                    real_path(Path::new(event["cwd"].as_str().unwrap())).unwrap()
+                })
+                .collect();
+            assert_eq!(starts, &projects[..(i + 1).min(projects.len())]);
+            if i < projects.len() {
+                use super::super::commands::vet_placed_open;
+                assert!(vet_placed_open(&desktop.store, id, &projects[i], None).is_ok());
+                assert!(vet_placed_open(&desktop.store, id, &projects[1 - i], None).is_err());
+                // Keep the same UID and folder. A pin or archive while waiting for a slot must still stop the run.
+                let pin = |value: &str| {
+                    desktop
+                        .store
+                        .lock()
+                        .unwrap()
+                        .set_kv(&run_on_key(id), value)
+                        .unwrap()
+                };
+                let archive = |yes| {
+                    desktop
+                        .store
+                        .lock()
+                        .unwrap()
+                        .set_archived(id, yes, sequence_core::store::ArchiveSource::Menu)
+                        .unwrap()
+                };
+                pin(&key);
+                let pinned = vet_placed_open(&desktop.store, id, &projects[i], None);
+                pin("");
+                archive(true);
+                let archived = vet_placed_open(&desktop.store, id, &projects[i], None);
+                archive(false);
+                assert!(
+                    pinned.is_err() && archived.is_err(),
+                    "pin {pinned:?}, archive {archived:?}"
+                );
+                assert!(vet_placed_open(&desktop.store, id, &projects[i], None).is_ok());
+            }
+        }
+        // The owner's next ordinary turn clears the remote placement. A limit resume keeps it.
+        assert!(desktop.store.lock().unwrap().placed_run(local).unwrap());
+        crate::rt::block_on(desktop.run_agent(
+            local,
+            "continue locally".into(),
+            "claude".into(),
+            Mode::Ask,
+            None,
+            None,
+            Some(projects[0].display().to_string()),
+            None,
+            None,
+            None,
+            std::sync::Arc::new(|_| true),
+        ))
+        .unwrap();
+        assert!(!desktop.store.lock().unwrap().placed_run(local).unwrap());
+    }
+
+    #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
-        continue_on_owner(false);
+        continue_on_owner(ReplyCase::Original);
     }
 
     #[test]
     fn v2_reply_on_a_copy_refuses_a_worktree_before_spawning_in_the_checkout() {
-        continue_on_owner(true);
+        continue_on_owner(ReplyCase::Worktree);
     }
 
-    fn continue_on_owner(worktree: bool) {
+    #[test]
+    fn v2_reply_on_a_copy_cannot_launch_after_its_thread_id_is_reused_during_a_slot_wait() {
+        continue_on_owner(ReplyCase::Reused);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_cannot_launch_in_a_recycled_thread() {
+        continue_on_owner(ReplyCase::TimedReused);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_cannot_follow_a_new_pin() {
+        continue_on_owner(ReplyCase::TimedPinned);
+    }
+
+    #[test]
+    fn v2_reply_on_a_copy_timed_resume_runs_in_the_same_thread() {
+        continue_on_owner(ReplyCase::Timed);
+    }
+
+    enum ReplyCase {
+        Original,
+        Worktree,
+        Reused,
+        TimedReused,
+        TimedPinned,
+        Timed,
+    }
+
+    fn continue_on_owner(case: ReplyCase) {
         use super::super::commands::run_thread;
 
+        let mut pair = circled();
+        if matches!(case, ReplyCase::TimedPinned) {
+            pair.laptop.set_runner(true);
+            pair.laptop
+                .choose_device_folder(pair.dir.path().to_path_buf(), pair.now)
+                .unwrap();
+            pair.laptop.set_device_agents(vec![(
+                "claude".into(),
+                "Claude Code".into(),
+                "claude".into(),
+            )]);
+            pair.until("the new pin can actually run the reply", |p| {
+                !p.home.offered_agents(&p.laptop.key()).is_empty()
+            });
+        }
         let Pair {
             mut home,
             laptop,
             mut now,
             dir,
             ..
-        } = circled();
+        } = pair;
         // The V2 sender stamps the real clock, as in paired_on_the_real_clock.
         now = now.max(now_ms());
         let folder = home.work_folder().unwrap();
@@ -13361,18 +13597,135 @@ mod tests {
             super::super::runner::plan(&run, None).unwrap().prompt,
             "continue this"
         );
+        let timed = matches!(
+            case,
+            ReplyCase::Timed | ReplyCase::TimedReused | ReplyCase::TimedPinned
+        );
         let desktop_data = tempfile::tempdir().unwrap();
         let cli = sequence_core::detect::DetectedCli {
             kind: "claude".into(),
             name: "claude".into(),
-            path: laptop_claude(desktop_data.path()),
+            path: laptop_claude_with_limit(desktop_data.path(), timed),
         };
         let (desktop, events) = session_app(home, desktop_data.path(), vec![cli]);
         let store = desktop.store.clone();
         *store.lock().unwrap() = s;
         let live = desktop.live.get().unwrap();
         let peers = live.peers.get().unwrap().clone();
-        if worktree {
+        if timed || matches!(case, ReplyCase::Reused) {
+            const RESET_MS: i64 = 1_893_456_000_000;
+            if timed {
+                super::super::commands::start_run(live, peers.clone(), run.clone());
+                assert!(pump_until(&api, &desktop, &mut now, || desktop
+                    .turn_next_get(original)
+                    .unwrap()
+                    .resume_at
+                    == Some(RESET_MS)
+                    && heard
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(n, _)| n == "peers://device_done")));
+                if matches!(case, ReplyCase::Timed) {
+                    assert_eq!(
+                        crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
+                        1
+                    );
+                    assert!(pump_until(&api, &desktop, &mut now, || events
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|(n, _)| n == "thread://settlement")
+                        .count()
+                        == 2));
+                    assert_eq!(
+                        store.lock().unwrap().thread_uid(original).unwrap(),
+                        Some(uid)
+                    );
+                    assert_eq!(
+                        std::fs::read_to_string(laptop_spawns(desktop_data.path()))
+                            .unwrap()
+                            .lines()
+                            .count(),
+                        2
+                    );
+                    return;
+                }
+                if matches!(case, ReplyCase::TimedPinned) {
+                    store
+                        .lock()
+                        .unwrap()
+                        .set_kv(&run_on_key(original), &run.prompt.from_key.to_hex())
+                        .unwrap();
+                    assert!(matches!(desktop.run_route(original), RunRoute::Machine(_)));
+                    let before = store.lock().unwrap().threads().unwrap().len();
+                    assert_eq!(
+                        crate::rt::block_on(desktop.resume_due(RESET_MS)).unwrap(),
+                        0
+                    );
+                    assert_eq!(store.lock().unwrap().threads().unwrap().len(), before);
+                    return;
+                }
+            }
+            let spawns = || {
+                std::fs::read_to_string(laptop_spawns(desktop_data.path()))
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+            };
+            assert_eq!(spawns(), usize::from(timed));
+            let slots = sequence_core::agent_slots::global();
+            let held: Vec<_> = std::iter::from_fn(|| slots.try_acquire(0)).collect();
+            let resume = if timed {
+                let owner = desktop.clone();
+                Some(std::thread::spawn(move || {
+                    crate::rt::block_on(owner.resume_due(RESET_MS)).unwrap()
+                }))
+            } else {
+                super::super::commands::start_run(live, peers.clone(), run);
+                None
+            };
+            assert!(pump_until(&api, &desktop, &mut now, || events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, _)| n == "thread://agent_slot")));
+            assert!(desktop.thread_delete(original).unwrap());
+            let replacement = {
+                let s = store.lock().unwrap();
+                let id = s
+                    .create_thread_as("New", "claude", None, "chat", folder.to_str())
+                    .unwrap();
+                assert_eq!(id, original);
+                assert!(!s.placed_run(id).unwrap());
+                assert_ne!(s.sync_uid("thread", &id.to_string()).unwrap(), uid);
+                id
+            };
+            drop(held);
+            if let Some(task) = resume {
+                assert_eq!(task.join().unwrap(), 0, "the stale reply resumed");
+            } else {
+                assert!(pump_until(&api, &desktop, &mut now, || heard
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(n, _)| n == "peers://device_done")));
+            }
+            assert!(
+                spawns() == usize::from(timed),
+                "an old reply launched in replacement thread {replacement}"
+            );
+            let s = store.lock().unwrap();
+            assert_eq!(s.thread(replacement).unwrap().unwrap().status, "idle");
+            assert!(s.text_messages(replacement, 1).unwrap().is_empty());
+            assert!(heard
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, v)| n == "peers://device_done" && v["ok"] == false));
+            return;
+        }
+        if matches!(case, ReplyCase::Worktree) {
             let separate = tempfile::tempdir().unwrap();
             assert_ne!(separate.path(), folder);
             assert!(store
