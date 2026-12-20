@@ -2923,7 +2923,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         : undefined} />
                   </Suspense>
                 )}
-                <div className="composer" data-pilot={!!pilot || undefined}
+                <div className="composer"
                   onDragOver={(e) => {
                     if (e.dataTransfer.types.includes("Files")) e.preventDefault();
                   }}

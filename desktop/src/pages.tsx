@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Pin,
   Ring,
+  Shimmer,
   BotIcon,
   Keyboard,
   Search,
@@ -2381,7 +2382,7 @@ function PilotState({ state = "idle" }: { state?: string }) {
       ) : (
         <i className="dot" style={{ background: "currentColor" }} />
       )}
-      {running ? "Working" : state === "waiting" ? "Needs you" : label(state)}
+      {running ? <Shimmer text="Working" /> : state === "waiting" ? "Needs you" : label(state)}
     </span>
   );
 }
