@@ -1129,6 +1129,7 @@ impl Live {
         }
         // Kept for the agent that may take this turn over at a limit (`take_over`): the same folder, model and effort.
         let (model, effort) = asked_in_args(agent, &extra);
+        let reply_model = reply_mark.is_some() && model.is_some();
         self.starts.guard().insert(
             run_id.to_string(),
             TurnStart {
@@ -1144,11 +1145,13 @@ impl Live {
             },
         );
         spec.args = agent_args(agent, extra);
-        // A Codex account that is the person's own proxy names its provider in `-c` overrides (Nova never writes the
-        // CLI's config files); every other account adds nothing.
+        // Preserve account endpoint overrides without replacing a synced reply's saved model.
         spec.args.extend(
             self.accounts
-                .with(|a| a.cli_args(&account_id).unwrap_or_default())
+                .with(|a| {
+                    a.cli_args_for_model(&account_id, reply_model)
+                        .unwrap_or_default()
+                })
                 .unwrap_or_default(),
         );
         // The person's own launch arguments for this provider (Settings, Providers), after every one of Sequence's.

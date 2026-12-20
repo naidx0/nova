@@ -1836,9 +1836,10 @@ pub(crate) async fn start_checked_turn(
         if let Some(((mut krx, expected), tail)) = starting {
             let mut extra = extra;
             // A DM can resolve to a Pilot even when the sender supplied no teammate.
-            if let Some(m) = model.as_deref().filter(|_| {
-                (direct || reply_mark.is_some()) && listed && mate.is_none() && !pilot_thread
-            }) {
+            if let Some(m) = model
+                .as_deref()
+                .filter(|_| direct && listed && mate.is_none() && !pilot_thread)
+            {
                 use crate::v2_bridge::defaults;
                 let reg = crate::Api::models_for(Some(&lv));
                 let key = defaults::local_key(Some(&lv));
