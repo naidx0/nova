@@ -2294,11 +2294,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               const me = profileOf(link.status, machines.find((m) => m.this)?.name || "");
               // A display name leads; the account or computer it stood for moves to the line under it.
               const named = prefs.profile?.name;
-              const edit = () => openSettings("General");
               return (
                 <>
                   <div className="who">
-                    <button title="Change icon" onClick={edit}>
+                    <button title="Change icon" onClick={() => openSettings("General")}>
                       <Avatar profile={prefs.profile} />
                     </button>
                     <span className="itemText">
@@ -2306,7 +2305,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                       <small className="truncate">{named && me.signedIn ? me.name : me.detail}</small>
                     </span>
                   </div>
-                  <Item icon={PenLine} label="Edit profile" onClick={edit} />
+                  <Item icon={PenLine} label="Edit profile" onClick={() => openSettings("General")} />
                   {/* Only request a provider the account server offers. */}
                   {!me.signedIn && !link.error && {
                     github: <Item icon={GitHub} label="Sign in with GitHub" hint="Nova Connect" onClick={signIn} />,
