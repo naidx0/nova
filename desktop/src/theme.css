@@ -98,6 +98,8 @@
   --t-sheet: 240ms;
   --t-press: 60ms;
   --t-spin: 560ms;
+  /* One turn of a live loop: the shimmer's sweep and the timeline's drift. */
+  --t-loop: 2400ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* Springs as linear() curves, sampled from the spring itself: --spring is Motion's spring at bounce 0.28 (it
      overshoots 4% once and settles), --soft the critically damped spring (no overshoot). Both end at rest, so the

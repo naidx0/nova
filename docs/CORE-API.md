@@ -543,6 +543,13 @@ owner (`Api::reads`). Serialized with serde's default (field names as written).
   providers contribute to neither the breakdown nor the totals.
 - `v2_memory_snapshot` -> `{notes: [MemoryItem], by_scope: [[scope, count]], docs: [DocItem]}`: every scope's notes
   newest first (at most 200) and `docs_list("recent", 100)`.
+- `v2_runs_snapshot` (desktop call `runs`) -> `{runs: [{thread_id, started_at_ms, ended_at_ms: number | null, result:
+  "finished"|"failed"|"stopped"|"open", asks: [ms]}]}`: the turns of each top-level coding thread that moved in the
+  last 24 hours, from `Store::turn_outcomes_since(thread, now - 24 h)`, a thread's oldest first. A turn a follow-up
+  took over ends where the next one starts, `finished`. The last open turn of a thread that is not working ends at the
+  thread's `updated_at` with the thread's own result (failed, stopped, else finished); a working thread's stays open
+  (`ended_at_ms: null`). `asks` holds when the turn asked the person for an approval. The Control timeline draws these;
+  it never draws a run this does not hold.
 
 ## The line under the chat box (`seq_shell::v2_bridge`, NovaV2)
 
@@ -1102,7 +1109,7 @@ settles nothing. It runs only at start: a run another process still drives on th
 
 Briefs killed from outside: `seqd brief` keeps its process id under `brief.pid.<thread>` in `app_kv` while it drives a thread and removes it when it ends. Before it starts, `Store::settle_dead_briefs(process::pid_running, "This brief ended when its process was stopped from outside.")` settles each recorded thread whose process is gone and that is still running, queued or waiting, as `settle_orphans` does (an error and an exit event at its last activity, status failed), and drops the record; a live pid keeps both, and a reused pid reads as live. Contract tests: `a_brief_whose_process_is_gone_is_settled_and_a_live_one_is_not`, `the_next_brief_settles_a_brief_killed_outright`.
 
-`Store::turn_outcomes(thread)` returns `TurnOutcome[]` (`{ started_at, ended_at, steps, result }`, `result` finished | failed | stopped | open): one record per turn, read from the thread's stored messages; the person's message begins a turn, and a persisted `exit` closes it. A null exit code is stopped; a nonzero code is failed; zero is finished unless an earlier error occurred.
+`Store::turn_outcomes(thread)` returns `TurnOutcome[]` (`{ started_at, ended_at, steps, result, asks }`, `result` finished | failed | stopped | open): one record per turn, read from the thread's stored messages; the person's message begins a turn, and a persisted `exit` closes it. A null exit code is stopped; a nonzero code is failed; zero is finished unless an earlier error occurred. `asks` holds when the open turn asked for an approval (each `approval` message), oldest first. `Store::turn_outcomes_since(thread, since)` reads only the turn running at `since` and those after it, dropping a turn that ended before `since`.
 
 Per-run socket secret: the app mints a random secret for each run (`Live::secret_for`) and places it in a short-lived private Claude MCP config, scoped to the `seqd mcp` child; Codex and ACP receive it only in that MCP server's environment. It is removed from the provider's own environment and account serialization. Unix config files use an owner-only directory/file; Windows uses a protected DACL for the owner, SYSTEM and Administrators. MCP config arguments carry a file path, run ID and socket address, never the token. `seqd mcp` adds the secret to every socket request as `token`; requests without the right token are refused as unknown runs. Filesystem permissions protect against other OS users, not hostile processes under the same user account. Run IDs include a thread prefix and opaque nonce, but are not credentials. The walk-away brief uses the same managed identity and secret rules; the explicit local demo harness remains unmanaged.
 

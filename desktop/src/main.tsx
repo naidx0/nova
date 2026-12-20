@@ -1251,6 +1251,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     usage: usage.data,
     machines,
     jobs: jobs.data,
+    projectOf: (t: Data) => ({ ...markOf(t as Thread), name: groupLabel(t as Thread) }),
     provider: provider?.id,
     model: model?.id || "",
     pilot,
