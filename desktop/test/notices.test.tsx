@@ -279,12 +279,13 @@ test("an error out of its place is the background notice, and the composer's own
   assert.match(main, /notice\.background\("fail", fail, \(\) => report\(\(cur\) => \(cur === fail \? "" : cur\)\)\);/);
   assert.match(main, /if \(!fail\) return withdraw\("fail"\);/);
   assert.match(main, /\{composerError && <p className="composerAlert" role="alert">\{composerError\}<\/p>\}/);
-  // The composer's six: a picture it cannot take and a paste that failed at launch or after, said at once; and local
-  // pictures to another computer, a switch it cannot make and a send that failed, said by the send only while the
-  // visit that sent is in front and its session is still active. Logout can leave the same visit in front.
+  // Provider changes on another computer are allowed. Only local images and send failures
+  // report from the send, while the visit is in front and its session is still active.
   assert.equal([...main.matchAll(/sayInComposer\((?!""|what\))/g)].length, 3);
   assert.match(main, /const say = \(what: string\) => void \(!session\.aborted && place\.current\.visit === visit && sayInComposer\(what\)\);/);
-  assert.equal([...main.matchAll(/\bsay\((?!what)/g)].length, 3);
+  assert.deepEqual([...main.matchAll(/\bsay\((?!what)(.*)\);/g)].map(m => m[1]), [
+    '"Choose this computer to send local images."', "reason(err)",
+  ]);
   assert.match(main, /function editDraft\(\) \{[^}]*sayInComposer\(""\);/, "cleared on the next edit");
   const alert = sets('[role="alert"]');
   assert.equal(alert.position, undefined, "an inline error is not pulled out of its place");

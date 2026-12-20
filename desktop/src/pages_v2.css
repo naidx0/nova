@@ -139,7 +139,7 @@ header .chTile {
   color: var(--t3);
 }
 .room .dot {
-  background: var(--sky);
+  background: var(--plan);
 }
 :root .workspaceList .pilotLink:has(.dot) b {
   font-weight: 600;

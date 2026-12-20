@@ -10,7 +10,8 @@ Read it before you design, review or build any Nova screen. The values live in c
 | The ten Pilot shapes | `desktop/src/bots.json` (`shapes`), drawn by `Bot` in `desktop/src/roster.tsx` |
 | The fonts | `desktop/src/fonts/Geist.woff2`, `desktop/src/fonts/GeistMono.woff2` |
 | The mark | `docs/design/v2/brand/orbital-aperture.svg`, with light and dark tiles beside it |
-| The living reference | `docs/design/v2/brand-book.html` and `docs/design/v2/round-18.html` |
+| The brand book to read and share | [`book/index.html`](book/index.html), a page-by-page guide with stills of the app and the site, built by `book/build.mjs`, which also prints `target/brand/nova-brand-book.pdf` when asked for a PDF (`scripts/brand-book.test.mjs` fails when it is stale) |
+| The living reference | `docs/design/v2/brand-book.html` (the specimen library) and `docs/design/v2/round-18.html` |
 | The homepage the app's language comes from | `site/src/landing/desktop.css` (read it; the site keeps its own tokens) |
 | The rules as a skill | `.claude/skills/nova-design/SKILL.md` |
 
@@ -24,8 +25,8 @@ when:
   selector;
 - a TypeScript file in `desktop/src` spells a raw colour.
 
-The marketing site keeps its own book in `docs/brand/concepts/good-company/` (the site's tests read it); it does not
-govern the app.
+The website follows this book too: the orbital aperture, the NOVA wordmark, Geist and the neutral ground. Its own
+values live in `site/src/brand/brand.css`, and the homepage's layout in `site/src/landing/desktop.css`.
 
 ## Principles
 
@@ -256,7 +257,8 @@ both themes (`scripts/brand-v2.test.mjs`).
 `--plan` is `#6e56cf` in light and `#a594ff` in dark, with its wash `--planw` (`rgba(110, 86, 207, 0.1)` light,
 `rgba(165, 148, 255, 0.15)` dark). Violet means **a person is needed**: a question waiting (`.NeedsYou`), an approval
 (`.approval`), a plan ready for a go-ahead, the count of what waits. It also marks where you are and what you can
-press: keyboard focus rings, the chosen option in a picker, a file chip's edge on hover. It is never decoration, never
+press: keyboard focus rings, the chosen option in a picker, a file chip's edge on hover, a link in a reply. Text on a
+violet fill is `--onplan`. It is never decoration, never
 a running state, and no second colour ever competes with it for "needs you".
 
 ### Status
@@ -383,10 +385,66 @@ Never recolour it with an accent, stretch it or add effects.
 | A split's snap | `.split[data-snapping]:not([data-resizing]) > [data-panel]` | `transition: flex-grow var(--t-snap) var(--soft)` |
 | The Overview drawer | `.overview[data-drawer]` | `transition: transform var(--t-drawer) var(--drawer), opacity var(--t-drawer) var(--drawer), box-shadow var(--t-drawer) var(--drawer)` |
 
+## Where things live
+
+The window is a set of regions, each with one job. A screen may move a region, fold it or swap what fills it, but an
+element only ever appears in the regions its row allows. Place by role, not by pixel: a redesign that keeps these rows
+keeps the brand.
+
+| Region | Its job | Holds | Never holds |
+|---|---|---|---|
+| Rail | where you are | section glyphs, the workspace tile, update, plan left, search, Settings, account | text labels, counts other than plan left, a second accent |
+| Sidebar | what exists | shelves of rows (Pinned, Active, Settled), its title and four glyph actions | cards, banners, forms, a composer |
+| Header | what this is | the title (and a notice in its place), history arrows, the view's actions as plain buttons | a washed action, a pill, a second title, anything under the window controls |
+| Canvas | what happened | turns, bubbles, flat cards, launchers, the waiting line, a question floating over the composer | list groups, glass, a floating panel that stays |
+| Composer zone | what to do next | one composer, its context chips above (a new chat), its foot below: branch, plan left, context | a permission pill, provider logos, a second send |
+| Side panel | the work itself | tool tabs (Files, Changes, Review, Terminal, Browser), or the Overview | chat, a composer other than a side thread's |
+| Overview | the state of the run | translucent flat cards: Environment, Changed, Agents, Context, Plan usage | dividers, cards in cards, colour pills around icons |
+| Floating layer | one choice now | menus, the model picker, dialogs, the Settings sheet, glass sheets, notices | pages of content, nested floating panels |
+
+### Where each element may appear
+
+| Element | Shape | Lives in | Never in |
+|---|---|---|---|
+| Composer | a pill at one line in a thread (22 px), a 16 px box in a new chat | composer zone, a side thread | the header, a floating panel, the sidebar |
+| Model and effort trigger | one pill: model in `--t1`, effort in `--t3` | the composer's right end | the header, Settings, a second copy anywhere |
+| Speed list | menu rows under Speed: Default, then the speeds the model's CLI advertises, each with what it does; a check on the chosen one | the model picker under the effort track, only when the model offers speeds | the composer, a second track, the Pilot editor |
+| Context chip | plain glyph and word, a caret if it opens a menu, a switch if it toggles | above a new chat's composer | inside the composer, in a thread once it started |
+| Washed action | `button.sq`, 2 px | glass, the canvas, Settings, empty states | the header, a sidebar row, a menu |
+| Row action | `button.sq.row`, 32 px | list group rows, notices | the canvas's flow |
+| Plain button | 8 px, no fill at rest | the header, toolbars, the composer's foot, rows | as the one primary of a surface |
+| Pill | half its height | the composer, the effort track, switches, the round send, artifact launchers | standalone actions, headers, labels around icons |
+| Status glyph | Ring, Wave, Dots, Ping, 14 px | a row's meta, the waiting line, Agents, the live line | buttons, titles, decoration; more than three in view |
+| Violet | `--plan` | Needs you, an approval, a plan ready, focus, the chosen option, a link in a reply | running, success, decoration, an icon that only labels |
+| Usage bar | 8 px, 2 px corners, one colour per provider, an even-pace tick | Limits, popovers, the Overview, a provider's heading in the model list | the composer's foot, a grid of squares, the rail, a second colour per provider |
+| Rail rings | concentric rings, one per reporting plan (the three with least left past three), filled clockwise from the top in the provider's colour; figures stay in the card | the rail | anywhere else |
+| Foot gauge | a 1 px line under its reading, a 4 px pace mark | the composer's foot: plan left, context | a thick bar, a fill that competes with the composer |
+| Approval | a flat card: what it asks in bold, the call in mono, then Decline, Always allow and one solid Approve at the right | the thread's flow, where the turn asks | floating, glass, the header, a toast |
+| Question | a floating panel just over the composer: Question and its step, the prompt, answers as 40 px tiles, Decline and one solid Send answers | over the composer, one at a time | the flow, a dialog, two at once |
+| Notice | a 28 px glass line | in place of the thread title | floating over the page, stacked |
+| Menu | a 12 px floating panel | anchored to the control that opened it | holding a form, a second menu inside it |
+
+- A new element picks its region first, then its surface (the six above), then its tokens. If no region's job fits,
+  the element is probably a Settings row or nothing at all.
+- An element keeps its shape in every region it may appear in: the composer is the same pill in a thread and a side
+  thread, a usage bar is 8 px in Limits and in a popover. A meter that must stay quiet is its own element with its own
+  shape: the rail's rings, the foot gauge at 1 px.
+- Motion follows the element, not the region: a Ring means working wherever it sits, and nothing that waits on a
+  person moves.
+
 ## Component blueprints
 
 ### Control Plane
 
+- Control opens on one summary line (running, needs you, scheduled, PRs open, plan left, each with its glyph; never
+  tiles) and a timeline: a flat card with a lane per computer, this one first. In a lane, a project's coding threads sit
+  together in the sidebar's project order under its mark and name; space separates blocks, no lines.
+- A thread keeps its own row, 26 px: its project mark and title over a 6 px bar with 2 px corners, later turns on the
+  same row. Running is the grain drifting toward now on `--t-loop` (at most three bars move), done a quiet fill, failed
+  ends on a 2 px `--del-text` edge, scheduled is a dashed ghost. A person needed is a still 2 px violet tick with a
+  `--planw` wash to now; once answered it turns `--t3`. A Pilot's mark shows only where a Pilot ran the work.
+- It scales: a lane shows at most four rows and folds the rest behind "N more"; more than three threads of one project
+  fold to one row; an idle computer is one line; finished turns before the window drop off; zoom is 1 h, 6 h or 24 h.
 - The Control Plane page lists what needs a person, remote jobs and memory health in list groups. A row leads with
   its glyph (the shield in `--plan` for a request), then its title over one line of muted meta; its actions sit on the
   right.
@@ -433,18 +491,23 @@ Never recolour it with an accent, stretch it or add effects.
 ### Usage
 
 - Each plan window is one line: its name, a solid bar of what is left, the percent left (`32% left`) and when it
-  resets. The bar is 6 px tall with 2 px corners: an `--s3` track, filled from the left in the provider's colour on the
+  resets. The bar is 8 px tall with 2 px corners: an `--s3` track, filled from the left in the provider's colour on the
   compositor. A 2 px `--t1` tick marks what even pace would leave; ahead of pace the figure turns `--warn`, and the
   verdict rides in the row's title. Nothing wraps: the name and the reset shorten first.
 - What is left is the number everywhere a plan limit shows: the Limits page, the usage popovers, the composer's footer,
   the rail and the model list, where each provider's heading shows its tightest window once, never a bar per model. A
   context window still reads as how full it is.
+- Three weights, one per place. The 8 px bar is for where you read usage: Limits, popovers, the Overview and a
+  provider's heading in the model list. The rail keeps its rings. The composer's foot keeps a 1 px line under each
+  reading, with a dotted 4 px pace mark, so the foot never competes with what you type.
 - Provider colours: Claude `--u0`, Codex `--add-text`, Gemini `--mark-azure`, Antigravity `--mark-cyan`. The same
   colour marks the provider everywhere its usage shows.
 - Daily tokens are solid columns, one per day on one scale, a segment per model; the past 24 hours is one bar split by
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
+- Each Run on row gives the computer's state (Online in `--add-text`, or when it went offline) and what runs there now
+  (a Ring and the thread's title). An offline computer stays listed, dimmed, and cannot be chosen.
 - A computer's memory, in the Run on menu, is a 4 px `--t2` bar under its reading (`6.2 of 16 GB`): neutral, never a
   provider's colour, `--warn` past 85% in use. A computer that is offline or never sent its memory shows no bar.
 - The rail shows only concentric rings, one per reporting plan, filled clockwise from the top in the same provider
@@ -502,9 +565,12 @@ Never recolour it with an accent, stretch it or add effects.
 | An Overview row | `.overview .ovRow` | `min-height: 28px`, `height: 28px`, `border-radius: var(--r-sm)` |
 | The reply above launchers | `article:has(+ .artifactChipRow)` | `padding-bottom: var(--space-12)` |
 | An artifact preview card | `.artifactCard` | `border-radius: var(--r-card)`, `max-width: 420px`, `box-shadow: inset 0 0 0 1px var(--line2)` |
-| A plan window's bar | `.quotaBar` | `height: 6px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
+| A plan window's bar | `.quotaBar` | `height: 8px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
 | What is left, filled | `.quotaBar > i` | `background: var(--quota)`, `transform: scaleX(var(--fill))`, `transform-origin: left` |
 | The even-pace tick | `.quotaPace` | `width: 2px`, `background: var(--t1)` |
+| The rail's rings | `.rail .railRings` | `width: calc(2 * var(--space-16))`, `height: calc(2 * var(--space-16))`, `transform: rotate(-90deg)` |
+| The foot gauge's line | `.gaugeFill` | `width: var(--fill)`, `height: 1px`, `bottom: 1px` |
+| The foot gauge's pace mark | `.gaugePace` | `border-left: 1px dotted var(--t3)` |
 | Claude's colour | `.quotaBar[data-provider="claude"]` | `--quota: var(--u0)` |
 | Codex's colour | `.quotaBar[data-provider="codex"]` | `--quota: var(--add-text)` |
 | Gemini's colour | `.quotaBar[data-provider="gemini"]` | `--quota: var(--mark-azure)` |
@@ -600,6 +666,52 @@ Never recolour it with an accent, stretch it or add effects.
 | A middle dot between two words | A gap, or `/` in a path |
 | A notice that floats over the page, hides a control or moves anything, or one for news its row already shows | One line in place of the thread title, only for Undo, a person needed or what went wrong; the error in place |
 | Ease-in, or a tween over 300 ms for something done often | `--easeout` at the token for how often it happens |
+
+## To build
+
+Designs approved from prototypes, not yet in the app. Each was rated, refined against main and kept to this page's
+tokens and surfaces. Build it to these rules; when it ships, give its parts blueprint rows above and take its entry out
+of this section. The brand book's To build chapter shows each one.
+
+### A lighter Overview
+
+- Keep today's order and cards; make them lighter. No card for the live line: it is already in the chat.
+- One plain sentence at the top sums up the thread when the panel has room, and hides when it does not.
+- Environment holds what changed: the branch row with its counts opens Changes, then up to three files with theirs,
+  then Review all.
+- Output: what the run keeps running and what it printed (a server, a preview, a long command), with its last line,
+  matters more than a list of files.
+- Agents stays the list of sessions running.
+- Plan usage shows only the plan this thread's model draws on, never every plan; no match shows nothing.
+
+### Agent plan in a run (a pitch for the streaming work)
+
+- The engine already carries an agent's plan as one whole-list `plan` event (`docs/CORE-API.md`): Claude Code's
+  `TodoWrite`, or its `TaskCreate` and `TaskUpdate` calls folded into one list; Codex's `turn/plan/updated`; an ACP
+  agent's `plan`. It is stored with the thread like a step. The desktop does not draw it yet.
+- Draw it only when the agent writes one, as one "Updated the plan" row among the steps with "3 of 5 done" at its
+  right and the agent's list under it, updated in place. Nova never makes a plan of its own.
+- A done item is a check in `--t3`, the one in hand `--t1` with a half circle, the rest open circles. It holds still.
+- The rest of a run stays as the streaming work draws it. A violet line under a finished run for a pull request to
+  review is welcome but not required.
+
+### Dither material
+
+- One grain: the effort track's soft round dots on an even grid, in one ink. It measures what is read live; it never
+  decorates.
+- Two pitches: 4 px, and 6 px for display. 3 px only where the grain is dense, as in a fill.
+- The amount fills it: to half, dots light in Bayer order; past half they grow, meet and close.
+- From the mark to solid: at 0% the grain draws the orbital aperture; at 100% it is one solid fill with no dots.
+- One ink: `--t1` while running, `--t3` once finished. Usage bars keep their provider's colour as a solid fill, never
+  as grain.
+- The ripple runs only while work runs: 24 px bands every 3.2 s ease each dot, as on the effort track; no dot switches
+  on or off. Done closes the dots into solid over `--t-fold` on `--soft`, then holds still.
+- Beside words, never behind them, and never on a Pilot. With reduced motion it holds a still frame.
+
+### Later: a swarm view
+
+- Agents in orbit is parked. It returns as a swarm view, its own view, where a run's agents and how they are
+  orchestrated show at once, and then as the view of a team working together.
 
 ## Copy
 

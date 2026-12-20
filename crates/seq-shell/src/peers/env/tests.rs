@@ -353,6 +353,45 @@ fn shell_of(uid: &str, seq: u64) -> ShellItem {
     }
 }
 
+#[test]
+fn optional_shell_push_does_not_negotiate_ping_support() {
+    let pc = pc("Laptop", &MemNetwork::new());
+    let key = KeyId([9; 32]);
+    for (item, supports_ping) in [
+        (json!({"capabilities":["future"]}), false),
+        (json!({}), true),
+    ] {
+        let mut view = Viewing::default();
+        let sh = view.shells.entry(key).or_default();
+        sh.w.watch = Some(1);
+        go(&mut sh.w, WatchEvent::Answered { at: 0 });
+        let due = sh.w.keep.unwrap();
+        go(&mut sh.w, WatchEvent::Probe { at: due });
+        assert!(sh.w.ping.is_some());
+        note(
+            &mut Hosting::default(),
+            &mut view,
+            &mut Endpoint::new(),
+            &mut Nowhere,
+            &pc.store,
+            None,
+            &pc.peers,
+            Note::Pushed { id: 1, item },
+            due + 1,
+        );
+        let w = &mut view.shells.get_mut(&key).unwrap().w;
+        if let Some(at) = w.ping {
+            go(w, WatchEvent::Probe { at });
+            assert_eq!(w.watch, Some(1));
+        }
+        let at = w.keep.unwrap();
+        go(w, WatchEvent::Probe { at });
+        go(w, WatchEvent::Probe { at: at + PING_MS });
+        assert_eq!(w.watch.is_none(), supports_ping);
+        assert_eq!(w.up, !supports_ping);
+    }
+}
+
 /// An answer to a shell watch this computer cannot read keeps the view it had, which is not trusted, says so, and is
 /// let go and asked again; it is never an empty shell. Control: one it can read replaces the view and is trusted.
 #[test]
@@ -1788,7 +1827,8 @@ fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
     let got = read().expect("the owner reports its catalog");
     assert_eq!(got.current, Some(side));
     let ids: Vec<_> = got.providers.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["claude", "codex"]);
+    // The ledger still says Claude, but this host now offers only Codex.
+    assert_eq!(ids, ["codex"]);
     let reg = crate::Api::list_models();
     for p in &got.providers {
         assert_eq!(p.models, reg.provider(&p.id).unwrap().models, "{}", p.id);
@@ -1798,6 +1838,11 @@ fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
         .iter()
         .any(|m| !m.efforts.is_empty()));
     assert_eq!(got.effort_labels, reg.effort_labels);
+    let machine = here
+        .call(studio.key, "connect.models", json!({}), WAIT)
+        .unwrap();
+    assert_eq!(machine["providers"], json!(got.providers));
+    assert!(machine["current"].is_null());
     let wire = here
         .call(
             studio.key,
@@ -1819,6 +1864,19 @@ fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
             assert!(p.get(private).is_none(), "{private} crossed");
         }
     }
+    {
+        let st = studio.store.lock().unwrap();
+        let t = sequence_core::envapi::thread::owned(&st, &uid).unwrap();
+        let ws = st.create_workspace("Studio", "me").unwrap().id;
+        st.set_thread_workspace(t, &ws).unwrap();
+        st.set_workspace_policy(
+            &ws,
+            "me",
+            &sequence_core::workspace_policy::WorkspacePolicy::closed(),
+        )
+        .unwrap();
+    }
+    assert!(read().unwrap().providers.is_empty(), "workspace bars Codex");
     let wrong = laptop.key.to_hex();
     assert_eq!(
         crate::peers::thread_files::owner_models(&api, copy, &wrong),

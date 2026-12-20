@@ -1,0 +1,92 @@
+{
+  "app-new": {
+    "where": "The app: a new thread",
+    "light": "app-new-light.jpg",
+    "dark": "app-new-dark.jpg",
+    "alt": "A new thread"
+  },
+  "app-coding": {
+    "where": "The app: a coding thread",
+    "light": "app-coding-light.jpg",
+    "dark": "app-coding-dark.jpg",
+    "alt": "A coding thread with its changes"
+  },
+  "app-question": {
+    "where": "The app: needs you",
+    "light": "app-question-light.jpg",
+    "dark": "app-question-dark.jpg",
+    "alt": "A question waiting on a person"
+  },
+  "app-channel": {
+    "where": "The app: a channel",
+    "light": "app-channel-light.jpg",
+    "dark": "app-channel-dark.jpg",
+    "alt": "A channel with people and a Pilot"
+  },
+  "app-settings": {
+    "where": "The app: Settings",
+    "light": "app-settings-light.jpg",
+    "dark": "app-settings-dark.jpg",
+    "alt": "The Settings sheet"
+  },
+  "app-review": {
+    "where": "The app: code review",
+    "light": "app-review-light.jpg",
+    "dark": "app-review-dark.jpg",
+    "alt": "A code review: its sentence, the map of the change and findings by severity"
+  },
+  "app-update": {
+    "where": "The app: glass",
+    "light": "app-update-light.jpg",
+    "dark": "app-update-dark.jpg",
+    "alt": "The update sheet over Usage"
+  },
+  "app-usage": {
+    "where": "The app: limits",
+    "light": "app-usage-light.jpg",
+    "dark": "app-usage-dark.jpg",
+    "alt": "Plan limits in Usage"
+  },
+  "app-pilots": {
+    "where": "The app: a Pilot",
+    "light": "app-pilots-light.jpg",
+    "dark": "app-pilots-dark.jpg",
+    "alt": "A chat with a Pilot"
+  },
+  "app-picker": {
+    "where": "The app: model and effort",
+    "light": "app-picker-light.jpg",
+    "dark": "app-picker-dark.jpg",
+    "alt": "The model and effort picker"
+  },
+  "site-home": {
+    "where": "The website: trysequence.app",
+    "light": "site-home-light.jpg",
+    "dark": "site-home-dark.jpg",
+    "alt": "The Nova homepage"
+  },
+  "site-install": {
+    "where": "The website: /install",
+    "light": "site-install-light.jpg",
+    "dark": "site-install-dark.jpg",
+    "alt": "The install page"
+  },
+  "build-overview": {
+    "where": "To build: the Overview",
+    "light": "build-overview-light.jpg",
+    "dark": "build-overview-dark.jpg",
+    "alt": "The Overview beside a coding thread"
+  },
+  "build-dither": {
+    "where": "To build: dither",
+    "light": "build-dither-light.jpg",
+    "dark": "build-dither-dark.jpg",
+    "alt": "The grain from the mark at 0% to solid at 100%"
+  },
+  "build-plan": {
+    "where": "To build: the agent plan",
+    "light": "build-plan-light.jpg",
+    "dark": "build-plan-dark.jpg",
+    "alt": "A run whose agent wrote a plan, shown as one row with its list"
+  }
+}

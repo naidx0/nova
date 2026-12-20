@@ -1,25 +1,11 @@
 /*
- * Good Company on the web: the values every page of the site shares. Every colour, size, gap and
- * corner here is a value from docs/brand/concepts/good-company/tokens.json (tests/brand.test.mjs
- * reads the built stylesheet back against that file). Nothing is invented in this file.
+ * The site's own tokens: the values every page of the site shares. The app's tokens are
+ * desktop/src/theme.css (mirrored in docs/brand/v2/tokens.json); the neutral steps here match them
+ * (tests/brand.test.mjs). The site does not import the app's properties, and the app never imports these.
  */
 @font-face {
   font-family: 'Geist';
   src: url('/fonts/geist-latin-wght-normal.woff2') format('woff2-variations');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Funnel Display';
-  src: url('/fonts/funnel-display-latin-wght-normal.woff2') format('woff2-variations');
-  font-weight: 300 800;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Inter Tight';
-  src: url('/fonts/inter-tight-latin-wght-normal.woff2') format('woff2-variations');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -38,9 +24,8 @@
 @property --grey { syntax: '<color>'; inherits: true; initial-value: #f3f3f3; }
 @property --selected { syntax: '<color>'; inherits: true; initial-value: #eaeaea; }
 @property --text { syntax: '<color>'; inherits: true; initial-value: #141414; }
-@property --text2 { syntax: '<color>'; inherits: true; initial-value: #525252; }
-@property --text3 { syntax: '<color>'; inherits: true; initial-value: #6e6e6e; }
-@property --link { syntax: '<color>'; inherits: true; initial-value: #0b63bd; }
+@property --text2 { syntax: '<color>'; inherits: true; initial-value: #474747; }
+@property --text3 { syntax: '<color>'; inherits: true; initial-value: #5e5e5e; }
 @property --hair { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 20, 0.08); }
 @property --border { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 20, 0.14); }
 @property --approval { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 20, 0.035); }
@@ -49,20 +34,20 @@
   --ink: #141414;
   --night: #141414;
   --paper: #ffffff;
-  --sky: #7cc4ff;
-  --peach: #ffd9c4;
-  /* The one signal. A person can choose another in the product; the site keeps the default. */
-  --signal: var(--sky);
+  /* The one accent, the app's --plan. It marks what needs a person, and focus. Never decoration. */
+  --sky: #6e56cf;
+  /* A Pilot's face on the page, the app's --mark-ember. */
+  --pilot: #d4541f;
 
   --ground: #ffffff;
   --sidebar: #f7f7f7;
   --grey: #f3f3f3;
   --selected: #eaeaea;
   --text: #141414;
-  --text2: #525252;
-  --text3: #6e6e6e;
-  --link: #0b63bd;
-  --ok: #14753f;
+  --text2: #474747;
+  --text3: #5e5e5e;
+  --link: var(--text);
+  --ok: #13753c;
   --bad: #c4311f;
   --hair: rgba(20, 20, 20, 0.08);
   --border: rgba(20, 20, 20, 0.14);
@@ -70,8 +55,8 @@
   --float: 0 10px 26px rgba(20, 20, 20, 0.16);
 
   --desktop: 'Geist', system-ui, sans-serif;
-  --display: 'Funnel Display', 'Inter Tight', system-ui, sans-serif;
-  --read: 'Inter Tight', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --display: var(--desktop);
+  --read: var(--desktop);
   --mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 
   --r-row: 10px;
@@ -93,7 +78,6 @@
     --text var(--mode-ms) ease,
     --text2 var(--mode-ms) ease,
     --text3 var(--mode-ms) ease,
-    --link var(--mode-ms) ease,
     --hair var(--mode-ms) ease,
     --border var(--mode-ms) ease,
     --approval var(--mode-ms) ease;
@@ -101,15 +85,16 @@
 
 /* Dark is designed, not inverted: the ground goes near black and the one grey lifts above it. */
 :root[data-mode='dark'] {
-  --ground: #141414;
-  --sidebar: #141414;
-  --grey: #1f1f1f;
-  --selected: #262626;
+  --ground: #101010;
+  --sidebar: #0a0a0a;
+  --grey: #1a1a1a;
+  --selected: #222222;
   --text: #f5f5f5;
-  --text2: #b0b0b0;
-  --text3: #878787;
-  --link: #7cc4ff;
-  --ok: #3fc27a;
+  --text2: #bdbdbd;
+  --text3: #999999;
+  --sky: #a594ff;
+  --pilot: #f48a5c;
+  --ok: #1fb85c;
   --bad: #ff6b57;
   --hair: rgba(255, 255, 255, 0.08);
   --border: rgba(255, 255, 255, 0.14);
@@ -177,12 +162,12 @@ button {
   display: none !important;
 }
 :focus-visible {
-  outline: 2px solid var(--link);
+  outline: 2px solid var(--sky);
   outline-offset: 2px;
 }
 ::selection {
-  background: var(--sky);
-  color: var(--ink);
+  background: color-mix(in srgb, var(--sky) 24%, transparent);
+  color: var(--text);
 }
 
 /* ---------- Type: three faces, ranked by colour, then weight, then size ---------- */
@@ -323,20 +308,6 @@ button.mark,
   transform: translate(-50%, 0);
 }
 
-/* ---------- The signal: a dot with a halo, always beside words ---------- */
-.dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--signal);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 28%, transparent);
-}
-.dot-quiet {
-  background: color-mix(in srgb, var(--text) 30%, transparent);
-  box-shadow: none;
-}
-
 /* ---------- A working line shimmers while a run is live ---------- */
 .shimmer {
   background: linear-gradient(90deg, var(--text3) 0%, var(--text3) 40%, var(--text) 50%, var(--text3) 60%, var(--text3) 100%);
@@ -355,14 +326,6 @@ button.mark,
   }
 }
 
-.icon {
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
 .pilot {
   display: inline-block;
   flex: none;

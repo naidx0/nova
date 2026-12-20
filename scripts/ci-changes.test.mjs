@@ -318,7 +318,7 @@ test("this repository: the Electron desktop links the core and the shell crates 
   assert.deepEqual(desktop.members, [...members].sort());
   for (const d of [...electron.crates, ...desktop.crates]) assert.ok(fs.existsSync(path.join(ROOT, d, "Cargo.toml")), `${d} is a crate`);
   const reach = (i, f) => touching(i, [f]).length > 0;
-  for (const f of ["desktop/src/main.tsx", "desktop/main.cjs", "crates/seq-bridge/src/main.rs", "crates/daemon/src/main.rs", "Cargo.lock", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/concepts/good-company/BRAND.md", "tests/fixtures/fake-bins/fake-claude", "crates/seq-shell/Cargo.toml", "crates/seq-providers/build.rs", "crates/core/skills/test-first/SKILL.md"]) assert.ok(reach(electron, f), `${f} reaches the Electron desktop`);
+  for (const f of ["desktop/src/main.tsx", "desktop/main.cjs", "crates/seq-bridge/src/main.rs", "crates/daemon/src/main.rs", "Cargo.lock", "crates/core/src/approval.rs", "crates/seq-shell/src/live.rs", "Cargo.toml", ".github/workflows/ci.yml", "scripts/ci-changes.mjs", "scripts/ci-mtimes.mjs", "assets/icons/more-h.svg", "docs/brand/v2/BRAND.md", "tests/fixtures/fake-bins/fake-claude", "crates/seq-shell/Cargo.toml", "crates/seq-providers/build.rs", "crates/core/skills/test-first/SKILL.md"]) assert.ok(reach(electron, f), `${f} reaches the Electron desktop`);
   for (const f of ["README.md", "CONTRIBUTING.md", "docs/USING.md", "docs/CODEMAP.md", "scripts/ci-changes.test.mjs", "crates/seq-guards/src/lib.rs", "crates/seq-shell/tests/journey_delegate_failover.rs", "crates/core/tests/rev1174.rs"]) assert.ok(!reach(electron, f), `${f} does not reach the Electron desktop`);
   for (const f of ["crates/seq-shell/src/browser.rs", "crates/core/src/approval.rs", "crates/core/tests/rev1174.rs", "crates/seq-guards/src/lib.rs", "crates/daemon/src/main.rs", "Cargo.lock", "Cargo.toml", ".config/nextest.toml", ".github/workflows/ci.yml", "tests/fixtures/fake-bins/fake-claude"]) assert.ok(reach(desktop, f), `${f} reaches the desktop tests`);
   for (const f of ["README.md", "docs/USING.md", "site/index.html"]) assert.ok(!reach(desktop, f), `${f} does not reach the desktop tests`);
@@ -358,9 +358,9 @@ test("the site and formal answers: their folders and the paths their sources nam
   assert.deepEqual(literals(`#[path = "m/mod.rs"] mod m;`), ["m/mod.rs"], "a Rust attribute is not a comment");
   const site = inputs(ROOT, TARGETS.site), formal = inputs(ROOT, TARGETS.formal);
   const reach = (i, f) => touching(i, [f]).length > 0;
-  // The site's tests read the brand book (support.mjs's BOOK): a token change reaches the site, as a site page does.
-  assert.ok(reach(site, "site/src/app/app.css") && reach(site, "site-nova/tests/build-config.test.mjs"));
-  assert.ok(reach(site, "docs/brand/concepts/good-company/tokens.json"), `the book is read: ${site.named}`);
+  // The site's tests read the app's tokens (brand.test.mjs): a token change reaches the site, as a site page does.
+  assert.ok(reach(site, "site/src/app/mode.ts") && reach(site, "site-nova/tests/build-config.test.mjs"));
+  assert.ok(reach(site, "docs/brand/v2/tokens.json"), `the app's tokens are read: ${site.named}`);
   assert.ok(reach(formal, "docs/formal/Approvals.tla") && reach(formal, "scripts/formal-check.mjs"));
   // A state machine a spec models reaches formal (touched.mjs selects the local formal checks by the same list).
   for (const f of ["crates/core/src/approval.rs", "crates/core/src/failover.rs", "crates/seq-providers/src/failover.rs"]) assert.ok(reach(formal, f) && !reach(site, f), `${f} reaches formal only`);

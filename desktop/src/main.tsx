@@ -104,7 +104,9 @@ import {
   type Subagent,
   type DesktopRpc,
 } from "./api";
-import { Bot, ChannelTile, PilotModel, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+import { ChannelTile, PilotModel, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster_base";
+// The thread also loads the Pilot artwork after the first paint. Reserve its tile for an early workspace switch.
+const Bot = lazy(() => import("./roster").then(m => ({ default: m.Bot })));
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -361,11 +363,6 @@ export const threadPick = (seat?: Data, kept?: Data, fallback?: Data | null) =>
   kept || (!seat?.agent || (!seat.model && fallback?.provider === seat.agent)
     ? fallback
     : { provider: seat.agent, model: seat.model, effort: seat.effort });
-// Why a send on another agent cannot go: a thread on another computer stays with its agent. On this computer the pick
-// is the answer, and the send hands the new agent the turns it missed with nothing to confirm.
-export function switchNote(from: string | undefined, to: string, computer?: string) {
-  if (computer && from && from !== to) return computer + " runs this thread on " + label(from) + ". Pick " + label(from) + " to send.";
-}
 // The providers a chosen computer offers: all of them on this computer, or when it has not said (`undefined`).
 // An explicitly advertised empty list (`[]`) offers none.
 export const offered = <P extends { id: string }>(list: P[], there?: { id: string }[]) =>
@@ -862,8 +859,13 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
   const [multi, multiplayer] = useState(false);
   const shared = thread && home.workbench.sessions?.[thread];
-  const channels = new Map(home.channels.map((c) => [c.id, c]));
-  const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
+  const channels = useMemo(() => new Map(home.channels.map((c) => [c.id, c])), [home.channels]);
+  const { rows, groupLabel, byShelf } = useMemo(() => {
+    const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
+    const byShelf: Thread[][] = [[], [], []];
+    for (const t of rows) byShelf[t.pinned ? 0 : t.settled ? 2 : 1].push(t);
+    return { rows, groupLabel: groupLabels(rows), byShelf };
+  }, [home.workbench.threads, channels]);
   const models = useQuery<DesktopRpc["models"][1]>("models");
   const catalog = models.data?.providers || [];
   const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
@@ -990,31 +992,25 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   // The owner can offer a model this installation has never seen. A failed read still
   // permits an ordinary reply, which resolves on the owner without a model override.
   const ownerModels = useQuery<DesktopRpc["owner_models"][1]>(
-    copied && chosen?.online ? "owner_models" : "", { thread, machine_key: remoteKey },
+    remote && chosen?.online ? copied ? "owner_models" : "machine_models" : "",
+    { thread, machine_key: remoteKey },
     Number(popup === "Models"), identity,
   );
-  const hostModels = copied && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
+  const hostModels = remote && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
   const threadChoice = kept?.thread === thread ? kept?.pick : undefined;
   const defaults = copied ? threadPick(hostModels?.current ?? undefined, threadChoice) :
+    remote ? thread ? threadPick(hostModels?.current ?? seat, threadChoice) : pick :
     (lands === "thread" ? threadPick(seat, threadChoice, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
   // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
   const place = useRef({ key: "", visit: 0 });
   const here = page + "/" + thread;
   if (place.current.key !== here) place.current = { key: here, visit: place.current.visit + 1 };
-  // A controller can use a host's advertised providers without adding them here. A host that
-  // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
+  // Only the computer running the turn knows which models its CLIs currently offer.
   const choices = useMemo(() => {
-    // A synced conversation keeps its owner's seat, including models only that CLI knows.
-    if (copied) {
-      const host = hostModels?.providers?.find(p => p.id === hostModels.current?.agent);
-      return host?.models.length && host.id === current?.agent ? [{ ...host, plan: "" }] : [];
-    }
-    const list = remote
-      ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
-      : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
-    return list.filter(p => p.models.length);
-  }, [copied, hostModels, current?.agent, remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
+    if (remote) return (hostModels?.providers || []).filter(p => p.models.length).map(p => ({ ...p, plan: "" }));
+    return visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model).filter(p => p.models.length);
+  }, [remote, hostModels, providers, prefs.hidden, seat?.agent, seat?.model]);
   const preferred = choices.find((p) => p.id === defaults?.provider);
   // A follow-up may not silently send an existing conversation to a different provider.
   const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
@@ -1433,6 +1429,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
         archiveVersion.current++;
       }
       if (topic === "thread://deleted") setRefusals({});
+      // A machine task reports its child ID, while the picker belongs to the parent.
+      if (topic === "peers://device_done" && payload?.task_id != null && payload.ok)
+        queries.refresh(["machine_models"]);
       if (topic === "peers://device_done" && payload?.thread_id != null && payload.task_id == null) {
         const id = String(payload.thread_id);
         if (payload.ok === false) {
@@ -1601,6 +1600,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
     : copied ? undefined
+    : !choices.length && !hostModels ? ownerModels.error || ownerModels.data === null
+      ? "Could not read models from " + hostName + ". Check its connection and Nova version."
+      : "Checking models on " + hostName + "…"
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
     : remoteStart && (origin || destination) && !hostFolder ? "Choose the computer again for this project."
@@ -1608,8 +1610,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
     : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
     : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
-  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || copied || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
-  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && !copied && models.error) || detail.error;
+  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || remote || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && !remote && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
@@ -1676,11 +1678,6 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
         say("Choose this computer to send local images.");
         return;
       }
-      const away = lands === "thread" && coding && location && location !== "local"
-        ? (current as Data)?.machine_name || "Another computer"
-        : undefined;
-      const blocked = !copied && away && switchNote(seat?.agent, provider.id, away);
-      if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
       const prompt = await imagePrompt([text, ...labels].filter(Boolean).join("\n"), pictures, bytes => {
@@ -1776,9 +1773,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
         : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)));
     });
   }
-  const groupLabel = groupLabels(rows);
   function shelf(s: string, i: number) {
-    const items = rows.filter((t) => (t.pinned ? 0 : t.settled ? 2 : 1) === i);
+    const items = byShelf[i];
     if (!items.length) return null;
     const closed = shelvesClosed.includes(s);
     const projects = new Map<string, Thread[]>();
@@ -1947,7 +1943,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const selectModel = (p: Provider, m: Model, e?: string) => {
     const effort =
       e ||
-      (!copied && models.data?.defaults.efforts[p.id + "/" + m.id]) ||
+      (!remote && models.data?.defaults.efforts[p.id + "/" + m.id]) ||
       m.recommended ||
       m.efforts[0] ||
       "";
@@ -2199,7 +2195,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
           {Array.from(String(space?.name || "Personal"))[0]}
         </button>
         {popup === "Workspaces" && (
-          <Menu label="Switch workspace" className="left-full! ml-1 top-2! bottom-auto! origin-top-left!" close={() => menu("")}>
+          <Menu label="Switch workspace" className="workspaceMenu" close={() => menu("")}>
             <div className="menu-h">Workspaces</div>
             {home.spaces.map((s) => (
               <Item key={s.id} icon={LayoutGrid} label={s.name} current={s.id === space?.id}
@@ -2285,7 +2281,9 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               return (
                 <>
                   <div className="who">
-                    <Avatar profile={prefs.profile} />
+                    <button title="Change icon" onClick={() => openSettings("General")}>
+                      <Avatar profile={prefs.profile} />
+                    </button>
                     <span className="itemText">
                       <b className="truncate">{named || me.name}</b>
                       <small className="truncate">{named && me.signedIn ? me.name : me.detail}</small>
@@ -2422,7 +2420,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 {home.pilots.map((p) => (
                   <Room
                     key={p.id}
-                    face={<Bot id={p.id} />}
+                    face={<Suspense fallback={<svg className="bot" aria-hidden />}><Bot id={p.id} /></Suspense>}
                     name={p.name}
                     last={p.last}
                     quiet={activity.data?.status.find((r: Data) => r.id === p.id)?.task || p.role}
@@ -3049,7 +3047,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {coding && (!copied || choices.length > 0) && (
+                    {coding && (!remote || choices.length > 0) && (
                       <button
                         className="model"
                         disabled={(!allHidden || remote) && !model && !needsPick}
@@ -3250,6 +3248,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
               defaults: models.data?.defaults,
               home,
               machines,
+              workspaceName: space?.name,
               start: settingsAt,
               historyFailure,
               runSetup: historySheet === "background" ? undefined : () => { menu(""); showHistory("setup"); },

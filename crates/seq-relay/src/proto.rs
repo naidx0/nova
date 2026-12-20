@@ -37,11 +37,26 @@ pub enum ToRelay {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum FromRelay {
-    Challenge { nonce: String, proto: String },
-    Ready { peers: Vec<String> },
-    Peer { key: String, up: bool },
-    Recv { from: String, data: String },
-    Error { code: String },
+    Challenge {
+        nonce: String,
+        proto: String,
+    },
+    Ready {
+        peers: Vec<String>,
+    },
+    Peer {
+        key: String,
+        up: bool,
+    },
+    Recv {
+        from: String,
+        data: String,
+    },
+    Error {
+        code: String,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a client signs to join `room` after the relay sent `nonce`.

@@ -331,7 +331,7 @@ test("a repeated command is one line with how many of its runs failed", () => {
     "Ran  cargo test", "Ran  cargo test"]} seconds={1} active />);
   assert.match(row, /data-failed="true"/);
   assert.match(row, /<em>3 times<\/em><em class="bad">1 failed<\/em>/);
-  assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--bad18\)/);
+  assert.match(block(".steps .step[data-failed] .verb,\n.steps .aside .bad"), /color: var\(--del-text\)/);
 });
 
 test("large replies window history even in a dozen turns and keep the latest turn and its scroll anchor", () => {
@@ -2141,15 +2141,12 @@ test("a model picked inside a thread stays with that thread and only New thread 
   assert.match(source, /if \(effort && lands === "default"\)\s*call\("default"/);
 });
 
-test("a send that moves a thread to another agent hands it over at once, and a thread on another computer keeps its agent", () => {
-  // Picking the model in the composer was the answer: the send itself carries the handoff, with no second ask.
-  assert.equal(app.switchNote("claude", "codex"), undefined);
-  assert.equal(app.switchNote("claude", "claude", "Studio"), undefined);
-  assert.equal(app.switchNote("codex", "claude", "Studio"), "Studio runs this thread on Codex. Pick Codex to send.");
+test("a provider switch hands off on send, including a provider offered by the selected computer", () => {
+  // The host catalog replaces the old restriction to the first agent on a linked thread.
   const send = source.match(/\n  async function send\(\) \{[^]*?\n  \}\n/)?.[0];
   assert.ok(send, "the composer's send");
-  assert.doesNotMatch(send, /handoff_preview|warn\(\{/);
-  assert.match(send, /const blocked = !copied && away && switchNote\(seat\?\.agent, provider\.id, away\);\s*if \(blocked\) return say\(blocked\);/);
+  assert.doesNotMatch(send, /handoff_preview|warn\(\{|switchNote/);
+  assert.match(send, /provider: copied \? threadChoice\?\.provider : provider\.id/);
   assert.doesNotMatch(source, /Sending moves this thread|\bwarning=\{/);
 });
 
@@ -2172,7 +2169,7 @@ test("a chosen computer offers only its own providers in the model picker", () =
   assert.equal(app.offered(list, undefined), list);
   // Hosts use their own offers against the catalog. Send and the model picker share this same list.
   assert.match(source, /providers=\{choices\} model=\{model\}/);
-  assert.match(source, /offered\(catalog, chosen\?\.providers \|\| \[\]\)\.filter\(p => !seat\?\.agent \|\| p\.id === seat\.agent\)/);
+  assert.match(source, /if \(remote\) return \(hostModels\?\.providers \|\| \[\]\)/);
 });
 
 test("the plan gauges under an open thread follow that thread's own agent", () => {

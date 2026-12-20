@@ -8,7 +8,7 @@
   --r-card: 8px;
   --r-field: 4px;
   --r-pill: 4px;
-  background: radial-gradient(circle, var(--border) .8px, transparent 1px) center / 16px 16px;
+  background: var(--ground);
 }
 .card {
   border: 1px solid var(--border);
@@ -21,6 +21,9 @@
   background: var(--ground);
   color: var(--text);
 }
+.card-top .lockup { gap: 6px; }
+.card-top .lockup span { width: 1.1em; height: 1.1em; flex: none; }
+.card-top .lockup svg { width: 3.45em; aspect-ratio: 400 / 108; }
 .card-top {
   display: flex;
   justify-content: space-between;

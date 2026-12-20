@@ -1,5 +1,7 @@
 # Nova v2: Back-to-the-Backbone Audit & Master Overhaul Plan
 
+> Historical. The Good Company brand and the site files this plan names were removed; the brand is `docs/brand/v2/BRAND.md`.
+
 > **Branch:** `vision/nova-rearchitecture` (branched from `main` @ `90b6c1b`, Nova `0.2.3`).
 > **Scope:** Big-picture architectural, sync, runtime, and UX overhaul — not small edge-case patches.
 

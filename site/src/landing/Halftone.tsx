@@ -71,6 +71,14 @@ export function FlightPrint({ dark }: { dark: boolean }) {
   );
 }
 
+// The NOVA letters in a 400 by 108 drafting grid; the small pages draw the same path as an SVG.
+export const wordmark = [
+  'M12 88V20H30L74 62V20H92V88H74L30 46V88Z',
+  'M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z',
+  'M199 20H220L246 68L272 20H293L256 88H236Z',
+  'M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z',
+].join(' ');
+
 export function Signature({ mode, moving, compact = false }: { mode: string; moving: boolean; compact?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -79,14 +87,9 @@ export function Signature({ mode, moving, compact = false }: { mode: string; mov
     if (!ctx) return;
     const style = getComputedStyle(canvas);
     const color = style.getPropertyValue(mode === 'dark' ? '--paper' : '--ink');
-    const accent = style.getPropertyValue(mode === 'dark' ? '--sky' : 'color');
+    const accent = style.getPropertyValue('color');
     // Draw the letter outlines and construction lines in the same 400-unit drafting grid.
-    const glyphs = new Path2D([
-      'M12 88V20H30L74 62V20H92V88H74L30 46V88Z',
-      'M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z',
-      'M199 20H220L246 68L272 20H293L256 88H236Z',
-      'M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z',
-    ].join(' '));
+    const glyphs = new Path2D(wordmark);
     let frame = 0, strength = 0, target = 0, x = 0, y = 0;
     function paint() {
       if (!ctx) return;

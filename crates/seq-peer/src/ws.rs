@@ -366,6 +366,28 @@ async fn connect_once(
     socket(link, tcp, out, inbox).await
 }
 
+// One deadline per handshake step, even if a newer relay sends optional messages.
+async fn handshake_frame(
+    stream: &mut (impl futures_util::Stream<Item = tokio_tungstenite::tungstenite::Result<Message>>
+              + Unpin),
+) -> Option<FromRelay> {
+    tokio::time::timeout(STEP, async {
+        loop {
+            match stream.next().await?.ok()? {
+                Message::Ping(_) | Message::Pong(_) => continue,
+                Message::Text(t) => match crate::json_from_str(&t).ok()? {
+                    FromRelay::Unknown => continue,
+                    frame => return Some(frame),
+                },
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     link: &Link,
     stream: S,
@@ -383,16 +405,7 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
         Err(_) => return link.failed("the WebSocket handshake timed out".into()),
     };
     let (mut sink, mut stream) = ws.split();
-    let next = |m: Option<Result<Message, _>>| match m {
-        Some(Ok(Message::Text(t))) => crate::json_from_str::<FromRelay>(t.as_str()).ok(),
-        _ => None,
-    };
-    // A relay that accepts the socket and then says nothing must not hold the link (and its retries) forever.
-    let first = tokio::time::timeout(STEP, stream.next())
-        .await
-        .ok()
-        .flatten();
-    let Some(FromRelay::Challenge { nonce, .. }) = next(first) else {
+    let Some(FromRelay::Challenge { nonce, .. }) = handshake_frame(&mut stream).await else {
         return link.failed("the relay sent no challenge".into());
     };
     let hello = ToRelay::Hello {
@@ -406,11 +419,7 @@ async fn socket<S: AsyncRead + AsyncWrite + Unpin>(
     ) {
         return link.failed("the relay did not take the hello".into());
     }
-    let answer = tokio::time::timeout(STEP, stream.next())
-        .await
-        .ok()
-        .flatten();
-    let peers = match next(answer) {
+    let peers = match handshake_frame(&mut stream).await {
         Some(FromRelay::Ready { peers }) => peers,
         Some(FromRelay::Error { code }) => {
             return link.failed(format!("the relay refused: {code}"))
@@ -547,6 +556,63 @@ mod tests {
             ..WsOptions::default()
         };
         assert!(WsTransport::connect("ws://192.0.2.1:7878", &room, &id, opts).is_ok());
+    }
+
+    #[tokio::test]
+    async fn relay_extensions_do_not_end_setup_or_override_a_refusal() {
+        for refused in [false, true] {
+            let link = Link {
+                target: Target::parse("ws://127.0.0.1/").unwrap(),
+                tls: None,
+                room: "ab".repeat(16),
+                id: Identity::from_seed(&[2; 32]),
+                opts: WsOptions::default(),
+                status: Arc::new(AtomicU8::new(CONNECTING)),
+                last_error: Default::default(),
+            };
+            let (client, server) = tokio::io::duplex(8192);
+            let (_tx, mut out) = tokio::sync::mpsc::channel(1);
+            let (inbox, events) = mpsc::sync_channel(8);
+            let relay = async {
+                let mut ws = tokio_tungstenite::accept_async(server).await.unwrap();
+                let extra = Message::text(r#"{"t":"capabilities","version":"0.3.11"}"#);
+                ws.send(extra.clone()).await.unwrap();
+                ws.send(Message::text(
+                    r#"{"t":"challenge","nonce":"00","proto":"seq-relay/1","extra":true}"#,
+                ))
+                .await
+                .unwrap();
+                let Some(Ok(Message::Text(hello))) = ws.next().await else {
+                    return;
+                };
+                let ToRelay::Hello { room, key, sig } = crate::json_from_str(&hello).unwrap()
+                else {
+                    panic!("expected hello");
+                };
+                assert!(seq_relay::proto::verify_hello(&room, &key, &sig, "00"));
+                ws.send(extra).await.unwrap();
+                if refused {
+                    ws.send(Message::text(r#"{"t":"error","code":"auth"}"#))
+                        .await
+                        .unwrap();
+                }
+                ws.send(Message::text(r#"{"t":"ready","peers":[]}"#))
+                    .await
+                    .unwrap();
+            };
+            let (end, ()) = tokio::join!(socket(&link, client, &mut out, &inbox), relay);
+            assert_eq!(matches!(end, End::Lost { ready: true }), !refused);
+            assert_eq!(
+                matches!(events.try_recv(), Ok(Received::Link(LinkEvent::Up))),
+                !refused
+            );
+            if refused {
+                assert_eq!(
+                    link.last_error.lock().unwrap().as_deref(),
+                    Some("the relay refused: auth")
+                );
+            }
+        }
     }
 
     /// A relay that refuses with a reason a whole frame long: what is kept of it is short.

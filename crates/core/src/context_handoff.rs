@@ -655,7 +655,8 @@ impl Store {
         self.set_kv(
             &ledger_key(thread_id),
             &crate::json_to_string(&ledger).unwrap_or_default(),
-        )
+        )?;
+        self.publish_thread_agent(thread_id, &side.agent)
     }
 
     /// Failover moved the turn that began at the person's message `user_msg` from `from` to `to`, which finished it: `to`

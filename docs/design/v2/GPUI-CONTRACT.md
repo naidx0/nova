@@ -43,9 +43,7 @@ Custom properties, last assignment. Light and dark are `html[data-mode=light]` a
 | `--t1` | `#141414` (`round-18.html:14`) | `#f5f5f5` (`round-18.html:13`) | | `Theme::text1` (`theme.rs:160`, `theme.rs:247`) |
 | `--t2` | `#474747` (theme.css; round 18 had `#525252`) | `#bdbdbd` (theme.css; round 18 had `#b0b0b0`) | | `Theme::text2` (`theme.rs:161`, `theme.rs:248`) |
 | `--t3` | `#5e5e5e` (theme.css; round 18 had `#6e6e6e`) | `#999999` (theme.css; round 18 had `#878787`) | | `Theme::text3` (`theme.rs:162`, `theme.rs:249`) |
-| `--sky` | `#6e56cf` (`round-18.html:2476`) | `#a594ff` (`round-18.html:2475`) | | Same numbers as `--plan` / `Theme::plan`. Not `Theme::primary` (`#0b63bd` / `#7cc4ff`, `theme.rs:167`, `theme.rs:253`) |
-| `--skyw` | `rgba(110,86,207,.09)` (`round-18.html:2476`) | `rgba(165,148,255,.13)` (`round-18.html:2475`) | | `Theme::needs_wash` |
-| `--onsky` | `#ffffff` (`round-18.html:2476`) | `#0a0a0a` (theme.css; round 18 had `#0e0e0e`) | | `Theme::on_plan`. The rail count and a call to act write with it |
+| `--onplan` | `#ffffff` (`theme.css`) | `#0a0a0a` (`theme.css`) | | `Theme::on_plan`. The rail count and a call to act write with it. Round 18 named it `--onsky` (`round-18.html:2476`, `round-18.html:2475`); `--sky` and `--skyw` repeated `--plan` and `--planw` and are gone |
 | `--sel` | `#ececec` (`round-18.html:2476`) | `#1f1f1f` (theme.css; round 18 had `#242424`) | | `Theme::row_selected`: the open file of a pull request (`.pv18-f`). The thread list's open row computes a clear ground in Chromium (a later rule wins over `round-18.html:2493`), so the scene draws none and tells it apart by ink |
 | `--hov` | `#f3f3f3` (`round-18.html:2476`) | `#161616` (theme.css; round 18 had `#1b1b1b`) | | `Theme::row_hover`. The V1 hover is `#1f1f1f` in dark, so v2 rows hover with their own field |
 | `--live` | `rgba(20,20,20,.03)` (`round-18.html:2476`) | `rgba(245,245,245,.035)` (`round-18.html:2475`) | | `Theme::row_live`. Held for the value only: Chromium computes a clear ground for a working row of the list, so no v2 scene draws it |
@@ -55,13 +53,11 @@ Custom properties, last assignment. Light and dark are `html[data-mode=light]` a
 | `--add` as text | `#13753c` where a text scope rewrites it (`.ds` and the status words, `round-18.html:1515`). Chromium computes this for every added figure | `#1fb85c` (`round-18.html:12`) | | `Theme::diff_add` |
 | `--del` | `#f2452e` on `:root` (`round-18.html:12`) | `#f2452e` (`round-18.html:12`) | | `Theme::mark_del`: a fill, never text |
 | `--del` as text | `#c4311f` in the text scopes (`round-18.html:1515`) | `#ff6b57` (`round-18.html:1516`) | | `Theme::bad_text` |
-| `--ok` | `#16794a` (`round-18.html:1581`) | `#4ade80` (`round-18.html:1580`) | | `Theme::status_ok`. The V1 done green (`#14753f` / `#3fc27a`) is the brand book's and stays |
-| `--bad` | `#c4291a` (`round-18.html:1581`) | `#ff7a66` (`round-18.html:1580`) | | `Theme::status_bad`: the Failed word, a destructive label |
-| `--ok18` | `#13753c` (`round-18.html:3595`) | `#1fb85c` (`round-18.html:3594`) | | `Theme::diff_add` |
-| `--bad18` | `#c4311f` (`round-18.html:3595`) | `#ff6b57` (`round-18.html:3594`) | | Matches `Theme::bad_text` |
+| `--ok` | `#13753c` (`theme.css`) | `#1fb85c` (`theme.css`) | | `Theme::status_ok`, the same values as `--add-text`. Round 18 had a second green (`#16794a` / `#4ade80`, `round-18.html:1581`) and `--ok18`; v2 keeps one |
+| `--bad` | `#c4311f` (`theme.css`) | `#ff6b57` (`theme.css`) | | `Theme::status_bad`: the Failed word, a destructive label. The same values as `--del-text`; Round 18 had `#c4291a` / `#ff7a66` (`round-18.html:1581`) and `--bad18` |
 | `--warn` | `#c2410c` (`round-18.html:488`) | `#fb923c` (`round-18.html:489`) | | `Theme::caution`, a fill and text. The V1 warn (`#a8560c` / `#f0a65a`) is the brand book's and stays |
-| `--okw` | `rgba(22,121,74,.10)` (`round-18.html:1581`) | `rgba(74,222,128,.13)` (`round-18.html:1580`) | | `Theme::status_ok_wash` |
-| `--badw` | `rgba(196,41,26,.09)` (`round-18.html:1581`) | `rgba(255,122,102,.13)` (`round-18.html:1580`) | | `Theme::status_bad_wash` |
+| `--okw` | `rgba(19,117,60,.10)` (`theme.css`) | `rgba(31,184,92,.13)` (`theme.css`) | | `Theme::status_ok_wash`, `--ok` at the Round 18 strengths |
+| `--badw` | `rgba(196,49,31,.09)` (`theme.css`) | `rgba(255,107,87,.13)` (`theme.css`) | | `Theme::status_bad_wash`, `--bad` at the Round 18 strengths |
 | `--u0` | `#c2603f` (`round-18.html:14`) | `#d97757` (`round-18.html:13`) | | `Theme::usage_0`, the first series of a usage bar |
 | `--u1` | `#6e6e6e` (`round-18.html:14`) | `#8e8e93` (`round-18.html:13`) | | `Theme::usage_1` |
 | `--u2` | `#27408f` (`round-18.html:14`) | `#6f86d9` (`round-18.html:13`) | | `Theme::usage_2` |
