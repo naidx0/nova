@@ -1743,6 +1743,91 @@ fn linked_dev_actions_require_admission_and_a_reporting_host() {
     assert_eq!(count(&key, &s(&studio.app)), None);
 }
 
+/// A copy's picker reads the owner's catalog: only what the owner offers (and the thread's own agent), each model with its
+/// efforts and recommendation, the seat the owner runs the thread on, and nothing about how the CLI starts.
+#[test]
+fn linked_model_catalog_needs_admission_and_names_the_owners_seat() {
+    use sequence_core::context_handoff::{Seat, Side};
+    let net = MemNetwork::new();
+    let (laptop, studio) = (pc("Laptop", &net), pc("Studio", &net));
+    circle(&[&laptop, &studio]);
+    let copy = studio_thread_copied(&laptop, &studio);
+    let side = Side {
+        agent: "claude".into(),
+        model: "opus".into(),
+        effort: Some("high".into()),
+    };
+    let uid = {
+        let st = studio.store.lock().unwrap();
+        let t = (st.threads().unwrap().into_iter())
+            .find(|t| t.title == "Site")
+            .unwrap()
+            .id;
+        let msg = st.add_message(t, "user", "text", "Again").unwrap();
+        let seat = Seat {
+            agent: "claude".into(),
+            account: "home".into(),
+        };
+        st.handoff_begin(t, &seat, &side, msg).unwrap();
+        st.thread_uid(t).unwrap().unwrap()
+    };
+    (studio.peers)
+        .with(|m| {
+            m.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+            Ok(())
+        })
+        .unwrap();
+    let _there = start(&studio);
+    let here = start(&laptop);
+    let api = api_of(&laptop);
+    let key = studio.key.to_hex();
+    let read = || crate::peers::thread_files::owner_models(&api, copy, &key);
+    laptop.peers.connect.update(&[studio.key]);
+    assert_eq!(read(), None, "the owner has not admitted this computer");
+    studio.peers.connect.update(&[laptop.key]);
+    let got = read().expect("the owner reports its catalog");
+    assert_eq!(got.current, Some(side));
+    let ids: Vec<_> = got.providers.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["claude", "codex"]);
+    let reg = crate::Api::list_models();
+    for p in &got.providers {
+        assert_eq!(p.models, reg.provider(&p.id).unwrap().models, "{}", p.id);
+    }
+    assert!(got.providers[0]
+        .models
+        .iter()
+        .any(|m| !m.efforts.is_empty()));
+    assert_eq!(got.effort_labels, reg.effort_labels);
+    let wire = here
+        .call(
+            studio.key,
+            "connect.thread_models",
+            json!({"thread":uid}),
+            WAIT,
+        )
+        .unwrap();
+    for p in wire["providers"].as_array().unwrap() {
+        for private in [
+            "bin",
+            "acp",
+            "login",
+            "model_args",
+            "effort_args",
+            "version",
+            "plan",
+        ] {
+            assert!(p.get(private).is_none(), "{private} crossed");
+        }
+    }
+    let wrong = laptop.key.to_hex();
+    assert_eq!(
+        crate::peers::thread_files::owner_models(&api, copy, &wrong),
+        None
+    );
+    studio.peers.connect.update(&[]);
+    assert_eq!(read(), None);
+}
+
 #[test]
 fn linked_file_reads_wait_for_the_owner_even_after_the_writers_key_arrives() {
     use crate::peers::thread_files::{self as files, HOST_OFFLINE, NOT_LOCAL};

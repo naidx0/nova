@@ -208,6 +208,35 @@ impl Connect {
             self.check(peers, from)?;
             return Ok(json!({"folder":path, "running":running}));
         }
+        if method == "connect.thread_models" {
+            let uid = args["thread"].as_str().ok_or("Missing thread")?;
+            let current = {
+                let db = store.lock().map_err(e)?;
+                let id = sequence_core::envapi::thread::owned(&db, uid).map_err(|e| e.message)?;
+                db.thread_side(id).map_err(e)?
+            };
+            let offered = peers
+                .with_quiet(|m| Ok(m.dev.agents.iter().map(|a| a.2.clone()).collect::<Vec<_>>()))?;
+            let reg = crate::Api::list_models();
+            let providers = (reg.providers.into_iter())
+                .filter(|p| {
+                    offered.contains(&p.id) || current.as_ref().is_some_and(|c| c.agent == p.id)
+                })
+                .map(|p| super::thread_files::OwnerProvider {
+                    id: p.id,
+                    name: p.name,
+                    source: p.source,
+                    models: p.models,
+                })
+                .collect();
+            self.check(peers, from)?;
+            return serde_json::to_value(super::thread_files::OwnerModels {
+                providers,
+                effort_labels: reg.effort_labels,
+                current,
+            })
+            .map_err(e);
+        }
         let attachments = self.state.lock().map_err(e)?.attachments.clone();
         if let Some(read) = super::thread_files::answer(store, attachments.as_deref(), method, args)
         {
