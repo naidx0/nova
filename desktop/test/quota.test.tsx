@@ -51,6 +51,16 @@ test("the rail draws only rings and describes each reporting plan without openin
     assert.doesNotMatch(last.html, /\b0% left|stroke-dasharray="0 100"/);
     assert.match(rail([meter("Studio", used)]).html, /Session &lt;1% left/);
   }
+  // A tighter session must not replace a live weekly reading.
+  for (const id of ["weekly", "weekly:all_models", undefined]) {
+    const weekly = { ...window(24, "weekly"), id, label: id ? "All models" : "WEEKLY" };
+    const plans = rail([{ ...meter("Studio", 92), weekly }, meter("Work", 45)]);
+    assert.deepEqual([...plans.html.matchAll(/stroke-dasharray="([\d.]+) 100"/g)].map(m => m[1]), ["76", "55"]);
+    assert.match(plans.html, /Usage Lowest: 55% left across 2 plans/);
+    assert.match(plans.html, /Session 8% left/);
+    assert.match(rail([{ ...meter("Studio", 92), weekly: { ...weekly, resets_at: Date.now() - 1 } }]).html,
+      /stroke-dasharray="8 100"/);
+  }
   const many = rail(Array.from({ length: 12 }, (_, i) => meter(String(i), i === 11 ? 100 : i)));
   assert.equal(many.visible, "");
   assert.match(many.html, /aria-label="Usage Lowest: 0% left across 12 plans/);

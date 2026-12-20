@@ -729,15 +729,14 @@ test("the effort slider hands its pointer to the drag, with the level it starts 
     assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
 });
 
-test("the rail's usage is a ring per plan showing its lowest remaining quota", () => {
+test("the rail's usage is a ring per plan showing weekly quota before session quota", () => {
   const limits = [
-    { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
+    { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 95 }, { label: "Weekly", used_pct: 62 }] },
     { account_id: "two", provider: "codex", windows: [{ label: "Session", used_pct: 84 }] },
     { account_id: "three", provider: "antigravity", windows: [{ label: "Daily", used_pct: 12.5 }] },
   ];
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
   assert.doesNotMatch(rail, /class="meter"/);
-  // The rail now uses rings. Each arc still shows what is left of the tightest window.
   assert.doesNotMatch(rail, /railBar/);
   assert.match(rail, /class="railRings"[^>]*aria-hidden="true"/);
   assert.deepEqual([...rail.matchAll(/stroke-dasharray="([\d.]+) 100"/g)].map(m => m[1]), ["38", "16", "88"]);
@@ -776,13 +775,12 @@ test("the rail popover details every account, including those beyond the three r
   sections.forEach((section, i) => {
     const provider = limits[i].provider.split("@")[0];
     assert.ok(rail.includes("Studio " + i));
-    assert.ok(section.includes('class="usageInk" data-provider="' + provider + '"'));
+    assert.doesNotMatch(section, /usageInk|<time|Updated |(?:Above|Behind|On) pace|>Resets in /);
     assert.match(section, new RegExp(provider + "[^]*Studio " + i + "[^]*Pro", "i"));
-    assert.match(section, /<time[^>]*>Updated /);
     assert.equal(section.match(/role="meter"/g)?.length, 2);
-    assert.match(section, /Session[^]*16% left[^]*>Above pace<[^]*>Resets in 2h 0m</);
-    assert.match(section, /Weekly[^]*80% left[^]*>Resets in 2d 0h</);
-    assert.equal(section.match(/Resets in 2d 0h<\/small>/g)?.length, 1);
+    assert.equal(section.split('class="quotaBar" data-provider="' + provider + '"').length - 1, 2);
+    assert.match(section, /Weekly[^]*80% left[^]*>2d 0h<[^]*Session[^]*16% left[^]*>2h 0m</);
+    assert.equal(section.match(/>2d 0h<\/small>/g)?.length, 1);
   });
   assert.match(card, /Open Usage/);
 });
