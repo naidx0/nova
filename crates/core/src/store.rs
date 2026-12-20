@@ -3855,6 +3855,17 @@ impl Store {
         }
         Ok(true)
     }
+    pub(crate) fn publish_thread_agent(&self, thread_id: i64, agent: &str) -> Result<()> {
+        // A synced reply routes by the thread row. Publish the provider only once
+        // its session takes the message, using the existing thread-change trigger.
+        self.conn.execute(
+            "UPDATE threads SET agent=?2 WHERE id=?1 AND agent<>?2 AND kind='chat'
+             AND parent_id IS NULL AND imported IS NULL
+             AND NOT EXISTS (SELECT 1 FROM sync_thread_owner WHERE id=?1)",
+            params![thread_id, agent],
+        )?;
+        Ok(())
+    }
     /// Turn a thread into another kind ("Make this a project"). `false` when there is no such thread.
     pub fn set_thread_kind(&self, id: i64, kind: &str) -> Result<bool> {
         kind_ok(kind)?;

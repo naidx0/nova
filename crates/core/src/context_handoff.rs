@@ -656,15 +656,7 @@ impl Store {
             &ledger_key(thread_id),
             &crate::json_to_string(&ledger).unwrap_or_default(),
         )?;
-        // A synced reply routes by the thread row. Publish the provider only once
-        // its session takes the message, using the existing thread-change trigger.
-        self.conn.execute(
-            "UPDATE threads SET agent=?2 WHERE id=?1 AND agent<>?2 AND kind='chat'
-             AND parent_id IS NULL AND imported IS NULL
-             AND NOT EXISTS (SELECT 1 FROM sync_thread_owner WHERE id=?1)",
-            rusqlite::params![thread_id, side.agent],
-        )?;
-        Ok(())
+        self.publish_thread_agent(thread_id, &side.agent)
     }
 
     /// Failover moved the turn that began at the person's message `user_msg` from `from` to `to`, which finished it: `to`

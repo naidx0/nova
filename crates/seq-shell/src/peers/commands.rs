@@ -1759,34 +1759,29 @@ pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, mut req: Ru
     let here = peers.with_quiet(|m| {
         Ok((m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)).then(|| m.device_name()))
     });
-    if req.envelope.as_ref().is_some_and(|env| {
-        matches!(
-            env.route,
-            seq_peer::PilotRoute::DelegateMachine { .. } | seq_peer::PilotRoute::Machine
-        )
-    }) {
-        if let Err(why) = super::runner::resolve_delegate(live, &mut plan) {
-            let _ = peers.with(|m| {
-                m.fail_run(&req.chat_id, &req.run, &why, now_ms());
-                Ok(())
-            });
-            return;
+    let resolved = match req.envelope.as_ref().map(|env| &env.route) {
+        Some(seq_peer::PilotRoute::DelegateMachine { .. }) => {
+            super::runner::resolve_delegate(live, &mut plan)
         }
-    } else if let (None, Ok(Some(here)), Some(model)) = (
-        req.continuation(),
-        here,
-        req.prompt.settings.model.as_deref(),
-    ) {
-        match super::runner::sent_model(&here, &plan.provider, model) {
-            Ok(id) => plan.model = Some(id),
-            Err(why) => {
-                let _ = peers.with(|m| {
-                    m.fail_run(&req.chat_id, &req.run, &why, now_ms());
-                    Ok(())
-                });
-                return;
+        Some(seq_peer::PilotRoute::Machine) => super::runner::resolve_machine(live, &mut plan),
+        _ => match (
+            req.continuation(),
+            here,
+            req.prompt.settings.model.as_deref(),
+        ) {
+            (None, Ok(Some(here)), Some(model)) => {
+                super::runner::sent_model(&here, &plan.provider, model)
+                    .map(|id| plan.model = Some(id))
             }
-        }
+            _ => Ok(()),
+        },
+    };
+    if let Err(why) = resolved {
+        let _ = peers.with(|m| {
+            m.fail_run(&req.chat_id, &req.run, &why, now_ms());
+            Ok(())
+        });
+        return;
     }
     let live = live.clone();
     crate::rt::spawn(async move {
