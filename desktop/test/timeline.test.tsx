@@ -231,3 +231,17 @@ test("the hours beside now leave room for now's own label", () => {
   assert.ok(!html.includes(hour(20)), "27 minutes after now would touch now's label");
   assert.ok(html.includes('class="tlNowLabel"'));
 });
+
+test("the drift runs on a theme token, never a raw duration", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/pages_v2.css", import.meta.url), "utf8");
+  const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const drift = css.match(/animation:\s*tlDrift\s+([^;]+);/);
+  assert.ok(drift, "the timeline's drift animation is declared");
+  const timing = drift[1];
+  assert.doesNotMatch(timing, /\d+(\.\d+)?m?s\b/, "no raw duration, fallback included: " + timing);
+  const token = timing.match(/var\((--[a-z0-9-]+)\)/)?.[1];
+  assert.ok(token, "the duration is a var(): " + timing);
+  const root = theme.slice(theme.indexOf(":root {"), theme.indexOf("}", theme.indexOf(":root {")));
+  assert.match(root, new RegExp("\\n\\s*" + token + ":\\s*\\d"), token + " is a :root token in theme.css");
+});
