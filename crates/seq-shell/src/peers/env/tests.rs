@@ -353,6 +353,41 @@ fn shell_of(uid: &str, seq: u64) -> ShellItem {
     }
 }
 
+#[test]
+fn optional_shell_push_does_not_negotiate_ping_support() {
+    let pc = pc("Laptop", &MemNetwork::new());
+    let key = KeyId([9; 32]);
+    for (item, supports_ping) in [
+        (json!({"capabilities":["future"]}), false),
+        (json!({}), true),
+    ] {
+        let mut view = Viewing::default();
+        let sh = view.shells.entry(key).or_default();
+        sh.w.watch = Some(1);
+        go(&mut sh.w, WatchEvent::Answered { at: 0 });
+        let due = sh.w.keep.unwrap();
+        go(&mut sh.w, WatchEvent::Probe { at: due });
+        assert!(sh.w.ping.is_some());
+        note(
+            &mut Hosting::default(),
+            &mut view,
+            &mut Endpoint::new(),
+            &mut Nowhere,
+            &pc.store,
+            None,
+            &pc.peers,
+            Note::Pushed { id: 1, item },
+            due + 1,
+        );
+        let w = &mut view.shells.get_mut(&key).unwrap().w;
+        let at = w.keep.unwrap();
+        go(w, WatchEvent::Probe { at });
+        go(w, WatchEvent::Probe { at: at + PING_MS });
+        assert_eq!(w.watch.is_none(), supports_ping);
+        assert_eq!(w.up, !supports_ping);
+    }
+}
+
 /// An answer to a shell watch this computer cannot read keeps the view it had, which is not trusted, says so, and is
 /// let go and asked again; it is never an empty shell. Control: one it can read replaces the view and is trusted.
 #[test]
