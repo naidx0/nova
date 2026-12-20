@@ -17,6 +17,19 @@ const marks = { script: "nova:script", interactive: "nova:interactive", commit: 
 const desktop = fileURLToPath(new URL("../", import.meta.url));
 const world = realpathSync(mkdtempSync(join(tmpdir(), "first-frame-")));
 const executablePath = createRequire(import.meta.url)("electron") as string;
+test("Pilot artwork ships outside the launch module", () => {
+  const assets = join(world, "assets");
+  const scripts = readdirSync(assets).filter(f => f.endsWith(".js")).map(f => readFileSync(join(assets, f), "utf8"));
+  const launch = scripts.find(js => js.includes("What should we build?"));
+  assert.ok(launch);
+  const { shapes } = JSON.parse(readFileSync(join(desktop, "src/bots.json"), "utf8"));
+  assert.ok(shapes.length);
+  for (const shape of shapes) {
+    assert.ok(scripts.some(js => js.includes(shape.d)), shape.id);
+    assert.equal(launch.includes(shape.d), false, shape.id);
+  }
+});
+
 before(async () => {
   await build({ root: desktop, build: { outDir: world, emptyOutDir: false }, logLevel: "error" });
   // Hold the actual app module, independently of the engine replies. Only the built shell can respond.

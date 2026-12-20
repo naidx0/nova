@@ -104,7 +104,11 @@ import {
   type Subagent,
   type DesktopRpc,
 } from "./api";
-import { Bot, ChannelTile, PilotModel, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster";
+import { ChannelTile, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster_base";
+// The thread also loads the Pilot artwork after the first paint. Reserve its tile for an early workspace switch.
+const loadRoster = () => import("./roster");
+const Bot = lazy(() => loadRoster().then(m => ({ default: m.Bot })));
+const PilotModel = lazy(() => loadRoster().then(m => ({ default: m.PilotModel })));
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -858,8 +862,13 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
   const space = home.spaces.find((s) => s.id === spaceId) || home.spaces[0];
   const [multi, multiplayer] = useState(false);
   const shared = thread && home.workbench.sessions?.[thread];
-  const channels = new Map(home.channels.map((c) => [c.id, c]));
-  const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
+  const channels = useMemo(() => new Map(home.channels.map((c) => [c.id, c])), [home.channels]);
+  const { rows, groupLabel, byShelf } = useMemo(() => {
+    const rows = home.workbench.threads.filter((t) => !channels.has("n" + t.id));
+    const byShelf: Thread[][] = [[], [], []];
+    for (const t of rows) byShelf[t.pinned ? 0 : t.settled ? 2 : 1].push(t);
+    return { rows, groupLabel: groupLabels(rows), byShelf };
+  }, [home.workbench.threads, channels]);
   const models = useQuery<DesktopRpc["models"][1]>("models");
   const catalog = models.data?.providers || [];
   const providers = useMemo(() => configured ? localProviders(models.data, prefs) : [], [configured, models.data, prefs]);
@@ -1765,9 +1774,8 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
         : call("restore_thread", { thread: t.id })).then(() => queries.refresh(["home", "archived_threads"], t.id)));
     });
   }
-  const groupLabel = groupLabels(rows);
   function shelf(s: string, i: number) {
-    const items = rows.filter((t) => (t.pinned ? 0 : t.settled ? 2 : 1) === i);
+    const items = byShelf[i];
     if (!items.length) return null;
     const closed = shelvesClosed.includes(s);
     const projects = new Map<string, Thread[]>();
@@ -2407,7 +2415,7 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                 {home.pilots.map((p) => (
                   <Room
                     key={p.id}
-                    face={<Bot id={p.id} />}
+                    face={<Suspense fallback={<svg className="bot" aria-hidden />}><Bot id={p.id} /></Suspense>}
                     name={p.name}
                     last={p.last}
                     quiet={activity.data?.status.find((r: Data) => r.id === p.id)?.task || p.role}
@@ -3016,15 +3024,17 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                     )}
                     <div className="grow" />
                     {pilot && (
-                      <PilotModel
-                        key={pilot.id}
-                        pilot={pilot}
-                        provider={pilotProvider}
-                        providers={pilotProviders(providers, machines, prefs.hidden)}
-                        refresh={() => refreshThread(thread)}
-                        open={popup === "Pilot model"}
-                        show={(on) => menu(on ? "Pilot model" : "")}
-                      />
+                      <Suspense fallback={null}>
+                        <PilotModel
+                          key={pilot.id}
+                          pilot={pilot}
+                          provider={pilotProvider}
+                          providers={pilotProviders(providers, machines, prefs.hidden)}
+                          refresh={() => refreshThread(thread)}
+                          open={popup === "Pilot model"}
+                          show={(on) => menu(on ? "Pilot model" : "")}
+                        />
+                      </Suspense>
                     )}
                     {coding && (!copied || choices.length > 0) && (
                       <button
