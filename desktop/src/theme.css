@@ -1574,7 +1574,6 @@ footer .footMeters:last-child {
   width: var(--fill);
   height: 1px;
   background: color-mix(in srgb, var(--t2) 90%, var(--quota, var(--u1)));
-  opacity: 0.48;
   transition: width var(--t-panel) var(--soft);
 }
 .gaugePace,

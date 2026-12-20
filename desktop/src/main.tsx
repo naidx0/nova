@@ -3240,6 +3240,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               open: tab => { showHistory(undefined); openSettings(tab); },
             } : undefined}
             addProvider={needsProvider && (historySheet === "scan" || historySheet === "first") ? () => openSettings("Add provider") : undefined}
+            connectComputer={historySheet === "setup" || (!providers.length && (historySheet === "scan" || historySheet === "first"))
+              ? () => openSettings("Connect computer") : undefined}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
             backgroundFailure={message => {
               showHistory(undefined);

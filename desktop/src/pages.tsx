@@ -5241,7 +5241,8 @@ export function Settings({
   start?: string;
 }) {
   const [destination, set] = useState(start);
-  const tab = destination === "Add provider" ? "Providers" : destination;
+  const joining = destination === "Connect computer";
+  const tab = joining ? "Computers & Mesh" : destination === "Add provider" ? "Providers" : destination;
   const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
@@ -5482,7 +5483,7 @@ export function Settings({
           {tab === "Providers" && (
             <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
-          {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} />}
+          {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} joining={joining} />}
           {tab === "Pilots" && (
             <>
               <h3>Workspace Pilots</h3>
@@ -5849,12 +5850,12 @@ export function FirstComputer({ chosen = false }: { chosen?: boolean }) {
     </div>;
 }
 
-// No server here and none found: the person says which computer this is. Neither is pressed for them: a later
-// computer that deploys again only makes Cloudflare refuse the name, and a first one has nothing to find.
-export function TwoDoors({ busy, connect, fail, error }: {
+// Only a direct request to connect an existing workspace starts on the link form.
+export function TwoDoors({ busy, connect, fail, error, joining }: {
+  joining?: boolean;
   busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
-  const [door, choose] = useState<"first" | "other">();
+  const [door, choose] = useState<"first" | "other">(joining ? "other" : undefined);
   return <>
     <div className="connectChoices" role="group" aria-label="Which computer is this">
       <button type="button" className="sq" aria-pressed={door === "first"} onClick={() => choose("first")}>
@@ -5985,7 +5986,8 @@ export function SetupStep({ check }: { check: () => Promise<unknown> }) {
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
 // `other`: the pairing door Settings adds to Other ways to connect.
-export function SignIn({ failed = false, server, auth, readError, reload = () => {}, other }: {
+export function SignIn({ failed = false, server, auth, readError, reload = () => {}, other, joining }: {
+  joining?: boolean;
   failed?: boolean; server?: ConnectServer; auth?: ConnectAuth["auth"]; readError?: string; reload?: () => void;
   other?: React.ReactNode;
 }) {
@@ -6193,7 +6195,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         yes={<><GitHub />Sign in with GitHub</>} dismiss={() => pass(found)}
         use={() => void useOffered({ host: found })} />
-      : unset ? <TwoDoors busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : unset ? <TwoDoors joining={joining} busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
       : !server || auth === undefined ? <p>Checking sign-in…</p>
       : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
@@ -6284,7 +6286,8 @@ function WorkFolder() {
 }
 
 // `pairing`: Settings' pairing-code door, kept under Other ways to connect.
-export function ConnectPanel({ machines, active, pairing }: {
+export function ConnectPanel({ machines, active, pairing, joining }: {
+  joining?: boolean;
   machines: Data[]; active?: (run: Data) => React.ReactNode; pairing?: React.ReactNode;
 }) {
   const link = useContext(ConnectContext)!;
@@ -6315,7 +6318,7 @@ export function ConnectPanel({ machines, active, pairing }: {
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : WAITING_ALLOW}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
-    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data} other={pairing}
+    </div> : link.status || link.error ? <SignIn joining={joining} failed={!link.status} server={server.data} other={pairing}
       readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
     {(link.status?.signed_in || !(link.status || link.error)) &&

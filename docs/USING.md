@@ -9,7 +9,10 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 ## First run and adding a provider
 
 Nova opens on **New thread**. Choose **Add provider** to connect your first provider without importing projects,
-or **Skip** to set up later in **Settings > Providers**. Use **Add provider** there for each additional provider.
+or **Skip** to set up later in **Settings > Providers**. If you already use Nova elsewhere, choose
+**Connect computer**. On the other computer use **Add a device** and **Copy link**, then paste the link
+here. You can reply to a hosted thread without adding its provider on this computer.
+Use **Settings > Providers > Add provider** for each additional provider.
 
 To revisit setup, choose **Settings > General > Run setup again**. Choose **Manage providers** (or **Add provider**
 if you have none) or **Review permissions** to open **Approvals**. **Skip** or **Esc** returns to General.
