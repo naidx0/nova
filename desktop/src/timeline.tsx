@@ -299,7 +299,7 @@ export function Timeline({ lanes, now, hours, zoom, toggle, open }: {
           ))}
         </div>
         <div className="tlAxis" aria-hidden>
-          {ticksOf(start, end, hours).filter((t) => Math.abs(x(t) - x(now)) > 0.06).map((t) => (
+          {ticksOf(start, end, hours).filter((t) => Math.abs(x(t) - x(now)) > 0.08).map((t) => (
             <span key={t} style={{ "--x": x(t) } as React.CSSProperties}>{clock(t)}</span>
           ))}
           <span className="tlNowLabel" style={{ "--x": x(now) } as React.CSSProperties}>{clock(now)}</span>

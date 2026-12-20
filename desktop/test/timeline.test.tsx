@@ -222,3 +222,12 @@ test("Control opens on one summary line and a timeline, then lists that lead wit
   assert.match(running, /<b class="block truncate">Tidy docs<\/b><small class="tlWhere muted"><span>Waiting<\/span>/);
   assert.doesNotMatch(running, /Old work/);
 });
+
+test("the hours beside now leave room for now's own label", () => {
+  const at = new Date(2026, 11, 20, 19, 33).getTime();
+  const html = renderToStaticMarkup(<tl.Timeline lanes={[]} now={at} hours={6} zoom={() => {}} toggle={() => {}} open={() => {}} />);
+  const hour = (h: number) => ">" + tl.clock(new Date(2026, 11, 20, h).getTime()) + "<";
+  assert.ok(html.includes(hour(19)), "33 minutes before now has room");
+  assert.ok(!html.includes(hour(20)), "27 minutes after now would touch now's label");
+  assert.ok(html.includes('class="tlNowLabel"'));
+});
