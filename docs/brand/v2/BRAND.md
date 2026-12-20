@@ -706,17 +706,6 @@ Designs approved from prototypes, not yet in the app. Each was rated, refined ag
 tokens and surfaces. Build it to these rules; when it ships, give its parts blueprint rows above and take its entry out
 of this section. The brand book's To build chapter shows each one.
 
-### A lighter Overview
-
-- Keep today's order and cards; make them lighter. No card for the live line: it is already in the chat.
-- One plain sentence at the top sums up the thread when the panel has room, and hides when it does not.
-- Environment holds what changed: the branch row with its counts opens Changes, then up to three files with theirs,
-  then Review all.
-- Output: what the run keeps running and what it printed (a server, a preview, a long command), with its last line,
-  matters more than a list of files.
-- Agents stays the list of sessions running.
-- Plan usage shows only the plan this thread's model draws on, never every plan; no match shows nothing.
-
 ### Agent plan in a run (a pitch for the streaming work)
 
 - The engine already carries an agent's plan as one whole-list `plan` event (`docs/CORE-API.md`): Claude Code's
@@ -727,19 +716,6 @@ of this section. The brand book's To build chapter shows each one.
 - A done item is a check in `--t3`, the one in hand `--t1` with a half circle, the rest open circles. It holds still.
 - The rest of a run stays as the streaming work draws it. A violet line under a finished run for a pull request to
   review is welcome but not required.
-
-### Dither material
-
-- One grain: the effort track's soft round dots on an even grid, in one ink. It measures what is read live; it never
-  decorates.
-- Two pitches: 4 px, and 6 px for display. 3 px only where the grain is dense, as in a fill.
-- The amount fills it: to half, dots light in Bayer order; past half they grow, meet and close.
-- From the mark to solid: at 0% the grain draws the orbital aperture; at 100% it is one solid fill with no dots.
-- One ink: `--t1` while running, `--t3` once finished. Usage bars keep their provider's colour as a solid fill, never
-  as grain.
-- The ripple runs only while work runs: 24 px bands every 3.2 s ease each dot, as on the effort track; no dot switches
-  on or off. Done closes the dots into solid over `--t-fold` on `--soft`, then holds still.
-- Beside words, never behind them, and never on a Pilot. With reduced motion it holds a still frame.
 
 ### Later: a swarm view
 
