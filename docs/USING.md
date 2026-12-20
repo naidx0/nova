@@ -233,6 +233,10 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 - On any note: **Pin**, move it between Personal and a workspace, or **Forget** it (with Undo).
 - **New note** adds one of your own.
 - Each Pilot's memory access is **Reads and adds**, **Reads only** or **Off**.
+- Project and chat notes are scoped to that project or conversation. Personal preferences can follow you between workspaces.
+- A connected memory source can search for relevant notes when enabled for the agent or Pilot. Its optional
+  **Also save** setting sends new personal notes only. Notes from other people, workspaces, projects and chats
+  stay out of that export, as do expired notes and notes marked local only.
 
 ## Your computers and your friends
 
