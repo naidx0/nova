@@ -2793,7 +2793,6 @@ mod tests {
         node.shared
             .deliver(from, &encode("other", b"nobody listens"));
         node.shared.deliver(from, &[200, b'c']);
-        node.shared.deliver(from, &[]);
         let got: Vec<Received> = std::iter::from_fn(|| ch.try_recv())
             .filter(|r| matches!(r, Received::Frame { .. }))
             .collect();
@@ -2805,6 +2804,9 @@ mod tests {
             }]
         );
         assert_eq!(node.stats().dropped_in, 2, "{:?}", node.stats());
+        // A sequenced frame can also carry an empty, invalid channel frame.
+        node.shared.deliver(from, &[]);
+        assert_eq!(node.stats().dropped_in, 3);
         // Too large for any transport: refused before it is queued.
         assert_eq!(
             ch.send(&Route::Peer(from), vec![0; MAX_SEALED_BYTES + 1]),
@@ -3408,11 +3410,20 @@ mod tests {
         let second = encode("room", b"second");
         let first = queue_frames(&a, &b, &[encode("room", b"first"), second.clone()]);
         wait_for_dial(&b, "second hit the full inbox", || b.stats().dropped_in > 0);
-        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&first));
+
+        // Complete a round trip on the same connection before checking the blocked head.
+        let reverse = a.channel("reverse").unwrap();
+        queue_frames(&b, &a, &[encode("reverse", b"reply")]);
+        assert_eq!(next_frame(&reverse, b.key()), b"reply");
+        wait_for_dial(&b, "reverse ACK", || {
+            lock(&b.shared.pending).is_empty(&a.key())
+        });
+        assert_eq!(a.stats().dials, 1);
         assert_eq!(
             lock(&a.shared.pending).peek(&b.key()),
             Some(second.as_slice())
         );
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&first));
 
         // Keep the inbox full until the original stream can no longer deliver.
         a.drop_peer(&b.key());
@@ -3470,6 +3481,7 @@ mod tests {
             &a,
             &b,
             &[
+                vec![],
                 vec![1, 0xff],
                 encode("private", b"denied"),
                 encode("room", b"allowed"),
@@ -3484,7 +3496,7 @@ mod tests {
             .try_iter()
             .any(|ev| matches!(ev, Received::Frame { .. })));
         assert_eq!(b.stats().frames_in, 1);
-        assert_eq!(b.stats().dropped_in, 1);
+        assert_eq!(b.stats().dropped_in, 2);
         assert_eq!(b.stats().channel_refused, 1);
     }
 
