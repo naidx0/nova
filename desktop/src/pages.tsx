@@ -5276,8 +5276,8 @@ export function Settings({
   importProjects?: () => void;
   historyFailure?: string;
   undoImport?: (batch: string) => void;
-  // The tab it opens on: Edit profile in the profile menu opens General.
   workspaceName?: string;
+  // The tab it opens on: Edit profile in the profile menu opens General.
   start?: string;
 }) {
   const [destination, set] = useState(start);

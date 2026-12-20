@@ -1758,7 +1758,13 @@ try {
     const icons = page.getByRole("group", { name: "Pixel portrait" });
     await icons.getByRole("button", { name: "Black" }).click();
     await page.locator('.rail .me [data-portrait="black"]').waitFor();
-    await page.waitForFunction(async () => (await window.nova.call("settings")).profile.portrait === "black");
+    let saved = (await call("settings")).profile;
+    for (let i = 0; i < 30 && saved.portrait !== "black"; i++) {
+      await page.waitForTimeout(100);
+      saved = (await call("settings")).profile;
+    }
+    assert.equal(saved.portrait, "black");
+    assert.equal(saved.photo, undefined);
     await page.screenshot({ path: join(evidence, "shots", `profile-icons-${theme}.png`), animations: "disabled" });
     await icons.getByRole("button", { name: "Initial" }).click();
     await page.locator(".rail .me .initial").waitFor();
