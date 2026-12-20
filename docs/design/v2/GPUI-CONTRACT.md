@@ -33,21 +33,21 @@ Custom properties, last assignment. Light and dark are `html[data-mode=light]` a
 |---|---|---|---|---|
 | `--sans` | `'Geist', system-ui, sans-serif` (`round-18.html:12`) | same | | `typeface` UI face. Philosophy names weights 400, 500 and 600 (`PHILOSOPHY.md:72`). Round 18 also computes 450 |
 | `--mono` | `'Geist Mono', ui-monospace, monospace` (`round-18.html:12`) | same | | `nova_kit::mono` |
-| `--bg` | `#ffffff` (`round-18.html:14`) | `#141414` (`round-18.html:13`) | | `Theme::bg` light `0xffffff`, dark `0x141414` (`theme.rs:122`, `theme.rs:204`) |
-| `--bg2` | `#f7f7f7` (`round-18.html:14`) | `#0e0e0e` (`round-18.html:13`) | | Light `Theme::sidebar` `0xf7f7f7` (`theme.rs:123`). Dark `Theme::sidebar` `0x0e0e0e` (`theme.rs:209`). This is the rail and list ground (`.rail`, `.list` use `--bg2`, `round-18.html:116`, `round-18.html:127`) |
-| `--s1` | `#f3f3f3` (`round-18.html:14`) | `#1f1f1f` (`round-18.html:13`) | | `Theme::fill` / `bubble`: light `0xf3f3f3`, dark `0x1f1f1f`. The V1 composer grey (dark `#242424`) is not `--s1`, and no v2 box is drawn with it |
-| `--s2` | `#eaeaea` (`round-18.html:14`) | `#262626` (`round-18.html:13`) | | Light `Theme::selected` `0xeaeaea` (`theme.rs:134`). Dark `Theme::selected` `0x262626` (`theme.rs:221`) |
-| `--s3` | `#dfdfdf` (`round-18.html:14`) | `#303030` (`round-18.html:13`) | | `Theme::fill_strong`: an off slot in a computer's meter, a quiet button pressed on a grey card |
-| `--line` | `rgba(0,0,0,.07)` (`round-18.html:14`) | `rgba(255,255,255,.07)` (`round-18.html:13`) | | `Theme::line`, the v2 hairline. The V1 hairline keeps the brand book's ink at 6% in light (`tokens.json`), so v2 draws with its own field |
-| `--line2` | `rgba(0,0,0,.13)` (`round-18.html:14`) | `rgba(255,255,255,.13)` (`round-18.html:13`) | | `Theme::line2` |
+| `--bg` | `#ffffff` (`round-18.html:14`) | `#101010` (theme.css; round 18 had `#141414`) | | `Theme::bg` light `0xffffff`, dark `0x141414` (`theme.rs:122`, `theme.rs:204`) |
+| `--bg2` | `#f7f7f7` (`round-18.html:14`) | `#0a0a0a` (theme.css; round 18 had `#0e0e0e`) | | Light `Theme::sidebar` `0xf7f7f7` (`theme.rs:123`). Dark `Theme::sidebar` `0x0e0e0e` (`theme.rs:209`). This is the rail and list ground (`.rail`, `.list` use `--bg2`, `round-18.html:116`, `round-18.html:127`) |
+| `--s1` | `#f3f3f3` (`round-18.html:14`) | `#1a1a1a` (theme.css; round 18 had `#1f1f1f`) | | `Theme::fill` / `bubble`: light `0xf3f3f3`, dark `0x1f1f1f`. The V1 composer grey (dark `#242424`) is not `--s1`, and no v2 box is drawn with it |
+| `--s2` | `#eaeaea` (`round-18.html:14`) | `#222222` (theme.css; round 18 had `#262626`) | | Light `Theme::selected` `0xeaeaea` (`theme.rs:134`). Dark `Theme::selected` `0x262626` (`theme.rs:221`) |
+| `--s3` | `#dfdfdf` (`round-18.html:14`) | `#2c2c2c` (theme.css; round 18 had `#303030`) | | `Theme::fill_strong`: an off slot in a computer's meter, a quiet button pressed on a grey card |
+| `--line` | `rgba(0,0,0,.07)` (`round-18.html:14`) | `rgba(255,255,255,.08)` (theme.css; round 18 had `rgba(255,255,255,.07)`) | | `Theme::line`, the v2 hairline. The V1 hairline keeps the brand book's ink at 6% in light (`tokens.json`), so v2 draws with its own field |
+| `--line2` | `rgba(0,0,0,.13)` (`round-18.html:14`) | `rgba(255,255,255,.14)` (theme.css; round 18 had `rgba(255,255,255,.13)`) | | `Theme::line2` |
 | `--t1` | `#141414` (`round-18.html:14`) | `#f5f5f5` (`round-18.html:13`) | | `Theme::text1` (`theme.rs:160`, `theme.rs:247`) |
-| `--t2` | `#525252` (`round-18.html:14`) | `#b0b0b0` (`round-18.html:13`) | | `Theme::text2` (`theme.rs:161`, `theme.rs:248`) |
-| `--t3` | `#6e6e6e` (`round-18.html:14`) | `#878787` (`round-18.html:13`) | | `Theme::text3` (`theme.rs:162`, `theme.rs:249`) |
+| `--t2` | `#474747` (theme.css; round 18 had `#525252`) | `#bdbdbd` (theme.css; round 18 had `#b0b0b0`) | | `Theme::text2` (`theme.rs:161`, `theme.rs:248`) |
+| `--t3` | `#5e5e5e` (theme.css; round 18 had `#6e6e6e`) | `#999999` (theme.css; round 18 had `#878787`) | | `Theme::text3` (`theme.rs:162`, `theme.rs:249`) |
 | `--sky` | `#6e56cf` (`round-18.html:2476`) | `#a594ff` (`round-18.html:2475`) | | Same numbers as `--plan` / `Theme::plan`. Not `Theme::primary` (`#0b63bd` / `#7cc4ff`, `theme.rs:167`, `theme.rs:253`) |
 | `--skyw` | `rgba(110,86,207,.09)` (`round-18.html:2476`) | `rgba(165,148,255,.13)` (`round-18.html:2475`) | | `Theme::needs_wash` |
-| `--onsky` | `#ffffff` (`round-18.html:2476`) | `#0e0e0e` (`round-18.html:2475`) | | `Theme::on_plan`. The rail count and a call to act write with it |
-| `--sel` | `#ececec` (`round-18.html:2476`) | `#242424` (`round-18.html:2475`) | | `Theme::row_selected`: the open file of a pull request (`.pv18-f`). The thread list's open row computes a clear ground in Chromium (a later rule wins over `round-18.html:2493`), so the scene draws none and tells it apart by ink |
-| `--hov` | `#f3f3f3` (`round-18.html:2476`) | `#1b1b1b` (`round-18.html:2475`) | | `Theme::row_hover`. The V1 hover is `#1f1f1f` in dark, so v2 rows hover with their own field |
+| `--onsky` | `#ffffff` (`round-18.html:2476`) | `#0a0a0a` (theme.css; round 18 had `#0e0e0e`) | | `Theme::on_plan`. The rail count and a call to act write with it |
+| `--sel` | `#ececec` (`round-18.html:2476`) | `#1f1f1f` (theme.css; round 18 had `#242424`) | | `Theme::row_selected`: the open file of a pull request (`.pv18-f`). The thread list's open row computes a clear ground in Chromium (a later rule wins over `round-18.html:2493`), so the scene draws none and tells it apart by ink |
+| `--hov` | `#f3f3f3` (`round-18.html:2476`) | `#161616` (theme.css; round 18 had `#1b1b1b`) | | `Theme::row_hover`. The V1 hover is `#1f1f1f` in dark, so v2 rows hover with their own field |
 | `--live` | `rgba(20,20,20,.03)` (`round-18.html:2476`) | `rgba(245,245,245,.035)` (`round-18.html:2475`) | | `Theme::row_live`. Held for the value only: Chromium computes a clear ground for a working row of the list, so no v2 scene draws it |
 | `--plan` | `#6e56cf` (`round-18.html:488`) | `#a594ff` (`round-18.html:489`) | | `Theme::plan` (`theme.rs:175`, `theme.rs:261`) |
 | `--planw` | `rgba(110,86,207,.10)` (`round-18.html:1581`) | `rgba(165,148,255,.15)` (`round-18.html:1580`) | | `Theme::plan_wash` |
@@ -65,7 +65,7 @@ Custom properties, last assignment. Light and dark are `html[data-mode=light]` a
 | `--u0` | `#c2603f` (`round-18.html:14`) | `#d97757` (`round-18.html:13`) | | `Theme::usage_0`, the first series of a usage bar |
 | `--u1` | `#6e6e6e` (`round-18.html:14`) | `#8e8e93` (`round-18.html:13`) | | `Theme::usage_1` |
 | `--u2` | `#27408f` (`round-18.html:14`) | `#6f86d9` (`round-18.html:13`) | | `Theme::usage_2` |
-| `--card18` | `#f9f9f9` (`round-18.html:3234`) | `#1a1a1a` (`round-18.html:3233`) | | `Theme::card_fill`. A v2 card is filled; the V1 card stays a hairline with no fill |
+| `--card18` | `#f9f9f9` (`round-18.html:3234`) | `#151515` (theme.css; round 18 had `#1a1a1a`) | | `Theme::card_fill`. A v2 card is filled; the V1 card stays a hairline with no fill |
 | `--thumb18` | `#ffffff` (`round-18.html:3234`) | `#f5f5f5` (`round-18.html:3233`) | | `Theme::effort_thumb`. The V1 slider thumb (`#2e2e2e` in dark) stays |
 | `--shadow` | `0 12px 40px rgba(0,0,0,.12)` (`round-18.html:14`) | `0 12px 40px rgba(0,0,0,.5)` (`round-18.html:13`) | 12 and 40 are on grid | `Theme::float_shadow`, drawn by `shadow_float()` as the 12 by 40 drop |
 | `--shadow` ring | `0 0 0 1px rgba(0,0,0,.08)` (`round-18.html:14`) | `0 0 0 1px rgba(255,255,255,.08)` (`round-18.html:13`) | | `Theme::float_ring`, the sheet's 1 px border |
