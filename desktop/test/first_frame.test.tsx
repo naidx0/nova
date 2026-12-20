@@ -1520,7 +1520,7 @@ test("a new remote thread waits for the selected host's work folder without a lo
 });
 
 for (const theme of ["light", "dark"]) test("a synced reply leaves the model to its owner in " + theme, async t => {
-  const { app, page, box, commit } = await open(t, theme);
+  const { app, page, box, commit } = await open(t, "light");
   await page.setViewportSize({ width: 1150, height: 800 });
   await commit();
   await app.evaluate(() => {
@@ -1531,6 +1531,13 @@ for (const theme of ["light", "dark"]) test("a synced reply leaves the model to 
       agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" }]);
   });
   await page.locator(".threadLink").getByText("Trace", { exact: true }).click();
+  // The harness reserves a dark launch for the update-resume test.
+  if (theme === "dark") {
+    await page.getByTitle("Account", { exact: true }).click();
+    await page.locator(".profileMenu").getByRole("button", { name: "Dark", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  }
   await box.fill("first");
   const send = page.locator(".composer .send");
   await page.waitForTimeout(500);
