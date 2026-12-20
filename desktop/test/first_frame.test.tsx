@@ -1309,6 +1309,20 @@ async function remoteComposer(t: TestContext, fresh = false, git = false) {
   return { ...view, model, target };
 }
 
+test("a pinned thread reads the successful model after its child finishes", async t => {
+  const view = await remoteComposer(t);
+  const { app, page, model } = view;
+  await page.locator(".threadLink").getByText("Remote", { exact: true }).click();
+  await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
+  await app.evaluate(() => {
+    (globalThis as any).machineModels.birch.current = { agent: "claude", model: "three", effort: "high" };
+  });
+  await deliver(view, [{ topic: "peers://device_done", payload: {
+    thread_id: 9, task_id: "child", peer_key: "birch", ok: true,
+  } }]);
+  await model.filter({ hasText: "Three" }).waitFor({ timeout: 3000 });
+});
+
 test("one project uses the selected computer's matching checkout even with a slow peer and a fork", async t => {
   const { app, page, box, target } = await remoteComposer(t, false, true);
   const setup = page.getByRole("group", { name: "Where it runs" });
