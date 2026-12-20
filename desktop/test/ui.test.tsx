@@ -538,6 +538,53 @@ test("the model list shows each provider's plan left once, in its heading, and n
   assert.match(css, /\.planLeft:is\(\.is-ahead, \.is-out\) \.planLeftFigure \{\n\s*color: var\(--warn\);/);
 });
 
+test("a Run on row says whether the computer is online, what runs there now and how much of its memory is in use", () => {
+  const now = new Date(2026, 11, 20, 18, 0).getTime();
+  const caps = (total: number, free: number) => ({ os: "linux", ram_total_mb: total, ram_free_mb: free });
+  const row = (machine: any, more: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(<picker.ComputerRow label={machine.name} machine={machine} now={now} {...more} />);
+  const work = { thread_id: "t1", title: "Review PR #482", status: "Working", pilot: null };
+  const birch = row({ name: "Birch", online: true, capabilities: caps(16384, 9830), running: [work] }, { live: true });
+  assert.match(birch, /<small class="truncate"><span class="computerLine"><span class="computerState online">Online<\/span>/);
+  // What runs there: a live Ring and the thread's title.
+  assert.match(birch, /<span class="computerRun"><span class="spin spn-ring"[^]*?<span class="truncate">Review PR #482<\/span><\/span>/);
+  // Its memory: the reading over a neutral bar, never a provider's colour.
+  assert.match(birch, /<span class="computerMemory" title="Memory in use"><span>6\.4 of 16 GB<\/span><span class="memoryBar" style="--fill:0\.4"><i><\/i><\/span><\/span>/);
+  assert.doesNotMatch(birch, /data-provider|disabled/);
+  // A Ring moves only where the menu lets it: past three live ones, and for a run not working, it rests.
+  assert.match(row({ name: "Birch", online: true, running: [work] }), /<span class="spin rest"/);
+  assert.match(row({ name: "Birch", online: true, running: [{ ...work, status: "Waiting" }] }, { live: true }), /<span class="spin rest"/);
+  // A second run reads as a count beside the first.
+  assert.match(row({ name: "Birch", online: true, running: [work, { ...work, title: "Docs" }] }), />Review PR #482<\/span><span>\+1<\/span>/);
+  // Past 85% in use the reading and its bar turn amber.
+  const busy = row({ name: "Build box", online: true, capabilities: caps(65536, 5734), running: [] });
+  assert.match(busy, /<span class="computerMemory" title="Memory in use, nearly full" data-warn="true"><span>58\.4 of 64 GB<\/span>/);
+  assert.match(busy, /<span>Nothing running<\/span>/);
+  // A computer that never sent its total, or sent no card, shows no bar: never a guessed reading. Not knowing what
+  // runs there says nothing about it.
+  for (const capabilities of [{ os: "linux", ram_free_mb: 2048 }, { os: "linux", ram_total_mb: 16384, ram_free_mb: 0 }, null]) {
+    const older = row({ name: "Elm", online: true, capabilities });
+    assert.doesNotMatch(older, /computerMemory|memoryBar|Nothing running/);
+    assert.match(older, />Online<\/span><\/span><\/small>/);
+  }
+  // Offline: still listed, dimmed by being disabled, cannot be chosen, and no stale memory reading.
+  const pine = row({ name: "Pine", online: false, seen_at: now - 3 * 3600000, capabilities: caps(32768, 30000) });
+  assert.match(pine, /<button type="button" class="item" aria-label="Pine" disabled=""/);
+  assert.match(pine, /<span class="computerState">Offline since 3:00 PM<\/span><\/span>/);
+  assert.doesNotMatch(pine, /Online|computerMemory|Nothing running/);
+  // A row that must say which checkout, or why it cannot be chosen, says that in place of its state.
+  const path = row({ name: "Birch", online: true, capabilities: caps(16384, 9830), running: [work] }, { hint: "D:/Work/checkout" });
+  assert.match(path, /<small class="truncate">D:\/Work\/checkout<\/small>/);
+  assert.doesNotMatch(path, /computerLine/);
+  assert.match(path, /6\.4 of 16 GB/);
+  assert.match(rule(".computerState.online"), /color: var\(--add-text\);/);
+  assert.match(rule(".memoryBar"), /height: 4px;/);
+  assert.match(rule(".memoryBar > i"), /background: var\(--t2\);/);
+  assert.match(rule(".computerMemory[data-warn] .memoryBar > i"), /background: var\(--warn\);/);
+  // The chosen row's check takes its place at the end, so the other rows keep that room and the bars line up.
+  assert.match(rule(".computers .item:not([data-current]) > .computerMemory"), /margin-right: 24px;/);
+});
+
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
   const slider = renderToStaticMarkup(<picker.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
   assert.match(slider, /role="radiogroup" aria-label="Effort"/);

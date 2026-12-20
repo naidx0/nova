@@ -322,6 +322,7 @@ export function Item({
   hint,
   current,
   tone,
+  aside,
   ...rest
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: React.ComponentType;
@@ -329,6 +330,8 @@ export function Item({
   hint?: React.ReactNode;
   current?: boolean;
   tone?: "danger";
+  // A reading at the row's end, before the check.
+  aside?: React.ReactNode;
 }) {
   return (
     <button
@@ -343,6 +346,7 @@ export function Item({
         <span className="truncate">{label}</span>
         {hint && <small className="truncate">{hint}</small>}
       </span>
+      {aside}
       {current && <Check className="itemCheck" />}
     </button>
   );
