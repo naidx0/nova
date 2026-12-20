@@ -400,6 +400,21 @@ Never recolour it with an accent, stretch it or add effects.
   with 28 px rows inside. Docked it sits on the canvas; as a drawer it is a floating panel that slides in by transform.
 - Don't: dividers between sections, a second level of cards, colour pills around monochrome server and command icons.
 
+### Code review
+
+- The Review tool opens on a brief: one flat card of 28 px rows (scope, checks, the Reviewer Pilot and its model, the
+  time it may take, and that it changes nothing), then one solid Start review.
+- The change is a map: a tile per changed file, grouped by folder, as wide as its changed lines on one scale, its added
+  share over its removed share in `--add-text` and `--del-text` tints. The project's mark shows once, beside the branch.
+- Grain is progress, on the app's dot grid (`--dots`, `--cell`): faint dots not read, the effort track's ripple in the
+  Reviewer's colour while it reads, a solid tint once read, slid in by transform. Pressing a tile shows that file's
+  findings; it is a button, so the keyboard reaches it.
+- Severity is a word in its colour, never a chip: Must fix `--del-text`, Worth a look `--warn`, Note `--t3`, and its
+  mark on the map the same. Findings are flat `--s1` cards, `--s2` on hover; a fixed or dismissed one drops to the
+  panel's ground.
+- Done is one sentence and one solid action; a fix shows as steps over the same map; a stop keeps every finding, says
+  why and offers Retry. Nothing on the panel moves while it waits for the person.
+
 ### Artifact launchers and panes
 
 - What a turn made opens from a launcher under the reply: a split pill at least 40 px tall, its kind's glyph (16 px,

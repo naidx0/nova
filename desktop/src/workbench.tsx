@@ -60,6 +60,7 @@ import {
 import { Figure, contextPercent, PlanBreakdown } from "./quota";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
+import type { ReviewProject } from "./review_panel";
 import { Host, Message, LongList, VIRTUAL_AFTER, traceGroups, duration, glyphs, browserUrl, notice, noticeGap, type Span } from "./message";
 import { osNotice } from "./notice";
 import { fileKind } from "./file_kind";
@@ -900,6 +901,7 @@ export function Workbench({
   traces,
   children,
   error,
+  project,
 }: {
   scope: Data;
   working: boolean;
@@ -916,6 +918,8 @@ export function Workbench({
   traces: Data[];
   children?: React.ReactNode;
   error?: string;
+  // The thread's project and branch, for the Review tool's map.
+  project?: ReviewProject;
 }) {
   const { tool, name } = panel;
   const artifact = panel.html != null || panel.markdown != null || tool === "Preview";
@@ -1031,7 +1035,7 @@ export function Workbench({
       case "Review":
         return reviewable ? (
           <Suspense fallback={<small>Opening review...</small>}>
-            <ReviewPanel working={working} thread={scope.thread} open={open} prefs={prefs} />
+            <ReviewPanel working={working} thread={scope.thread} open={open} prefs={prefs} changes={changes} project={project} />
           </Suspense>
         ) : (
           <p>Open a thread on this computer to review its changes.</p>

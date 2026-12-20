@@ -926,6 +926,13 @@ try {
   await review.getByRole("checkbox", { name: "Choose The workspace name is fixed to Studio" }).check();
   await review.getByRole("button", { name: "Fix selected (2)" }).waitFor();
   await snap("review");
+  // The map is the change: pressing a file's tile shows only that file's findings, pressing it again all of them.
+  const tile = review.locator('.mapTile[aria-label^="navigation.ts  "]');
+  await tile.click();
+  assert.equal(await review.locator(".finding").count(), 2);
+  await snap("review-file");
+  await tile.click();
+  assert.equal(await review.locator(".finding").count(), 3);
   const answered = await page.locator(".transcript article").count();
   await review.getByRole("button", { name: "Fix selected (2)" }).click();
   await review.locator(".finding[data-status=fixing]").nth(1).waitFor();

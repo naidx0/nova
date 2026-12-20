@@ -230,6 +230,10 @@ function appearance(id: string, mark?: Data) {
   return { shape, colour: mark?.colour == null ? (n >>> 4) % 3 : mark.colour % colours.length };
 }
 
+// The class of the colour a Pilot's mark is drawn in (theme.css .color0 to .color9, which also set --pilot), for what
+// else wears it.
+export const pilotColour = (id: string) => "color" + appearance(id, marks.get(id)).colour;
+
 export function PilotLook({ id, mark, change }: { id: string; mark?: Data; change: (mark: Data) => void }) {
   const { shape, colour } = appearance(id, mark);
   const base = mark || { family: "lines", lines: 3, angle: 0, seed: seed(id), colour, bot: { preset: shape.id } };
