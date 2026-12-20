@@ -145,10 +145,10 @@ test("a sidebar row whose computer is not online says offline; an online one and
   // A local thread, or a fleet not read yet, marks nothing.
   assert.equal(ownerOffline(fleet, null, true), false);
   assert.equal(ownerOffline([], "pine", false), false);
-  // The row draws the word alone, never the computer's name; the open synced row names its repository.
+  // The row draws the word beside the computer's name; the open synced row names its repository.
   const main = source("src/main.tsx");
   assert.match(main, /const offline = ownerOffline\(machines, t\.machine_key, fleetRead\);/);
-  assert.match(main, /\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
+  assert.match(main, /\{offline && <span className="ownerOffline">offline<\/span>\}/);
   assert.doesNotMatch(main, /Folder unavailable/);
 });
 

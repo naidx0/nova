@@ -729,7 +729,7 @@ test("the effort slider hands its pointer to the drag, with the level it starts 
     assert.match(rule(selector), /\n\s*will-change: transform;/, selector);
 });
 
-test("the rail's usage is a solid bar per plan, filled on the compositor, never the footer's tiny waffle", () => {
+test("the rail's usage is a ring per plan showing its lowest remaining quota", () => {
   const limits = [
     { account_id: "one", provider: "claude", windows: [{ label: "Session", used_pct: 0 }, { label: "Weekly", used_pct: 62 }] },
     { account_id: "two", provider: "codex", windows: [{ label: "Session", used_pct: 84 }] },
@@ -737,14 +737,18 @@ test("the rail's usage is a solid bar per plan, filled on the compositor, never 
   ];
   const rail = renderToStaticMarkup(<Quota limits={limits} open={none} />);
   assert.doesNotMatch(rail, /class="meter"/);
-  // Changed expectation: each bar fills to what is left of its plan's tightest window, as every plan meter does.
-  assert.deepEqual([...rail.matchAll(/class="railBar" style="--v:([\d.]+)"/g)].map((m) => m[1]), ["0.38", "0.16", "0.88"]);
+  // The rail now uses rings. Each arc still shows what is left of the tightest window.
+  assert.doesNotMatch(rail, /railBar/);
+  assert.match(rail, /class="railRings"[^>]*aria-hidden="true"/);
+  assert.deepEqual([...rail.matchAll(/stroke-dasharray="([\d.]+) 100"/g)].map(m => m[1]), ["38", "16", "88"]);
+  assert.deepEqual([...rail.matchAll(/pathLength="100"[^>]*r="(\d+)"/g)].map(m => m[1]), ["16", "11", "6"]);
   const one = renderToStaticMarkup(<Quota limits={limits.slice(1, 2)} open={none} />);
-  assert.match(one, /class="railBar" style="--v:0.16"[^>]*data-high="true"/, "a plan nearly out is marked");
-  assert.match(one, /16%[^]*<small class="railLeft">left<\/small>/, "one plan says what is left under its bar");
-  const bar = rule(".rail .railBar");
-  assert.ok(px(bar, "height") >= 4 && px(bar, "width") >= 24, bar);
-  assert.match(rule(".rail .railBar > i"), /transform: scaleX\(var\(--v\)\)/);
+  assert.match(one, /data-high="true"[^]*stroke-dasharray="16 100"/, "a plan nearly out is marked");
+  assert.match(one, /16%[^]*<small class="railLeft">left<\/small>/, "one plan says what is left under its ring");
+  assert.match(rule(".rail .railRings"), /width: calc\(2 \* var\(--space-16\)\)/);
+  assert.match(rule(".railRings circle"), /stroke: var\(--s3\)/);
+  assert.match(rule(".railRings [stroke-dasharray]"), /stroke: var\(--t2\)/);
+  assert.match(rule(".railRings [data-high] [stroke-dasharray]"), /stroke: var\(--warn\)/);
 });
 
 test("on macOS the traffic lights sit in a strip of their own above the rail, left of the sidebar's title", () => {
@@ -1943,25 +1947,18 @@ test("sidebar threads keep their agent's mark and the composer model button show
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  // The agent's mark closes the row's bottom line, pinned right under the time. The row draws no computer and no
-  // folder: a thread on another computer wears a quiet ring instead, and its computer is read out, not drawn.
+  // Restore the visible computer from v0.3.8, keeping folder clutter and the later hosted outline out.
   const body = source.slice(source.indexOf("function row(t: Thread & Data)"));
   const row = body.slice(0, body.indexOf("\n    return (\n      <section"));
   assert.ok(row.includes('className="threadRow"'), "the row's source");
-  for (const clutter of ["<FolderOpen", "<OwnerIcon", "OwnerName", "title={folder}", "machineIcon("])
+  for (const clutter of ["<FolderOpen", "title={folder}", "data-hosted"])
     assert.ok(!row.includes(clutter), "the sidebar row draws no " + clutter);
-  assert.match(row, /data-hosted=\{hosted \|\| undefined\}/);
-  assert.match(row, /const hosted = !!\(t\.machine_key \|\| t\.copy\);/);
-  assert.match(row, /\{hosted && <span className="sr-only">\{"On " \+ \(t\.machine_name \|\| "another computer"\)/);
-  const bottom = row.match(/<span className="rowMeta">\s*(\{hosted && offline[^]*?)<\/span>\s*<\/button>/)?.[1];
-  assert.ok(bottom, "the row's bottom line");
-  assert.match(bottom, /^\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
+  assert.doesNotMatch(css, /\.threadRow\[data-hosted\]/);
+  const bottom = row.match(/<span className="rowMeta">\s*(<OwnerIcon[^]*?)<\/span>\s*<\/button>/)?.[1];
+  assert.ok(bottom, "the row's bottom line starts with its computer");
+  assert.match(bottom, /<OwnerIcon \/>\s*<span className="truncate">\{[^}]*t\.machine_name/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
   assert.equal(bottom.match(/<Glyph/g)?.length, 1);
-  // The ring is static and sits inside the row's own edge, so running and needs-you keep their own motion and violet.
-  const ring = rule(".threadRow[data-hosted]");
-  assert.match(ring, /\n\s*box-shadow: inset 0 0 0 var\(--hairline\) var\(--line2\);/);
-  assert.doesNotMatch(ring, /animation|transition|--plan|--sky/);
   const mark = rule(".rowMeta .glyph");
   assert.match(mark, /\n\s*margin-left: auto;/);
   assert.match(mark, /\n\s*flex: none;/);
