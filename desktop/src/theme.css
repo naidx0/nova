@@ -147,6 +147,8 @@
   --effort-start: var(--mark-rose);
   --effort-mid: var(--mark-violet);
   --effort-end: var(--mark-indigo);
+  /* The colour of the Pilot that runs something (a Pilot's .color0 to .color9 set it): neutral ink where none does. */
+  --pilot: var(--t2);
   /* The grain's grid: one small round dot every three cells, a cell a whole number of device pixels (main.tsx
      ditherCell), so the grid is even at any scale. */
   --cell: 1px;
@@ -1086,16 +1088,19 @@ details:not([open]) > .projectGroup svg:last-child {
 .Failed {
   color: var(--del-text);
 }
-.bot.color0 { color: var(--mark-azure); }
-.bot.color1 { color: var(--add-text); }
-.bot.color2 { color: var(--mark-ember); }
-.bot.color3 { color: var(--mark-amber); }
-.bot.color4 { color: var(--mark-rose); }
-.bot.color5 { color: var(--mark-cyan); }
-.bot.color6 { color: var(--mark-moss); }
-.bot.color7 { color: var(--mark-slate); }
-.bot.color8 { color: var(--u2); }
-.bot.color9 { color: var(--mark-jade); }
+/* A Pilot's colour, by its class: its mark is drawn in it, and what the Pilot runs can wear it through --pilot (the
+   Review tool's ripple, live Ring and shimmer band). */
+.color0 { --pilot: var(--mark-azure); }
+.color1 { --pilot: var(--add-text); }
+.color2 { --pilot: var(--mark-ember); }
+.color3 { --pilot: var(--mark-amber); }
+.color4 { --pilot: var(--mark-rose); }
+.color5 { --pilot: var(--mark-cyan); }
+.color6 { --pilot: var(--mark-moss); }
+.color7 { --pilot: var(--mark-slate); }
+.color8 { --pilot: var(--u2); }
+.color9 { --pilot: var(--mark-jade); }
+.bot[class*="color"] { color: var(--pilot); }
 header,
 .sidebar > .line {
   -webkit-app-region: drag;

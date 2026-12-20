@@ -1,23 +1,51 @@
-/* The Review tool (review_panel.tsx): the reviewer and its findings, P1 first. Tokens only, so light and dark follow
-   theme.css. Severity reads by colour and by its word: P1 red, P2 orange, P3 quiet. Rows are spaced, never ruled. */
+/* The Review tool (review_panel.tsx): a brief, the change as a map of its files, then the findings, Must fix first.
+   Tokens only, so light and dark follow theme.css. --pilot is the working Pilot's colour (theme.css .color0 to
+   .color9): the map's ripple, the live Ring and the shimmer's band wear it, while running itself is shown by motion.
+   Severity is a word in its colour: Must fix --del-text, Worth a look --warn, Note --t3, its marks the same (--c).
+   Violet stays for what needs the person. Rows and cards are spaced, never ruled. */
 .review {
+  --addT: color-mix(in srgb, var(--add-text) 26%, transparent);
+  --delT: color-mix(in srgb, var(--del-text) 26%, transparent);
+  --ghost: 0.34;
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: var(--space-8);
   min-height: 0;
 }
-.reviewHead,
-.reviewBar,
-.reviewState,
-.reviewFoot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
+/* Bright inks on a dark ground read louder, so the tints and the unread grain step back there. */
+:root[data-theme="dark"] .review {
+  --addT: color-mix(in srgb, var(--add-text) 24%, transparent);
+  --delT: color-mix(in srgb, var(--del-text) 24%, transparent);
+  --ghost: 0.24;
+}
+/* A fix runs as the thread's own turn, which the chat draws in neutral ink. */
+.review[data-phase="fixing"] {
+  --pilot: var(--t2);
+}
+.review .mono {
+  font-family: var(--mono);
+}
+.review svg.bot {
+  flex: none;
+  width: var(--mark-size);
+  height: var(--mark-size);
+}
+.review [data-sev="P1"] {
+  --c: var(--del-text);
+}
+.review [data-sev="P2"] {
+  --c: var(--warn);
+}
+.review [data-sev="P3"] {
+  --c: var(--t3);
 }
 .reviewHead {
-  min-height: 32px;
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 32px;
 }
 .reviewHead > b {
   font-weight: 550;
@@ -27,33 +55,32 @@
   font-size: var(--f12);
   font-variant-numeric: tabular-nums;
 }
-.reviewBar .model {
-  min-height: 32px;
-  max-width: none;
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
+.reviewWord {
+  font-size: var(--f12);
+  font-weight: 500;
+  color: var(--t2);
 }
-.reviewBar .model svg {
-  margin-left: auto;
+.reviewWord[data-state="failed"] {
+  color: var(--del-text);
 }
-.reviewScope,
+.reviewBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding-bottom: var(--space-16);
+}
+.reviewBody > * {
+  flex: none;
+}
+.reviewNote,
 .reviewEmpty {
   margin: 0;
   font-size: var(--f12);
+  line-height: 1.5;
   color: var(--t3);
 }
 .reviewEmpty {
   color: var(--t2);
-  line-height: 1.5;
-}
-.reviewState {
-  min-height: 32px;
-  font-size: var(--f12);
-  color: var(--t2);
-}
-.reviewState .sq {
-  margin-left: auto;
 }
 .reviewError {
   margin: 0;
@@ -64,37 +91,445 @@
   font-size: var(--f12);
   line-height: 1.5;
 }
-.reviewClean {
+
+/* The brief: one flat card, its facts in 28 px rows, one solid Start review. */
+.reviewBrief {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  border-radius: var(--r-xs);
+  background: var(--s1);
+}
+.briefLead {
   display: flex;
   align-items: center;
-  gap: var(--space-6);
+  gap: var(--space-12);
+}
+.briefLead b {
+  display: block;
+  font-size: var(--f14);
+  font-weight: 550;
+  color: var(--t1);
+}
+.briefLead p {
   margin: 0;
   font-size: var(--f12);
   color: var(--t2);
 }
-.reviewClean svg {
+.briefFacts {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  margin: 0;
+  font-size: var(--f13);
+  color: var(--t1);
+}
+.briefFacts dt {
+  font-size: var(--f12);
+  line-height: 28px;
+  color: var(--t3);
+}
+.briefFacts dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+}
+.briefFacts dd > .mono {
+  font-size: var(--f12);
+}
+.briefNum {
+  flex: none;
+  margin-left: auto;
+  font: var(--f12) var(--mono);
+  color: var(--t2);
+}
+.briefOn {
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.briefActs {
+  display: flex;
+  gap: var(--space-8);
+}
+/* The reviewer's model is a pill on whatever ground it sits: the brief's card or the panel. */
+.review .model {
+  min-width: 0;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 0 var(--space-8) 0 var(--space-12);
+  background: var(--bg);
+  box-shadow: inset 0 0 0 var(--hairline) var(--line2);
+  font-size: var(--f12);
+}
+.review .model:not(:disabled):hover,
+.review .model[aria-expanded="true"] {
+  background: var(--s2);
+}
+
+/* Reading: who reads, and the one live line in its colour. */
+.reviewState {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 44px;
+}
+.reviewState > .sq {
+  flex: none;
+}
+.runText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.runWho {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  min-width: 0;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.runWho b {
+  font-size: var(--f13);
+  font-weight: 500;
+  color: var(--t1);
+}
+.runWho .mono {
+  font-size: var(--f11);
+}
+.liveLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  min-height: 20px;
+  font-size: var(--f13);
+  color: var(--t2);
+}
+.liveLine > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.liveLine .spin {
+  color: var(--pilot);
+}
+.liveLine > svg {
+  flex: none;
   width: var(--icon-sm);
   height: var(--icon-sm);
   color: var(--add-text);
 }
-.sev {
+@media (prefers-reduced-motion: no-preference) {
+  .liveLine .shimmer {
+    background-image: linear-gradient(110deg, var(--ebb) 30%, color-mix(in srgb, var(--pilot) 85%, var(--t1)) 50%, var(--ebb) 70%);
+  }
+}
+
+/* Done and stopped: one sentence, a line on what it read, then the actions. */
+.reviewVerdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+}
+.reviewVerdict > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.reviewSay {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 550;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  color: var(--t1);
+}
+.reviewClean {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.reviewClean svg {
   flex: none;
-  border-radius: var(--r-xs);
-  padding: 1px var(--space-6);
-  font: 500 var(--f11) / 1.5 var(--mono);
-  font-variant-numeric: tabular-nums;
+  width: 18px;
+  height: 18px;
+  color: var(--add-text);
+}
+div.reviewBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+/* Fixing: the findings sent, as 28 px steps over the same map. */
+.reviewFixing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.reviewSteps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reviewSteps li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-height: 28px;
+  font-size: var(--f13);
   color: var(--t2);
+}
+.reviewSteps .findingPlace {
+  flex: none;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--f11);
+  color: var(--t3);
+}
+.stepMark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3.5px;
+  border-radius: 1px;
+  background: var(--c);
+}
+
+/* The map: the diff's shape. A folder's tiles sit together under its path; each tile is as wide as its changed lines,
+   one scale for the whole change (--n of --total lines over --rows rows of the map's width, cqw). */
+.reviewMapBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.mapHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  min-height: 20px;
+  font-size: var(--f12);
+}
+.mapProject {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.mapProject b {
+  font-weight: 500;
+  color: var(--t1);
+}
+.mapProject .mono {
+  font-size: var(--f11);
+  color: var(--t3);
+}
+.mapHead .reviewScope,
+.mapCap {
+  margin-left: auto;
+  color: var(--t3);
+}
+.reviewMap {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-10) var(--space-16);
+}
+.mapDir {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 100%;
+}
+/* The path takes the folder's width and never widens it; its counts drop to a hidden line when they do not fit. */
+.dirLabel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--space-8);
+  height: 16px;
+  overflow: hidden;
+  contain: inline-size;
+  font-size: var(--f11);
+  line-height: 16px;
+  color: var(--t3);
+}
+.dirName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dirNum {
+  flex: none;
+  white-space: nowrap;
+}
+.mapTiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) 3px;
+}
+.mapTile {
+  position: relative;
+  flex: none;
+  container-type: inline-size;
+  width: clamp(14px, calc(var(--n) / var(--total) * var(--rows) * 88cqw), 100cqw);
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+}
+.mapTile:not(:disabled):hover {
+  background: none;
+}
+.mapTile[aria-pressed="true"] {
+  background: none;
+}
+.tileFace {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: var(--s1);
+  overflow: hidden;
 }
-/* Each tinted chip leans its ink toward full ink, so it reads at AA through its own tint on --s1. */
-.sev[data-sev="P1"] {
-  color: color-mix(in srgb, var(--del-text) 85%, var(--t1));
-  background: var(--badw);
+/* Not read yet: faint dots of the diff's two inks, its added share over its removed share, on the app's grain. */
+.tileFace::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--add-text) calc(var(--a) * 100%), var(--del-text) 0);
+  opacity: var(--ghost);
+  mask-image: var(--dots);
+  mask-size: calc(3 * var(--cell)) calc(3 * var(--cell));
+  transition: opacity var(--t-sheet) var(--soft);
 }
-.sev[data-sev="P2"] {
-  color: color-mix(in srgb, var(--warn) 80%, var(--t1));
-  background: color-mix(in srgb, var(--warn) 10%, transparent);
+/* Read: the solid tint slides in from the tile's start by transform, never by width. */
+.tileRead {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--addT) calc(var(--a) * 100%), var(--delT) 0);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--t-sheet) var(--soft);
 }
+.mapTile[data-grain="read"] .tileRead {
+  transform: none;
+}
+.mapTile[data-grain="read"] .tileFace::before,
+.mapTile[data-grain="reading"] .tileFace::before {
+  opacity: 0;
+}
+/* Reading: the effort track's ripple (theme.css --ripple) rolls through the same dots in the working Pilot's colour. */
+.mapTile[data-grain="reading"] .tileFace::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-radial-gradient(circle at -10% 320%, color-mix(in srgb, var(--pilot) 90%, transparent) var(--ripple), color-mix(in srgb, var(--pilot) 50%, transparent) calc(var(--ripple) + 6px), color-mix(in srgb, var(--pilot) 18%, transparent) calc(var(--ripple) + 12px), color-mix(in srgb, var(--pilot) 50%, transparent) calc(var(--ripple) + 18px), color-mix(in srgb, var(--pilot) 90%, transparent) calc(var(--ripple) + 24px));
+  mask-image: var(--dots);
+  mask-size: calc(3 * var(--cell)) calc(3 * var(--cell));
+  animation: ripple 3.2s linear infinite;
+}
+:root[data-motion="low"] .mapTile[data-grain="reading"] .tileFace::after {
+  animation-timing-function: steps(64);
+}
+.tileName {
+  position: absolute;
+  top: var(--space-4);
+  left: 7px;
+  max-width: calc(100% - 13px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--f11);
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--t2);
+  pointer-events: none;
+}
+.mapTile[data-grain="read"] .tileName {
+  color: var(--t1);
+}
+.mapTile[data-grain="reading"] .tileName {
+  font-weight: 500;
+  color: var(--t1);
+}
+@container (max-width: 40px) {
+  .tileName {
+    display: none;
+  }
+}
+/* A finding left in the file: a mark on the tile's lower edge in its severity's colour, ringed in the page so it
+   reads over either tint. */
+.tileMark {
+  position: absolute;
+  bottom: -3px;
+  left: calc(6px + var(--i) * 10px);
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--c);
+  outline: 2px solid var(--bg);
+}
+/* Under the pointer, the file a finding points at, and the file being shown: an edge over the tile, never a fill. */
+.mapTile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: box-shadow var(--t-hover) var(--easeout);
+}
+.mapTile:not(:disabled):hover::after {
+  box-shadow: inset 0 0 0 var(--hairline) var(--line2);
+}
+.mapTile[data-hot]::after {
+  box-shadow: inset 0 0 0 var(--hairline) var(--t2);
+}
+.mapTile[aria-pressed="true"]::after {
+  box-shadow: inset 0 0 0 1.5px var(--t1);
+}
+.mapMore {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.reviewFilter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 32px;
+  font-size: var(--f12);
+  color: var(--t3);
+}
+.reviewFilter .mono {
+  color: var(--t1);
+}
+.reviewFilter .sq {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Findings: flat --s1 cards, --s2 on hover. Severity and place on one line, a 500 title, one line of why, the fix in
+   --t3. A fixed or dismissed finding drops to the panel's ground. */
 .findings {
   display: flex;
   flex-direction: column;
@@ -107,18 +542,39 @@
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: start;
-  gap: var(--space-8);
-  padding: var(--space-10) var(--space-8);
+  column-gap: var(--space-8);
+  padding: var(--space-8) var(--space-8) var(--space-10);
   border-radius: var(--r-xs);
   background: var(--s1);
+  transition: background-color var(--t-hover) var(--easeout);
 }
+.finding:hover {
+  background: var(--s2);
+}
+/* The first line's parts share an 18 px line, so a place that wraps leaves severity and status on its first line. */
 .finding > input {
   margin: 2px 0 0;
 }
-.finding > .sev {
-  margin-top: 1px;
+.sev {
+  flex: none;
+  font-size: var(--f12);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+/* Severity is a word in its own ink on the card, no chip under it: Must fix, Worth a look, Note. */
+.sev[data-sev="P1"] {
+  color: var(--del-text);
+}
+/* --warn alone falls just short of AA on the hovered card in light, so it leans a little toward full ink. */
+.sev[data-sev="P2"] {
+  color: color-mix(in srgb, var(--warn) 90%, var(--t1));
+}
+.sev[data-sev="P3"] {
+  color: var(--t3);
 }
 .findingText {
+  grid-column: 2 / -1;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -138,7 +594,7 @@
   color: var(--t3);
 }
 .findingFix > b {
-  font-weight: 550;
+  font-weight: 500;
   color: var(--t2);
 }
 /* Choosing a finding is a plain selection: the neutral ink of Fix selected, never the browser's blue. */
@@ -146,27 +602,31 @@
   accent-color: var(--t1);
 }
 .findingPlace {
+  min-width: 0;
   overflow-wrap: anywhere;
-  align-self: flex-start;
-  font: 400 var(--f12) / 1.5 var(--mono);
-  color: var(--t2);
+  justify-self: start;
+  font: 400 var(--f11) / 18px var(--mono);
+  color: var(--t3);
 }
 button.findingPlace {
   min-height: 0;
   padding: 0;
   border: 0;
   background: none;
+  text-align: left;
   text-decoration: underline;
   text-decoration-color: var(--line2);
   text-underline-offset: 2px;
 }
-button.findingPlace:hover {
+button.findingPlace:not(:disabled):hover {
+  background: none;
   color: var(--t1);
   text-decoration-color: currentColor;
 }
 .findingStatus {
   flex: none;
-  font-size: var(--f11);
+  font-size: var(--f12);
+  line-height: 18px;
   color: var(--t3);
 }
 /* A sent fix needs nothing of the person, so it stays neutral: violet is only for what does. */
@@ -180,8 +640,16 @@ button.findingPlace:hover {
 .finding[data-status="dismissed"] {
   background: transparent;
 }
+.finding[data-status="fixed"]:hover,
+.finding[data-status="dismissed"]:hover {
+  background: var(--s1);
+}
 .finding[data-status="fixed"] .findingText > b,
 .finding[data-status="dismissed"] .findingText > b {
+  color: var(--t2);
+}
+.finding[data-status="fixed"] .sev,
+.finding[data-status="dismissed"] .sev {
   color: var(--t3);
 }
 .findingsDone {
@@ -191,7 +659,10 @@ button.findingPlace:hover {
   color: var(--t3);
 }
 .reviewFoot {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: var(--space-8);
   padding-top: var(--space-8);
 }
 .selectAll {

@@ -294,6 +294,14 @@ A Pilot is drawn as a geometric silhouette with two eyes, on a 100 by 100 grid, 
 - **Moods move the eyes and body**, not the colour: idle, working (reading, writing, searching, handing off), waiting
   (a small cue at the top right) and a short happy hop when work finishes.
 - People are never drawn as Pilots: a person keeps their own avatar.
+- **What a Pilot runs can wear its colour.** Its colour class also sets `--pilot`, so the motion that says it runs (the
+  Review tool's ripple, live Ring and shimmer band) is in the colour of who runs it. Running is still shown by motion,
+  never by a colour alone, and violet stays for a person needed.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| A Pilot's colour, for what it runs | `.color0` | `--pilot: var(--mark-azure)` |
+| Its mark, drawn in it | `.bot[class*="color"]` | `color: var(--pilot)` |
 
 ## The mark
 
@@ -391,6 +399,21 @@ Never recolour it with an accent, stretch it or add effects.
 - The Overview (Environment, Changed, Agents, Context, Plan Usage) is a column of translucent flat cards, 12 px apart,
   with 28 px rows inside. Docked it sits on the canvas; as a drawer it is a floating panel that slides in by transform.
 - Don't: dividers between sections, a second level of cards, colour pills around monochrome server and command icons.
+
+### Code review
+
+- The Review tool opens on a brief: one flat card of 28 px rows (scope, checks, the Reviewer Pilot and its model, the
+  time it may take, and that it changes nothing), then one solid Start review.
+- The change is a map: a tile per changed file, grouped by folder, as wide as its changed lines on one scale, its added
+  share over its removed share in `--add-text` and `--del-text` tints. The project's mark shows once, beside the branch.
+- Grain is progress, on the app's dot grid (`--dots`, `--cell`): faint dots not read, the effort track's ripple in the
+  Reviewer's colour while it reads, a solid tint once read, slid in by transform. Pressing a tile shows that file's
+  findings; it is a button, so the keyboard reaches it.
+- Severity is a word in its colour, never a chip: Must fix `--del-text`, Worth a look `--warn`, Note `--t3`, and its
+  mark on the map the same. Findings are flat `--s1` cards, `--s2` on hover; a fixed or dismissed one drops to the
+  panel's ground.
+- Done is one sentence and one solid action; a fix shows as steps over the same map; a stop keeps every finding, says
+  why and offers Retry. Nothing on the panel moves while it waits for the person.
 
 ### Artifact launchers and panes
 
