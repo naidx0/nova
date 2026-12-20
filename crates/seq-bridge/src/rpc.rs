@@ -729,6 +729,7 @@ pub fn dispatch(
             Value::Null
         }
         "machines" => views::machines(api)?,
+        "runs" => json!(api.v2_runs_snapshot()?),
         "prs" => {
             if p["refresh"] == true {
                 api.v2_github_forget();

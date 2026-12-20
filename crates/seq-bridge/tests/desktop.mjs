@@ -444,6 +444,7 @@ test(
     await assert.rejects(call("settings.save", { patch: { hidden: "pi" } }));
     assert.ok(Array.isArray((await call("usage")).meters));
     assert.equal((await call("prs")).folders, 0);
+    assert.ok(Array.isArray((await call("runs")).runs));
     assert.equal(await call("branch", { project }), null);
     for (const method of [
       "artifacts",

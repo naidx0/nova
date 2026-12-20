@@ -40,6 +40,7 @@ import {
   Reset,
   Avatar,
   FolderOpen,
+  ProjectMark,
 } from "./icons";
 import { isPhoto, isPortrait, type Profile } from "./profile";
 import {
@@ -84,6 +85,7 @@ import {
   type JobState,
   type MemorySnapshot,
   type RemoteJob,
+  type Run,
 } from "./api";
 import { ModelEffortMenu, ModelPicker } from "./picker";
 import { shortCount } from "./message";
@@ -114,7 +116,8 @@ import {
 import { ProviderLogo, ServiceLogo } from "./connectors_logos";
 import { SelectPill } from "./select_pill";
 import { Item, Menu, currentMode, pointOf, under, useFloating, type Modes, type Point } from "./menu";
-import { asTokens, asUsd, DailyBars, Figure, PlanWindow, reportsLimit, windowsOf, type Format } from "./quota";
+import { asTokens, asUsd, DailyBars, Figure, lowestLeft, PlanWindow, reportsLimit, windowsOf, type Format } from "./quota";
+import { itemsOf, lanesOf, lasted, Timeline, useMinute, windowOf, type Project } from "./timeline";
 import "./pages_v2.css";
 import previewFrame from "./preview_frame.json";
 export { ThreadActions as default } from "./limit_card";
@@ -171,13 +174,23 @@ function Control({
   activity,
   go,
   refresh,
+  rev,
+  usage,
+  projectOf,
   menuOn,
   moreFor,
-}: Pick<PageProps, "home" | "machines" | "jobs" | "activity" | "go" | "refresh"> & {
+}: Pick<PageProps, "home" | "machines" | "jobs" | "activity" | "go" | "refresh" | "rev" | "usage" | "projectOf"> & {
   menuOn: (target: Target) => { onContextMenu: React.MouseEventHandler };
   moreFor: (target: Target, name: string) => React.ReactNode;
 }) {
-  const [filter, set] = useState("All");
+  const now = useMinute();
+  const [hours, zoom] = useState(6);
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const toggle = (key: string) => setOpen((was) => {
+    const next = new Set(was);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
   const threads = home.workbench.threads;
   const pending = new Set(home.pending.map((q) => String(q.item.thread_id)));
   const state = (t: Data) =>
@@ -186,13 +199,10 @@ function Control({
       : t.status === "Working" || t.status === "Waiting"
         ? "Running"
         : t.status;
-  const choices = ["Needs you", "Running", "Failed"];
   const working = (activity?.status || []).filter((s: Data) => !QUIET.includes(s.state));
   const channels = new Map(home.channels.map(c => [c.id.slice(1), c]));
-  const matches = (t: Data) => filter === "All" || state(t) === filter;
-  const filtered = threads.filter(t => !channels.has(t.id) && matches(t));
+  const coding: Data[] = threads.filter(t => !channels.has(t.id));
   const byId = new Map(threads.map(t => [t.id, t]));
-  const visible = [...channels].filter(([id]) => matches(byId.get(id) || {}));
   const tone = (name: string) =>
     name === "Failed"
       ? "red"
@@ -201,81 +211,112 @@ function Control({
         : name === "Done"
           ? "green"
           : "";
+  const project = (t: Data) => projectOf?.(t) || {
+    key: t.repo || t.workspace || "", name: t.workspace || "No project", mark: { pattern: "ring", tone: "--mark-slate" },
+  };
+  // The runs station is read again whenever a thread starts, ends or comes to need the person.
+  const moved = coding.map((t) => t.id + ":" + t.status).join();
+  const shift = useRef({ moved, n: 0 });
+  if (shift.current.moved !== moved) shift.current = { moved, n: shift.current.n + 1 };
+  const runs = useQuery<{ runs: Run[] }>("runs", {}, rev + shift.current.n);
+  const routines = useQuery<Data>("routines", {}, rev);
+  const prs = useQuery<Data>("prs", {}, rev);
+  const items = itemsOf({ threads: coding, runs: runs.data?.runs, routines: routines.data?.rows, pending, now, projectOf: project });
+  const order = [...new Set(coding.map((t) => project(t).key))];
+  const { start, end } = windowOf(now, hours);
+  const lanes = lanesOf({ items, machines, order, start, end, open });
+  const machineName = (t: Data) => machines.find((m) => t.machine_key ? m.key === t.machine_key : m.this)?.name
+    || t.machine_name || "This computer";
+  const running = items.filter((i) => i.state === "Running");
+  const needs = new Set([...pending, ...threads.filter((t) => state(t) === "Needs you").map((t) => t.id)]).size;
+  const scheduled = (routines.data?.rows || []).filter((r: Data) =>
+    r.routine?.enabled !== false && r.next_at > now && r.next_at <= now + 24 * 3600_000).length;
+  const left = lowestLeft(usage?.meters || usage?.limits || []);
   return (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-        {[...choices, "Machines online"].map((name, i) => {
-          const count =
-            i === 3
-              ? machines.filter((m) => m.online).length
-              : i === 0
-                ? new Set([
-                    ...pending,
-                    ...threads
-                      .filter((t) => state(t) === name)
-                      .map((t) => t.id),
-                  ]).size
-                : threads.filter((t) => state(t) === name).length;
-          return (
-            <button
-              key={name}
-              className="flex-col items-start! gap-1! p-4! rounded-(--r-card)! bg-[var(--card18)] border border-[var(--line)]"
-              onClick={() => (i === 3 ? go("Machines") : set(name))}
-            >
-              <strong
-                className={
-                  "text-2xl font-semibold tracking-tight " +
-                  (count ? tone(name) : "")
-                }
-              >
-                {count}
-                {i === 3 && (
-                  <small className="muted text-sm"> of {machines.length}</small>
-                )}
-              </strong>
-              {name}
-            </button>
-          );
-        })}
-      </div>
-      <div className="line">
-        <h2>Needs you</h2>
-        <Badge>
-          {home.pending.length}{" "}
-          {home.pending.length === 1 ? "request" : "requests"}
-        </Badge>
-      </div>
-      <section className="group">
-        {!home.pending.length && (
-          <div className="line">
-            <span className="muted">
-              <Check className="green" />
-              Nothing waiting for you.
-            </span>
-          </div>
+      <div className="tlSum" role="group" aria-label="Summary">
+        <span><i className="tlSwatch" data-s="running" />{running.length ? <><b>{running.length}</b> running</> : "Nothing running"}</span>
+        <span className={needs ? "needs" : undefined}><Shield />{needs ? <><b>{needs}</b> needs you</> : "Nothing needs you"}</span>
+        {routines.data && <span><i className="tlSwatch" data-s="scheduled" /><b>{scheduled}</b> scheduled</span>}
+        {Array.isArray(prs.data?.prs) && (
+          <button type="button" onClick={() => go("PRs")}><GitPullRequest /><b>{prs.data.prs.length}</b> PRs open</button>
         )}
-        {home.pending.map(({ item: q, vendor }) => (
-          <div key={q.id} className="approvalRow">
-            <button
-              className="wide text-left"
-              disabled={!q.thread_id}
-              onClick={() => go("Thread", String(q.thread_id))}
-            >
-              <Shield className="text-(color:--plan)" />
-              <span className="min-w-0 grow">
-                <b className="block truncate">{q.label || q.tool}</b>
-                <small className="block truncate muted">
-                  {threads.find((t) => t.id === String(q.thread_id))?.title}
-                </small>
-              </span>
-              Review <ChevronRight />
-            </button>
-            {!vendor && q.thread_id != null && (
-              <Decide thread={String(q.thread_id)} id={q.id} done={refresh} />
+        {left && (
+          <button type="button" onClick={() => go("Usage")}>
+            <span className="quotaBar" data-provider={left.provider} style={{ "--fill": left.left / 100 } as React.CSSProperties}><i /></span>
+            Plan <b>{left.text}%</b> left
+          </button>
+        )}
+      </div>
+      <Timeline lanes={lanes} now={now} hours={hours} zoom={zoom} toggle={toggle}
+        open={(item) => go(item.thread ? "Thread" : "Routines", item.thread)} />
+      <div className="tlLists">
+        <section aria-label="Needs you">
+          <h3>Needs you <span className={home.pending.length ? "needs" : undefined}>{home.pending.length}</span></h3>
+          <div className="group">
+            {!home.pending.length && (
+              <div className="line">
+                <span className="muted">
+                  <Check className="green" />
+                  Nothing waiting for you.
+                </span>
+              </div>
             )}
+            {home.pending.map(({ item: q, vendor }) => {
+              const t = byId.get(String(q.thread_id)) as Data | undefined;
+              return (
+                <div key={q.id} className="approvalRow">
+                  <button
+                    className="wide text-left"
+                    disabled={!q.thread_id}
+                    onClick={() => go("Thread", String(q.thread_id))}
+                  >
+                    <Shield className="text-(color:--plan)" />
+                    <span className="min-w-0 grow">
+                      <b className="block truncate">{q.label || q.tool}</b>
+                      {t && (
+                        <small className="tlWhere muted">
+                          <ProjectMark {...project(t).mark} />
+                          <span>{t.title}</span>
+                          <span>{machineName(t)}</span>
+                        </small>
+                      )}
+                    </span>
+                    Review <ChevronRight />
+                  </button>
+                  {!vendor && q.thread_id != null && (
+                    <Decide thread={String(q.thread_id)} id={q.id} done={refresh} />
+                  )}
+                </div>
+              );
+            })}
           </div>
-        ))}
-      </section>
+        </section>
+        <section aria-label="Running now">
+          <h3>Running now <span>{running.length}</span></h3>
+          <div className="group">
+            {!running.length && <div className="line"><span className="muted">Nothing running.</span></div>}
+            {running.map((i) => {
+              const t = i.thread ? byId.get(i.thread) as Data | undefined : undefined;
+              const since = i.spans.find((s) => s.state === "running")?.from;
+              return (
+                <button key={i.id} className="wide text-left tlLive" onClick={() => go(i.thread ? "Thread" : "Routines", i.thread)}>
+                  {i.pilot ? <Bot id={i.pilot} size={16} state="idle" /> : <ProjectMark {...i.project.mark} />}
+                  <span className="min-w-0 grow">
+                    <b className="block truncate">{i.title}</b>
+                    <small className="tlWhere muted">
+                      <span>{t?.status === "Waiting" ? "Waiting" : "Running"}</span>
+                      <span>{t ? machineName(t) : machines.find((m) => m.this)?.name || "This computer"}</span>
+                    </small>
+                  </span>
+                  {since && <span className="muted text-xs">{lasted(now - since)}</span>}
+                  <ChevronRight />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
       {!!working.length && (
         <>
           <h2 className="mt-5">Pilots at work</h2>
@@ -308,42 +349,8 @@ function Control({
           <RemoteJobs available={jobs.available} jobs={jobs.jobs.filter(live)} />
         </>
       )}
-      <div className="line flex-wrap mt-5">
-        <h2>Threads</h2>
-        <Segments
-          name="Thread status"
-          options={["All", ...choices, "Done"]}
-          value={filter}
-          onChange={set}
-        />
-      </div>
-      {!filtered.length && <p>No threads in this view.</p>}
-      {filtered.map((t: Data) => (
-        <button
-          key={t.id}
-          className="wide text-left controlThread"
-          onClick={() => go("Thread", t.id)}
-        >
-          {state(t) === "Running" ? <Ring /> : <Code2 />}
-          <span className="min-w-0 grow">
-            <b className="block truncate text-(color:--t1)">{t.title}</b>
-            <small className="block muted truncate">
-              {[t.workspace, t.machine_name || t.machine_transport, t.branch].filter(Boolean).join(" / ")}
-            </small>
-          </span>
-          {!!(t.diff_add || t.diff_del) && (
-            <span className="text-xs">
-              <span className="green">+{t.diff_add}</span>{" "}
-              <span className="red">−{t.diff_del}</span>
-            </span>
-          )}
-          <Stamp at={t.last_at_ms} />
-          <span className={tone(state(t))}>{state(t)}</span>
-          <ChevronRight />
-        </button>
-      ))}
-      {!!visible.length && <h2 className="channelHeading">Channels</h2>}
-      {visible.map(([id, c]) => {
+      {!!channels.size && <h2 className="channelHeading">Channels</h2>}
+      {[...channels].map(([id, c]) => {
         const t = byId.get(id) as Data | undefined;
         const ref = { channel: c.id };
         return <div className="chRow" key={id} {...menuOn(ref)}>
@@ -968,6 +975,8 @@ type PageProps = {
   usage?: Data;
   machines: Data[];
   jobs?: { available: boolean; jobs: RemoteJob[] };
+  /** A thread's project as the sidebar files it: its key, its name and its mark. */
+  projectOf?: (t: Data) => Project;
   page: string;
   pilot?: Pilot;
   channel?: Data;
@@ -3574,7 +3583,7 @@ export function Station(props: PageProps) {
               plugins.error}
             {page === "Control" && (
               <Control home={home} machines={machines} jobs={props.jobs} activity={activity} go={go}
-                refresh={refresh} menuOn={menuOn} moreFor={moreFor} />
+                refresh={refresh} rev={rev} usage={usage} projectOf={props.projectOf} menuOn={menuOn} moreFor={moreFor} />
             )}
             {page === "Artifacts" && artifacts.data && (
               <Artifacts items={artifacts.data} go={go} open={open} />

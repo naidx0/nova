@@ -94,6 +94,8 @@
   --t-sheet: 240ms;
   --t-press: 60ms;
   --t-spin: 560ms;
+  /* One turn of a live loop: the shimmer's sweep and the timeline's drift. */
+  --t-loop: 2400ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   /* Springs as linear() curves, sampled from the spring itself: --spring is Motion's spring at bounce 0.28 (it
      overshoots 4% once and settles), --soft the critically damped spring (no overshoot). Both end at rest, so the
@@ -600,32 +602,14 @@ main,
   position: fixed;
   inset: auto;
   margin: 0;
-  width: min(28rem, 90vw);
+  width: min(calc(21 * var(--space-16)), 90vw);
   max-height: calc(100dvh - 2 * var(--space-8));
   color: var(--t1);
   font-variant-numeric: tabular-nums;
   animation-name: side;
 }
 .usagePop .usageAccount {
-  grid-template-columns: auto minmax(48px, 1fr) auto auto auto;
-  padding-block: var(--space-12);
-}
-.usageWho .usageInk {
-  align-self: center;
-  flex: none;
-  width: var(--space-8);
-  height: var(--space-8);
-  border-radius: var(--pill);
-  background: var(--quota);
-}
-.usageWho time,
-.um-pace {
-  color: var(--t2);
-  font-size: var(--f11);
-  white-space: nowrap;
-}
-.usageWho time {
-  margin-left: auto;
+  padding-block: var(--space-8);
 }
 .usagePop .um-reset {
   text-align: right;
@@ -3221,6 +3205,74 @@ button.artifactCard:not(:disabled):hover,
 }
 .menu .item:has(small) {
   min-height: 40px;
+}
+/* Run on: each computer's state and what runs there now, its memory at the row's end. The bar is neutral, never a
+   provider's colour; amber past 85% in use. */
+.menu.computers {
+  min-width: 300px;
+  max-width: min(404px, 92vw);
+}
+.computers .item:disabled > svg {
+  color: var(--quiet);
+}
+.computerLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.computerState {
+  flex: none;
+}
+.computerState.online {
+  color: var(--add-text);
+}
+.computerRun {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--t2);
+}
+.computerMemory {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  width: 84px;
+  font-size: var(--f11);
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--t3);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.memoryBar {
+  position: relative;
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--s3);
+}
+.memoryBar > i {
+  position: absolute;
+  inset: 0;
+  background: var(--t2);
+  transform: scaleX(var(--fill, 0));
+  transform-origin: left;
+  transition: transform var(--t-panel) var(--settle);
+}
+.computerMemory[data-warn] {
+  color: var(--warn);
+}
+.computerMemory[data-warn] .memoryBar > i {
+  background: var(--warn);
+}
+/* The chosen row's check (14 px and the row's 10 px gap) ends it; the others keep that room so the bars line up. */
+.computers .item:not([data-current]) > .computerMemory {
+  margin-right: 24px;
 }
 .menu-h {
   padding: 8px 8px 4px;
@@ -6368,6 +6420,24 @@ header .tb.actionsButton[data-state="failed"] > svg {
 .pickProvider + .pickProvider {
   margin-top: 6px;
   border-top: 1px solid var(--line);
+}
+/* Plan left, once per provider, at the end of its heading: the usage bar with its even-pace tick and the percent left,
+   amber when ahead of pace. */
+.planLeft {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.planLeft .quotaBar {
+  width: 56px;
+}
+.planLeft:is(.is-ahead, .is-out) .planLeftFigure {
+  color: var(--warn);
 }
 .menu .olderToggle {
   width: 100%;
