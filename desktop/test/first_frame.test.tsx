@@ -923,8 +923,18 @@ test("Pilot DM drafts match the thread composer and grow below an attached image
   assert.equal(wide.short.height, 44);
   assert.ok(narrow.short.height > wide.short.height);
   await page.getByTitle("Workspace", { exact: true }).click();
+  // The model button occupies its space from the first DM render, even on the first visit to a Pilot.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector(".profile")) return;
+      observer.disconnect();
+      (window as any).modelAtOpen = !!document.querySelector(".composer .model");
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
   await page.locator(".sidebar").getByText("Scout", { exact: true }).click();
   await page.locator(".profile").waitFor();
+  assert.equal(await page.evaluate(() => (window as any).modelAtOpen), true);
   await attachPicture({ page, box });
   for (const [width, thread] of [[500, narrow], [620, wide]] as const) {
     assert.deepEqual(await measure(width), thread);

@@ -104,11 +104,9 @@ import {
   type Subagent,
   type DesktopRpc,
 } from "./api";
-import { ChannelTile, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster_base";
+import { ChannelTile, PilotModel, assignedProvider, pilotPlaceholder, pilotProviders, pages, center, customize, rank, useScore, loadScore, syncMarks } from "./roster_base";
 // The thread also loads the Pilot artwork after the first paint. Reserve its tile for an early workspace switch.
-const loadRoster = () => import("./roster");
-const Bot = lazy(() => loadRoster().then(m => ({ default: m.Bot })));
-const PilotModel = lazy(() => loadRoster().then(m => ({ default: m.PilotModel })));
+const Bot = lazy(() => import("./roster").then(m => ({ default: m.Bot })));
 // The pages and Settings are not drawn at launch: they load after the first paint, before anyone opens one.
 const loadPages = () => import("./pages");
 const Station = lazy(() => loadPages().then((m) => ({ default: m.Station })));
@@ -3024,17 +3022,15 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
                     )}
                     <div className="grow" />
                     {pilot && (
-                      <Suspense fallback={null}>
-                        <PilotModel
-                          key={pilot.id}
-                          pilot={pilot}
-                          provider={pilotProvider}
-                          providers={pilotProviders(providers, machines, prefs.hidden)}
-                          refresh={() => refreshThread(thread)}
-                          open={popup === "Pilot model"}
-                          show={(on) => menu(on ? "Pilot model" : "")}
-                        />
-                      </Suspense>
+                      <PilotModel
+                        key={pilot.id}
+                        pilot={pilot}
+                        provider={pilotProvider}
+                        providers={pilotProviders(providers, machines, prefs.hidden)}
+                        refresh={() => refreshThread(thread)}
+                        open={popup === "Pilot model"}
+                        show={(on) => menu(on ? "Pilot model" : "")}
+                      />
                     )}
                     {coding && (!copied || choices.length > 0) && (
                       <button

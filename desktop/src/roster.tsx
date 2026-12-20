@@ -1,13 +1,14 @@
-import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronDown } from "./icons";
-import { effortLabel, label, rpc, type Data, type Model, type Pilot, type Provider } from "./api";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { label, type Data } from "./api";
 import { loop } from "./motion";
 import bots from "./bots.json";
 import { marks, watchMarks } from "./roster_base";
-export { center, customize, pages, rank, loadScore, useScore, pilotPlaceholder, pilotFolderName, assignedProvider, pilotProviders, syncMarks, ChannelTile } from "./roster_base";
+export {
+  center, customize, pages, rank, loadScore, useScore, SEARCH_FROM, pilotPlaceholder, pilotFolderName,
+  assignedProvider, pilotProviders, syncMarks, ChannelTile, modelChoice, modelLabel, effortName, modelOf,
+  usePilotChoice, PilotModel,
+} from "./roster_base";
 
-// The menu itself draws only once it is opened, so it loads with the model picker (picker.tsx) after the first paint.
-const ModelPicker = lazy(() => import("./picker").then((m) => ({ default: m.ModelPicker })));
 // Presets keep the job short enough to fit on a card.
 export const roles: { name: string; seat: string; role: string }[] = bots.roles;
 
@@ -197,8 +198,6 @@ function useMood(svg: React.RefObject<SVGSVGElement | null>, id: string, mood: M
   }, [id, mood]);
 }
 
-// A Pilot's mark. Its live mood comes from syncPilots unless `state` names one.
-// Happy eyes are arcs; every other mood draws pills (eyesOf).
 export function profilePatch(pilot: Data, permission: string, mark?: Data) {
   const patch: Data = {};
   // Reapplying full autonomy also clears custom tool limits.
@@ -247,6 +246,8 @@ export function PilotLook({ id, mark, change }: { id: string; mark?: Data; chang
   );
 }
 
+// A Pilot's mark. Its live mood comes from syncPilots unless `state` names one.
+// Happy eyes are arcs; every other mood draws pills (eyesOf).
 export function Bot({ id, state, size, mark }: { id: string; state?: string; size?: number; mark?: Data }) {
   const saved = useSyncExternalStore(watchMarks, () => marks.get(id), () => marks.get(id));
   const live = useSyncExternalStore(watch, () => moodFor(id), () => moodFor(id));
@@ -289,106 +290,5 @@ export function Bot({ id, state, size, mark }: { id: string; state?: string; siz
       </g>
       {mood === "waiting" && <circle className="botCue" cx="88" cy="12" r="7" />}
     </svg>
-  );
-}
-
-export function modelChoice(model: Model, effort?: string) {
-  return {
-    model: model.id,
-    effort: effort && model.efforts.includes(effort) ? effort : model.recommended,
-  };
-}
-
-export const modelLabel = (m?: Model) =>
-  (m?.label || m?.name || m?.id || "").replace(/ \(default\)$/i, "");
-
-export const effortName = (levels: string[], effort: string) =>
-  levels.includes(effort) ? effortLabel(effort) : "Default";
-
-// A list longer than this gets a search field, ranked as cmdk ranks.
-export const SEARCH_FROM = 7;
-
-// The model a Pilot runs: its stored id, else the provider's default.
-export function modelOf(provider: Provider | undefined, id?: string) {
-  const models = provider?.models || [];
-  return models.find((m) => m.id === (id || "default")) || (!id ? models[0] : undefined);
-}
-
-// The slider follows the last pick immediately. Write one draft at a time and keep
-// showing the latest choice until the refreshed Pilot confirms it.
-export function usePilotChoice(pilot: Pilot, provider: Provider | undefined, refresh: () => void) {
-  type Choice = { provider: Provider; model: string; effort?: string };
-  const [pending, setPending] = useState<Choice>();
-  const [saving, setSaving] = useState(false);
-  const latest = useRef<Choice>(undefined);
-  useEffect(() => {
-    if (!saving && pending && pending.provider.id === pilot.agent && pending.model === pilot.model &&
-        (pending.effort || "") === (pilot.effort || "")) setPending(undefined);
-  }, [saving, pending, pilot]);
-
-  async function change(choice: Omit<Choice, "provider">, p: Provider) {
-    const busy = !!latest.current;
-    latest.current = { ...choice, provider: p };
-    setPending(latest.current);
-    if (busy) return;
-    setSaving(true);
-    try {
-      while (latest.current) {
-        const next: Choice = latest.current;
-        const draft = { ...pilot, agent: next.provider.id, model: next.model, effort: next.effort };
-        await rpc("pilot", { id: pilot.id, draft });
-        if (latest.current === next) latest.current = undefined;
-      }
-    } catch (err) {
-      latest.current = undefined;
-      setPending(undefined);
-      throw err;
-    } finally {
-      setSaving(false);
-      refresh();
-    }
-  }
-  return { ...(pending || { provider, model: pilot.model, effort: pilot.effort }), saving, change };
-}
-
-export function PilotModel({ pilot, provider, providers, refresh, open, show }: {
-  pilot: Pilot;
-  provider?: Provider;
-  providers: Provider[];
-  refresh: () => void;
-  open: boolean;
-  show: (on: boolean) => void;
-}) {
-  const pick = usePilotChoice(pilot, provider, refresh);
-  const current = modelOf(pick.provider, pick.model);
-  const levels = current?.efforts || [];
-  const level = pick.effort && levels.includes(pick.effort) ? pick.effort : current?.recommended || levels[0];
-  return (
-    <>
-      <button
-        className="model"
-        title={pilot.name + "’s model and effort"}
-        disabled={!providers.length}
-        aria-expanded={open}
-        data-trigger
-        onClick={() => show(!open)}
-      >
-        <b className="truncate">{pick.provider ? modelLabel(current) || pilot.model || pick.provider.name : "Select model"}</b>
-        {level && <span className="meLevel">{effortName(levels, level)}</span>}
-        <ChevronDown />
-      </button>
-      {open && (
-        <Suspense fallback={null}>
-          <ModelPicker
-            provider={pick.provider}
-            providers={providers}
-            model={current}
-            effort={level || ""}
-            close={() => show(false)}
-            selectModel={(p, m, e) => pick.change(modelChoice(m, e), p)}
-          />
-        </Suspense>
-      )}
-    </>
   );
 }
