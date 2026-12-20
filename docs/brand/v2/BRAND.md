@@ -436,6 +436,15 @@ keeps the brand.
 
 ### Control Plane
 
+- Control opens on one summary line (running, needs you, scheduled, PRs open, plan left, each with its glyph; never
+  tiles) and a timeline: a flat card with a lane per computer, this one first. In a lane, a project's coding threads sit
+  together in the sidebar's project order under its mark and name; space separates blocks, no lines.
+- A thread keeps its own row, 26 px: its project mark and title over a 6 px bar with 2 px corners, later turns on the
+  same row. Running is the grain drifting toward now on `--t-loop` (at most three bars move), done a quiet fill, failed
+  ends on a 2 px `--del-text` edge, scheduled is a dashed ghost. A person needed is a still 2 px violet tick with a
+  `--planw` wash to now; once answered it turns `--t3`. A Pilot's mark shows only where a Pilot ran the work.
+- It scales: a lane shows at most four rows and folds the rest behind "N more"; more than three threads of one project
+  fold to one row; an idle computer is one line; finished turns before the window drop off; zoom is 1 h, 6 h or 24 h.
 - The Control Plane page lists what needs a person, remote jobs and memory health in list groups. A row leads with
   its glyph (the shield in `--plan` for a request), then its title over one line of muted meta; its actions sit on the
   right.
@@ -493,6 +502,8 @@ keeps the brand.
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
+- Each Run on row gives the computer's state (Online in `--add-text`, or when it went offline) and what runs there now
+  (a Ring and the thread's title). An offline computer stays listed, dimmed, and cannot be chosen.
 - A computer's memory, in the Run on menu, is a 4 px `--t2` bar under its reading (`6.2 of 16 GB`): neutral, never a
   provider's colour, `--warn` past 85% in use. A computer that is offline or never sent its memory shows no bar.
 - The rail shows only concentric rings, one per reporting plan, filled clockwise from the top in the same provider
@@ -679,36 +690,6 @@ of this section. The brand book's To build chapter shows each one.
 - A done item is a check in `--t3`, the one in hand `--t1` with a half circle, the rest open circles. It holds still.
 - The rest of a run stays as the streaming work draws it. A violet line under a finished run for a pull request to
   review is welcome but not required.
-
-### What runs where
-
-- Control's timeline is a flat card with a lane per computer. Inside a lane, a project's coding threads sit together, in
-  the sidebar's project order, under the project's mark and name. Space separates blocks; no lines.
-- A thread keeps its own row: its project mark and title over a thin bar with 2 px corners. Its later runs continue on
-  that row.
-- Running is dither grain drifting toward now, done a quiet solid fill, failed a 2 px `--del-text` edge, scheduled a
-  dashed ghost.
-- A person needed is a still 2 px violet tick at that minute with a `--planw` wash to now. Once answered the tick turns
-  `--t3`.
-- A Pilot's mark shows beside a title only where a Pilot ran the work, as on a routine.
-- It scales: compact rows; a lane shows a few threads and folds the rest into one row that opens; a busy project folds
-  to one summary row; an idle computer is one line; runs outside the window drop off.
-- The summary line above is the legend: counts with their glyphs, never tiles. The lists under it lead with the
-  thread's mark and title; Needs you keeps the violet shield.
-
-### Plan left in the model list
-
-- Each provider's group heading in the model list shows its plan left once: one 8 px usage bar in the provider's
-  colour with the pace tick and the percent left. Never a bar per model; no data, no bar.
-- The effort track, Speed and modes stay as they are.
-
-### Computers
-
-- The Run on menu is the one view of where work runs. Each row gives the computer's state (Online in `--add-text`, or
-  when it went offline), what runs there now (a Ring and the thread's title) and its memory.
-- Memory is a 4 px `--t2` bar under its reading ("6.2 of 16 GB"), `--warn` past 85%. It is not a usage bar: neutral,
-  never a provider's colour. A computer that never reported its memory shows no bar.
-- An offline computer stays listed, dimmed, and cannot be chosen.
 
 ### Dither material
 

@@ -77,18 +77,6 @@
     "dark": "build-overview-dark.jpg",
     "alt": "The Overview beside a coding thread"
   },
-  "build-timeline": {
-    "where": "To build: what runs where",
-    "light": "build-timeline-light.jpg",
-    "dark": "build-timeline-dark.jpg",
-    "alt": "Control's timeline with a lane per computer and a row per thread"
-  },
-  "build-computers": {
-    "where": "To build: computers",
-    "light": "build-computers-light.jpg",
-    "dark": "build-computers-dark.jpg",
-    "alt": "The computer menu with what runs where and each memory bar"
-  },
   "build-dither": {
     "where": "To build: dither",
     "light": "build-dither-light.jpg",
@@ -100,11 +88,5 @@
     "light": "build-plan-light.jpg",
     "dark": "build-plan-dark.jpg",
     "alt": "A run whose agent wrote a plan, shown as one row with its list"
-  },
-  "build-models": {
-    "where": "To build: plan left in the model list",
-    "light": "build-models-light.jpg",
-    "dark": "build-models-dark.jpg",
-    "alt": "The model list with one usage bar per provider"
   }
 }

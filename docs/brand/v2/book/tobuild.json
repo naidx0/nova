@@ -33,46 +33,6 @@
       ]
     },
     {
-      "name": "What runs where",
-      "title": "What runs where, thread by thread.",
-      "still": "build-timeline",
-      "mode": "light",
-      "body": "Control's timeline gives each computer a lane and each coding thread a row, grouped by project, and holds up when a lot is running.",
-      "rules": [
-        "A lane per computer. Inside it, a project's threads sit together under its mark and name.",
-        "A thread keeps its row: its project mark and title over a thin bar; later runs continue on that row.",
-        "Running is grain drifting toward now, done a quiet fill, failed a 2 px --del-text edge, scheduled a dashed ghost.",
-        "A person needed is a still violet tick with a --planw wash to now.",
-        "It scales: a lane shows a few threads and folds the rest, a busy project folds to one row, an idle computer is one line.",
-        "A Pilot's mark sits beside a title only on a routine."
-      ]
-    },
-    {
-      "name": "Plan left",
-      "title": "Choose a model with its plan in view.",
-      "still": "build-models",
-      "mode": "light",
-      "body": "The model list shows each provider's plan left once, in its heading, so the choice is made with the usage in view.",
-      "rules": [
-        "One 8 px usage bar per provider heading, in the provider's colour, with the pace tick and the percent left.",
-        "Never a bar per model. No data, no bar.",
-        "The effort track, Speed and modes stay as they are."
-      ]
-    },
-    {
-      "name": "Computers",
-      "title": "Where it runs, and its memory.",
-      "still": "build-computers",
-      "mode": "light",
-      "body": "The Run on menu becomes the one view of where work runs: each computer's state, what runs there now and its memory.",
-      "rules": [
-        "Each row: the computer, Online in --add-text or when it went offline, and what runs there now, a Ring and the thread's title.",
-        "Memory is a 4 px --t2 bar under its reading, 6.2 of 16 GB. It turns --warn past 85%.",
-        "A computer that never reported its memory shows no bar.",
-        "An offline computer stays listed, dimmed, and cannot be chosen."
-      ]
-    },
-    {
       "name": "Dither",
       "title": "From the mark to solid.",
       "still": "build-dither",
