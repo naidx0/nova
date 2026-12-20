@@ -1030,11 +1030,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // permits an ordinary reply, which resolves on the owner without a model override.
   const ownerModels = useQuery<DesktopRpc["owner_models"][1]>(
     copied && chosen?.online ? "owner_models" : "", { thread, machine_key: remoteKey },
-    Number(popup === "Models") + (current?.status === "Working" ? 2 : 0), identity,
+    Number(popup === "Models"), identity,
   );
   const hostModels = copied && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
   const threadChoice = kept?.thread === thread ? kept?.pick : undefined;
-  const defaults = copied ? threadPick(hostModels?.current, threadChoice) :
+  const defaults = copied ? threadPick(hostModels?.current ?? undefined, threadChoice) :
     (lands === "thread" ? threadPick(seat, threadChoice, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
   // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
@@ -1477,7 +1477,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           const why = payload.text || "The other computer could not finish this request.";
           setRefusals(prev => ({ ...prev, [id]: why }));
         }
-        queries.refresh(["home", "detail"], id);
+        queries.refresh(["home", "detail", "owner_models"], id);
       }
       const ended = queries.dispatch(topic, payload, schedule);
       if (ended) settle(ended);
