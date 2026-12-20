@@ -73,6 +73,23 @@ async fn card<T>(
     .expect("neither a card nor an answer")
 }
 
+// Keep the turn queued until the registration check. Otherwise the missing CLI can fail
+// and remove the child on the worker runtime before the test gets to read it.
+fn hold_slots(live: &Live, parent: i64) -> Vec<tokio::sync::OwnedSemaphorePermit> {
+    (0..live.slots.limit())
+        .map(|_| live.slots.try_acquire(parent).unwrap())
+        .collect()
+}
+
+async fn expect_missing_cli(h: &AppHarness, caller: &Caller, thread: i64) {
+    let task = sequence_core::team::task_id(thread);
+    let result = tokio::time::timeout(WAIT, h.await_task(caller, &task, 30_000))
+        .await
+        .expect("the child stayed queued")
+        .unwrap();
+    assert_eq!(result.status, TaskStatus::Failed);
+}
+
 fn said(live: &Live, thread: i64) -> usize {
     live.store
         .lock()
@@ -116,6 +133,7 @@ async fn a_guests_run_asks_the_owner_before_it_messages_stops_or_archives_a_codi
     );
     assert!(app._asks.try_recv().is_err(), "a list or a read asked");
 
+    let slots = hold_slots(&live, ch.id);
     let before = said(&live, ch.done);
     for answer in [Decision::Deny, Decision::Allow] {
         let (h, g, t) = (AppHarness(live.clone()), guest.clone(), ch.done);
@@ -142,6 +160,8 @@ async fn a_guests_run_asks_the_owner_before_it_messages_stops_or_archives_a_codi
             answer.allowed()
         );
     }
+    drop(slots);
+    expect_missing_cli(&h, &guest, ch.done).await;
 
     for answer in [Decision::Deny, Decision::Allow] {
         let (h, g, t) = (AppHarness(live.clone()), guest.clone(), ch.old);
@@ -205,11 +225,14 @@ async fn the_owners_run_writes_a_coding_thread_at_once_and_only_the_author_makes
         .expect(at_once)
         .unwrap();
     assert!(ch.stopped.try_recv().is_ok(), "the owner's stop stopped");
+    let slots = hold_slots(&live, ch.id);
     tokio::time::timeout(WAIT, h.thread_message(&own, ch.done, "ship it"))
         .await
         .expect(at_once)
         .unwrap();
     assert!(live.child_runs.lock().unwrap().contains_key(&ch.done));
+    drop(slots);
+    expect_missing_cli(&h, &own, ch.done).await;
     assert!(app._asks.try_recv().is_err(), "the owner's run was asked");
 
     live.hub.set_run_peer("own-run", Mode::Ask);
