@@ -9,7 +9,8 @@ import { _electron } from "playwright-core";
 import { build } from "vite";
 
 // product-copy: begin
-const setupTitle = "Set up Nova";
+const productName = "Nova";
+const setupTitle = `Set up ${productName}`;
 const disconnected = "Engine disconnected. Restart Nova.";
 const marks = { script: "nova:script", interactive: "nova:interactive", commit: "nova:commit", ready: "nova:ready" };
 // product-copy: end
@@ -2363,8 +2364,8 @@ for (const empty of [true, false]) test(`first run connects to an existing works
   await dialog.getByRole("button", { name: "Connect computer", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   const sheet = page.locator(".sheet");
-  await sheet.getByLabel("Link from Add a device, or your Nova Connect address").waitFor();
-  assert.equal(await sheet.getByRole("button", { name: "I already use Nova on another computer" }).getAttribute("aria-pressed"), "true");
+  await sheet.getByLabel(`Link from Add a device, or your ${productName} Connect address`, { exact: true }).waitFor();
+  assert.equal(await sheet.getByRole("button", { name: `I already use ${productName} on another computer`, exact: true }).getAttribute("aria-pressed"), "true");
   const state = await app.evaluate(() => {
     const engine = globalThis as any;
     return { done: engine.skipped, starts: engine.registry.starts, calls: engine.setupCalls };

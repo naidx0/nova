@@ -955,7 +955,8 @@ test("Settings keeps the pairing code under a closed Other ways to connect, and 
   for (const door of ["Link computer", "Another account server", "Headless server"])
     assert.ok(other.textContent!.includes(door), door);
   const settings = readFileSync(new URL("../src/pages.tsx", import.meta.url), "utf8");
-  assert.match(settings, /tab === "Computers & Mesh" && <ConnectPanel machines=\{machines\} pairing=\{<Pairing \/>\} \/>/);
+  // First-run setup can now open the join form, with pairing still under Other ways.
+  assert.match(settings, /tab === "Computers & Mesh" && <ConnectPanel machines=\{machines\} pairing=\{<Pairing \/>\} joining=\{joining\} \/>/);
   // Another computer typed this one's code: its ask must not hide in a closed fold.
   const ask = { request: "q1", name: "Birch", pair_number: "1a2b 3c4d 5e6f 7a8b 9c0d 1e2f" };
   const plain = bridge;
