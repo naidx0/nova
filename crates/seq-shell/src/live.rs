@@ -266,6 +266,8 @@ type ProviderChoices = fn(&crate::Api) -> crate::R<Vec<String>>;
 pub struct Live {
     /// Desktop supplies its current choices. Headless hosts use their own launch policy.
     pub provider_choices: std::sync::OnceLock<ProviderChoices>,
+    /// Optional launch policy for this headless process, independent of saved desktop settings.
+    pub headless_providers: std::sync::OnceLock<Vec<String>>,
     pub store: Arc<Mutex<Store>>,
     pub hub: Arc<ApprovalHub>,
     card_waiters: Mutex<HashMap<String, Vec<oneshot::Sender<()>>>>,
@@ -916,6 +918,7 @@ impl Live {
             peers: Default::default(),
             api: Default::default(),
             provider_choices: Default::default(),
+            headless_providers: Default::default(),
             usage: Mutex::new(None),
             tasks: Mutex::default(),
             task_order: Mutex::default(),
@@ -986,6 +989,9 @@ impl Live {
     }
 
     fn chosen_providers(&self) -> crate::R<Option<Vec<String>>> {
+        if let Some(ids) = self.headless_providers.get() {
+            return Ok(Some(ids.clone()));
+        }
         let Some(read) = self.provider_choices.get() else {
             return Ok(None);
         };

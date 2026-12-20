@@ -2379,7 +2379,7 @@ The Claude mapper (`seq-providers/src/claude.rs`, `map_line`) changed shape in t
 App commands (app shell, not `seqd`). Models are discovered from the installed CLIs, never only from `providers.json`.
 
 - `list_models` returns the `Registry` the picker shows now: the static `providers.json`, with each provider's `models` replaced by its CLI's cached list (`source: "cli"`) and `version` set when known. Spawns nothing.
-- Desktop runs require a provider added or explicitly configured on the executing computer. Removing it blocks new local sends, including follow-ups on warm sessions, and excludes it from automatic naming and failover. Naming, Home requests, summaries and code reviews check again after the CLI starts. If the provider was removed during startup, Nova closes that session without sending the prompt. Hiding a picker row alone does not disconnect it. A linked computer uses its own choices. Headless hosts keep their existing policy.
+- Desktop runs require a provider added or explicitly configured on the executing computer. Removing it blocks new local sends, including follow-ups on warm sessions, and excludes it from automatic naming and failover. Naming, Home requests, summaries and code reviews check again after the CLI starts. If the provider was removed during startup, Nova closes that session without sending the prompt. Hiding a picker row alone does not disconnect it. A linked computer uses its own choices. Headless Connect hosts can narrow their launch policy with `--providers`.
 - `models_refresh { force?, providers? }` asks only installed CLIs added on this computer, including explicitly configured accounts. The bridge applies removals before any CLI version or model probe. Hiding a picker row leaves it connected. An optional `providers` list can narrow this set (all eligible if omitted, none for `[]`). It runs the checks (in parallel, 25 s cap each), updates `<data>/models-cache.json` (keyed by CLI version, 6 h TTL) and returns the merged `Registry`. A CLI that fails keeps its cached or static list.
   - Claude Code: stream-json `control_request{subtype:"initialize"}`; `response.response.models[]` has `value` (alias or id, passed to `--model`), `resolvedModel`, `displayName`, `description`, `supportsEffort`, `supportedEffortLevels`, optional `defaultEffortLevel` (used only when listed), `supportsFastMode` (true: `speeds` is its one Fast,
     `{id: "fast", name: "Fast", desc: "Faster replies, billed at a higher rate"}`). Only `models` is read; the response also holds account details, which nothing reads. `opusplan` and the `[1m]` alias of an alias without the 1M window are added when missing. These synthetic aliases have no speeds. An alias listed by the CLI keeps its own advertised speeds. The window of a model without the `[1m]` suffix comes from its resolved id (`models::claude_context`); a date in the minor slot (`claude-opus-4-20250514`) is not a minor version, so Opus 4 keeps 200k.
@@ -6015,7 +6015,10 @@ nonce exactly once. v1 attestations remain parseable during the deprecation wind
 
 ## Nova Connect
 
-Use `seq-bridge connect` for a foreground peer on a headless machine. Set `SEQUENCE_ID_URL` to a registry
+Use `seq-bridge connect` for a foreground peer on a headless machine.
+An optional `--providers codex,claude` restricts the providers offered and available for runs in this process.
+It accepts distinct, visible built-in IDs separated by commas and rejects malformed lists before enrollment.
+It never installs or signs in a CLI. Omitting it keeps automatic detection. Set `SEQUENCE_ID_URL` to a registry
 over HTTPS (HTTP only on loopback). The machine needs an OS credential store and curl. Use the same registry
 and relay configuration on both computers. A signed-in computer resumes its session. Otherwise the command
 prints the GitHub URL and user code, then `Verification code: xxxx xxxx xxxx xxxx xxxx xxxx`, the code to type on
@@ -6477,7 +6480,8 @@ use a string `thread` while shell operations take numeric `thread_id`.
   It applies removals before scanning for CLIs and withdraws all offers if the choices cannot be read.
   Saving a choice never starts peer services.
   Before opening a thread the host refuses a withdrawn provider, even for an ask restored after restart.
-  Headless `seq-bridge connect` and `seq-node` hosts still offer the supported CLIs they detect.
+  Linked hosts offer detected, visible built-in providers only. Desktop choices and any headless
+  `--providers` list narrow those offers. Local custom launch definitions stay private.
 - Desktop calls to `accounts_connect`, `accounts_connect_own` and `accounts_sign_in_again` include a unique
   `request` string (1 to 128 bytes). `accounts://connect` echoes it. For a new login the still-open Add dialog
   acknowledges the connected step with `accounts_confirm_login({account_id, request})`. Until then the account

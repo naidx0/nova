@@ -407,7 +407,12 @@ fn start_peers_inner(
         }
         if live.peers.set(p.clone()).is_ok() {
             match mode {
-                PeerMode::Headless => seq_shell::peers::commands::offer_detected_agents(live, &p),
+                PeerMode::Headless => match live.headless_providers.get() {
+                    Some(ids) => {
+                        seq_shell::peers::commands::offer_allowed_agents(live, &p, || ids.clone())
+                    }
+                    None => seq_shell::peers::commands::offer_detected_agents(live, &p),
+                },
                 PeerMode::Account | PeerMode::Pairing => crate::views::refresh_offers(live),
             }
             // A seq-relay WebSocket the person set for their computers; the account's comes with its status.

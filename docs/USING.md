@@ -283,7 +283,9 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 - **Another account server**: type the address of an account server of your own, without the check above;
   `SEQUENCE_ID_URL` overrides it. A different address signs this computer out of the old one. **Clear** removes it.
 - **Headless server**: set `SEQUENCE_ID_URL` and run `seq-bridge connect` on the server. Keep it running while you
-  use it.
+  use it. By default it offers the built-in providers it detects. To limit the session, use a comma-separated
+  list of provider IDs, for example `seq-bridge connect --providers codex,claude`. Restart with a different
+  list to change it. Install and sign in to the CLIs on the computer that will run the work.
 
 For a new thread, choose the project, then select the computer that should run it. The project list shows each
 Git repository open in Nova on this computer or on a linked computer once. A repository open only on another

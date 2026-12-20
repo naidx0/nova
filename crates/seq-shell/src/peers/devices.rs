@@ -2077,16 +2077,20 @@ impl Machine {
         detected: Option<&[String]>,
         allowed: Option<&[String]>,
     ) {
-        let (offered, withdrawn): (Vec<_>, Vec<_>) =
-            ["claude", "codex", "gemini", "opencode", "cursor"]
-                .into_iter()
-                .partition(|a| {
-                    let available = match detected {
-                        Some(kinds) => kinds.iter().any(|k| k == a),
-                        None => self.dev.agents.iter().any(|(id, _, _)| id == a),
-                    };
-                    available && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
-                });
+        let (offered, withdrawn): (Vec<_>, Vec<_>) = sequence_core::providers::registry()
+            .providers
+            .iter()
+            .filter(|p| !p.local)
+            .map(|p| p.id.as_str())
+            .partition(|a| {
+                let available = match detected {
+                    Some(kinds) => kinds.iter().any(|k| k == a),
+                    None => self.dev.agents.iter().any(|(id, _, _)| id == a),
+                };
+                sequence_core::providers::shown(a)
+                    && available
+                    && allowed.is_none_or(|ids| ids.iter().any(|id| id == a))
+            });
         if allowed.is_some() {
             self.set_withdrawn_agents(withdrawn);
         }

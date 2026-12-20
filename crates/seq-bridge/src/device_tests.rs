@@ -468,6 +468,56 @@ fn choices(app: &crate::boot::Booted, patch: Value) {
 }
 
 #[test]
+fn headless_connect_offers_all_shipped_visible_providers_and_respects_limits() {
+    let ids: Vec<_> = sequence_core::providers::builtin_registry()
+        .shown()
+        .providers
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    let mut expected = ids.clone();
+    expected.sort();
+    for restricted in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let detected = ids.clone();
+        let app = crate::room_tests::start_detecting(
+            root.path(),
+            &MemNetwork::new(),
+            Arc::default(),
+            "Server",
+            move || {
+                detected
+                    .iter()
+                    .map(|id| sequence_core::detect::DetectedCli {
+                        kind: id.clone(),
+                        name: id.clone(),
+                        path: fake_bin("fake-codex"),
+                    })
+                    .collect()
+            },
+        );
+        let live = app.api.live.get().unwrap();
+        if restricted {
+            live.headless_providers.set(vec!["pi".into()]).unwrap();
+        }
+        crate::boot::start_peers(
+            live,
+            app.peer_start.clone().unwrap(),
+            crate::connect::Client::headless().mode,
+        )
+        .unwrap();
+        let mut actual = agents(&app, true);
+        actual.sort();
+        if restricted {
+            assert_eq!(actual, ["pi"]);
+        } else {
+            assert_eq!(actual, expected);
+        }
+        stop(app);
+    }
+}
+
+#[test]
 fn headless_connect_keeps_detected_offers_without_desktop_settings() {
     let root = tempfile::tempdir().unwrap();
     let net = MemNetwork::new();
