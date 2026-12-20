@@ -1,0 +1,111 @@
+{
+  "intro": "Each design here was prototyped, rated and refined against main. None is in the app yet. Build it to these rules, with the app's tokens and surfaces, and nothing more.",
+  "how": "When one ships, shoot it light and dark, move its rules into the blueprints in BRAND.md with their rows, and take its page out of this chapter.",
+  "later": "Agents in orbit is parked. It returns as the swarm view, where a run's agents and how they are orchestrated show at once, and then as the view of a team working together.",
+  "pages": [
+    {
+      "name": "Overview",
+      "title": "The Overview, a little more complete.",
+      "still": "build-overview",
+      "mode": "light",
+      "body": "Today's column of flat cards, plus what keeps running on its own. Now folds to its live line, and usage shows only the plan this thread draws on.",
+      "rules": [
+        "Now leads: one live line (glyph, shimmer, clock) over the agent, model and steps. Its caret folds the card to that line.",
+        "Agents appears only with subagents, a lane each. Past four, they fold to one line of Pilots.",
+        "Running is what keeps going on its own: servers with uptime, long commands with their last line, and the computer they load.",
+        "Changed is files and the pull request: three files with their counts, then Review all, and one row per pull request with a dot per check.",
+        "Plan usage is the plan this thread draws on: its windows as 8 px bars with the pace tick, one plain verdict, then Context.",
+        "Done settles in place. Glyphs stop, numbers and order stay, and one quiet line says how long it ran."
+      ]
+    },
+    {
+      "name": "Run endings",
+      "title": "A run ends on its reply.",
+      "still": "build-endings",
+      "mode": "light",
+      "body": "Running stays the app's own, as main draws it. A plan shows only when the agent writes one, and done, failed and stopped each end without a card.",
+      "rules": [
+        "Nova adds no chrome to a run: steps in order, one shimmering live line, the waiting line, the files card, the reply.",
+        "A plan belongs to the agent: one row in the run with its list under it, only when the agent writes one, updated in place.",
+        "Done ends on the reply, then one --t3 facts line: how long, the files, the test command's verdict, the pull request.",
+        "Violet only when a person is needed: one line under the facts with its one action, PR #12 is waiting for your review.",
+        "Failed says what failed: the cause in --del-text, the last three lines of output in Geist Mono, what was kept, and Retry.",
+        "Stopped is neutral: Stopped by you, where it was, what was kept, and Continue. Never red, never violet."
+      ]
+    },
+    {
+      "name": "Review in the open",
+      "title": "The map fills in as it reads.",
+      "still": "build-review",
+      "mode": "dark",
+      "body": "A map of the change fills in as the reviewer reads it, then the findings land as flat cards, severity in words.",
+      "rules": [
+        "The map is the diff's shape: a tile per file, as wide as its changed lines, its added share over its removed share in --add-text and --del-text tints.",
+        "Grain is progress: faint dots not read, a ripple where the Pilot reads now, a solid tint once read.",
+        "The ripple, the Ring and the shimmer wear the working Pilot's own colour.",
+        "Severity is a word in its colour, never a chip: Must fix --del-text, Worth a look --warn, Note --t3. Violet only for your call.",
+        "Findings are flat --s1 cards: severity and place, a 500 title, one line of why, the fix in --t3.",
+        "Done is one sentence and one solid action. A stop keeps every finding, says why and offers Retry."
+      ]
+    },
+    {
+      "name": "What runs where",
+      "title": "What runs where, thread by thread.",
+      "still": "build-timeline",
+      "mode": "light",
+      "body": "Control's timeline gives each computer a lane and each coding thread a row, grouped by project. A Pilot shows only where a Pilot ran the work.",
+      "rules": [
+        "A lane per computer. Inside it, a project's threads sit together, in the sidebar's order, under its mark and name.",
+        "A thread keeps its row: its project mark and title over a 12 px bar, and its later runs continue on that row.",
+        "Running is grain drifting toward now, done a quiet fill, failed a 2 px --del-text edge, scheduled a dashed ghost.",
+        "A person needed is a still violet tick with a --planw wash to now. Once answered, the tick turns --t3.",
+        "A Pilot's mark sits beside the title only on a routine. The provider and model live in the hover panel.",
+        "The lists under it lead with the thread: its mark and title, then its state and computer."
+      ]
+    },
+    {
+      "name": "Picker cost line",
+      "title": "A choice says what it costs.",
+      "still": "build-picker",
+      "mode": "dark",
+      "body": "The picker keeps today's anatomy: the bolt, the mode, the effort track and Speed. One quiet line under the track says what a turn costs.",
+      "rules": [
+        "One --t3 line under the track: the time a turn takes and its share of the window. It follows the knob.",
+        "The line turns --warn when three turns or fewer fit.",
+        "A model row reads its name, then its speed (only when not the CLI's default) and its context in --t3. The chosen one wears the violet check.",
+        "Plan left shows once per provider, in its group heading, as one 8 px bar with the pace tick.",
+        "A permission mode is one row: its glyph, its name and one line on what it allows.",
+        "Only running things move in a menu. Arrows move, Enter chooses, Esc closes and returns focus."
+      ]
+    },
+    {
+      "name": "Computers",
+      "title": "Where it runs, and its memory.",
+      "still": "build-computers",
+      "mode": "light",
+      "body": "The computer menu becomes the one view of where work runs: each computer's state, what runs there now and how much memory it has left.",
+      "rules": [
+        "Each row: the computer, Online in --add-text or when it went offline, and what runs there now, a Ring and the thread's title.",
+        "Memory is a 4 px --t2 bar under its reading, 6.2 of 16 GB. It turns --warn past 85%.",
+        "An offline computer stays listed, dimmed, and cannot be chosen; the arrow keys skip it.",
+        "A busy computer's reading steps every few seconds and holds still with reduced motion.",
+        "No lens and no toggle. The branch button opens a plain list."
+      ]
+    },
+    {
+      "name": "Dither",
+      "title": "From the mark to solid.",
+      "still": "build-dither",
+      "mode": "light",
+      "body": "The grain is the effort track's, refined: one ink, round dots, and one scale that starts at the mark and ends solid.",
+      "rules": [
+        "One grain: the effort track's soft round dots on an even grid, in one ink. It measures; it never decorates.",
+        "Two pitches: 4 px, and 6 px for display. 3 px only where the grain is dense, as in a fill.",
+        "To half, dots light in Bayer order; past half they grow, meet and close.",
+        "At 0% the grain draws the mark; at 100% it is one solid fill with no dots.",
+        "One ink: --t1 while running, --t3 once finished. Usage bars keep their provider's colour, solid.",
+        "The ripple runs only while work runs. Done closes the dots into solid, then holds still."
+      ]
+    }
+  ]
+}

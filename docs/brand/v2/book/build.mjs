@@ -678,6 +678,34 @@ productPages.forEach((p, i) => {
   pages.push(html);
 });
 
+// To build: designs the team approved from prototypes, with the rules to build them to.
+const toBuild = JSON.parse(readFileSync(join(here, "tobuild.json"), "utf8"));
+pages.push(page(`To build`, `
+  ${eyebrow("To build")}
+  <h2>Approved, and waiting for the app.</h2>
+  <div class="buildOpen">
+    <div>
+      <p class="lede">${esc(toBuild.intro)}</p>
+      <p class="meta">${esc(toBuild.how)}</p>
+    </div>
+    <div>
+      <ol class="buildList">${toBuild.pages.map((b) => `<li><b>${esc(b.name)}</b><span>${esc(b.title)}</span></li>`).join("")}</ol>
+      <p class="later"><b>Later</b> ${esc(toBuild.later)}</p>
+    </div>
+  </div>`, { chapter: "To build" }));
+for (const b of toBuild.pages) {
+  pages.push(page(`To build`, `
+  <div class="build">
+    <div class="buildText">
+      ${eyebrow(b.name)}
+      <h2>${esc(b.title)}</h2>
+      <p>${esc(b.body)}</p>
+      <ol class="rules buildRules">${b.rules.map((r) => `<li>${esc(r).replace(/--[a-z0-9-]+/g, "<code>$&</code>")}</li>`).join("")}</ol>
+    </div>
+    ${still(b.still, b.mode)}
+  </div>`, { dark: b.mode === "dark" }));
+}
+
 // Checklist
 pages.push(page(`Checklist`, `
   ${eyebrow("Before a screen ships")}

@@ -415,6 +415,22 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   button.sq:not(.solid) { background: color-mix(in srgb, var(--t1) 12%, var(--pop)); }
 }
 
+/* To build */
+.buildOpen { display: grid; grid-template-columns: 1fr 1fr; gap: 72px; margin-top: 36px; }
+.buildList { list-style: none; margin: 0 0 28px; padding: 0; display: grid; gap: 10px; }
+.buildList li { display: grid; grid-template-columns: 150px 1fr; gap: 16px; font-size: 14px; line-height: 1.45; color: var(--t2); }
+.buildList b { font-weight: 500; color: var(--t1); }
+.later { font-size: 14px; line-height: 1.5; color: var(--t2); margin: 0; }
+.later b { font-weight: 500; color: var(--t1); margin-right: 8px; }
+.page:has(.build) { padding: 76px 72px 64px; }
+.page:has(.build) .run { left: 72px; right: 72px; }
+.build { display: grid; grid-template-columns: 330px 1fr; gap: 40px; height: 100%; align-items: center; }
+.buildText h2 { font-size: 28px; margin-bottom: 12px; }
+.buildText p { margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: var(--t2); }
+.buildRules { gap: 8px; font-size: 12.5px; line-height: 1.45; }
+.build .still img { max-height: 600px; }
+.buildRules code { font-size: 11px; padding: 0 4px; white-space: nowrap; }
+
 @keyframes reel-orbit { to { transform: translateY(-100%); } } .spin.orbit > i { animation: reel-orbit 960ms steps(12) infinite; }
 @keyframes reel-swell { to { transform: translateY(-100%); } } .spin.swell > i { animation: reel-swell 1600ms steps(16) infinite; }
 @keyframes reel-scan { to { transform: translateY(-100%); } } .spin.scan > i { animation: reel-scan 660ms steps(6) infinite; }
@@ -444,7 +460,7 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   
   <p class="eyebrow">Contents</p>
   <h2>Inside</h2>
-  <ol class="contents"><li><a href="#p02"><span>Nova</span><span class="num">02</span></a></li><li><a href="#p03"><span>Principles</span><span class="num">03</span></a></li><li><a href="#p04"><span>The mark</span><span class="num">04</span></a></li><li><a href="#p06"><span>Wordmark</span><span class="num">06</span></a></li><li><a href="#p07"><span>Colour</span><span class="num">07</span></a></li><li><a href="#p10"><span>Type</span><span class="num">10</span></a></li><li><a href="#p11"><span>Space and surfaces</span><span class="num">11</span></a></li><li><a href="#p13"><span>Motion</span><span class="num">13</span></a></li><li><a href="#p15"><span>Pilots and icons</span><span class="num">15</span></a></li><li><a href="#p17"><span>Voice</span><span class="num">17</span></a></li><li><a href="#p18"><span>Where things live</span><span class="num">18</span></a></li><li><a href="#p21"><span>Elements</span><span class="num">21</span></a></li><li><a href="#p26"><span>In the product</span><span class="num">26</span></a></li><li><a href="#p39"><span>Checklist</span><span class="num">39</span></a></li></ol>
+  <ol class="contents"><li><a href="#p02"><span>Nova</span><span class="num">02</span></a></li><li><a href="#p03"><span>Principles</span><span class="num">03</span></a></li><li><a href="#p04"><span>The mark</span><span class="num">04</span></a></li><li><a href="#p06"><span>Wordmark</span><span class="num">06</span></a></li><li><a href="#p07"><span>Colour</span><span class="num">07</span></a></li><li><a href="#p10"><span>Type</span><span class="num">10</span></a></li><li><a href="#p11"><span>Space and surfaces</span><span class="num">11</span></a></li><li><a href="#p13"><span>Motion</span><span class="num">13</span></a></li><li><a href="#p15"><span>Pilots and icons</span><span class="num">15</span></a></li><li><a href="#p17"><span>Voice</span><span class="num">17</span></a></li><li><a href="#p18"><span>Where things live</span><span class="num">18</span></a></li><li><a href="#p21"><span>Elements</span><span class="num">21</span></a></li><li><a href="#p26"><span>In the product</span><span class="num">26</span></a></li><li><a href="#p39"><span>To build</span><span class="num">39</span></a></li><li><a href="#p47"><span>Checklist</span><span class="num">47</span></a></li></ol>
   <footer class="run"><span>01</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
@@ -1110,6 +1126,129 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
 <section class="page  " id="p39">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <p class="eyebrow">To build</p>
+  <h2>Approved, and waiting for the app.</h2>
+  <div class="buildOpen">
+    <div>
+      <p class="lede">Each design here was prototyped, rated and refined against main. None is in the app yet. Build it to these rules, with the app's tokens and surfaces, and nothing more.</p>
+      <p class="meta">When one ships, shoot it light and dark, move its rules into the blueprints in BRAND.md with their rows, and take its page out of this chapter.</p>
+    </div>
+    <div>
+      <ol class="buildList"><li><b>Overview</b><span>The Overview, a little more complete.</span></li><li><b>Run endings</b><span>A run ends on its reply.</span></li><li><b>Review in the open</b><span>The map fills in as it reads.</span></li><li><b>What runs where</b><span>What runs where, thread by thread.</span></li><li><b>Picker cost line</b><span>A choice says what it costs.</span></li><li><b>Computers</b><span>Where it runs, and its memory.</span></li><li><b>Dither</b><span>From the mark to solid.</span></li></ol>
+      <p class="later"><b>Later</b> Agents in orbit is parked. It returns as the swarm view, where a run's agents and how they are orchestrated show at once, and then as the view of a team working together.</p>
+    </div>
+  </div>
+  <footer class="run"><span>39</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page  " id="p40">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">Overview</p>
+      <h2>The Overview, a little more complete.</h2>
+      <p>Today's column of flat cards, plus what keeps running on its own. Now folds to its live line, and usage shows only the plan this thread draws on.</p>
+      <ol class="rules buildRules"><li>Now leads: one live line (glyph, shimmer, clock) over the agent, model and steps. Its caret folds the card to that line.</li><li>Agents appears only with subagents, a lane each. Past four, they fold to one line of Pilots.</li><li>Running is what keeps going on its own: servers with uptime, long commands with their last line, and the computer they load.</li><li>Changed is files and the pull request: three files with their counts, then Review all, and one row per pull request with a dot per check.</li><li>Plan usage is the plan this thread draws on: its windows as 8 px bars with the pace tick, one plain verdict, then Context.</li><li>Done settles in place. Glyphs stop, numbers and order stay, and one quiet line says how long it ran.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-overview-light.jpg" alt="The Overview with Now, Running, Changed and one plan (light)"></figure>
+  </div>
+  <footer class="run"><span>40</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page  " id="p41">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">Run endings</p>
+      <h2>A run ends on its reply.</h2>
+      <p>Running stays the app's own, as main draws it. A plan shows only when the agent writes one, and done, failed and stopped each end without a card.</p>
+      <ol class="rules buildRules"><li>Nova adds no chrome to a run: steps in order, one shimmering live line, the waiting line, the files card, the reply.</li><li>A plan belongs to the agent: one row in the run with its list under it, only when the agent writes one, updated in place.</li><li>Done ends on the reply, then one <code>--t3</code> facts line: how long, the files, the test command's verdict, the pull request.</li><li>Violet only when a person is needed: one line under the facts with its one action, PR #12 is waiting for your review.</li><li>Failed says what failed: the cause in <code>--del-text</code>, the last three lines of output in Geist Mono, what was kept, and Retry.</li><li>Stopped is neutral: Stopped by you, where it was, what was kept, and Continue. Never red, never violet.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-endings-light.jpg" alt="A run that ends on its reply, a facts line and a pull request to review (light)"></figure>
+  </div>
+  <footer class="run"><span>41</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page dark " id="p42">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">Review in the open</p>
+      <h2>The map fills in as it reads.</h2>
+      <p>A map of the change fills in as the reviewer reads it, then the findings land as flat cards, severity in words.</p>
+      <ol class="rules buildRules"><li>The map is the diff's shape: a tile per file, as wide as its changed lines, its added share over its removed share in <code>--add-text</code> and <code>--del-text</code> tints.</li><li>Grain is progress: faint dots not read, a ripple where the Pilot reads now, a solid tint once read.</li><li>The ripple, the Ring and the shimmer wear the working Pilot's own colour.</li><li>Severity is a word in its colour, never a chip: Must fix <code>--del-text</code>, Worth a look <code>--warn</code>, Note <code>--t3</code>. Violet only for your call.</li><li>Findings are flat <code>--s1</code> cards: severity and place, a 500 title, one line of why, the fix in <code>--t3</code>.</li><li>Done is one sentence and one solid action. A stop keeps every finding, says why and offers Retry.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-review-dark.jpg" alt="A review whose file map is coloured by the change (dark)"></figure>
+  </div>
+  <footer class="run"><span>42</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page  " id="p43">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">What runs where</p>
+      <h2>What runs where, thread by thread.</h2>
+      <p>Control's timeline gives each computer a lane and each coding thread a row, grouped by project. A Pilot shows only where a Pilot ran the work.</p>
+      <ol class="rules buildRules"><li>A lane per computer. Inside it, a project's threads sit together, in the sidebar's order, under its mark and name.</li><li>A thread keeps its row: its project mark and title over a 12 px bar, and its later runs continue on that row.</li><li>Running is grain drifting toward now, done a quiet fill, failed a 2 px <code>--del-text</code> edge, scheduled a dashed ghost.</li><li>A person needed is a still violet tick with a <code>--planw</code> wash to now. Once answered, the tick turns <code>--t3</code>.</li><li>A Pilot's mark sits beside the title only on a routine. The provider and model live in the hover panel.</li><li>The lists under it lead with the thread: its mark and title, then its state and computer.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-timeline-light.jpg" alt="Control's timeline with a lane per computer and a row per thread (light)"></figure>
+  </div>
+  <footer class="run"><span>43</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page dark " id="p44">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">Picker cost line</p>
+      <h2>A choice says what it costs.</h2>
+      <p>The picker keeps today's anatomy: the bolt, the mode, the effort track and Speed. One quiet line under the track says what a turn costs.</p>
+      <ol class="rules buildRules"><li>One <code>--t3</code> line under the track: the time a turn takes and its share of the window. It follows the knob.</li><li>The line turns <code>--warn</code> when three turns or fewer fit.</li><li>A model row reads its name, then its speed (only when not the CLI's default) and its context in <code>--t3</code>. The chosen one wears the violet check.</li><li>Plan left shows once per provider, in its group heading, as one 8 px bar with the pace tick.</li><li>A permission mode is one row: its glyph, its name and one line on what it allows.</li><li>Only running things move in a menu. Arrows move, Enter chooses, Esc closes and returns focus.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-picker-dark.jpg" alt="The model picker with one line on what a turn costs (dark)"></figure>
+  </div>
+  <footer class="run"><span>44</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page  " id="p45">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">Computers</p>
+      <h2>Where it runs, and its memory.</h2>
+      <p>The computer menu becomes the one view of where work runs: each computer's state, what runs there now and how much memory it has left.</p>
+      <ol class="rules buildRules"><li>Each row: the computer, Online in <code>--add-text</code> or when it went offline, and what runs there now, a Ring and the thread's title.</li><li>Memory is a 4 px <code>--t2</code> bar under its reading, 6.2 of 16 GB. It turns <code>--warn</code> past 85%.</li><li>An offline computer stays listed, dimmed, and cannot be chosen; the arrow keys skip it.</li><li>A busy computer's reading steps every few seconds and holds still with reduced motion.</li><li>No lens and no toggle. The branch button opens a plain list.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-computers-light.jpg" alt="The computer menu with what runs where and each memory bar (light)"></figure>
+  </div>
+  <footer class="run"><span>45</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page  " id="p46">
+  <header class="run"><span>To build</span><span>Nova brand book</span></header>
+  
+  <div class="build">
+    <div class="buildText">
+      <p class="eyebrow">Dither</p>
+      <h2>From the mark to solid.</h2>
+      <p>The grain is the effort track's, refined: one ink, round dots, and one scale that starts at the mark and ends solid.</p>
+      <ol class="rules buildRules"><li>One grain: the effort track's soft round dots on an even grid, in one ink. It measures; it never decorates.</li><li>Two pitches: 4 px, and 6 px for display. 3 px only where the grain is dense, as in a fill.</li><li>To half, dots light in Bayer order; past half they grow, meet and close.</li><li>At 0% the grain draws the mark; at 100% it is one solid fill with no dots.</li><li>One ink: <code>--t1</code> while running, <code>--t3</code> once finished. Usage bars keep their provider's colour, solid.</li><li>The ripple runs only while work runs. Done closes the dots into solid, then holds still.</li></ol>
+    </div>
+    <figure class="still "><img src="stills/build-dither-light.jpg" alt="The grain from the mark at 0% to solid at 100% (light)"></figure>
+  </div>
+  <footer class="run"><span>46</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+</svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
+</section>
+<section class="page  " id="p47">
   <header class="run"><span>Checklist</span><span>Nova brand book</span></header>
   
   <p class="eyebrow">Before a screen ships</p>
@@ -1125,7 +1264,7 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
     <li>Shot light and dark, and somebody looked at both.</li>
   </ol>
   <p class="meta">node --test scripts/brand-v2.test.mjs keeps tokens.json and BRAND.md equal to theme.css.</p>
-  <footer class="run"><span>39</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
+  <footer class="run"><span>47</span><span><span class="lockup" style="--h:10px"><svg class="mark" viewBox="0 0 100 100" width="11.799999999999999" height="11.799999999999999" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>
 </svg><svg class="wordmark" viewBox="8 16 384 76" height="10" fill="currentColor" fill-rule="evenodd" aria-label="NOVA"><path d="M12 88V20H30L74 62V20H92V88H74L30 46V88Z M121 20H177L191 34V74L177 88H121L107 74V34Z M131 36H167L173 42V66L167 72H131L125 66V42Z M199 20H220L246 68L272 20H293L256 88H236Z M288 88L326 20H350L388 88H367L360 75H316L309 88Z M324 60H352L338 34Z"/></svg></span></span></footer>
 </section>
 <section class="page dark back"><div><span class="lockup" style="--h:40px"><svg class="mark" viewBox="0 0 100 100" width="47.199999999999996" height="47.199999999999996" fill="currentColor" aria-hidden="true" ><polygon points="18.86,50 50,18.86 34.37,4"/><polygon points="50,18.86 65.63,4 73.12,21.14"/><polygon points="50,18.86 81.14,50 96,34.37"/><polygon points="81.14,50 96,65.63 78.86,73.12"/><polygon points="81.14,50 50,81.14 65.63,96"/><polygon points="50,81.14 34.37,96 26.88,78.86"/><polygon points="50,81.14 18.86,50 4,65.63"/><polygon points="18.86,50 4,34.37 21.14,26.88"/>

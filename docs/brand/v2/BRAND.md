@@ -617,6 +617,109 @@ keeps the brand.
 | A notice that floats over the page, hides a control or moves anything, or one for news its row already shows | One line in place of the thread title, only for Undo, a person needed or what went wrong; the error in place |
 | Ease-in, or a tween over 300 ms for something done often | `--easeout` at the token for how often it happens |
 
+## To build
+
+Designs approved from prototypes, not yet in the app. Each was rated, refined against main and kept to this page's
+tokens and surfaces. Build it to these rules; when it ships, give its parts blueprint rows above and take its entry out
+of this section. The brand book's To build chapter shows each one.
+
+### Overview, a little more complete
+
+- Now leads: one live line (glyph, shimmer, clock) over the agent, model and steps. A caret folds the card to that line
+  and the cards below glide up by transform.
+- Agents appears only when the run has subagents, one lane each (Pilot, name, step, clock). Past four they fold to one
+  line of Pilots and "4 of 6 running".
+- Running is what keeps going on its own: a server with its address, last log line and uptime; a long command with its
+  last line; the computer they load. A server stands for the command that started it, so it is listed once.
+- Changed is files and the pull request: three files with their counts, then Review all, and one row per pull request
+  (pushed, a dot per check, ready, merged).
+- Plan usage shows only the plan this thread's model draws on, never every plan: its windows as 8 px usage bars with
+  the pace tick, one plain verdict (in `--warn` when it runs out before the reset), then Context.
+- Grain only measures: a server's requests, a computer's load. Never history, never decoration.
+- Done settles in place. Live glyphs stop, numbers and order stay, the pull request keeps its state, and one quiet line
+  says how long it ran. No trace timeline, no artifact chips: artifacts stay as launchers under the reply.
+- Folded, the Overview is a header button with counts and their glyphs; violet only for a pull request to review.
+
+### Run endings
+
+- Running is the app's own, as it ships: steps in order, narration, one shimmering live line with the turn clock, the
+  waiting line, the files card, the reply. Nova adds no chrome to a run; at the end the steps fold into one "Worked
+  for" line.
+- A plan belongs to the agent. It shows only when the agent writes one (Codex's plan, Claude Code's task list): one
+  "Updated the plan" row in the run with "3 of 5 done", its list under it, updated in place. A done item is a check in
+  `--t3`, the one in hand `--t1` with a half circle, the rest open circles. No plan, no block.
+- Done ends on the reply. Under it, one facts line in `--t3`: how long, the files with their counts, the test
+  command's verdict, the pull request. No summary card.
+- Violet only when a person is needed: one line under the facts with its one action ("PR #12 is waiting for your
+  review", Review).
+- Failed says what failed: the cause in `--del-text`, the last three lines of output in Geist Mono, what was kept, and
+  Retry as a washed action.
+- Stopped is neutral: "Stopped by you", where it was, what was kept, and Continue. Never red, never violet.
+- Endings rise once over `--med` on `--settle` and hold still; nothing at the end of a turn loops.
+
+### Review in the open
+
+- A review opens on a brief, one flat card of 28 px rows: scope, checks, Pilot and model, the usual time, and that it
+  changes nothing. One solid Start review.
+- The file map is the diff's shape: a tile per file, as wide as its changed lines, its added share over its removed
+  share in `--add-text` and `--del-text` tints. The project's mark shows once, beside the branch.
+- Grain is progress: faint dots where nothing is read, a ripple where the Pilot reads now, a solid tint once read. It
+  moves by transform, never by width.
+- The ripple, the live Ring and the shimmer's band wear the working Pilot's own colour.
+- Severity is a word in its colour, never a chip: Must fix `--del-text`, Worth a look `--warn`, Note `--t3`, and its
+  mark on the map the same. Violet only for your call.
+- Findings are flat `--s1` cards, `--s2` on hover: severity and place, a 500 title, one line of why, the fix in `--t3`.
+  A fixed or answered finding drops to the panel's ground.
+- Done is one sentence and one solid action. Fixing streams as steps over the same map. A stop keeps every finding,
+  says why and offers Retry.
+
+### What runs where
+
+- Control's timeline is a flat card with a lane per computer. Inside a lane, a project's coding threads sit together, in
+  the sidebar's project order, under the project's mark and name. Space separates blocks; no lines.
+- A thread keeps its own row: its project mark and title over a 12 px bar with 2 px corners. Its later runs continue on
+  that row.
+- Running is dither grain drifting toward now, done a quiet solid fill, failed a 2 px `--del-text` edge, scheduled a
+  dashed ghost.
+- A person needed is a still 2 px violet tick at that minute with a `--planw` wash to now. Once answered the tick turns
+  `--t3`.
+- A Pilot's mark shows beside a title only where a Pilot ran the work, as on a routine. The provider and model live in
+  the hover panel.
+- The summary line above is the legend: counts with their glyphs, never tiles. The lists under it lead with the
+  thread's mark and title, then its state and computer; Needs you keeps the violet shield.
+
+### Picker cost line and computers
+
+- One quiet `--t3` line under the effort track says what a turn costs: the time it takes and its share of the window.
+  It follows the knob and turns `--warn` when three turns or fewer fit. No figures block, no strip.
+- A model row is one line: its name, then its speed (only when not the CLI's default) and its context in `--t3`. The
+  chosen model wears the violet check.
+- Plan left shows once per provider, in its group heading: one 8 px usage bar with the pace tick and the percent left.
+- The computer menu is the one view of where work runs. Each row gives the computer's state (Online in `--add-text`,
+  or when it went offline), what runs there now (a Ring and the thread's title) and its memory.
+- Memory is a 4 px `--t2` bar under its reading ("6.2 of 16 GB"), `--warn` past 85%. It is not a usage bar: neutral,
+  never a provider's colour.
+- An offline computer stays listed, dimmed, and cannot be chosen. No lens and no toggle; the branch button opens a
+  plain list.
+
+### Dither material
+
+- One grain: the effort track's soft round dots on an even grid, in one ink. It measures what is read live; it never
+  decorates.
+- Two pitches: 4 px, and 6 px for display. 3 px only where the grain is dense, as in a fill.
+- The amount fills it: to half, dots light in Bayer order; past half they grow, meet and close.
+- From the mark to solid: at 0% the grain draws the orbital aperture; at 100% it is one solid fill with no dots.
+- One ink: `--t1` while running, `--t3` once finished. Usage bars keep their provider's colour as a solid fill, never
+  as grain.
+- The ripple runs only while work runs: 24 px bands every 3.2 s ease each dot, as on the effort track; no dot switches
+  on or off. Done closes the dots into solid over `--t-fold` on `--soft`, then holds still.
+- Beside words, never behind them, and never on a Pilot. With reduced motion it holds a still frame.
+
+### Later: a swarm view
+
+- Agents in orbit is parked. It returns as a swarm view, its own view, where a run's agents and how they are
+  orchestrated show at once, and then as the view of a team working together.
+
 ## Copy
 
 - Plain words, sentence case, no jargon the person did not choose.

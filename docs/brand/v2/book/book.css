@@ -406,3 +406,19 @@ button.sq.solid { background: color-mix(in srgb, var(--t1) 92%, transparent); co
   .glass, .updateSheet, .toast { background: var(--pop); }
   button.sq:not(.solid) { background: color-mix(in srgb, var(--t1) 12%, var(--pop)); }
 }
+
+/* To build */
+.buildOpen { display: grid; grid-template-columns: 1fr 1fr; gap: 72px; margin-top: 36px; }
+.buildList { list-style: none; margin: 0 0 28px; padding: 0; display: grid; gap: 10px; }
+.buildList li { display: grid; grid-template-columns: 150px 1fr; gap: 16px; font-size: 14px; line-height: 1.45; color: var(--t2); }
+.buildList b { font-weight: 500; color: var(--t1); }
+.later { font-size: 14px; line-height: 1.5; color: var(--t2); margin: 0; }
+.later b { font-weight: 500; color: var(--t1); margin-right: 8px; }
+.page:has(.build) { padding: 76px 72px 64px; }
+.page:has(.build) .run { left: 72px; right: 72px; }
+.build { display: grid; grid-template-columns: 330px 1fr; gap: 40px; height: 100%; align-items: center; }
+.buildText h2 { font-size: 28px; margin-bottom: 12px; }
+.buildText p { margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: var(--t2); }
+.buildRules { gap: 8px; font-size: 12.5px; line-height: 1.45; }
+.build .still img { max-height: 600px; }
+.buildRules code { font-size: 11px; padding: 0 4px; white-space: nowrap; }

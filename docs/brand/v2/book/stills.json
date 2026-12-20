@@ -70,5 +70,47 @@
     "light": "site-install-light.jpg",
     "dark": "site-install-dark.jpg",
     "alt": "The install page"
+  },
+  "build-overview": {
+    "where": "To build: the Overview",
+    "light": "build-overview-light.jpg",
+    "dark": "build-overview-dark.jpg",
+    "alt": "The Overview with Now, Running, Changed and one plan"
+  },
+  "build-endings": {
+    "where": "To build: run endings",
+    "light": "build-endings-light.jpg",
+    "dark": "build-endings-dark.jpg",
+    "alt": "A run that ends on its reply, a facts line and a pull request to review"
+  },
+  "build-review": {
+    "where": "To build: review in the open",
+    "light": "build-review-light.jpg",
+    "dark": "build-review-dark.jpg",
+    "alt": "A review whose file map is coloured by the change"
+  },
+  "build-timeline": {
+    "where": "To build: what runs where",
+    "light": "build-timeline-light.jpg",
+    "dark": "build-timeline-dark.jpg",
+    "alt": "Control's timeline with a lane per computer and a row per thread"
+  },
+  "build-picker": {
+    "where": "To build: the picker cost line",
+    "light": "build-picker-light.jpg",
+    "dark": "build-picker-dark.jpg",
+    "alt": "The model picker with one line on what a turn costs"
+  },
+  "build-computers": {
+    "where": "To build: computers",
+    "light": "build-computers-light.jpg",
+    "dark": "build-computers-dark.jpg",
+    "alt": "The computer menu with what runs where and each memory bar"
+  },
+  "build-dither": {
+    "where": "To build: dither",
+    "light": "build-dither-light.jpg",
+    "dark": "build-dither-dark.jpg",
+    "alt": "The grain from the mark at 0% to solid at 100%"
   }
 }
