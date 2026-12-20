@@ -110,3 +110,13 @@ two constants are all that moves.
   can still sign an update it accepts. Nearly every install has not taken the first by then: it is refused on every
   check and offered nothing, and updates once with the installer, as after a lost key. Both releases' notes say so (the
   rotation test walks this order too).
+
+### Windows-only builds
+
+For a release with no Mac build, use a fresh output directory and a Windows archive built from the release commit.
+
+    node scripts/release.mjs <version> --windows-only --win-dir <archives> --out <empty-directory>
+
+Only the Windows archive goes into the signed manifest. Keep the printed `--latest=false` when publishing.
+The desktop updater reads the releases list by platform. The shared latest links must still serve all installers.
+Pin `NOVA_VERSION` in the Windows installation instructions for this release.

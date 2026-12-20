@@ -9,7 +9,10 @@ New to Nova? Install it first: [INSTALL.md](INSTALL.md).
 ## First run and adding a provider
 
 Nova opens on **New thread**. Choose **Add provider** to connect your first provider without importing projects,
-or **Skip** to set up later in **Settings > Providers**. Use **Add provider** there for each additional provider.
+or **Skip** to set up later in **Settings > Providers**. If you already use Nova elsewhere, choose
+**Connect computer**. On the other computer use **Add a device** and **Copy link**, then paste the link
+here. You can reply to a hosted thread without adding its provider on this computer.
+Use **Settings > Providers > Add provider** for each additional provider.
 
 To revisit setup, choose **Settings > General > Run setup again**. Choose **Manage providers** (or **Add provider**
 if you have none) or **Review permissions** to open **Approvals**. **Skip** or **Esc** returns to General.
@@ -40,6 +43,10 @@ finish connecting its account. Checking a CLI or refreshing its models leaves yo
 has an account from an earlier automatic import, choose **Add** beside it to use it on this computer.
 
 In **Settings > Providers**, open a provider row to manage accounts, models and CLI updates.
+Nova checks the CLI for models in the background after you connect. If the list is empty,
+check the sign-in on that computer and choose **Retry discovery**. When the CLI offers permission modes,
+**Access for new threads** changes only that provider's starting mode. Changing access in an existing thread affects only that thread.
+Automatic updates appear only for installations Nova can update.
 Choose **Hide** beside a provider to take it out of Settings and the model pickers.
 Your accounts, CLI and model preferences stay in place. Choose **Add provider** and then **Restore** to bring
 it back. To keep the row and hide only its models, open the row and turn off **In the model picker**.
@@ -229,6 +236,10 @@ fact only a Pilot said is marked unverified until you accept it. Open **Home > M
 - On any note: **Pin**, move it between Personal and a workspace, or **Forget** it (with Undo).
 - **New note** adds one of your own.
 - Each Pilot's memory access is **Reads and adds**, **Reads only** or **Off**.
+- Project and chat notes are scoped to that project or conversation. Personal preferences can follow you between workspaces.
+- A connected memory source can search for relevant notes when enabled for the agent or Pilot. Its optional
+  **Also save** setting sends new personal notes only. Notes from other people, workspaces, projects and chats
+  stay out of that export, as do expired notes and notes marked local only.
 
 ## Your computers and your friends
 
@@ -283,7 +294,9 @@ its threads appear in the sidebar. The new computer says once that it joined, wi
 - **Another account server**: type the address of an account server of your own, without the check above;
   `SEQUENCE_ID_URL` overrides it. A different address signs this computer out of the old one. **Clear** removes it.
 - **Headless server**: set `SEQUENCE_ID_URL` and run `seq-bridge connect` on the server. Keep it running while you
-  use it.
+  use it. By default it offers the built-in providers it detects. To limit the session, use a comma-separated
+  list of provider IDs, for example `seq-bridge connect --providers codex,claude`. Restart with a different
+  list to change it. Install and sign in to the CLIs on the computer that will run the work.
 
 For a new thread, choose the project, then select the computer that should run it. The project list shows each
 Git repository open in Nova on this computer or on a linked computer once. A repository open only on another

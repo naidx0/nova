@@ -9,7 +9,8 @@ import { _electron } from "playwright-core";
 import { build } from "vite";
 
 // product-copy: begin
-const setupTitle = "Set up Nova";
+const productName = "Nova";
+const setupTitle = `Set up ${productName}`;
 const disconnected = "Engine disconnected. Restart Nova.";
 const marks = { script: "nova:script", interactive: "nova:interactive", commit: "nova:commit", ready: "nova:ready" };
 // product-copy: end
@@ -143,13 +144,25 @@ before(async () => {
         }
       }
       if (op === "detail" && global.pilot) return { pilot: global.pilot.id, detail: { thread_id: "9" }, messages: [] };
-      if (op === "models_refresh") { global.refreshed = args.providers; return global.catalog; }
+      if (op === "models_refresh") {
+        global.refreshed = args.providers;
+        if (global.slowCatalog) await new Promise((_, reject) => global.failCatalog = () => {
+          global.slowCatalog = false;
+          reject(Error("CLI timed out"));
+        });
+        return global.catalog;
+      }
       if (op === "provider_status_check_one") return {installed:true, auth:{status:"authenticated"}};
       if (op === "accounts_unfinished") return global.unfinished || [];
       if (op === "accounts_recover") { global.recovered = args.account_id; return null; }
       if (op === "accounts_connect") { global.loginRequest = args; return null; }
       if (op === "accounts_confirm_login") { global.confirmed = args; return null; }
-      if (op === "account") return "work";
+      if (op === "account") {
+        if (global.recordAccount) global.catalog.accounts = [{ provider: args.provider, accounts: [
+          { id: "work", provider: args.provider, name: args.label, is_default: true, sign_in: "signed_in", connected_as: "cli_sign_in" },
+        ] }];
+        return "work";
+      }
       if (op === "cli_updates") return [];
       if (op === "project_checkouts") {
         if (global.holdCheckouts) await new Promise(resolve => global.finishCheckouts = resolve);
@@ -209,7 +222,8 @@ before(async () => {
       if (op === "files") return ["main.ts"];
       if (op === "remote_jobs") return { jobs: [], available: false };
       if (op === "branch") return "main";
-      if (op === "access") return null;
+      if (op === "access") return global.access?.[args.provider] || null;
+      if (op === "mode") { global.access[args.provider].selected = args.mode; return null; }
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
       // A list, as the engine answers it: the Workspace page's Starter Team maps it, and an empty object crashed the
       // page whenever it arrived before a test moved on.
@@ -668,8 +682,14 @@ test("a discovered default cannot start a chat until Add succeeds on this comput
   assert.equal(await sheet.locator(".providerCard").count(), 0);
   await button("Add provider").click();
   await button("Claude").click();
+  await app.evaluate(() => { (globalThis as any).slowCatalog = true; });
   await button("Use CLI account").click();
   await sheet.locator('.providerCard[data-provider="claude"]').waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).refreshed), ["claude"]);
+  assert.ok(await button("Add provider").isEnabled());
+  assert.doesNotMatch(await sheet.innerText(), /New chats start on another provider/);
+  await app.evaluate(() => (globalThis as any).failCatalog());
+  await sheet.getByText(/Could not refresh models/).waitFor();
   assert.equal(await sheet.locator(".providerCard").count(), 1);
   await button("Refresh models").click();
   await button("Refresh models").waitFor();
@@ -680,6 +700,80 @@ test("a discovered default cannot start a chat until Add succeeds on this comput
   assert.ok(await send.isEnabled());
   assert.equal(await box.inputValue(), "Keep this draft");
   assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
+});
+
+test("changing access in an existing thread leaves the provider default alone", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.access = { claude: { provider: "claude", selected: "ask", default: "ask", modes: [
+      { id: "ask", kind: "ask", label: "Ask", detail: "Ask first" },
+      { id: "plan", kind: "plan", label: "Plan", detail: "Plan first" },
+    ] } };
+    engine.startEngine([{ id: "9", workspace: "Studio", status: "Idle", title: "Draft", agent: "claude" }]);
+  });
+  await page.locator(".threadLink").getByText("Draft", { exact: true }).click();
+  const defaults = () => page.evaluate(() => JSON.parse(localStorage.getItem("appearance") || "{}").modes?.claude);
+  const before = await defaults();
+  await box.press("Shift+Tab");
+  await page.getByRole("radio", { name: /Plan/ }).click();
+  await page.locator(".modeSlots").waitFor({ state: "detached" });
+  assert.equal(await app.evaluate(() => (globalThis as any).access.claude.selected), "plan");
+  assert.equal(await defaults(), before);
+});
+
+test("a CLI-only catalog is discovered after first sign-in and can recover without losing the draft", async t => {
+  const { app, page, box, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.recordAccount = true;
+    engine.access = { opencode: { provider: "opencode", default: "ask", selected: "ask", modes: [
+      { id: "ask", label: "Ask", detail: "Check before changes" },
+      { id: "read", label: "Inspect", detail: "Only read files" },
+    ] } };
+    engine.catalog = {
+      providers: [{ id: "opencode", name: "OpenCode", plan: "OpenCode", bin: ["opencode"], models: [] }],
+      accounts: [], configured: [], defaults: {},
+    };
+    engine.startEngine();
+  });
+  await page.waitForFunction(n => performance.getEntriesByName(n).length, marks.ready);
+  await box.fill("first");
+  await page.getByRole("button", { name: "Manage providers" }).click();
+  const sheet = page.locator(".sheet");
+  const button = (name: string) => sheet.getByRole("button", { name, exact: true });
+  await button("Add provider").click();
+  await button("OpenCode").click();
+  assert.equal(await app.evaluate(() => (globalThis as any).refreshed), undefined);
+  await button("Use CLI account").click();
+  await sheet.locator('.providerCard[data-provider="opencode"]').waitFor();
+  await button("Refresh models").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).refreshed), ["opencode"]);
+  await sheet.locator(".providerPanel").getByText(/^No models reported/).waitFor();
+  await sheet.getByText("1 signed in", { exact: true }).waitFor();
+  await sheet.getByLabel("OpenCode access for new threads").waitFor();
+  await button("Refresh models").click();
+  await sheet.getByText("No models reported by the connected providers.", { exact: true }).waitFor();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.catalog.providers[0].models = [{ id: "remote", name: "Remote", efforts: [] }];
+    engine.catalog.providers[0].source = "cli";
+  });
+  await button("Retry discovery").click();
+  await sheet.getByText("As the CLI lists them").waitFor();
+  await sheet.getByLabel("OpenCode access for new threads").click();
+  await page.getByRole("option", { name: "Inspect" }).click();
+  await sheet.getByText("Only read files").waitFor();
+  await page.getByTitle("Close settings").click();
+  assert.equal(await box.inputValue(), "first");
+  await page.getByTitle("Send", { exact: true }).click();
+  await page.locator(".composer .send[aria-busy=true]").waitFor();
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), ["first"]);
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.equal(payload.model, "remote");
+  assert.equal(payload.permission_mode, "read");
 });
 
 test("an unfinished sign-in stays outside the provider list until explicit recovery", async t => {
@@ -2254,6 +2348,33 @@ test("switching threads while creating a thread leaves the destination open", as
   assert.equal(await box.inputValue(), "next draft");
 });
 
+for (const empty of [true, false]) test(`first run connects to an existing workspace without importing or adding a provider (empty=${empty})`, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate((_, noHistory) => {
+    const engine = globalThis as any;
+    engine.registry = { url: null, auth: ["github"], starts: [] };
+    engine.fresh = true;
+    engine.emptyScan = noHistory;
+    engine.setupCalls = [];
+    engine.catalog = { providers: [], configured: [], accounts: [], defaults: {} };
+    engine.startEngine();
+  }, empty);
+  const dialog = page.locator(".historySheet");
+  await dialog.getByRole("button", { name: "Connect computer", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  const sheet = page.locator(".sheet");
+  await sheet.getByLabel(`Link from Add a device, or your ${productName} Connect address`, { exact: true }).waitFor();
+  assert.equal(await sheet.getByRole("button", { name: `I already use ${productName} on another computer`, exact: true }).getAttribute("aria-pressed"), "true");
+  const state = await app.evaluate(() => {
+    const engine = globalThis as any;
+    return { done: engine.skipped, starts: engine.registry.starts, calls: engine.setupCalls };
+  });
+  assert.equal(state.done, true);
+  assert.deepEqual(state.starts, []);
+  assert.deepEqual(state.calls.filter((op: string) => ["account_set_url", "history.import", "accounts_connect", "provider_status_check_one"].includes(op)), []);
+});
+
 test("a catalog failure leaves first provider setup available after Refresh with no history", async t => {
   // The dark fixture opens a room invitation instead of starting at New thread.
   const { app, page, commit } = await open(t, "light");
@@ -2268,7 +2389,8 @@ test("a catalog failure leaves first provider setup available after Refresh with
   await page.getByText(/Provider catalog unavailable/).first().waitFor();
   await app.evaluate(() => { (globalThis as any).catalogFailed = false; });
   await page.getByTitle("Refresh", { exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Add your first provider" });
+  // A new computer can join the existing workspace without a local provider.
+  const dialog = page.getByRole("dialog", { name: setupTitle });
   await dialog.getByRole("button", { name: "Add provider" }).waitFor();
   const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
   assert.ok(calls.includes("history.list"));

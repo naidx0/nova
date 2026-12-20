@@ -4191,6 +4191,8 @@ export function ProviderSetup({
   connect: () => void;
 }) {
   const canSignIn = !!provider.login?.length;
+  const program = provider.bin?.find(bin => !/[\\/]/.test(bin));
+  const preview = provider.models.slice(0, 3).map(m => m.label || m.name);
   const signedIn = probe?.auth?.status === "authenticated";
   const who = probe?.auth?.email || probe?.auth?.label;
   const status = !probe
@@ -4200,7 +4202,7 @@ export function ProviderSetup({
       : [
           "Installed",
           probe.version,
-          signedIn && (who ? "signed in as " + who : "signed in"),
+          signedIn && (who ? "CLI signed in as " + who : "CLI signed in"),
         ].filter(Boolean).join(", ");
   return (
     <>
@@ -4210,6 +4212,16 @@ export function ProviderSetup({
           <b>{provider.name}</b>
         </span>
       </div>
+      <p className="accountMeta">
+        {provider.plan && provider.plan !== provider.name && <span>Provider plan: {provider.plan}</span>}
+        {program && <span>CLI: <code>{program}</code></span>}
+      </p>
+      <p className="py-3">
+        {preview.length
+          ? (provider.source === "cli" ? "Reported models: " : "Built-in models: ") + preview.join(", ") +
+            (provider.models.length > preview.length ? " and " + (provider.models.length - preview.length) + " more" : "")
+          : "Nova checks for models after you connect."}
+      </p>
       <label className="line">
         Account name
         <input
@@ -4316,7 +4328,13 @@ function ProviderDetail({
   autoUpdate,
   defaults,
   setDefault,
+  accessDefaults,
+  discovery,
+  retry,
 }: {
+  accessDefaults?: ProviderAccess;
+  discovery?: string;
+  retry: () => void;
   id: string;
   provider?: Provider;
   accounts: Data[];
@@ -4341,6 +4359,10 @@ function ProviderDetail({
   const name = provider?.name || label(id);
   const models = provider?.models || [];
   const list = providerModels(models);
+  const access = useQuery<Modes | null>(accessDefaults && provider ? "access" : "", {
+    provider: id, model: models[0]?.id || "",
+  });
+  const mode = currentMode(access.data, accessDefaults?.modes || {}, undefined, provider?.id);
   const shown = !hidden?.includes(id);
   const flip = (key: string) =>
     hide?.(hidden?.includes(key) ? hidden.filter((h) => h !== key) : [...(hidden || []), key]);
@@ -4349,6 +4371,7 @@ function ProviderDetail({
   return (
     <section className="providerPanel" id="provider-panel" data-provider={id} aria-label={name}>
       <div className="line">
+        {!models.length && <h3>Provider settings</h3>}
         {hide && !!models.length && (
           <span>
             <span className="muted">In the model picker</span>
@@ -4570,6 +4593,22 @@ function ProviderDetail({
           );
         })}
       </section>
+      {discovery && <p role="status" className="py-3">{discovery}</p>}
+      {provider && !models.length && discovery !== "Checking models…" && (
+        <Row title="No models reported" note={"Check the " + name + " sign-in on this computer, then try again."}>
+          <button className="sq row" disabled={!!busy} onClick={retry}>Retry discovery</button>
+        </Row>
+      )}
+      {mode && accessDefaults && access.data && (
+        <section className="group">
+          <Row title="Access for new threads" note={mode.detail}>
+            <SelectPill label={name + " access for new threads"} value={mode.id}
+              options={access.data.modes.map(m => ({ value: m.id, label: m.label }))}
+              onChange={value => accessDefaults.set(id, value)} />
+          </Row>
+        </section>
+      )}
+      {access.error && <p role="status">{access.error}</p>}
       {!!models.length && (
         <>
           <div className="line">
@@ -4581,7 +4620,6 @@ function ProviderDetail({
           <section className="group">
             <Row
               title="Default for new chats"
-              note={pick ? undefined : "New chats start on another provider."}
             >
               {pick ? (
                 <ModelEffort
@@ -4661,7 +4699,7 @@ export function CliUpdateRows({
           </button>
         )}
       </Row>
-      {auto && (
+      {auto && cli.can_update && (
         <Row title="Update automatically" note={"Installs a new version of " + name + " once no chat is using it."}>
           <Toggle name={"Update " + name + " automatically"} checked={cli.auto} change={() => auto(!cli.auto)} />
         </Row>
@@ -4669,6 +4707,11 @@ export function CliUpdateRows({
     </>
   );
 }
+
+type ProviderAccess = {
+  modes: Record<string, string>;
+  set: (provider: string, mode: string) => void;
+};
 
 type ProviderSelection = {
   added: string[];
@@ -4687,7 +4730,9 @@ export function ProviderSettings({
   hidden = [],
   hide,
   defaults,
+  accessDefaults,
 }: ProviderSelection & {
+  accessDefaults?: ProviderAccess;
   providers: Provider[];
   accounts: Data[];
   startAdding?: boolean;
@@ -4739,6 +4784,18 @@ export function ProviderSettings({
       working("");
     }
   }
+  const [discovery, report] = useState<Record<string, string>>({});
+  async function discover(id: string) {
+    const status = (message: string) => report(prev => ({ ...prev, [id]: message }));
+    status("Checking models…");
+    try {
+      await rpc("models_refresh", { force: true, providers: [id] });
+      status("");
+      refresh();
+    } catch (err) {
+      status("Could not refresh models. " + reason(err));
+    }
+  }
   async function connected(account_id?: string) {
     const label = naming.current;
     if (account_id && label) {
@@ -4752,6 +4809,7 @@ export function ProviderSettings({
     clear();
     show("Account connected");
     refresh();
+    if (active) void discover(active.id);
   }
   useEffect(
     () =>
@@ -4844,21 +4902,23 @@ export function ProviderSettings({
         <b className="grow">{accountCount} signed in</b>
         <button
           className="sq row"
-          disabled={!!busy || adding || !listed.length}
+          disabled={!!busy || adding || !listed.length || listed.some(id => discovery[id] === "Checking models…")}
           onClick={() =>
             run("Refreshing", async () => {
               const result = await rpc("models_refresh", { force: true, providers: listed });
               refresh();
-              const live = result.providers.filter(
-                (p) => listed.includes(p.id) && p.source === "cli",
-              );
+              report({});
+              const available = result.providers.filter(p => listed.includes(p.id) && p.models.length);
+              const live = available.filter(p => p.source === "cli");
               show(
                 live.length
                   ? live.reduce((n, p) => n + p.models.length, 0) +
                       " models from " +
                       live.length +
                       (live.length === 1 ? " CLI" : " CLIs")
-                  : "No CLI models reported. Showing built-in models.",
+                  : available.length
+                    ? "No CLI models reported. Showing built-in models."
+                    : "No models reported by the connected providers.",
               );
             })
           }
@@ -5101,6 +5161,9 @@ export function ProviderSettings({
               {open === item && (
                 <ProviderDetail
                   id={open}
+                  accessDefaults={accessDefaults}
+                  discovery={discovery[open]}
+                  retry={() => void discover(open)}
                   provider={providers.find((p) => p.id === open)}
                   accounts={accountsOf(open)}
                   hidden={hidden}
@@ -5178,7 +5241,8 @@ export function Settings({
   start?: string;
 }) {
   const [destination, set] = useState(start);
-  const tab = destination === "Add provider" ? "Providers" : destination;
+  const joining = destination === "Connect computer";
+  const tab = joining ? "Computers & Mesh" : destination === "Add provider" ? "Providers" : destination;
   const batches = useQuery<DesktopRpc["history.batches"][1]>(tab === "General" && undoImport ? "history.batches" : "");
   const [filter, find] = useState("");
   const modes = useQuery<Modes | null>(tab === "Approvals" ? "access" : "", {
@@ -5359,7 +5423,7 @@ export function Settings({
                     onChange={async (mode) => {
                       busy(true);
                       try {
-                        if (modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
+                        if (!thread && modes.data) save({ modes: { ...prefs.modes, [modes.data.provider]: mode } });
                         if (thread) await call("mode", { thread, model, provider, mode });
                         choose(mode);
                       } finally {
@@ -5410,6 +5474,7 @@ export function Settings({
               accounts={accounts}
               refresh={refresh}
               {...selection}
+              accessDefaults={{ modes: prefs.modes, set: (id, mode) => save({ modes: { ...prefs.modes, [id]: mode } }) }}
               hide={(hidden) => save({ hidden })}
               defaults={defaults}
             />
@@ -5418,7 +5483,7 @@ export function Settings({
           {tab === "Providers" && (
             <ContinuityView prefs={prefs} providers={providers.filter(p => selection.added.includes(p.id) && !prefs.hidden.includes(removedProvider(p.id))).map(p => p.id)} save={save} />
           )}
-          {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} />}
+          {tab === "Computers & Mesh" && <ConnectPanel machines={machines} pairing={<Pairing />} joining={joining} />}
           {tab === "Pilots" && (
             <>
               <h3>Workspace Pilots</h3>
@@ -5651,8 +5716,10 @@ export function Pairing() {
 export function Headless() {
   return <details className="connectHeadless">
     <summary>Headless server</summary>
-    <p>Run this on a VPS to link it to your account.</p>
+    <p>Set <code>SEQUENCE_ID_URL</code> to your account server. Run this on the host and keep it running.</p>
     <CopyValue value="seq-bridge connect" name="command" />
+    <p>By default the host offers all supported CLIs it detects. To limit this session, list the provider IDs you want.</p>
+    <CopyValue value="seq-bridge connect --providers codex,claude" name="limited command" />
   </details>;
 }
 
@@ -5783,12 +5850,12 @@ export function FirstComputer({ chosen = false }: { chosen?: boolean }) {
     </div>;
 }
 
-// No server here and none found: the person says which computer this is. Neither is pressed for them: a later
-// computer that deploys again only makes Cloudflare refuse the name, and a first one has nothing to find.
-export function TwoDoors({ busy, connect, fail, error }: {
+// Only a direct request to connect an existing workspace starts on the link form.
+export function TwoDoors({ busy, connect, fail, error, joining }: {
+  joining?: boolean;
   busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
-  const [door, choose] = useState<"first" | "other">();
+  const [door, choose] = useState<"first" | "other" | undefined>(joining ? "other" : undefined);
   return <>
     <div className="connectChoices" role="group" aria-label="Which computer is this">
       <button type="button" className="sq" aria-pressed={door === "first"} onClick={() => choose("first")}>
@@ -5919,7 +5986,8 @@ export function SetupStep({ check }: { check: () => Promise<unknown> }) {
 // `failed`: Connect's status could not be read (a mistyped server, say), so only the server setup is offered, open.
 // `server`: the account server in effect (account_url), undefined until read; `reload` reads it again.
 // `other`: the pairing door Settings adds to Other ways to connect.
-export function SignIn({ failed = false, server, auth, readError, reload = () => {}, other }: {
+export function SignIn({ failed = false, server, auth, readError, reload = () => {}, other, joining }: {
+  joining?: boolean;
   failed?: boolean; server?: ConnectServer; auth?: ConnectAuth["auth"]; readError?: string; reload?: () => void;
   other?: React.ReactNode;
 }) {
@@ -6127,7 +6195,7 @@ export function SignIn({ failed = false, server, auth, readError, reload = () =>
       </form> : found ? <ConnectOffer host={found} note={FOUND_NOTE} busy={busy}
         yes={<><GitHub />Sign in with GitHub</>} dismiss={() => pass(found)}
         use={() => void useOffered({ host: found })} />
-      : unset ? <TwoDoors busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
+      : unset ? <TwoDoors joining={joining} busy={busy} fail={fail} error={error} connect={(offer) => void useOffered(offer)} />
       : !server || auth === undefined ? <p>Checking sign-in…</p>
       : auth && !auth.length ? <SetupStep check={async () => reload()} />
       : <>
@@ -6218,7 +6286,8 @@ function WorkFolder() {
 }
 
 // `pairing`: Settings' pairing-code door, kept under Other ways to connect.
-export function ConnectPanel({ machines, active, pairing }: {
+export function ConnectPanel({ machines, active, pairing, joining }: {
+  joining?: boolean;
   machines: Data[]; active?: (run: Data) => React.ReactNode; pairing?: React.ReactNode;
 }) {
   const link = useContext(ConnectContext)!;
@@ -6249,7 +6318,7 @@ export function ConnectPanel({ machines, active, pairing }: {
       {!link.status.bound && <span>{link.status.machine?.state === "Revoked"
         ? "Access revoked" : WAITING_ALLOW}</span>}
       {link.status.bound && <button className="pill ml-auto" onClick={() => add(true)}>Add a device</button>}
-    </div> : link.status || link.error ? <SignIn failed={!link.status} server={server.data} other={pairing}
+    </div> : link.status || link.error ? <SignIn joining={joining} failed={!link.status} server={server.data} other={pairing}
       readError={server.error || signIns.error} auth={signIns.data?.auth} reload={() => savedServer((n) => n + 1)} />
       : <p>Checking computers…</p>}
     {(link.status?.signed_in || !(link.status || link.error)) &&

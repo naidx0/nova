@@ -236,7 +236,8 @@ test("the composer reads and keeps modes for its own provider, never another's",
       ...text.matchAll(/call\("mode", \{[^}]*\}/g),
       ...text.matchAll(/currentMode\([^)]*\)/g),
     ].map((m) => m[0]);
-    assert.equal(uses.length, 3, `${file}: the modes read, the pick kept and the mode in force`);
+    // Provider settings also read the modes and resolve the default without changing a thread.
+    assert.equal(uses.length, file === "pages.tsx" ? 5 : 3, `${file}: all mode reads, writes and selections`);
     for (const use of uses) assert.match(use, /\bprovider\b/, `${file}: ${use}`);
   }
 });

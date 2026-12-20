@@ -1222,10 +1222,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     0, identity,
   );
   const mode = copied ? undefined : currentMode(access.data, prefs.modes, thread, provider?.id);
-  // A pick is kept for the provider, so every new thread on it starts in that mode; in a thread it is also that
-  // thread's mode from its next run.
+  // Only a pick before the first send changes the provider default.
   async function setMode(id: string) {
-    if (access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
+    if (!thread && access.data) save({ modes: { ...prefs.modes, [access.data.provider]: id } });
     if (thread && model) {
       await call("mode", { thread, model: model.id, provider: provider.id, mode: id });
       queries.refresh(["access"], thread);
@@ -3241,6 +3240,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               open: tab => { showHistory(undefined); openSettings(tab); },
             } : undefined}
             addProvider={needsProvider && (historySheet === "scan" || historySheet === "first") ? () => openSettings("Add provider") : undefined}
+            connectComputer={historySheet === "setup" || (!providers.length && (historySheet === "scan" || historySheet === "first"))
+              ? () => openSettings("Connect computer") : undefined}
             ready={() => offerHistory.current()} background={() => showHistory("background")}
             backgroundFailure={message => {
               showHistory(undefined);

@@ -412,10 +412,26 @@ pub fn enroll(
     Ok(())
 }
 
-pub fn headless() -> R<()> {
-    if std::env::args().len() != 2 {
-        return Err("Usage: seq-bridge connect (set SEQUENCE_ID_URL to the registry)".into());
+fn headless_providers(args: &[String]) -> R<Option<Vec<String>>> {
+    if args.is_empty() {
+        return Ok(None);
     }
+    if args.len() != 2 || args[0] != "--providers" {
+        return Err("Usage: seq-bridge connect [--providers codex,claude] (set SEQUENCE_ID_URL to the registry)".into());
+    }
+    let registry = sequence_core::providers::builtin_registry().shown();
+    let mut ids = Vec::new();
+    for id in args[1].split(',') {
+        if registry.provider(id).is_none() || ids.iter().any(|s| s == id) {
+            return Err("Use distinct supported provider IDs separated by commas.".into());
+        }
+        ids.push(id.to_string());
+    }
+    Ok(Some(ids))
+}
+
+pub fn headless() -> R<()> {
+    let providers = headless_providers(&std::env::args().skip(2).collect::<Vec<_>>())?;
     let app = boot::boot_with_seqd(
         boot::open_store(boot::Paths::app()?).map_err(e)?,
         None,
@@ -424,6 +440,15 @@ pub fn headless() -> R<()> {
         false,
     )
     .map_err(e)?;
+    if let Some(ids) = providers {
+        app.api
+            .live
+            .get()
+            .ok_or("No peer runtime")?
+            .headless_providers
+            .set(ids)
+            .map_err(|_| "Headless providers already set")?;
+    }
     let client = Client::headless();
     let rx = app.events.clone();
     seq_shell::rt::spawn(async move { while rx.recv().await.is_ok() {} });
@@ -446,6 +471,17 @@ mod tests {
     use super::*;
     use seq_shell::account::DeviceState;
     use sequence_core::sync::Mutex;
+
+    #[test]
+    fn headless_providers_reject_ambiguous_or_unsupported_lists() {
+        let parse = |raw: &str| headless_providers(&["--providers".into(), raw.into()]);
+        assert_eq!(headless_providers(&[]).unwrap(), None);
+        assert_eq!(parse("pi,codex").unwrap().unwrap(), ["pi", "codex"]);
+        for raw in ["", "pi,", "pi,pi", "unknown", "gemini", " pi"] {
+            assert!(parse(raw).is_err(), "{raw}");
+        }
+        assert!(headless_providers(&["--providers".into()]).is_err());
+    }
 
     /// RFC 8032's first three test public keys: real points, none weak.
     const KEYS: [&str; 3] = [

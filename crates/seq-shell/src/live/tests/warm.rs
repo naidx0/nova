@@ -818,6 +818,30 @@ async fn stop_before_open_revokes_the_run_policy() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn headless_provider_limits_refuse_a_run_even_when_the_program_is_supplied() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = FakeLogs::new(dir.path());
+    let codex = fake_with_env(dir.path(), "fake-codex", &logs.env());
+    let app = live_app(dir.path(), vec![("codex", codex.clone())]);
+    let live = &app.live;
+    let _api = attach_api(live, dir.path());
+    live.headless_providers.set(vec!["claude".into()]).unwrap();
+    assert!(live.require_provider("claude").is_ok());
+    assert!(live.program_for("codex").is_none());
+    let thread = thread_of(live, "codex");
+    // The host refuses before a turn exists. The chat_turn fixture requires a successful open.
+    let run = live.run_ids.run_id(thread, "codex");
+    // Seat the run as chat_turn does, or the missing run policy rejects it first.
+    live.hub.set_run_mode(&run, Mode::Auto);
+    let opened = live
+        .open_chat("codex", codex, thread, &run, vec![], None)
+        .await;
+    assert!(opened.is_err_and(|e| e.contains("codex") && e.contains("--providers")));
+    assert!(logs.spawns().is_empty());
+    assert!(logs.prompts().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removing_a_provider_after_warm_checkout_keeps_the_follow_up_local() {
     let dir = tempfile::tempdir().unwrap();
     let logs = FakeLogs::new(dir.path());

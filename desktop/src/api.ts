@@ -80,6 +80,7 @@ export type Provider = {
   id: string;
   name: string;
   models: Model[];
+  bin?: string[];
   login?: string[];
   source?: string;
   plan: string;
