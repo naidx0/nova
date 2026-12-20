@@ -54,14 +54,6 @@ export function ownerOffline(machines: { key?: string; online?: boolean }[], key
   return !!key && read && !machines.find((m) => m.key === key)?.online;
 }
 
-/** A sidebar row's computer: muted, with "offline" after it, while that computer is not online. */
-export function OwnerName({ name, offline }: { name: string; offline: boolean }) {
-  return <>
-    <span className={"truncate" + (offline ? " muted" : "")}>{name}</span>
-    {offline && <span className="ownerOffline">offline</span>}
-  </>;
-}
-
 /** Why the composer's local-only toggles are off while another computer is picked. */
 export const remoteOff = {
   worktree: "Another computer runs this in its own work folder. Pick This computer to use a new worktree.",

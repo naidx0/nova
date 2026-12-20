@@ -1100,10 +1100,10 @@ test("one Git project spans computers in a flat list while each thread keeps its
   assert.deepEqual(await headers.allTextContents(), ["team/atlas", "other/atlas"]);
   const group = page.locator("details").filter({ has: page.getByText("team/atlas", { exact: true }) });
   assert.deepEqual(await group.locator(".rowTitle").allTextContents(), ["Windows build", "Mac review"]);
-  const hosts = group.locator(".threadLink .rowMeta:last-child");
-  assert.deepEqual(await hosts.allTextContents(), ["Desk", "Studio Mac"]);
-  await hosts.last().locator('svg path[d^="M232,168h-8V72"]').waitFor();
-  assert.match(await hosts.first().locator("svg path").first().getAttribute("d") || "", /^M208,40H48A24/);
+  // The copy from the desk wears the hosted ring; this computer's own thread does not. Neither names a computer.
+  assert.deepEqual(await group.locator(".threadRow").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-hosted"))),
+    ["true", null]);
+  assert.deepEqual(await group.locator(".threadLink .rowMeta:last-child").allInnerTexts(), ["", ""]);
   await headers.first().click();
   assert.deepEqual(await page.locator(".threadLink:visible .rowTitle").allTextContents(), ["Fork work"]);
   await headers.first().click();
@@ -1114,7 +1114,7 @@ test("one Git project spans computers in a flat list while each thread keeps its
   assert.deepEqual(await titles.allTextContents(), ["Windows build", "Mac review", "Fork work"]);
 });
 
-test("linked sidebar rows use the owner's reported form by key, even offline", async t => {
+test("linked sidebar rows wear a quiet static ring and say offline, never a computer's name, form or folder", async t => {
   const { app, page, commit } = await open(t, "light");
   await commit();
   await app.evaluate(() => {
@@ -1137,17 +1137,29 @@ test("linked sidebar rows use the owner's reported form by key, even offline", a
   await page.getByTitle("Account", { exact: true }).click();
   await page.getByText("2 of 4 computers online").waitFor();
   await page.keyboard.press("Escape");
-  const row = (title: string) => page.locator(".threadLink").filter({ has: page.getByText(title, { exact: true }) });
-  const icon = (title: string) => row(title).locator(".rowMeta").last().locator("svg path").first().getAttribute("d");
-  assert.match(await icon("Build") || "", /^M232,168h-8V72/, "laptop");
-  assert.match(await icon("Review") || "", /^M208,40H48A24/, "monitor");
-  assert.match(await icon("Plan") || "", /^M224,72H208V64/, "generic computer");
-  assert.equal(await icon("Unresolved"), await icon("Plan"));
-  assert.equal(await icon("Local"), await icon("Review"));
-  // Build's computer is offline, so its name is followed by "offline"; Review's is online and reads its name alone.
-  assert.equal(await row("Build").locator(".rowMeta").last().innerText(), "Studio\noffline");
-  assert.equal(await row("Review").locator(".rowMeta").last().innerText(), "Studio");
-  assert.match(await row("Build").locator(".rowMeta").first().locator("svg path").first().getAttribute("d") || "", /^M216,72H130/, "folder");
+  const row = (title: string) => page.locator(".threadRow").filter({ has: page.getByText(title, { exact: true }) });
+  const hosted = await Promise.all(["Build", "Review", "Plan", "Unresolved", "Local"]
+    .map((title) => row(title).getAttribute("data-hosted")));
+  assert.deepEqual(hosted, ["true", "true", "true", "true", null], "every copy wears the ring, the local thread none");
+  // The ring is a static hairline inside the row: no motion, no violet; the local row has none.
+  const ring = (title: string) => row(title).evaluate((r) => {
+    const s = getComputedStyle(r);
+    return { shadow: s.boxShadow, animation: s.animationName };
+  });
+  assert.match((await ring("Review")).shadow, /inset/);
+  assert.equal((await ring("Review")).animation, "none");
+  assert.equal((await ring("Local")).shadow, "none");
+  // Build's computer is offline, so its row says so in one word; no row draws a computer's name, form or a folder.
+  assert.equal(await row("Build").locator(".rowMeta").last().innerText(), "offline");
+  for (const title of ["Review", "Plan", "Unresolved", "Local"])
+    assert.equal(await row(title).locator(".rowMeta").last().innerText(), "", title);
+  assert.equal(await page.locator('.threadRow svg path[d^="M216,72H130"]').count(), 0, "no folder glyph");
+  assert.equal(await page.locator('.threadRow svg path[d^="M232,168h-8V72"], .threadRow svg path[d^="M208,40H48A24"]').count(), 0,
+    "no computer form glyph");
+  // A screen reader still hears where a copy runs.
+  assert.equal(await row("Build").locator(".sr-only").textContent(), "On Studio");
+  assert.equal(await row("Unresolved").locator(".sr-only").textContent(), "On Studio");
+  assert.equal(await row("Local").locator(".sr-only").count(), 0);
 });
 
 async function remoteComposer(t: TestContext, fresh = false, git = false) {

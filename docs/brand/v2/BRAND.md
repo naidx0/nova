@@ -232,23 +232,24 @@ line), `--pill`. Nested corners stay concentric: inner radius = max(4 px, outer 
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#ffffff` | `#141414` | the window and the chat canvas |
-| `--bg2` | `#f7f7f7` | `#0e0e0e` | the sidebar and recessed ground |
-| `--s1` | `#f3f3f3` | `#1f1f1f` | the first raised step: flat cards, inputs |
-| `--s2` | `#eaeaea` | `#262626` | the second step: hover on a card, pressed, nested |
-| `--s3` | `#dfdfdf` | `#303030` | the third step: strongest fill, the track of a usage bar |
-| `--card18` | `#f9f9f9` | `#1a1a1a` | list groups |
-| `--pop` | `#ffffff` | `#141414` | menus, popovers and, at 52%, glass sheets |
-| `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.07)` | hairlines |
-| `--line2` | `rgba(0, 0, 0, 0.13)` | `rgba(255, 255, 255, 0.13)` | stronger hairlines, outlines at rest |
+| `--bg` | `#ffffff` | `#101010` | the window and the chat canvas |
+| `--bg2` | `#f7f7f7` | `#0a0a0a` | the sidebar and recessed ground |
+| `--s1` | `#f3f3f3` | `#1a1a1a` | the first raised step: flat cards, inputs |
+| `--s2` | `#eaeaea` | `#222222` | the second step: hover on a card, pressed, nested |
+| `--s3` | `#dfdfdf` | `#2c2c2c` | the third step: strongest fill, the track of a usage bar |
+| `--card18` | `#f9f9f9` | `#151515` | list groups |
+| `--pop` | `#ffffff` | `#101010` | menus, popovers and, at 52%, glass sheets |
+| `--line` | `rgba(0, 0, 0, 0.07)` | `rgba(255, 255, 255, 0.08)` | hairlines |
+| `--line2` | `rgba(0, 0, 0, 0.13)` | `rgba(255, 255, 255, 0.14)` | stronger hairlines, outlines at rest |
 | `--t1` | `#141414` | `#f5f5f5` | primary text, active titles, the primary action's fill |
-| `--t2` | `#525252` | `#b0b0b0` | secondary text, idle titles |
-| `--t3` | `#6e6e6e` | `#878787` | tertiary text, metadata |
-| `--quiet` | `#5c5c5c` | `#a8a8a8` | muted meta (`.muted`), disabled text |
-| `--hov`, `--sel` | `#f3f3f3`, `#ececec` | `#1b1b1b`, `#242424` | hover and selected rows |
+| `--t2` | `#474747` | `#bdbdbd` | secondary text, idle titles |
+| `--t3` | `#5e5e5e` | `#999999` | tertiary text, metadata |
+| `--quiet` | `#575757` | `#adadad` | muted meta (`.muted`), disabled text |
+| `--hov`, `--sel` | `#f3f3f3`, `#ececec` | `#161616`, `#1f1f1f` | hover and selected rows |
 
 Never pure black. Surfaces step by tone; a drop shadow (`--shadow`, `--pop-shadow`) is only for what floats above the
-window: menus, popovers, sheets.
+window: menus, popovers, sheets. `--t2`, `--t3` and `--quiet` read at 5:1 or better on every surface and row state in
+both themes (`scripts/brand-v2.test.mjs`).
 
 ### Violet: the one accent
 
