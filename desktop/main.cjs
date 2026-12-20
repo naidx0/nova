@@ -22,6 +22,7 @@ const { pathToFileURL } = require("node:url");
 const { once } = require("node:events");
 const { createInterface } = require("node:readline");
 const WebSocket = require("ws");
+const host = require("./host.cjs");
 
 const { googleLogin } = require("./google.cjs");
 const {
@@ -38,6 +39,9 @@ const profile =
   process.env.SEQUENCE_DEBUG_PROFILE ||
   (app.isPackaged ? undefined : mkdtempSync(join(tmpdir(), "nova-dev-")));
 if (profile) app.setPath("userData", join(profile, "electron"));
+// A disposable development profile has no stable address to reattach to.
+const persistent = !process.argv.includes("--ephemeral") &&
+  (app.isPackaged && !profile || process.argv.includes("--persist") && !!process.env.SEQUENCE_DEBUG_PROFILE);
 // The engine's environment. A packaged app's is the person's own. A development engine's home is inside the profile,
 // so CLI homes and usage logs are the profile's too; SEQUENCE_DATA stays as given, and one outside the profile is a
 // conflict the engine refuses.
@@ -93,8 +97,22 @@ let paneThread = null;
 // The PDF the preview view may show (previewDocument): its private file's URL, and the folder that holds it.
 let documentUrl, documentFolder, documentRequest;
 const pending = new Map();
-function stop() {
+function stop(quit) {
   if (closing) return;
+  // Explicit Quit arrives before the window closes. An ordinary close already detached.
+  if (persistent && quit && socket?.readyState === WebSocket.OPEN) {
+    quit.preventDefault();
+    if (!stoppingHost) {
+      stoppingHost = true;
+      const timer = setTimeout(() => { stop(); app.quit(); }, 5000);
+      request("host.stop", {}).catch(() => {}).finally(() => {
+        clearTimeout(timer);
+        stop();
+        app.quit();
+      });
+    }
+    return;
+  }
   closing = true;
   google?.cancel();
   for (const call of pending.values())
@@ -108,6 +126,7 @@ function stop() {
     child.once("exit", () => clearTimeout(timer));
   }
 }
+let stoppingHost = false;
 // The engine is running until its exit event: an engine that never started (no pid) is not.
 const running = () =>
   child?.pid !== undefined && child.exitCode === null && child.signalCode === null;
@@ -129,7 +148,18 @@ async function engine() {
       : join(__dirname, "..", "target", "debug"),
     process.platform === "win32" ? "seq-bridge.exe" : "seq-bridge",
   );
-  child = spawn(binary, [], {
+  if (persistent) {
+    socket = await host.attachOrSpawn(binary, engineEnv());
+    if (closing) return socket.terminate();
+  } else {
+    await ephemeralEngine(binary);
+  }
+  socket.on("error", lost).on("close", lost);
+  socket.on("message", receive);
+  if (!persistent) await once(socket, "open", startup());
+}
+async function ephemeralEngine(binary) {
+  child = spawn(binary, ["--ephemeral"], {
     env: engineEnv(),
     windowsHide: true,
     stdio: ["pipe", "pipe", "inherit"],
@@ -145,8 +175,8 @@ async function engine() {
     headers: { Authorization: "Bearer " + credential },
     perMessageDeflate: false,
   });
-  socket.on("error", lost).on("close", lost);
-  socket.on("message", (bytes) => {
+}
+function receive(bytes) {
     let msg;
     try {
       msg = JSON.parse(bytes.toString());
@@ -164,8 +194,6 @@ async function engine() {
     pending.delete(msg.id);
     if (msg.error) call.reject(Error(msg.error.message));
     else call.resolve(msg.result);
-  });
-  await once(socket, "open", startup());
 }
 let connected;
 async function request(method, params) {
@@ -540,7 +568,9 @@ app.on("before-quit", (event) => {
   held = true;
 });
 app.on("window-all-closed", () => app.quit());
-if (!app.requestSingleInstanceLock()) app.quit();
+if (process.argv.includes("--stop-host")) {
+  host.stop(engineEnv()).then(() => app.exit(0), () => app.exit(1));
+} else if (!app.requestSingleInstanceLock()) app.quit();
 else app
   .whenReady()
   .then(async () => {
@@ -581,7 +611,10 @@ else app
       else if (direction === "right") nav(1);
     });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
-    win.webContents.on("render-process-gone", () => app.quit());
+    win.webContents.on("render-process-gone", () => {
+      stop();
+      app.quit();
+    });
     win.on("close", () => {
       notices.clear();
       dispose();
@@ -591,7 +624,10 @@ else app
     });
     // Back in front, the window's own toaster has the news: what is still in the notification centre goes.
     win.on("focus", notices.clear);
-    handle("rpc", request);
+    handle("rpc", (method, params) => {
+      if (typeof method !== "string" || method.startsWith("host.")) throw Error("Unexpected method");
+      return request(method, params);
+    });
     handle("roomLink", links.take);
     handle("connectLink", connectLinks.take);
     handle("connectCheck", (host) => roomLinks.checkConnect(host, fetch));

@@ -120,6 +120,7 @@ impl std::fmt::Display for BootError {
 
 /// A started back end: the Api and the events it sends. It holds the store for this app until it is dropped.
 pub struct Booted {
+    pub detached: Arc<std::sync::atomic::AtomicBool>,
     pub api: Arc<Api>,
     pub paths: Paths,
     pub events: async_channel::Receiver<Event>,
@@ -271,8 +272,19 @@ pub(crate) fn boot_with_seqd(
     let (hub, mut asks) = ApprovalHub::new(
         sequence_core::router::load(&paths.data.join("agent-settings.json")).permission,
     );
-    // Asks reach the UI through each run's emit; drain the global stream.
-    seq_shell::rt::spawn(async move { while asks.recv().await.is_some() {} });
+    // A detached desktop has no approver. Other shells keep their own approval policy.
+    let detached = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let offline = detached.clone();
+    let broker = Arc::downgrade(&hub);
+    seq_shell::rt::spawn(async move {
+        while let Some(ask) = asks.recv().await {
+            if offline.load(std::sync::atomic::Ordering::Acquire) {
+                if let Some(hub) = broker.upgrade() {
+                    hub.respond(&ask.id, sequence_core::approval::Decision::Deny);
+                }
+            }
+        }
+    });
     let socket = approvals_socket(&paths.store, &paths.data);
     let runs = Arc::new(sequence_core::runs::RunRegistry::default());
     let (events, rx) = seq_shell::channel_events();
@@ -334,6 +346,7 @@ pub(crate) fn boot_with_seqd(
         });
     }
     Ok(Booted {
+        detached,
         api,
         paths,
         events: rx,

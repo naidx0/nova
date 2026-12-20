@@ -1,11 +1,13 @@
-//! One authenticated WebSocket for the Electron parent. Losing either pipe ends the engine.
+//! Authenticated desktop connections. Only --persist owns a runtime beyond the launcher.
 mod actions;
 mod boot;
 mod connect;
 #[cfg(test)]
 mod device_tests;
+mod endpoint;
 mod engine;
 mod files;
+mod host;
 mod preview;
 mod project_history;
 #[cfg(test)]
@@ -181,7 +183,118 @@ impl Watches {
     }
 }
 
+type Socket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
+
+async fn authenticate(tcp: tokio::net::TcpStream, bearer: &str) -> R<Socket> {
+    tcp.set_nodelay(true).map_err(e)?;
+    #[allow(clippy::result_large_err)]
+    let auth = |req: &Request, res: Response| -> Result<Response, ErrorResponse> {
+        let h = req.headers();
+        if req.uri().path() == "/"
+            && allowed(
+                h.get("authorization").and_then(|v| v.to_str().ok()),
+                h.contains_key("origin"),
+                bearer,
+            )
+        {
+            Ok(res)
+        } else {
+            let mut r = ErrorResponse::new(None);
+            *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN;
+            Err(r)
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(2), accept_hdr_async(tcp, auth))
+        .await
+        .map_err(e)?
+        .map_err(e)
+}
+
+async fn boot_app(opened: boot::Opened, persistent: bool) -> R<boot::Booted> {
+    let app = tokio::task::spawn_blocking(move || {
+        let real = opened.paths.guard_id.is_some();
+        let account = real && seq_shell::account::signed_in(&opened.db);
+        let b = boot::boot_with(opened, None, boot::app_peers(), account).map_err(e)?;
+        b.detached
+            .store(persistent, std::sync::atomic::Ordering::Release);
+        boot::start_services(&b, real);
+        Ok::<_, String>(b)
+    })
+    .await
+    .map_err(e)??;
+
+    connect::monitor(&app.api);
+    preview::serve(&app.api);
+    actions::serve(&app.api);
+    Ok(app)
+}
+
+#[derive(Default)]
+struct Window {
+    watches: Watches,
+    login: rpc::CodeLogin,
+    connect: connect::Client,
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        if let Ok(mut login) = self.login.lock() {
+            if let Some((_, handle)) = login.take() {
+                handle.cancel();
+            }
+        }
+    }
+}
+
+impl Window {
+    fn dispatch(
+        &mut self,
+        app: &boot::Booted,
+        admission: &Admission,
+        terminals: &terminal::Terminals,
+        tx: &tokio::sync::mpsc::Sender<Value>,
+        req: (u64, String, Value),
+    ) -> Option<Value> {
+        let (id, method, params) = req;
+        if method == "watch_threads" {
+            return Some(response(id, self.watches.set(&app.api, &params)));
+        }
+        if method.starts_with("terminal.") {
+            return terminals
+                .submit(id, method, params, tx.clone())
+                .err()
+                .map(|msg| response(id, Err(msg)));
+        }
+        let permit = match admission.admit(id, &method) {
+            Ok(permit) => permit,
+            Err(busy) => return Some(busy),
+        };
+        let login = self.login.clone();
+        let connect = self.connect.clone();
+        let tx = tx.clone();
+        let api = app.api.clone();
+        let peer_start = app.peer_start.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                rpc::dispatch(&api, login, connect, peer_start, &method, params)
+            })
+            .await
+            .unwrap_or_else(|_| Err("Command failed".into()));
+            drop(permit);
+            let _ = tx.send(response(id, result)).await;
+        });
+        None
+    }
+}
+
 async fn run() -> R<()> {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(e)?;
+    if std::env::args().nth(1).as_deref() == Some("--persist") {
+        return host::run(listener).await;
+    }
     let mut parent = BufReader::new(tokio::io::stdin()).lines();
     let key = parent
         .next_line()
@@ -191,34 +304,12 @@ async fn run() -> R<()> {
         .ok_or("Missing launcher")?;
     let bearer = format!("Bearer {key}");
     let opening = tokio::task::spawn_blocking(|| boot::open_store(boot::Paths::app()?).map_err(e));
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .map_err(e)?;
+
     println!("{}", listener.local_addr().map_err(e)?.port());
     let connect = async {
         loop {
             let (tcp, _) = listener.accept().await.map_err(e)?;
-            tcp.set_nodelay(true).map_err(e)?;
-            #[allow(clippy::result_large_err)]
-            let auth = |req: &Request, res: Response| -> Result<Response, ErrorResponse> {
-                let h = req.headers();
-                if req.uri().path() == "/"
-                    && allowed(
-                        h.get("authorization").and_then(|v| v.to_str().ok()),
-                        h.contains_key("origin"),
-                        &bearer,
-                    )
-                {
-                    Ok(res)
-                } else {
-                    let mut r = ErrorResponse::new(None);
-                    *r.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::FORBIDDEN;
-                    Err(r)
-                }
-            };
-            if let Ok(Ok(ws)) =
-                tokio::time::timeout(Duration::from_secs(2), accept_hdr_async(tcp, auth)).await
-            {
+            if let Ok(ws) = authenticate(tcp, &bearer).await {
                 return Ok::<_, String>(ws);
             }
         }
@@ -227,34 +318,20 @@ async fn run() -> R<()> {
         .await
         .map_err(e)??;
     drop(listener);
-    let opened = opening.await.map_err(e)??;
-    let app = tokio::task::spawn_blocking(move || {
-        let real = opened.paths.guard_id.is_some();
-        let account = real && seq_shell::account::signed_in(&opened.db);
-        let b = boot::boot_with(opened, None, boot::app_peers(), account).map_err(e)?;
-        boot::start_services(&b, real);
-        Ok::<_, String>(b)
-    })
-    .await
-    .map_err(e)??;
+    let app = boot_app(opening.await.map_err(e)??, false).await?;
     let (mut send, mut receive) = ws.split();
     // Drop the receiver first so a blocked PTY reader can always finish.
     let (tx, receiver) = tokio::sync::mpsc::channel::<Value>(128);
     let terminals = terminal::Terminals::start(app.api.clone(), tx.clone())?;
     let mut rx = receiver;
-    let login = rpc::CodeLogin::default();
-    let connect = connect::Client::default();
-    connect::monitor(&app.api);
+    let mut window = Window::default();
     let admission = Admission::new();
-    let mut watches = Watches::default();
     // The person's dev server ends with the bridge, however the loop below ends.
     let _previews = preview::Teardown;
     // And so does every project action still running.
     let _actions = actions::Teardown;
     // So does a GitHub sign-in the window left waiting: its wait ends at once and keeps nothing.
     let _github = seq_shell::github_app::here::closes();
-    preview::serve(&app.api);
-    actions::serve(&app.api);
     loop {
         // In this order: a call's reply waits for the events it emitted, so a turn's events land before its answer.
         let out = tokio::select! {
@@ -266,42 +343,14 @@ async fn run() -> R<()> {
                 let Some(Ok(frame))=packet else{break};
                 if frame.is_close(){break}
                 if !frame.is_text(){continue}
-                let (id,method,params)=match request(frame.to_text().unwrap_or_default()) {
-                    Ok(req)=>req,
-                    Err(reply)=>{
-                        send.send(Message::Text(reply.to_string().into())).await.map_err(e)?;
-                        continue;
-                    }
-                };
-                if method == "watch_threads" {
-                    let result = watches.set(&app.api, &params);
-                    send.send(Message::Text(response(id, result).to_string().into())).await.map_err(e)?;
-                    continue;
+
+                match request(frame.to_text().unwrap_or_default()) {
+                    Ok(req)=>match window.dispatch(&app,&admission,&terminals,&tx,req) {
+                        Some(reply)=>reply,
+                        None=>continue,
+                    },
+                    Err(reply)=>reply,
                 }
-                if method.starts_with("terminal.") {
-                    if let Err(msg)=terminals.submit(id,method,params) {
-                        send.send(Message::Text(response(id,Err(msg)).to_string().into())).await.map_err(e)?;
-                    }
-                    continue;
-                }
-                let login=login.clone();
-                let connect=connect.clone();
-                let tx=tx.clone();
-                let api=app.api.clone();
-                let peer_start=app.peer_start.clone();
-                let permit=match admission.admit(id,&method) {
-                    Ok(permit)=>permit,
-                    Err(busy)=>{
-                        send.send(Message::Text(busy.to_string().into())).await.map_err(e)?;
-                        continue;
-                    }
-                };
-                tokio::spawn(async move{
-                    let result=tokio::task::spawn_blocking(move||rpc::dispatch(&api,login,connect,peer_start,&method,params)).await.unwrap_or_else(|_|Err("Command failed".into()));
-                    drop(permit);
-                    let _=tx.send(response(id,result)).await;
-                });
-                continue
             }
         };
         send.send(Message::Text(out.to_string().into()))

@@ -1480,9 +1480,11 @@ pub(crate) mod tests {
         let api = Arc::new(api_in(dir.path()));
         let (own, _) = mine_and_theirs(&api, &dir.path().to_string_lossy());
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx.clone()).unwrap();
         let mut call = |method: &str, args| {
-            terminals.submit(1, method.into(), args).unwrap();
+            terminals
+                .submit(1, method.into(), args, tx.clone())
+                .unwrap();
             loop {
                 let msg = rx.blocking_recv().unwrap();
                 if msg["id"] == 1 {
@@ -1551,7 +1553,7 @@ pub(crate) mod tests {
         assert_eq!(ask()["approve"]["command"], "echo seeded");
         pin("linked");
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        let terminals = crate::terminal::Terminals::start(api.clone(), tx).unwrap();
+        let terminals = crate::terminal::Terminals::start(api.clone(), tx.clone()).unwrap();
         for id in [hosted, own, side, copy] {
             let p = scope(id);
             for method in [
@@ -1571,7 +1573,9 @@ pub(crate) mod tests {
                 assert_eq!(result.unwrap_err(), NOT_LOCAL, "{method} on {id}");
             }
             // Omit dimensions so even a regression cannot start a real shell.
-            terminals.submit(1, "terminal.open".into(), p).unwrap();
+            terminals
+                .submit(1, "terminal.open".into(), p, tx.clone())
+                .unwrap();
             assert_eq!(rx.blocking_recv().unwrap()["error"]["message"], NOT_LOCAL);
         }
         pin("");

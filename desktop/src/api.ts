@@ -469,7 +469,7 @@ export async function openTerminal(
   onExit: () => void,
 ): Promise<TerminalSession> {
   // Listen before opening. A shell can print its first prompt before the RPC resolves.
-  const id = crypto.randomUUID();
+  let id: string = crypto.randomUUID();
   let closed = false;
   const off = window.nova.listen(({ topic, payload }) => {
     if (
@@ -484,7 +484,7 @@ export async function openTerminal(
       onData(payload.data);
   });
   try {
-    await rpc("terminal.open", { ...scope, id });
+    id = await rpc("terminal.open", { ...scope, id, resume: true }) ?? id;
   } catch (error) {
     off();
     throw error;
@@ -1105,8 +1105,8 @@ export interface DesktopRpc {
   stop: [{ thread: string }, null];
   stopChild: [{ thread: string; id: string }, null];
   "terminal.open": [
-    ProjectScope & { id: string; rows: number; cols: number },
-    null,
+    ProjectScope & { id: string; rows: number; cols: number; resume?: boolean },
+    string | null,
   ];
   "terminal.write": [{ id: string; data: string }, null];
   "terminal.resize": [{ id: string; rows: number; cols: number }, null];

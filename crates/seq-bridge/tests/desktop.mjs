@@ -161,6 +161,8 @@ test("persistent host authenticates, keeps a PTY across detach and stops cleanly
   await once(a.socket, "close");
   const b = await h.attach(), c = await h.attach();
   assert.deepEqual(await b.call("host.hello"), { host_generation, pid });
+  assert.equal(await b.call("terminal.open", { id: "fresh", project: h.project, cols: 80, rows: 24, resume: true }), id);
+  await assert.rejects(c.call("terminal.write", { id, data: "exit\r" }), /another window/);
   await Promise.all([b.call("watch_threads", { threads: ["1"] }), c.call("watch_threads", { threads: [] })]);
   await b.call("terminal.write", { id, data: win ? "echo %PROBE%-alive\r" : "echo $PROBE-alive\r" });
   for (const viewer of [b, c]) {
@@ -173,6 +175,17 @@ test("persistent host authenticates, keeps a PTY across detach and stops cleanly
   assert.equal(await b.call("host.stop"), true);
   assert.equal((await h.done)[0], 0);
   assert.ok(!existsSync(h.path));
+});
+
+test("persistent host launcher reuses the profile and stops without spawning a replacement", { timeout: 30000 }, async t => {
+  const h = await persistent(t);
+  const launcher = createRequire(import.meta.url)("../../../desktop/host.cjs");
+  const socket = await launcher.attachOrSpawn("no-such-program", h.env);
+  socket.terminate();
+  await assert.rejects(launcher.attach({ ...h.env, SEQUENCE_DEBUG_PROFILE: h.project }), /Invalid host/);
+  await launcher.stop(h.env);
+  assert.equal((await h.done)[0], 0);
+  await assert.rejects(launcher.stop(h.env), /ENOENT/);
 });
 
 test("persistent host recovers a crashed writer and rotates its generation", { timeout: 30000 }, async t => {
@@ -1448,7 +1461,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     .concat(actions)
     .join("\n");
   for (const name of ["history.list", "history.import", "history.batches", "history.undo"]) assert.ok(handlers(rust).has(name), name);
-  // Window subscriptions run in socket order before dispatch. Count exact method branches in run(), not test
+  // Window subscriptions run in socket order before dispatch. Count exact method branches in Window, not test
   // clients, method prefixes or unrelated string comparisons.
   const socketHandlers = (code) =>
     [...code.matchAll(/^\s*if method == "([\w.]+)" \{/gm)].map((m) => m[1]);
@@ -1456,7 +1469,7 @@ test("every desktop IPC method has a TypeScript contract and a Rust handler", ()
     socketHandlers('  if method == "one" {\n  if method.starts_with("two.") {\n  if name == "three" {'),
     ["one"],
   );
-  const run = read("../src/main.rs").split("\nasync fn run()")[1].split("\n}\n")[0];
+  const run = read("../src/main.rs").split("\nimpl Window {")[1].split("\n}\n")[0];
   assert.deepEqual(contracts(rpc), new Set([...handlers(rust), ...socketHandlers(run)]));
 });
 
