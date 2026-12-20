@@ -338,15 +338,15 @@ use a token of your own, open **Use an access token instead**.
 
 ## Updates
 
-Nova checks for a new release shortly after it starts and then every few hours, while **Check automatically** is on.
-When one is out you see **Nova X is available** with **Update** and **Later**. Once it has downloaded, **Restart now**
-installs it. Every download is checked against its SHA-256.
+Nova checks for updates at startup and every four hours while it is open. When a release is available,
+select the cloud button above Usage in the sidebar to see the version and release notes.
 
-![Settings, General: Startup, Confirmations, and Updates with 0.3.0 available, an Update button and the Version picker](images/settings-updates.png#gh-light-mode-only)
-![Settings, General: Startup, Confirmations, and Updates with 0.3.0 available, an Update button and the Version picker](images/settings-updates-dark.png#gh-dark-mode-only)
+Choose **Update this computer** to install it. Nova verifies the download, restarts and reopens your thread.
+Closing the update window leaves your current version installed.
 
-**Settings > General > Updates** shows your version, **Check now**, the notes for what is new, and a **Version**
-picker. Picking an older version asks before it goes back.
+If other linked computers are online, **Update all online machines** asks those computers to update.
+You can follow their progress in the window. Use **Update this computer** separately for the computer
+you’re on.
 
 ## Usage by account
 

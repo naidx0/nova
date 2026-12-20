@@ -1,4 +1,4 @@
-// docs/USING.md's computers section names the controls a person clicks in bold. Each one must be a string the desktop
+// docs/USING.md's computers and updates sections name the controls a person clicks in bold. Each one must be a string the desktop
 // app's sources hold, so the manual cannot describe a button, sheet or setting the app does not have.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -46,4 +46,14 @@ test("the check fails on a control the app does not have (negative control)", ()
   const names = controls(section(planted));
   assert.deepEqual(names, ["Add a device", "Settings", "Host for new links and shares"]);
   assert.deepEqual(missing(names, sources), ["Host for new links and shares"]);
+});
+
+test("the update guide names the buttons in the desktop update sheet", () => {
+  const updates = read("docs/USING.md").match(/^## Updates\r?\n([\s\S]*?)(?=^## )/m);
+  assert.ok(updates, "USING.md includes the update instructions");
+  const names = controls(updates[1]);
+  const sheet = read("desktop/src/update_sheet.tsx");
+  assert.deepEqual(missing(names, sheet), []);
+  assert.ok(names.includes("Update this computer"));
+  assert.ok(names.includes("Update all online machines"));
 });
