@@ -10,7 +10,7 @@ import { Quota } from "../src/quota";
 // a browser to draw its digits once it sees a window.
 const { JSDOM } = createRequire(import.meta.url)("jsdom");
 
-test("the rail shows the lowest remaining plan and reporting count without opening Usage", () => {
+test("the rail draws only rings and describes each reporting plan without opening Usage", () => {
   const window = (used_pct: number, id = "five_hour") => ({
     id, kind: id === "five_hour" ? "session" : "weekly", label: id === "five_hour" ? "Session" : "Weekly",
     used_pct, observed_at: Date.now(), resets_at: null, window_mins: null,
@@ -22,7 +22,7 @@ test("the rail shows the lowest remaining plan and reporting count without openi
   const rail = (limits: Data[]) => {
     const html = renderToStaticMarkup(<Quota limits={limits} open={() => {}} />);
     const button = JSDOM.fragment(html).querySelector("button") as HTMLButtonElement;
-    button.querySelector('[role="tooltip"]')?.remove();
+    assert.equal(button.querySelector('[role="tooltip"]'), null);
     const visible = Array.from(button.childNodes, (node) => node.textContent).filter(Boolean).join(" ");
     return { html, visible };
   };
@@ -37,21 +37,23 @@ test("the rail shows the lowest remaining plan and reporting count without openi
   const two = rail([...missing, meter("Studio", 0), {
     ...meter("Review", 30), weekly: window(84, "weekly:all_models"),
   }]);
-  assert.equal(two.visible, "16% min left 2 plans");
+  // The rail is icon-only. The accessible name keeps the readings and count.
+  assert.equal(two.visible, "");
   assert.match(two.html, /aria-label="Usage[^"]*16% left[^"]*2 plans/);
   assert.doesNotMatch(two.html, /Unsupported|Old|Invalid|Infinite/);
   assert.equal(rail(missing).visible, "No data");
-  assert.equal(rail([unknown, meter("Studio", 0)]).visible, "100% left");
-  assert.equal(rail([meter("Studio", 100)]).visible, "0% left");
+  assert.match(rail([unknown, meter("Studio", 0)]).html, /Session 100% left/);
+  assert.match(rail([meter("Studio", 100)]).html, /Session 0% left/);
   for (const used of [99.6, 99.99]) {
     const last = rail([meter("Studio", used), meter("Work", 20)]);
-    assert.equal(last.visible, "<1% min left 2 plans");
+    assert.equal(last.visible, "");
     assert.match(last.html, /aria-label="Usage Lowest: &lt;1% left across 2 plans/);
-    assert.doesNotMatch(last.html, /\b0% left|style="--v:0"/);
-    assert.equal(rail([meter("Studio", used)]).visible, "<1% left");
+    assert.doesNotMatch(last.html, /\b0% left|stroke-dasharray="0 100"/);
+    assert.match(rail([meter("Studio", used)]).html, /Session &lt;1% left/);
   }
   const many = rail(Array.from({ length: 12 }, (_, i) => meter(String(i), i === 11 ? 100 : i)));
-  assert.equal(many.visible, "0% min left 12 plans");
-  assert.equal(many.html.match(/class="railBar"/g)?.length, 3);
-  assert.match(many.html, /class="railBar" style="--v:0"/);
+  assert.equal(many.visible, "");
+  assert.match(many.html, /aria-label="Usage Lowest: 0% left across 12 plans/);
+  assert.equal(many.html.match(/pathLength="100"/g)?.length, 3);
+  assert.match(many.html, /stroke-dasharray="0 100"/);
 });
