@@ -396,8 +396,12 @@ Never recolour it with an accent, stretch it or add effects.
 
 ### Overview
 
-- The Overview (Environment, Changed, Agents, Context, Plan Usage) is a column of translucent flat cards, 12 px apart,
+- The Overview (Environment, Output, Agents, Context, Plan Usage) is a column of translucent flat cards, 12 px apart,
   with 28 px rows inside. Docked it sits on the canvas; as a drawer it is a floating panel that slides in by transform.
+- Changes live under the branch in Environment: up to three files with their +/-, then "Review all N". Output lists
+  the servers and commands still running, in Geist Mono, each with its last line. Plan Usage shows only the plan the
+  thread draws on, and none when nothing matches. A plain `--t2` sentence sums the thread up when the panel is tall
+  enough (a container query, never a measurement in script).
 - Don't: dividers between sections, a second level of cards, colour pills around monochrome server and command icons.
 
 ### Code review

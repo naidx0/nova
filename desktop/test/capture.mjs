@@ -99,6 +99,16 @@ env.HTTP_PROXY = env.HTTPS_PROXY = "http://127.0.0.1:1";
 env.NO_PROXY = "localhost,127.0.0.1";
 const git = (...a) => execFileSync("git", a, { env, cwd: project });
 git("init", "-q");
+// The Overview shots run a dev server in this folder (actions.json in the app's own folder, written then): git leaves
+// that folder out of the change.
+// product-copy: begin (the app's own folder in a project)
+const own = ".nova";
+// product-copy: end
+writeFileSync(join(project, ".git", "info", "exclude"), own + "/\n");
+// That server is the actions fixture's, under a fake `vite` on the app's PATH, run by this node.
+const serve = resolve("../tests/fixtures/actions-project/tasks.js");
+writeFileSync(join(world, "bin", process.platform === "win32" ? "vite.cmd" : "vite"), process.platform === "win32"
+  ? `@echo off\r\n"${process.execPath}" "${serve}" serve\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${serve}" serve\n`, { mode: 0o755 });
 // The fake reports Edit and Write before streaming its reply, so both files belong to this turn.
 const edits = join(world, "edits.txt");
 env.FAKE_SCRIPT_FILE = edits;
@@ -1077,6 +1087,11 @@ try {
     checkGeometry(await steady(geometry), width + "px window");
     if (width === 940) await snap("chat-narrow");
   }
+  // Overview's Output: a dev server the thread keeps running, opened from its own project command, with its newest line.
+  mkdirSync(join(project, own));
+  writeFileSync(join(project, own, "actions.json"), JSON.stringify({ actions: [{ name: "Preview", command: "vite", kind: "dev" }] }));
+  const server = await call("actions.run", { project, name: "Preview", approve: true, command: "vite" });
+  assert.equal(server.state, "running");
   for (const pane of [1024, 1134, 1304, 1600]) {
     const docks = pane >= 1328;
     await paneAt(pane);
@@ -1119,6 +1134,14 @@ try {
   assert.equal(await foot.count(), 0);
   assert.doesNotMatch(await page.locator(".overview").innerText(), /Tools/);
   assert.match(await page.locator(".overview").innerText(), /Plan Usage/);
+  // Lighter: the changed files sit under the branch in Environment, the one plan the thread draws on, what it keeps
+  // running with its newest line, and a sentence on the thread above the cards where the panel is tall enough.
+  const overviewCards = page.locator(".overview .ovSection h4 > span:first-child");
+  assert.deepEqual(await overviewCards.allTextContents(), ["Environment", "Output", "Context", "Plan Usage"]);
+  assert.equal(await page.locator(".overview .usageAccount").count(), 1, "one plan");
+  await page.locator(".overview .ovLast", { hasText: "press h + enter to show help" }).waitFor();
+  assert.match(await page.locator(".overview .ovSection").nth(1).innerText(), /^Output\s+1\s+vite\s+press h \+ enter to show help\s*$/);
+  assert.match(await page.locator(".overview .ovSay").innerText(), /^\d+ files? changed on .+\.$/);
   // The pressed Overview button above names the panel, so its head repeats no title: only the control that shuts it.
   assert.equal((await page.locator(".overview .ovHead").innerText()).trim(), "", "no second Overview title");
   assert.equal(await page.locator(".overview").getAttribute("aria-label"), "Overview");
@@ -1127,6 +1150,13 @@ try {
   assert.ok(await page.locator(".overview .usageRow .quotaBar").evaluateAll((bars) =>
     bars.length === 1 && bars.every((b) => b.offsetWidth >= 48 && b.offsetHeight > 0 && b.querySelector("i"))));
   await snap("overview");
+  // Short of room, the sentence goes; the cards stay.
+  await wide.send("Emulation.setDeviceMetricsOverride", { width: await page.evaluate(() => innerWidth), height: 640, deviceScaleFactor: 0, mobile: false });
+  await page.locator(".overview .ovSay").waitFor({ state: "hidden" });
+  await wide.send("Emulation.setDeviceMetricsOverride", { width: await page.evaluate(() => innerWidth), height, deviceScaleFactor: 0, mobile: false });
+  await page.locator(".overview .ovSay").waitFor();
+  await call("actions.stop", { run: server.id });
+  rmSync(join(project, own), { recursive: true });
   await btn("Overview");
   await foot.waitFor();
   await wide.send("Emulation.clearDeviceMetricsOverride");

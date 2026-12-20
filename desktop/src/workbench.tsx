@@ -56,9 +56,12 @@ import {
   type Data,
   type Home,
   type SessionPreview,
+  type ActionRun,
+  type ProjectScope,
   said,
 } from "./api";
-import { Figure, contextPercent, PlanBreakdown } from "./quota";
+import { Figure, contextPercent, PlanWindow, nameOf, reportsLimit, windowsOf } from "./quota";
+import { seen, useRuns } from "./actions";
 import { offline, watchPreview } from "./session_bench";
 import { Bot } from "./roster";
 import type { ReviewProject } from "./review_panel";
@@ -1322,6 +1325,105 @@ function UsageRow({ label, percent }: { label: string; percent?: number }) {
   );
 }
 
+// One plain sentence on the thread for the top of Overview: what changed where, then its pull request or else the side
+// threads still running.
+export function sumUp({ thread, machine, changes, agents }: { thread: Data; machine: string; changes: Change[]; agents: Data[] }) {
+  const n = changes.length, live = agents.filter((a) => a.running).length;
+  const files = (n ? n + (n === 1 ? " file" : " files") : "No files") + " changed on " + machine;
+  const then = thread.pr_number ? "PR #" + thread.pr_number + " is " + String(thread.pr_state || "open").toLowerCase()
+    : live ? live + (live === 1 ? " side thread" : " side threads") + " running" : "";
+  return [files, then].filter(Boolean).join("; ") + ".";
+}
+// What a thread keeps running, for Output: the local addresses it serves, which open in the Browser, then the project
+// actions still running in its folder, which open in the Terminal with the newest line each printed.
+export type Running = { id: string; name: string; line?: string; server: boolean; go: () => void };
+export function outputOf(servers: Data[], runs: ActionRun[], lines: Record<number, string>,
+  open: (p: Panel) => void, browse: (url: string) => void): Running[] {
+  return [
+    ...servers.filter((s) => s.is_server).map((s) => ({ id: String(s.id), name: String(s.label), server: true, go: () => browse(s.address) })),
+    ...runs.filter((r) => r.state === "running").map((r) => ({
+      id: "run-" + r.id, name: r.command, line: lines[r.id], server: false, go: () => open({ tool: "Terminal", run: r.id }),
+    })),
+  ];
+}
+// Colour and cursor codes, and a terminal title, as a command prints them.
+const ESCAPES = /\x1b(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+// The newest line a command printed, as a terminal shows it: without its colours, the last of the redraws a carriage
+// return makes, blank lines skipped.
+export function lastLine(text: string) {
+  for (const line of text.replace(ESCAPES, "").split(/\r?\n/).reverse()) {
+    const shown = line.split("\r").map((s) => s.trim()).filter(Boolean).at(-1);
+    if (shown) return shown;
+  }
+  return "";
+}
+// The newest line of each running command: from what the engine kept of its output, then from what it prints while
+// Overview is open.
+function useLastLines(ids: number[]) {
+  const [lines, set] = useState<Record<number, string>>({});
+  const key = ids.join();
+  useEffect(() => {
+    if (!ids.length) return;
+    let live = true;
+    const tails: Record<number, string> = {};
+    const show = (id: number, text: string) => {
+      tails[id] = text.slice(-4096);
+      const line = lastLine(tails[id]);
+      if (live && line) set((l) => (l[id] === line ? l : { ...l, [id]: line }));
+    };
+    const off = window.nova.listen(({ topic, payload }) => {
+      if (topic === "actions.output" && ids.includes(payload?.id)) show(payload.id, (tails[payload.id] ?? "") + payload.data);
+    });
+    for (const id of ids)
+      rpc("actions.output", { run: id }).then((kept) => !(id in tails) && show(id, kept.data), () => {});
+    return () => {
+      live = false;
+      off();
+    };
+  }, [key]);
+  return lines;
+}
+// The plan a thread draws on: its provider's limit on the account it runs on, the one it is pinned to when that is one of
+// the provider's accounts here, else the provider's default. With no account known here (another computer runs the
+// thread) there is none: never another plan in its place.
+export function threadPlans(limits: Data[], accounts: Data[], provider?: string, pinned?: string) {
+  const own: Data[] = accounts.find((p) => p.provider === provider)?.accounts ?? [];
+  const id = (own.find((a) => a.id === pinned) ?? own.find((a) => a.is_default))?.id;
+  return id ? limits.filter((a) => a.provider === provider && a.account_id === id) : [];
+}
+type OverviewProps = Parameters<typeof Overview>[0];
+// Overview as a thread shows it, with what it reads for itself: the account the thread is pinned to, for its one plan
+// (`accounts` empty where none is known here), its served addresses (`processes`), and the project actions running in
+// its folder (`scope`, absent where actions do not run here).
+export function LiveOverview({ scope, browse, limits, accounts, provider, ...props }: Omit<OverviewProps, "running" | "plans"> & {
+  scope?: ProjectScope;
+  browse: (url: string) => void;
+  limits: Data[];
+  accounts: Data[];
+  provider?: string;
+}) {
+  const pin = useQuery<{ account_id: string } | null>(accounts.length ? "accounts_pinned" : "", { thread: props.thread.id }).data;
+  const servers = useQuery<Data[]>("processes", { thread: props.thread.id }, Number(props.thread.last_at_ms) || 0).data;
+  const [folder, setFolder] = useState<string>();
+  useEffect(() => {
+    setFolder(undefined);
+    if (!scope) return;
+    let live = true;
+    rpc("actions.list", scope).then((l) => {
+      if (!live) return;
+      seen(l.runs);
+      setFolder(l.folder);
+    }, () => {});
+    return () => {
+      live = false;
+    };
+  }, [JSON.stringify(scope)]);
+  const runs = useRuns(folder).filter((r) => r.state === "running");
+  const lines = useLastLines(runs.map((r) => r.id));
+  return <Overview {...props} plans={threadPlans(limits, accounts, provider, pin?.account_id)}
+    running={outputOf(servers ?? [], runs, lines, props.open, browse)} />;
+}
+
 export function Overview({
   thread,
   machine,
@@ -1330,6 +1432,7 @@ export function Overview({
   agents,
   pending,
   plans,
+  running = [],
   detail,
   open,
   close,
@@ -1341,7 +1444,9 @@ export function Overview({
   changes: Change[];
   agents: Data[];
   pending: Data[];
+  // The plan the thread draws on (threadPlans, from LiveOverview); none, and Plan Usage is left out.
   plans: Data[];
+  running?: Running[];
   detail?: Data;
   open: (p: Panel) => void;
   close: () => void;
@@ -1355,6 +1460,7 @@ export function Overview({
     (a, b) => Number(!!b.running) - Number(!!a.running),
   );
   const live = agents.filter((a) => a.running).length;
+  const shown = plans.filter(reportsLimit);
   return (
     <aside className={drawer ? "overview" : "overview enter"} aria-label="Overview"
       data-drawer={drawer ? (drawer.open ? "open" : "shut") : undefined} inert={drawer && !drawer.open}
@@ -1366,6 +1472,8 @@ export function Overview({
         </button>
       </div>
       <div className="scroll">
+        <p className="ovSay">{sumUp({ thread, machine, changes, agents })}</p>
+        {/* The branch with its whole change opens Changes; its first files sit under it, the rest behind Review all. */}
         <Section title="Environment">
           <Row
             icon={GitBranch}
@@ -1379,6 +1487,22 @@ export function Overview({
             }
             onClick={() => open({ tool: "Changes" })}
           />
+          {changes.slice(0, 3).map((c) => (
+            <Row
+              key={c.name}
+              icon={FileCode2}
+              label={c.name.split("/").at(-1)}
+              value={<Stats {...c} />}
+              onClick={() => open({ tool: "Changes", name: c.name })}
+            />
+          ))}
+          {changes.length > 3 && (
+            <Row
+              icon={ChevronRight}
+              label={"Review all " + changes.length}
+              onClick={() => open({ tool: "Changes" })}
+            />
+          )}
           <Row icon={Monitor} label={machine} />
           {thread.pr_number && (
             <Row
@@ -1389,24 +1513,16 @@ export function Overview({
             />
           )}
         </Section>
-        {!!changes.length && (
-          <Section title="Changed" count={<Figure value={changes.length} />}>
-            {changes.slice(0, 5).map((c) => (
+        {!!running.length && (
+          <Section title="Output" count={running.length}>
+            {running.map((r) => (
               <Row
-                key={c.name}
-                icon={FileCode2}
-                label={c.name.split("/").at(-1)}
-                value={<Stats {...c} />}
-                onClick={() => open({ tool: "Changes", name: c.name })}
+                key={r.id}
+                icon={r.server ? Globe : Terminal}
+                label={<><span className="mono">{r.name}</span>{r.line && <span className="ovLast">{r.line}</span>}</>}
+                onClick={r.go}
               />
             ))}
-            {changes.length > 5 && (
-              <Row
-                icon={ChevronRight}
-                label={"Review all " + changes.length}
-                onClick={() => open({ tool: "Changes" })}
-              />
-            )}
           </Section>
         )}
         {!!agents.length && (
@@ -1439,9 +1555,16 @@ export function Overview({
         <Section title="Context">
           <UsageRow label="Window" percent={contextPercent(detail)} />
         </Section>
-        <Section title="Plan Usage">
-          <PlanBreakdown limits={plans} />
-        </Section>
+        {!!shown.length && (
+          <Section title="Plan Usage" count={[nameOf(shown[0].provider), shown[0].account_label].filter(Boolean).join(" ")}>
+            {shown.map((a) => (
+              <div key={a.provider + "/" + a.account_id} className="usageAccount">
+                {windowsOf(a).map((w) => <PlanWindow key={w.id || w.label} provider={a.provider} w={w} compact />)}
+                {!windowsOf(a).length && <p className="muted">Reset since the last reading</p>}
+              </div>
+            ))}
+          </Section>
+        )}
       </div>
     </aside>
   );

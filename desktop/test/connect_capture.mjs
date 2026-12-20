@@ -82,7 +82,7 @@ writeFileSync(join(world, "main.cjs"), `
     if (op === "account") return "work";
     if (op === "branch") return "main";
     if (op === "access") return null;
-    if (op === "files" || op === "accounts_unfinished" || op === "archived_threads") return [];
+    if (op === "files" || op === "accounts_unfinished" || op === "archived_threads" || op === "processes") return [];
     if (op === "provider_status_check_one") return { installed: true, auth: { status: "authenticated" } };
     if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
     return {};

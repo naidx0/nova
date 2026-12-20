@@ -168,7 +168,7 @@ function Slot({ host }: { host: PaneHost }) {
 // Tools, the Overview and a turn's changed files are not drawn at launch: they load after the first paint.
 const loadBench = () => import("./workbench");
 const Workbench = lazy(() => loadBench().then((m) => ({ default: m.Workbench })));
-const Overview = lazy(() => loadBench().then((m) => ({ default: m.Overview })));
+const Overview = lazy(() => loadBench().then((m) => ({ default: m.LiveOverview })));
 const SideThreads = lazy(() => loadBench().then((m) => ({ default: m.SideThreads })));
 // The project's one-click actions load with the first coding thread, not at launch.
 const ActionsButton = lazy(() => import("./actions").then((m) => ({ default: m.ActionsButton })));
@@ -2012,7 +2012,11 @@ export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?:
       changes={changes.data || []}
       agents={children}
       pending={home.pending}
-      plans={plans}
+      limits={limits}
+      accounts={remote ? [] : accounts}
+      provider={planner}
+      scope={!detail.data?.imported && !guest && scope.project ? { thread, project: scope.project } : undefined}
+      browse={(url) => void followLink(url)}
       detail={detail.data?.detail}
       open={open}
       close={() => reveal(false)}
