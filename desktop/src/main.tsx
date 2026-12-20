@@ -1077,8 +1077,16 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const placement = useRef("");
   placement.current = JSON.stringify([machine, localPath, origin, hostFolder, chosen?.online]);
   const pick = remote ? remotePick?.machine === machine ? remotePick.pick : undefined : localPick;
-  const defaults =
-    (lands === "thread" ? threadPick(seat, kept?.thread === thread ? kept?.pick : undefined, models.data?.defaults.default) : pick) ||
+  // The owner can offer a model this installation has never seen. A failed read still
+  // permits an ordinary reply, which resolves on the owner without a model override.
+  const ownerModels = useQuery<DesktopRpc["owner_models"][1]>(
+    copied && chosen?.online ? "owner_models" : "", { thread, machine_key: remoteKey },
+    Number(popup === "Models") + (current?.status === "Working" ? 2 : 0), identity,
+  );
+  const hostModels = copied && chosen?.online && !ownerModels.error ? ownerModels.data : undefined;
+  const threadChoice = kept?.thread === thread ? kept?.pick : undefined;
+  const defaults = copied ? threadChoice || hostModels :
+    (lands === "thread" ? threadPick(seat, threadChoice, models.data?.defaults.default) : pick) ||
     models.data?.defaults.default;
   // Where the person is, for a Continue that awaits: a monotonic visit stops A -> B -> A from acting on a stale answer.
   const place = useRef({ key: "", visit: 0 });
@@ -1088,17 +1096,19 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
   const choices = useMemo(() => {
     // A synced conversation keeps its owner's seat, including models only that CLI knows.
-    if (copied) return [];
+    if (copied) return hostModels?.models?.length && hostModels.provider === current?.agent
+      ? [{ id: hostModels.provider, name: label(hostModels.provider), plan: "", models: hostModels.models }]
+      : [];
     const list = remote
       ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
       : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
     return list.filter(p => p.models.length);
-  }, [copied, remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
+  }, [copied, hostModels, current?.agent, remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
   const preferred = choices.find((p) => p.id === defaults?.provider);
   // A follow-up may not silently send an existing conversation to a different provider.
-  const needsPick = !!seat?.agent && !preferred && choices.length > 0;
   const provider = preferred || choices.find((p) => p.id === "claude") || choices[0];
   const preferredModel = preferred?.models.find((m) => m.id === defaults?.model);
+  const needsPick = choices.length > 0 && (copied ? !preferredModel : !!seat?.agent && !preferred);
   const model = needsPick ? undefined : preferredModel || provider?.models[0];
   const allHidden = configured && !!models.data && !choices.length;
   const modelName = needsPick ? "Select model" : allHidden ? remote ? "No models" : "Manage providers" : (model?.label || model?.name || "Model").replace(/ \(default\)$/i, "");
@@ -1257,11 +1267,11 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     return () => document.removeEventListener("pointerdown", away, true);
   }, [drawer]);
   const access = useQuery<Modes | null>(
-    coding && model ? "access" : "",
+    coding && !copied && model ? "access" : "",
     { thread, model: model?.id || "", provider: provider?.id },
     0, identity,
   );
-  const mode = currentMode(access.data, prefs.modes, thread, provider?.id);
+  const mode = copied ? undefined : currentMode(access.data, prefs.modes, thread, provider?.id);
   // A pick is kept for the provider, so every new thread on it starts in that mode; in a thread it is also that
   // thread's mode from its next run.
   async function setMode(id: string) {
@@ -1802,9 +1812,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       const tid = await call<string>("send", {
         ...promptLocation(thread, path, machine, worktree),
         project_remote: newThread ? origin || undefined : undefined,
-        provider: copied ? undefined : provider.id,
-        model: model?.id || "",
-        effort,
+        provider: copied ? threadChoice?.provider : provider.id,
+        model: copied ? threadChoice?.model || "" : model?.id || "",
+        effort: copied ? threadChoice?.effort || "" : effort,
         text: prompt,
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
         permission_mode: thread ? undefined : modeForSend(mode, prefs.modes[provider.id]),
@@ -2020,7 +2030,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const selectModel = (p: Provider, m: Model, e?: string) => {
     const effort =
       e ||
-      models.data?.defaults.efforts[p.id + "/" + m.id] ||
+      (!copied && models.data?.defaults.efforts[p.id + "/" + m.id]) ||
       m.recommended ||
       m.efforts[0] ||
       "";
@@ -3117,7 +3127,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {coding && !copied && (
+                    {coding && (!copied || choices.length > 0) && (
                       <button
                         className="model"
                         disabled={(!allHidden || remote) && !model && !needsPick}

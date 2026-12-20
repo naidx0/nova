@@ -295,11 +295,21 @@ Without a Git remote, choosing another computer uses its work folder.
 The sidebar shows the project name and the computer for each thread. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
-To reply from a synced copy, send a message while the computer that owns the thread is online. It runs the reply
-in the thread’s original project folder with that computer’s model, effort and provider account. You do not need
-to set up the same provider on both computers. Change the model on the computer that owns the thread. Update
-both computers before replying. If the saved model or folder is unavailable or the repository has changed,
-Nova refuses the reply. Continue worktree threads on their own computer.
+**Replying from another computer**
+
+Update both computers and keep the computer that owns the thread online.
+
+- **Send a message.** The original computer runs it in the thread’s project folder, with its provider account,
+  permissions, model and effort. You can reply without installing that provider here.
+- **Change the model.** Open the model picker in the message box. Choose a model and effort offered by the
+  thread’s provider on its computer. Your next message applies that choice to this thread. Other threads and
+  new-thread defaults stay as they were. If the model list hasn’t arrived, you can still send with the saved choice.
+- **Ask for a subagent.** Name a linked computer in the prompt, for example, “Have a Codex subagent on Desk
+  check the tests.” The agent can delegate there. That computer checks the model and uses its own account and
+  work folder. The answer comes back to this thread. A guest or read-only run cannot delegate to another computer.
+- **If the host can’t run it.** Nova refuses the request if the saved model or folder is unavailable, the provider
+  changed, or the repository no longer matches. Choose an available model or check the project on its computer.
+  Continue worktree threads on their own computer.
 
 For requests without a project, open **Command Center > Machines** on the computer that will run them. Under
 **This computer**, select **Choose work folder** or **Change work folder**. All linked computers can see this path.
