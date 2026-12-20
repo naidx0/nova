@@ -4,21 +4,6 @@
   "later": "Agents in orbit is parked. It returns as the swarm view, where a run's agents and how they are orchestrated show at once, and then as the view of a team working together.",
   "pages": [
     {
-      "name": "Overview",
-      "title": "The Overview, lighter.",
-      "still": "build-overview",
-      "mode": "light",
-      "body": "Today's order and cards, with less in them. One sentence sums up the thread when there is room, and the plan shown is the one this thread draws on.",
-      "rules": [
-        "No card for the live line: it is already in the chat.",
-        "One plain sentence at the top when the panel has room; it hides when it does not.",
-        "Environment holds what changed: the branch with its counts, three files, then Review all.",
-        "Output: what the run keeps running and what it printed, with its last line.",
-        "Agents stays the list of sessions running.",
-        "Plan usage shows only the plan this thread's model draws on; no match shows nothing."
-      ]
-    },
-    {
       "name": "Agent plan",
       "title": "A plan, only when the agent writes one.",
       "still": "build-plan",
@@ -30,21 +15,6 @@
         "It updates in place and holds still. Nova never makes a plan of its own.",
         "A done item is a check in --t3, the one in hand --t1 with a half circle, the rest open circles.",
         "No plan, no row. The rest of the run stays as the streaming work draws it."
-      ]
-    },
-    {
-      "name": "Dither",
-      "title": "From the mark to solid.",
-      "still": "build-dither",
-      "mode": "light",
-      "body": "The grain is the effort track's, refined: one ink, round dots, and one scale that starts at the mark and ends solid.",
-      "rules": [
-        "One grain: the effort track's soft round dots on an even grid, in one ink. It measures; it never decorates.",
-        "Two pitches: 4 px, and 6 px for display. 3 px only where the grain is dense, as in a fill.",
-        "To half, dots light in Bayer order; past half they grow, meet and close.",
-        "At 0% the grain draws the mark; at 100% it is one solid fill with no dots.",
-        "One ink: --t1 while running, --t3 once finished. Usage bars keep their provider's colour, solid.",
-        "The ripple runs only while work runs. Done closes the dots into solid, then holds still."
       ]
     }
   ]
