@@ -243,6 +243,8 @@ before(async () => {
       if (op === "access") return global.access?.[args.provider] || null;
       if (op === "mode") { global.access[args.provider].selected = args.mode; return null; }
       if (op === "actions.list") return { runs: [], actions: [], folder: "/studio" };
+      // A list, as the engine answers it: the Overview's Output filters the thread's served addresses.
+      if (op === "processes") return [];
       // A list, as the engine answers it: the Workspace page's Starter Team maps it, and an empty object crashed the
       // page whenever it arrived before a test moved on.
       if (op === "team_packs")

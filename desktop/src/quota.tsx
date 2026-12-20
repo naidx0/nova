@@ -142,7 +142,7 @@ export function compactAt(provider?: string, max?: number, reported?: number) {
   if (provider?.startsWith("codex")) return Math.floor(max * 0.9);
 }
 
-const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+export const nameOf = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 import { windowsOf, reportsLimit } from "./quota_windows";
 export { windowsOf, reportsLimit } from "./quota_windows";
 const weekly = (w: Data) => w.id === "weekly" || w.id === "weekly:all_models" ||

@@ -30,6 +30,7 @@ import {
 
 const source = readFileSync(new URL("../src/main.tsx", import.meta.url), "utf8");
 const threadSource = readFileSync(new URL("../src/thread.tsx", import.meta.url), "utf8");
+const benchSource = readFileSync(new URL("../src/workbench.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // The declarations of the first rule whose selector is exactly `selector`.
 const rule = (selector: string) => {
@@ -1040,7 +1041,10 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   const open = renderToStaticMarkup(<bench.Overview {...props} drawer={{ open: true, hover: none }} />);
   assert.match(open, /^<aside class="overview" aria-label="Overview" data-drawer="open">/);
   assert.match(open, /title="Close overview"/);
-  assert.ok(open.indexOf("feature/titles") < open.indexOf("This computer"), "the branch leads the environment");
+  // Changed expectation: the computer's name was first found in the Environment card. A sentence above the cards now
+  // names the computer too ("2 files changed on This computer."), so the order is read inside the card.
+  const environment = open.slice(open.indexOf("<span>Environment</span>"));
+  assert.ok(environment.indexOf("feature/titles") < environment.indexOf("This computer"), "the branch leads the environment");
   // Changed expectation: plan windows read as what is left (12% used is 88% left), and every meter here, the context
   // window's too, is one solid bar instead of a grid of squares.
   assert.match(open, /Window[^]*?25%[^]*?Session[^]*?88% left[^]*?Weekly[^]*?38% left/);
@@ -1781,6 +1785,116 @@ test("Overview names each subagent's model first, then what it works on", () => 
   assert.match(html, /<span class="ovModel">Opus<\/span>Fix the flaky test/);
   assert.match(html, />Haiku</, "a subagent with no title is its model");
   assert.match(rule(".ovModel"), /var\(--mono\)/);
+});
+
+const overview = (props: Data = {}) => renderToStaticMarkup(<bench.Overview thread={{}} machine="Build Box" branch="feature/titles"
+  changes={[]} agents={[]} pending={[]} plans={[]} open={none} close={none} {...props} />);
+// One Overview section by its title: from its heading to the end of its card.
+const card = (html: string, title: string) => {
+  const at = html.indexOf("<h4><span>" + title + "</span>");
+  return at < 0 ? "" : html.slice(at, html.indexOf("</section>", at));
+};
+
+test("Overview's Plan Usage is the one plan the thread draws on, never another account's", () => {
+  const limits = [
+    { provider: "claude", account_id: "work", account_label: "Work", windows: [{ label: "Session", used_pct: 10 }] },
+    { provider: "claude", account_id: "home", account_label: "Home", windows: [{ label: "Session", used_pct: 40 }] },
+    { provider: "codex", account_id: "cx", account_label: "Lab", windows: [{ label: "Weekly", used_pct: 5 }] },
+  ];
+  const accounts = [
+    { provider: "claude", accounts: [{ id: "work", is_default: true }, { id: "home" }] },
+    { provider: "codex", accounts: [{ id: "cx", is_default: true }] },
+  ];
+  const ids = (plans: Data[]) => plans.map((a) => a.account_id);
+  assert.deepEqual(ids(bench.threadPlans(limits, accounts, "claude", "home")), ["home"], "the account the thread is pinned to");
+  assert.deepEqual(ids(bench.threadPlans(limits, accounts, "claude")), ["work"], "unpinned, the provider's default");
+  assert.deepEqual(ids(bench.threadPlans(limits, accounts, "claude", "cx")), ["work"],
+    "a pin on another provider's account: this provider's default, as a failover run takes it");
+  assert.deepEqual(bench.threadPlans(limits, accounts, undefined, "home"), [], "no provider, no plan");
+  assert.deepEqual(bench.threadPlans(limits, [], "claude", "home"), [],
+    "no account known here (another computer runs the thread): none, not this computer's plans");
+  assert.deepEqual(bench.threadPlans(limits.slice(1), accounts, "claude"), [], "its account reports no limit: none, not the next one");
+  // The open thread's Overview gets every plan, this computer's accounts unless another computer runs the thread, and
+  // the thread's provider; it asks for the thread's pin itself and draws only threadPlans' answer.
+  assert.match(source, /limits=\{limits\}\s*accounts=\{remote \? \[\] : accounts\}\s*provider=\{planner\}/);
+  assert.match(benchSource, /useQuery<\{ account_id: string \} \| null>\(accounts\.length \? "accounts_pinned" : "", \{ thread: props\.thread\.id \}\)/);
+  assert.match(benchSource, /plans=\{threadPlans\(limits, accounts, provider, pin\?\.account_id\)\}/);
+  // The plan's provider and account name the card; its windows follow with no line of their own above them.
+  const one = overview({ plans: [limits[0]] });
+  assert.match(card(one, "Plan Usage"), /^<h4><span>Plan Usage<\/span><span class="ovCount">Claude Work<\/span><\/h4>/);
+  assert.equal(one.match(/class="quotaBar" data-provider="claude"/g)?.length, 1);
+  assert.doesNotMatch(one, /usageWho|>Home<|>Lab</);
+  assert.doesNotMatch(overview(), /Plan Usage/, "no plan for the thread: no card, rather than another plan");
+});
+
+test("Overview's Environment holds the change: the branch and its total, three files under it, then Review all", () => {
+  const changes = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts"].map((n, i) => ({ name: "src/" + n, add: i + 1, del: 1 }));
+  const html = overview({ thread: { pr_number: 12, pr_state: "open" }, changes });
+  assert.equal(card(html, "Changed"), "", "no Changed card of its own");
+  const env = card(html, "Environment");
+  assert.match(env, /feature\/titles[^]*?>\+15<[^]*?>−5<[^]*?>a\.ts<[^]*?>\+1<[^]*?>b\.ts<[^]*?>c\.ts<[^]*?Review all 5[^]*?Build Box[^]*?#12/);
+  assert.doesNotMatch(env, /d\.ts|e\.ts/, "three files, the rest behind Review all");
+  const two = card(overview({ changes: changes.slice(0, 2) }), "Environment");
+  assert.match(two, />a\.ts<[^]*?>b\.ts<[^]*?Build Box/);
+  assert.doesNotMatch(two, /Review all/, "every file shows: the branch row already opens Changes");
+  assert.match(card(overview(), "Environment"), /feature\/titles[^]*?Clean[^]*?Build Box/);
+  // Lighter: each card hugs its rows, its heading no taller than the base one.
+  assert.match(rule(".overview .ovSection"), /\n\s*padding: var\(--space-4\);/);
+  assert.doesNotMatch(css, /\n\.overview \.ovSection h4 \{/);
+});
+
+test("Overview's Output lists what the thread keeps running: an address it serves, a command and its newest line", () => {
+  const opened: Data[] = [], browsed: string[] = [];
+  const servers = [
+    { id: "app-7", label: "localhost:4321", address: "http://localhost:4321/", is_server: true, tool_target: "preview" },
+    { id: "thread-7", label: "Update page titles", address: "local", is_server: false, tool_target: "claude" },
+  ];
+  const runs = [
+    { id: 3, folder: "/w/Studio", name: "npm run dev", command: "npm run dev", kind: "dev", state: "running", code: null, started: 1, ended: null },
+    { id: 2, folder: "/w/Studio", name: "npm test", command: "npm test", kind: "test", state: "succeeded", code: 0, started: 1, ended: 2 },
+  ];
+  const rows = bench.outputOf(servers, runs as any, { 3: "ready in 412 ms" }, (p) => opened.push(p), (u) => browsed.push(u));
+  assert.deepEqual(rows.map(({ go, ...r }) => r), [
+    { id: "app-7", name: "localhost:4321", server: true },
+    { id: "run-3", name: "npm run dev", line: "ready in 412 ms", server: false },
+  ], "addresses it serves, then commands still running; not the thread itself, not a run that ended");
+  rows[0].go();
+  rows[1].go();
+  assert.deepEqual(browsed, ["http://localhost:4321/"], "an address opens in the Browser");
+  assert.deepEqual(opened, [{ tool: "Terminal", run: 3 }], "a command opens its output in the Terminal");
+  const html = overview({ running: rows, agents: [{ id: "8", title: "Review", done: true }] });
+  const output = card(html, "Output");
+  assert.match(output, /^<h4><span>Output<\/span><span class="ovCount">2<\/span><\/h4>/);
+  assert.match(output, /<span class="ovLabel"><span class="mono">localhost:4321<\/span><\/span>/);
+  assert.match(output, /<span class="ovLabel"><span class="mono">npm run dev<\/span><span class="ovLast">ready in 412 ms<\/span><\/span>/);
+  assert.doesNotMatch(output, /class="[^"]*\bspin\b/, "nothing in Output moves");
+  const order = ["Environment", "Output", "Agents", "Context"].map((t) => html.indexOf("<h4><span>" + t + "</span>"));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "Output sits where Changed did, above Agents");
+  assert.ok(order[0] >= 0);
+  assert.equal(card(overview(), "Output"), "", "nothing running: no Output card");
+  // A run's newest line, as a terminal would show it: colours and carriage-return redraws gone, blank lines skipped.
+  assert.equal(bench.lastLine("\x1b[32m  VITE v6 ready\x1b[0m\r\n\n  GET /settings 200 in 18 ms\r\n \n"), "GET /settings 200 in 18 ms");
+  assert.equal(bench.lastLine("building 50%\rbuilding 100%"), "building 100%");
+  assert.equal(bench.lastLine(""), "");
+  assert.match(block(".ovLast"), /var\(--mono\)/);
+  assert.match(block(".ovLast"), /color: var\(--t3\)/);
+});
+
+test("Overview opens on one plain sentence about the thread, shown only where the panel has room for it", () => {
+  const changes = [{ name: "src/a.ts", add: 1, del: 0 }, { name: "src/b.ts", add: 2, del: 0 }];
+  assert.equal(bench.sumUp({ thread: { pr_number: 482, pr_state: "open" }, machine: "This computer", changes: [...changes, ...changes], agents: [] }),
+    "4 files changed on This computer; PR #482 is open.");
+  assert.equal(bench.sumUp({ thread: {}, machine: "Build Box", changes: changes.slice(1), agents: [{ running: true }, { running: true }, {}] }),
+    "1 file changed on Build Box; 2 side threads running.");
+  assert.equal(bench.sumUp({ thread: { pr_number: 9, pr_state: "merged" }, machine: "Build Box", changes: [], agents: [] }),
+    "No files changed on Build Box; PR #9 is merged.");
+  assert.match(overview({ changes }), /<div class="scroll"><p class="ovSay">2 files changed on Build Box\.<\/p>/);
+  // Hidden unless the panel is tall enough: a container query on Overview's own size, no script measuring it.
+  assert.match(rule(".overview"), /\n\s*container: overview \/ size;/);
+  const say = rule(".ovSay");
+  assert.match(say, /\n\s*display: none;/);
+  assert.match(say, /\n\s*color: var\(--t2\);/);
+  assert.match(css, /\n@container overview \(min-height: \d+px\) \{\n {2}\.ovSay \{\n {4}display: block;/);
 });
 
 test("an agent's questions pop up one at a time, each answer a flat tile, then go together", () => {

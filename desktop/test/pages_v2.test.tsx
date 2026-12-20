@@ -989,7 +989,10 @@ test("Overview beside the chat is one inline panel", async () => {
   const beside = renderToStaticMarkup(<Overview {...props} />);
   assert.match(beside, /^<aside class="overview enter" aria-label="Overview">/);
   assert.doesNotMatch(beside, /float|docked/);
-  assert.match(beside, /Plan Usage/);
+  // Changed expectation: Plan Usage showed even with no plan for the thread ("No plan limits reported"). It now shows
+  // only the plan the thread draws on, and nothing when there is none, so a thread with no plan has no such card.
+  assert.doesNotMatch(beside, /Plan Usage/);
+  assert.match(beside, /Environment[^]*?Context/);
 });
 
 // Changed expectation: Control listed every thread with its branch, diff and last change. It now draws what runs where
