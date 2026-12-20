@@ -4,8 +4,9 @@ use super::desktop::{compact, read};
 fn surfaces_match_the_brand_book_in_both_themes() {
     let book = read("docs/design/v2/brand-book.html").to_ascii_lowercase();
     let css = read("desktop/src/theme.css").to_ascii_lowercase();
+    // Changed expectation: the dark obsidian went one step deeper (sidebar, window, first and second steps).
     for value in [
-        "#0e0e0e", "#141414", "#1f1f1f", "#262626", "#f7f7f7", "#ffffff", "#f3f3f3", "#eaeaea",
+        "#0a0a0a", "#101010", "#1a1a1a", "#222222", "#f7f7f7", "#ffffff", "#f3f3f3", "#eaeaea",
         "#a594ff", "#6e56cf",
     ] {
         assert!(book.contains(value), "{value}");

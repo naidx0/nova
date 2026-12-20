@@ -7,19 +7,19 @@ default_theme: "dark"
 
 colors:
   dark:
-    canvas_deep: "#0E0E0E"
-    canvas: "#141414"
-    surface_1: "#1F1F1F"
-    surface_2: "#262626"
-    surface_3: "#303030"
-    border_subtle: "rgba(255, 255, 255, 0.07)"
-    border_strong: "rgba(255, 255, 255, 0.13)"
+    canvas_deep: "#0A0A0A"
+    canvas: "#101010"
+    surface_1: "#1A1A1A"
+    surface_2: "#222222"
+    surface_3: "#2C2C2C"
+    border_subtle: "rgba(255, 255, 255, 0.08)"
+    border_strong: "rgba(255, 255, 255, 0.14)"
     text_primary: "#F5F5F5"
-    text_secondary: "#B0B0B0"
-    text_muted: "#878787"
+    text_secondary: "#BDBDBD"
+    text_muted: "#999999"
     accent_sky: "#7CC4FF"
     accent_sky_wash: "rgba(124, 196, 255, 0.12)"
-    on_accent_sky: "#0E0E0E"
+    on_accent_sky: "#0A0A0A"
     status_add: "#1FB85C"
     status_danger: "#F2452E"
     status_warn: "#FB923C"
@@ -36,8 +36,8 @@ colors:
     border_subtle: "rgba(0, 0, 0, 0.07)"
     border_strong: "rgba(0, 0, 0, 0.13)"
     text_primary: "#141414"
-    text_secondary: "#525252"
-    text_muted: "#6E6E6E"
+    text_secondary: "#474747"
+    text_muted: "#5E5E5E"
     accent_sky: "#0B63BD"
     accent_sky_wash: "rgba(11, 99, 189, 0.08)"
     on_accent_sky: "#FFFFFF"
@@ -133,7 +133,7 @@ A native-feeling, solo-founder-first (team-ready second) multi-agent coding work
 Nova v2 fuses three deliberate visual influences into one calm, razor-sharp dark engineering instrument:
 
 1. **SpaceX Mission Control Clarity (Aerospace Telemetry):** High-contrast monochrome surfaces, crisp 1px structural hairlines, tabular numbers that never jitter while ticking, clear live machine/slot telemetry, and zero decorative noise. Every pixel earns its place on screen; calm silence is the default until an approval or failure demands your eyes.
-2. **Grok Build / xAI Dark Engineering Precision (Cool Obsidian):** Deep true-neutral obsidian grounds (`#0E0E0E` and `#141414`, never muddy blue-gray or purple-washed dark mode), surgical contrast for primary text (`#F5F5F5`), clean execution traces, fast keyboard-first flow, and tight composer ergonomics built for hours of heavy coding.
+2. **Grok Build / xAI Dark Engineering Precision (Cool Obsidian):** Deep true-neutral obsidian grounds (`#0A0A0A` and `#101010`, never muddy blue-gray or purple-washed dark mode), surgical contrast for primary text (`#F5F5F5`), clean execution traces, fast keyboard-first flow, and tight composer ergonomics built for hours of heavy coding.
 3. **T3 Code Thread Ergonomics (Focused Sequencing):** Borderless, airy thread rows organized into collapsible `Pinned`, `Active`, and `Settled` shelves (or grouped `By project` / `By status`), where live work shows concise two-line metadata (project dot, machine, diffstats, subagents, PR) and completed work steps back into quiet single-line history.
 
 **Brand Identity (`nova` + Orbital Aperture):**
@@ -145,22 +145,22 @@ Nova v2 fuses three deliberate visual influences into one calm, razor-sharp dark
 
 ## Colors
 
-**The 85-90% Neutral Canvas Rule:** 85% to 90% of every Nova v2 screen is pure neutral monochrome (`#0E0E0E`, `#141414`, `#1F1F1F`, `#262626` in dark mode; `#F7F7F7`, `#FFFFFF`, `#F3F3F3`, `#EAEAEA` in light mode). Color is a scarce, deterministic telemetry signal — never decoration.
+**The 85-90% Neutral Canvas Rule:** 85% to 90% of every Nova v2 screen is pure neutral monochrome (`#0A0A0A`, `#101010`, `#1A1A1A`, `#222222` in dark mode; `#F7F7F7`, `#FFFFFF`, `#F3F3F3`, `#EAEAEA` in light mode). Color is a scarce, deterministic telemetry signal — never decoration.
 
 ### Cool Obsidian Palette (Dark Mode — Default)
 
 | Token | Value | Role |
 | --- | --- | --- |
-| `canvas_deep` (`--bg2`) | `#0E0E0E` | Outer chrome, top bar, recessed frames, subtle footer strips |
-| `canvas` (`--bg`) | `#141414` | Primary app ground (thread list, conversation stream, main stage) |
-| `surface_1` (`--s1`) | `#1F1F1F` | Floating Overview cards, KPI tiles, Command Center cards, hover states, input pills |
-| `surface_2` (`--s2`) | `#262626` | Active/selected thread row, pressed controls, secondary hover inside cards |
-| `surface_3` (`--s3`) | `#303030` | Inactive slot cells, dense track fills |
-| `border_subtle` (`--line`) | `rgba(255, 255, 255, 0.07)` | Primary structural hairlines, pane dividers, card outlines |
-| `border_strong` (`--line2`) | `rgba(255, 255, 255, 0.13)` | Composer boundary, hover outlines, active segmented control borders |
+| `canvas_deep` (`--bg2`) | `#0A0A0A` | Outer chrome, top bar, recessed frames, subtle footer strips |
+| `canvas` (`--bg`) | `#101010` | Primary app ground (thread list, conversation stream, main stage) |
+| `surface_1` (`--s1`) | `#1A1A1A` | Floating Overview cards, KPI tiles, Command Center cards, hover states, input pills |
+| `surface_2` (`--s2`) | `#222222` | Active/selected thread row, pressed controls, secondary hover inside cards |
+| `surface_3` (`--s3`) | `#2C2C2C` | Inactive slot cells, dense track fills |
+| `border_subtle` (`--line`) | `rgba(255, 255, 255, 0.08)` | Primary structural hairlines, pane dividers, card outlines |
+| `border_strong` (`--line2`) | `rgba(255, 255, 255, 0.14)` | Composer boundary, hover outlines, active segmented control borders |
 | `text_primary` (`--t1`) | `#F5F5F5` | Headings, active thread titles, primary values, primary CTA fill (`#F5F5F5` bg with `#141414` text) |
-| `text_secondary` (`--t2`) | `#B0B0B0` | Body prose, secondary labels, inactive tab text, icons |
-| `text_muted` (`--t3`) | `#878787` | Timestamps, metadata, placeholders, section labels, settled thread titles |
+| `text_secondary` (`--t2`) | `#BDBDBD` | Body prose, secondary labels, inactive tab text, icons |
+| `text_muted` (`--t3`) | `#999999` | Timestamps, metadata, placeholders, section labels, settled thread titles |
 
 ### Light Mode Parity
 
@@ -171,8 +171,8 @@ Nova v2 fuses three deliberate visual influences into one calm, razor-sharp dark
 | `surface_1` (`--s1`) | `#F3F3F3` | Hover rows, quiet chips, subtle wells |
 | `surface_2` (`--s2`) | `#EAEAEA` | Selected thread row, active pill fill |
 | `text_primary` (`--t1`) | `#141414` | Primary text and primary button fill (`#141414` bg with `#FFFFFF` text) |
-| `text_secondary` (`--t2`) | `#525252` | Body prose and secondary labels |
-| `text_muted` (`--t3`) | `#6E6E6E` | Metadata and timestamps (minimum 4.5:1 WCAG AA contrast on `#FFFFFF`) |
+| `text_secondary` (`--t2`) | `#474747` | Body prose and secondary labels |
+| `text_muted` (`--t3`) | `#5E5E5E` | Metadata and timestamps (at least 5:1 on every light surface and row state) |
 
 ### Single Attention Accent & Semantic Telemetry
 
@@ -193,8 +193,8 @@ Nova v2 fuses three deliberate visual influences into one calm, razor-sharp dark
 
 ### Contrast Requirements
 
-- All primary and secondary text must pass **WCAG AA (>= 4.5:1)** on its surface (`#F5F5F5` on `#141414` = 16.9:1; `#B0B0B0` on `#141414` = 8.4:1; `#878787` on `#141414` = 5.1:1).
-- Never drop readable labels below `#878787` on dark or `#6E6E6E` on light.
+- All primary and secondary text must pass **WCAG AA (>= 4.5:1)** on its surface (`#F5F5F5` on `#101010` = 17.6:1; `#BDBDBD` on `#101010` = 10.1:1; `#999999` on `#101010` = 6.7:1). `scripts/brand-v2.test.mjs` holds `--t2`, `--t3` and `--quiet` at 5:1 or better on every surface and row state.
+- Never drop readable labels below `#999999` on dark or `#5E5E5E` on light.
 
 ---
 
@@ -259,11 +259,11 @@ Nova v2 uses **Cool Obsidian tonal stepping + 1px hairlines** instead of drop-sh
 
 ### Surface Ladder (Dark Mode)
 
-1. **Level 0 — Recessed Chrome (`#0E0E0E`):** Outer frame, header bar, inline code wells inside cards, meter tracks.
-2. **Level 1 — Primary Ground (`#141414`):** Thread list, main chat canvas, Command Center page background.
-3. **Level 2 — Quiet Surface (`#1F1F1F` + `inset 0 0 0 1px rgba(255,255,255,0.07)`):** Floating Overview cards, Command Center KPI tiles and section cards, hover state on borderless thread rows, New Thread setup pills and starter cards.
-4. **Level 3 — Active / Selected Surface (`#262626`):** Selected thread row, active tab pill, hover state inside Level 2 cards.
-5. **Level 4 — Floating Overlays (`#141414` + `0 12px 40px rgba(0,0,0,0.50), 0 0 0 1px rgba(255,255,255,0.08)`):** Strictly reserved for anchored popovers (`View` menu, `Model Picker`, `Permission Picker`, context menus, `Ctrl K` search palette). Never apply heavy shadows to inline cards or thread rows.
+1. **Level 0 — Recessed Chrome (`#0A0A0A`):** Outer frame, header bar, inline code wells inside cards, meter tracks.
+2. **Level 1 — Primary Ground (`#101010`):** Thread list, main chat canvas, Command Center page background.
+3. **Level 2 — Quiet Surface (`#1A1A1A` + `inset 0 0 0 1px rgba(255,255,255,0.08)`):** Floating Overview cards, Command Center KPI tiles and section cards, hover state on borderless thread rows, New Thread setup pills and starter cards.
+4. **Level 3 — Active / Selected Surface (`#222222`):** Selected thread row, active tab pill, hover state inside Level 2 cards.
+5. **Level 4 — Floating Overlays (`#101010` + `0 12px 40px rgba(0,0,0,0.50), 0 0 0 1px rgba(255,255,255,0.08)`):** Strictly reserved for anchored popovers (`View` menu, `Model Picker`, `Permission Picker`, context menus, `Ctrl K` search palette). Never apply heavy shadows to inline cards or thread rows.
 
 ### Border Restraint
 
@@ -455,7 +455,7 @@ Floats at `252px` width beside the conversation in quiet `.oc` cards (`backgroun
 
 ### Do
 
-- **Do** default to Cool Obsidian dark mode (`#141414` ground, `#0E0E0E` outer chrome, `#1F1F1F` cards) and verify light-mode parity (`#FFFFFF` / `#F7F7F7` / `#F3F3F3`) on every screen.
+- **Do** default to Cool Obsidian dark mode (`#101010` ground, `#0A0A0A` outer chrome, `#1A1A1A` cards) and verify light-mode parity (`#FFFFFF` / `#F7F7F7` / `#F3F3F3`) on every screen.
 - **Do** keep thread rows 100% borderless with generous spacing (`9px 10px` padding, `2px` vertical margin) and clean hover/selected surface fills.
 - **Do** keep the floating right **Overview** native beside active threads with all 8 tools directly visible inline in the `Tools` card.
 - **Do** reserve Sky (`#7CC4FF` / `#0B63BD`) exclusively for `Needs you` approvals, active focus rings, and live-tool indicators.

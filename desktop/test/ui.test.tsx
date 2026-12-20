@@ -1936,15 +1936,25 @@ test("sidebar threads keep their agent's mark and the composer model button show
   await app.loadLogo();
   assert.match(renderToStaticMarkup(<app.Glyph id="codex@ab12cd34" />), /data-logo="codex"/);
   assert.equal(renderToStaticMarkup(<app.Glyph />), "");
-  // The agent's mark closes the row's bottom line, pinned right under the time, so the left of that line is the
-  // computer alone. It never shrinks while a long computer name truncates beside it.
-  const bottom = source.match(/<span className="truncate rowTitle">\{t\.title\}<\/span>\s*<span className="rowMeta">([^]*?)<\/span>\s*<\/button>/)?.[1];
+  // The agent's mark closes the row's bottom line, pinned right under the time. The row draws no computer and no
+  // folder: a thread on another computer wears a quiet ring instead, and its computer is read out, not drawn.
+  const body = source.slice(source.indexOf("function row(t: Thread & Data)"));
+  const row = body.slice(0, body.indexOf("\n    return (\n      <section"));
+  assert.ok(row.includes('className="threadRow"'), "the row's source");
+  for (const clutter of ["<FolderOpen", "<OwnerIcon", "OwnerName", "title={folder}", "machineIcon("])
+    assert.ok(!row.includes(clutter), "the sidebar row draws no " + clutter);
+  assert.match(row, /data-hosted=\{hosted \|\| undefined\}/);
+  assert.match(row, /const hosted = !!\(t\.machine_key \|\| t\.copy\);/);
+  assert.match(row, /\{hosted && <span className="sr-only">\{"On " \+ \(t\.machine_name \|\| "another computer"\)/);
+  const bottom = row.match(/<span className="rowMeta">\s*(\{hosted && offline[^]*?)<\/span>\s*<\/button>/)?.[1];
   assert.ok(bottom, "the row's bottom line");
-  // Linked rows lead with the owner's reported form. Local rows use this computer's form when available.
-  // The computer's name is drawn by OwnerName, which adds "offline" while that computer is not online.
-  assert.match(bottom, /^\s*<OwnerIcon \/>\s*<OwnerName name=\{t\.machine_name \|\| "This computer"\}/);
+  assert.match(bottom, /^\{hosted && offline && <span className="ownerOffline">offline<\/span>\}/);
   assert.match(bottom, /<Glyph id=\{t\.agent\} \/>\s*$/);
   assert.equal(bottom.match(/<Glyph/g)?.length, 1);
+  // The ring is static and sits inside the row's own edge, so running and needs-you keep their own motion and violet.
+  const ring = rule(".threadRow[data-hosted]");
+  assert.match(ring, /\n\s*box-shadow: inset 0 0 0 var\(--hairline\) var\(--line2\);/);
+  assert.doesNotMatch(ring, /animation|transition|--plan|--sky/);
   const mark = rule(".rowMeta .glyph");
   assert.match(mark, /\n\s*margin-left: auto;/);
   assert.match(mark, /\n\s*flex: none;/);

@@ -292,7 +292,8 @@ have different names and paths. If that computer has several matching checkouts,
 computer the one you used last is chosen first. A fork with the same name stays separate and shows its owner.
 Without a Git remote, choosing another computer uses its work folder.
 
-The sidebar shows the project name and the computer for each thread. Open **Files** for the folder.
+The sidebar shows each thread’s project name. A thin outline marks a thread that runs on another computer.
+If that computer is offline, the row says **offline**. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
 To reply from a synced copy, send a message while the computer that owns the thread is online. It runs the reply
