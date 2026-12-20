@@ -1403,6 +1403,20 @@ try {
           stored = (await call("settings")).profile;
         }
         assert.deepEqual(stored, { name: "Ada Lovelace", photo: await face.getAttribute("src") });
+        // Edit both choices beneath the local photo. Removing it reveals the same art in the rail.
+        const select = (name) => sheet.getByRole("button", { name, exact: true }).click();
+        await select("Galaxy");
+        await select("Mint");
+        await page.waitForFunction(async () => {
+          const p = (await window.nova.call("settings")).profile;
+          return p.art === "galaxy" && p.portrait === "mint";
+        });
+        assert.equal(await face.getAttribute("src"), stored.photo);
+        await select("Remove photo");
+        await page.locator('.rail .me [data-art="galaxy"][data-portrait="mint"]').waitFor();
+        await select("Triple planets");
+        await page.locator('.rail .me [data-art="triple"][data-portrait="mint"]').waitFor();
+        await page.screenshot({ path: join(evidence, "shots", "profile-art-" + theme + ".png") });
         // A second writer goes through the bridge while General stays open.
         const field = sheet.getByLabel("Display name");
         const change = async (profile) => {

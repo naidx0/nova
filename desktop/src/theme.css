@@ -3340,6 +3340,16 @@ img.avatar {
   flex: none;
   object-fit: cover;
 }
+.avatar[data-portrait="azure"] {
+  --avatar-mid: var(--mark-azure);
+}
+.avatar[data-portrait="mint"] {
+  --avatar-mid: var(--mark-jade);
+}
+.avatar:is([data-portrait="azure"], [data-portrait="mint"]) {
+  --avatar-bg: color-mix(in srgb, var(--avatar-mid) 18%, var(--avatar-black-bg));
+  --avatar-hi: color-mix(in srgb, var(--avatar-mid) 32%, var(--avatar-black-hi));
+}
 .avatar[data-portrait="black"] {
   --avatar-bg: var(--avatar-black-bg);
   --avatar-mid: var(--avatar-black-mid);

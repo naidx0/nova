@@ -185,7 +185,9 @@ fn valid_setting(key: &str, value: &Value) -> bool {
                 .all(|(field, v)| match (field.as_str(), v.as_str()) {
                     ("name", Some(name)) => sequence_core::Store::valid_desktop_name(name),
                     ("photo", Some(photo)) => valid_photo(photo),
-                    ("portrait", Some("purple" | "black")) => true,
+                    ("portrait" | "art", Some(s)) => {
+                        sequence_core::Store::valid_desktop_portrait(field, s)
+                    }
                     _ => false,
                 })
         }),
@@ -581,6 +583,20 @@ mod tests {
         );
         assert_eq!(apply(), 1);
         local["profile"]["portrait"] = json!("purple");
+        assert_eq!(read(), local);
+        let choice = json!({"profile":{"portrait":"purple","art":"galaxy"}});
+        settings(&a, Some(&choice)).unwrap();
+        assert_eq!(
+            bodies()[3],
+            json!({"key":"desktop.profile","patch":{"art":"galaxy"}})
+        );
+        assert_eq!(apply(), 1);
+        local["profile"]["art"] = json!("galaxy");
+        assert_eq!(read(), local);
+        settings(&a, Some(&json!({"profile":{"portrait":"mint"}}))).unwrap();
+        assert_eq!(apply(), 1);
+        local["profile"].as_object_mut().unwrap().remove("art");
+        local["profile"]["portrait"] = json!("mint");
         assert_eq!(read(), local);
         assert_eq!(apply(), 0);
     }

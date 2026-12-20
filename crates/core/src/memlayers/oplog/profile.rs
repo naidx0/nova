@@ -9,11 +9,11 @@ const CHECKED: &str = "checked";
 const UNVERIFIED: &str = "unverified";
 const LOCAL: &str = "desktop.preferences";
 pub(super) const KEY: &str = "desktop.profile";
-const FIELDS: [&str; 2] = ["name", "portrait"];
+const FIELDS: [&str; 3] = ["name", "portrait", "art"];
 
 fn eligible(field: &str, value: &Value) -> bool {
     match (field, value.as_str()) {
-        ("portrait", Some("purple" | "black")) => true,
+        ("portrait" | "art", Some(s)) => Store::valid_desktop_portrait(field, s),
         ("name", Some(name)) => {
             Store::valid_desktop_name(name)
                 && !name.contains(['/', '\\'])
@@ -46,6 +46,8 @@ struct DesktopOp {
 struct Fields {
     #[serde(rename = "name")]
     _name: Option<IgnoredAny>,
+    #[serde(rename = "art")]
+    _art: Option<IgnoredAny>,
     #[serde(rename = "portrait")]
     _portrait: Option<IgnoredAny>,
 }
@@ -135,6 +137,15 @@ fn malformed_identity(doc: &Value) -> bool {
 }
 
 impl Store {
+    /// Settings and linked computers accept the same portrait choices.
+    pub fn valid_desktop_portrait(field: &str, value: &str) -> bool {
+        matches!(
+            (field, value),
+            ("portrait", "purple" | "black" | "azure" | "mint")
+                | ("art", "planet" | "triple" | "galaxy" | "initial")
+        )
+    }
+
     /// Settings and migration must agree on what counts as a known local name.
     pub fn valid_desktop_name(name: &str) -> bool {
         !name.is_empty()

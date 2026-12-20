@@ -40,7 +40,7 @@ import {
   Avatar,
   FolderOpen,
 } from "./icons";
-import { isPhoto, isPortrait, type Profile } from "./profile";
+import { colors, isArt, isPhoto, isPortrait, profileArt, styles, type Profile } from "./profile";
 import {
   call,
   connect,
@@ -4071,9 +4071,10 @@ export async function shrinkPhoto(file: Blob): Promise<string> {
 }
 // A profile as it is saved: a field left empty is left out, so Remove photo and a cleared name both drop their key,
 // and a photo is kept only if it is one.
-export const savedProfile = ({ name, photo, portrait }: Profile): Profile => ({
+export const savedProfile = ({ name, photo, portrait, art }: Profile): Profile => ({
   ...(name && { name }),
   ...(isPhoto(photo) && { photo }),
+  ...(isArt(art) && { art }),
   ...(isPortrait(portrait) && { portrait }),
 });
 type LiveProfile = { current: { profile: Profile; save: (profile: Profile) => void } };
@@ -4085,7 +4086,10 @@ export async function choosePhoto(file: Blob, live: LiveProfile) {
 }
 // Settings > General > Profile: the photo and display name the rail and the profile menu show.
 export function ProfileFields({ profile = {}, save }: { profile?: Profile; save: (profile: Profile) => void }) {
-  const usesInitial = profile.name && !isPortrait(profile.portrait);
+  const art = profileArt(profile);
+  const labels = { planet: "Planet", triple: "Triple planets", galaxy: "Galaxy", initial: "Initial" };
+  const color = isPortrait(profile.portrait) ? profile.portrait : "purple";
+  const colorName = (name: string) => name[0].toUpperCase() + name.slice(1);
   const [draft, rename] = useState<string>();
   const [problem, warn] = useState("");
   const pick = useRef<HTMLInputElement>(null);
@@ -4131,15 +4135,27 @@ export function ProfileFields({ profile = {}, save }: { profile?: Profile; save:
           )}
         </span>
       </Row>
-      <Row
-        title="Pixel portrait"
-        note={profile.photo ? "Your photo takes priority" : usesInitial ? "Choose a color to replace your initial" : undefined}
-      >
+      <Row title="Art style" note={profile.photo ? "Your photo takes priority" : undefined}>
+        <div className="segs profileArt" role="group" aria-label="Art style">
+          {styles.map((style) => (
+            <button
+              type="button"
+              key={style}
+              aria-pressed={style === art}
+              onClick={() => save(savedProfile({ ...profile, art: style }))}
+            >
+              <Avatar profile={{ name: profile.name, art: style, portrait: color }} />
+              {labels[style]}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row title="Color">
         <Segments
           name="Pixel portrait"
-          options={["Purple", "Black"]}
-          value={usesInitial ? "" : profile.portrait === "black" ? "Black" : "Purple"}
-          onChange={(color) => save(savedProfile({ ...profile, portrait: color === "Black" ? "black" : "purple" }))}
+          options={colors.map(colorName)}
+          value={colorName(color)}
+          onChange={(choice) => save(savedProfile({ ...profile, art, portrait: colors.find((c) => colorName(c) === choice) }))}
         />
       </Row>
       <Row title="Display name" note="Shown in the rail, and to friends, rooms and your other computers">
