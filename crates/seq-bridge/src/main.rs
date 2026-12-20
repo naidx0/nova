@@ -27,6 +27,7 @@ use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
+    task::spawn_blocking,
 };
 use tokio_tungstenite::{
     accept_hdr_async,
@@ -274,13 +275,11 @@ impl Window {
         let connect = self.connect.clone();
         let tx = tx.clone();
         let api = app.api.clone();
-        let peer_start = app.peer_start.clone();
+        let peers = app.peer_start.clone();
         tokio::spawn(async move {
-            let result = tokio::task::spawn_blocking(move || {
-                rpc::dispatch(&api, login, connect, peer_start, &method, params)
-            })
-            .await
-            .unwrap_or_else(|_| Err("Command failed".into()));
+            let job =
+                spawn_blocking(move || rpc::dispatch(&api, login, connect, peers, &method, params));
+            let result = job.await.unwrap_or_else(|_| Err("Command failed".into()));
             let _ = tx.send(response(id, result)).await;
             drop(permit);
         });
@@ -353,10 +352,17 @@ async fn run() -> R<()> {
                 }
             }
         };
-        send.send(Message::Text(out.to_string().into()))
+        if send
+            .send(Message::Text(out.to_string().into()))
             .await
-            .map_err(e)?;
+            .is_err()
+        {
+            break;
+        }
     }
+    drop(rx);
+    drop(terminals);
+    host::stop(&app).await;
     Ok(())
 }
 #[cfg(test)]

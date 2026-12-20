@@ -22,7 +22,9 @@ fn deny_pending(app: &boot::Booted) {
     }
 }
 
-async fn stop(app: &boot::Booted) {
+pub(super) async fn stop(app: &boot::Booted) {
+    app.detached.store(true, Ordering::Release);
+    deny_pending(app);
     if let Some(live) = app.api.live.get() {
         let runs = live
             .runs
@@ -108,8 +110,6 @@ pub async fn run(listener: TcpListener) -> R<()> {
     }
     drop(listener);
     drop(endpoint);
-    app.detached.store(true, Ordering::Release);
-    deny_pending(&app);
     drop(output);
     drop(terminals);
     stop(&app).await;
