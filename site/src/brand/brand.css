@@ -24,8 +24,8 @@
 @property --grey { syntax: '<color>'; inherits: true; initial-value: #f3f3f3; }
 @property --selected { syntax: '<color>'; inherits: true; initial-value: #eaeaea; }
 @property --text { syntax: '<color>'; inherits: true; initial-value: #141414; }
-@property --text2 { syntax: '<color>'; inherits: true; initial-value: #525252; }
-@property --text3 { syntax: '<color>'; inherits: true; initial-value: #6e6e6e; }
+@property --text2 { syntax: '<color>'; inherits: true; initial-value: #474747; }
+@property --text3 { syntax: '<color>'; inherits: true; initial-value: #5e5e5e; }
 @property --hair { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 20, 0.08); }
 @property --border { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 20, 0.14); }
 @property --approval { syntax: '<color>'; inherits: true; initial-value: rgba(20, 20, 20, 0.035); }
@@ -44,8 +44,8 @@
   --grey: #f3f3f3;
   --selected: #eaeaea;
   --text: #141414;
-  --text2: #525252;
-  --text3: #6e6e6e;
+  --text2: #474747;
+  --text3: #5e5e5e;
   --link: var(--text);
   --ok: #13753c;
   --bad: #c4311f;
@@ -85,13 +85,13 @@
 
 /* Dark is designed, not inverted: the ground goes near black and the one grey lifts above it. */
 :root[data-mode='dark'] {
-  --ground: #141414;
-  --sidebar: #0e0e0e;
-  --grey: #1f1f1f;
-  --selected: #262626;
+  --ground: #101010;
+  --sidebar: #0a0a0a;
+  --grey: #1a1a1a;
+  --selected: #222222;
   --text: #f5f5f5;
-  --text2: #b0b0b0;
-  --text3: #878787;
+  --text2: #bdbdbd;
+  --text3: #999999;
   --sky: #a594ff;
   --pilot: #f48a5c;
   --ok: #1fb85c;
