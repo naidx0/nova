@@ -13465,6 +13465,122 @@ mod tests {
     }
 
     #[test]
+    fn v2_reply_on_a_copy_uses_the_owners_cli_model_and_effort() {
+        use seq_providers::models::{cache_path, Cache, CacheEntry};
+        use sequence_core::context_handoff::{Seat, Side};
+
+        let Pair {
+            mut home,
+            laptop,
+            dir,
+            mut now,
+            ..
+        } = circled();
+        now = now.max(now_ms());
+        home.set_device_agents(vec![("codex".into(), "Codex".into(), "codex".into())]);
+        let folder = home.work_folder().unwrap();
+        let s = sequence_core::Store::memory_db().unwrap();
+        let tid = s
+            .create_thread_as("Trace", "codex", None, "chat", folder.to_str())
+            .unwrap();
+        let msg = s.add_message(tid, "user", "text", "first prompt").unwrap();
+        let side = Side {
+            agent: "codex".into(),
+            model: "gpt-6.2-sol".into(),
+            effort: Some("high".into()),
+        };
+        s.handoff_begin(
+            tid,
+            &Seat {
+                agent: "codex".into(),
+                account: "home".into(),
+            },
+            &side,
+            msg,
+        )
+        .unwrap();
+        s.log_linked_conversations().unwrap();
+        let uid = s.thread_uid(tid).unwrap().unwrap();
+        let dev = s.mem_device().unwrap();
+        assert!(home.sync_bind(&dev));
+        let (api, heard) = session_app(laptop, dir.path(), vec![]);
+        let copy = {
+            let mac = api.store.lock().unwrap();
+            mac.mem_apply(&s.mem_ops_since(&dev, 0).unwrap()).unwrap();
+            mac.thread_with_uid(&uid).unwrap().unwrap()
+        };
+        let data = tempfile::tempdir().unwrap();
+        let logs = crate::live::FakeLogs::new(data.path());
+        let cli = sequence_core::detect::DetectedCli {
+            kind: "codex".into(),
+            name: "Codex".into(),
+            path: crate::live::fake_with_env(data.path(), "fake-codex", &logs.env()),
+        };
+        let (desktop, _) = session_app(home, data.path(), vec![cli]);
+        *desktop.store.lock().unwrap() = s;
+        let mut cache = Cache::default();
+        let mut model = sequence_core::providers::registry()
+            .provider("codex")
+            .unwrap()
+            .models[0]
+            .clone();
+        model.id = side.model.clone();
+        model.efforts = vec!["low".into(), "high".into()];
+        cache.providers.insert(
+            "codex".into(),
+            CacheEntry {
+                models: vec![model],
+                ..Default::default()
+            },
+        );
+        cache.save(&cache_path(data.path())).unwrap();
+        assert!(pump_until(&api, &desktop, &mut now, || {
+            api.thread_computers()
+                .unwrap()
+                .get(&copy)
+                .is_some_and(|c| c.online)
+                && api
+                    .devices_list()
+                    .unwrap()
+                    .devices
+                    .iter()
+                    .any(|d| !d.this && d.agents.iter().any(|a| a.provider == "codex"))
+        }));
+        let request = crate::v2_bridge::V2PromptRequest {
+            thread_id: Some(copy.to_string()),
+            text: "continue tracing".into(),
+            provider: None,
+            model: String::new(),
+            effort: String::new(),
+            mentions: vec![],
+            project: None,
+            project_remote: None,
+            machine: None,
+            worktree: false,
+            permission_mode: None,
+        };
+        assert_eq!(api.v2_send_prompt_with_queue(request), Ok((copy, None)));
+        assert!(pump_until(&api, &desktop, &mut now, || heard
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(n, _)| n == "peers://device_done")));
+        assert_eq!(
+            logs.requests("turn/start"),
+            1,
+            "{:?}",
+            heard.lock().unwrap()
+        );
+        let launch = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
+        assert!(launch.contains("model=gpt-6.2-sol"), "{launch}");
+        assert!(launch.contains("model_reasoning_effort=high"), "{launch}");
+        assert_eq!(
+            desktop.store.lock().unwrap().thread_side(tid).unwrap(),
+            Some(side)
+        );
+    }
+
+    #[test]
     fn v2_reply_on_a_copy_resumes_the_original_thread_only_in_its_owners_folder() {
         continue_on_owner(ReplyCase::Original);
     }

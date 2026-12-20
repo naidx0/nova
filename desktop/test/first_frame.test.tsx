@@ -1519,6 +1519,34 @@ test("a new remote thread waits for the selected host's work folder without a lo
   }), [false, ["first"], folder, "birch"]);
 });
 
+for (const theme of ["light", "dark"]) test("a synced reply leaves the model to its owner in " + theme, async t => {
+  const { app, page, box, commit } = await open(t, theme);
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await commit();
+  await app.evaluate(() => {
+    const engine = globalThis as any;
+    engine.hosts = [{ key: "desk", name: "Desk", online: true, providers: [{ id: "codex" }] }];
+    engine.catalog = { configured: [], providers: [], defaults: {} };
+    engine.startEngine([{ id: "4", title: "Trace", workspace: "Studio", status: "Idle", copy: true,
+      agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" }]);
+  });
+  await page.locator(".threadLink").getByText("Trace", { exact: true }).click();
+  await box.fill("first");
+  const send = page.locator(".composer .send");
+  await page.waitForTimeout(500);
+  const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
+  await page.screenshot({ path: join(shots, "owner-reply-" + theme + ".png") });
+  assert.equal(await send.isEnabled(), true);
+  assert.equal(await page.locator(".composeBar .model").count(), 0);
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  const payload = await app.evaluate(() => (globalThis as any).payload);
+  assert.deepEqual([payload.thread_id, payload.text, payload.model, payload.effort], ["4", "first", "", ""]);
+  assert.equal(payload.provider, undefined);
+  assert.equal(payload.project, undefined);
+  assert.equal(payload.machine, undefined);
+});
+
 test("remote follow-ups use the thread host key even if the controller lacks that provider", async t => {
   const { app, page, box, model } = await remoteComposer(t);
   await page.locator(".threadLink").getByText("Remote", { exact: true }).click();
