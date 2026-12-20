@@ -276,7 +276,7 @@ Running is shown by motion on the live line, never by a colour.
 
 - **Project marks**: ten tones, `--mark-slate` to `--mark-cyan`, one per project, tuned per theme.
 - **Charts** in inline visuals: `--chart-1` to `--chart-6` (the first is `--plan`).
-- **Usage**: `--u0`, `--u1`, `--u2`, one per provider.
+- **Usage**: the provider colours in the Usage blueprint, with `--mark-slate` for an unknown provider.
 - **Effort**: one fade, rose into violet into indigo (`--effort-start`, `--effort-mid`, `--effort-end`, which follow
   `--mark-rose`, `--mark-violet` and `--mark-indigo`), the same at every level.
 
@@ -296,6 +296,14 @@ A Pilot is drawn as a geometric silhouette with two eyes, on a 100 by 100 grid, 
 - **Moods move the eyes and body**, not the colour: idle, working (reading, writing, searching, handing off), waiting
   (a small cue at the top right) and a short happy hop when work finishes.
 - People are never drawn as Pilots: a person keeps their own avatar.
+- **What a Pilot runs can wear its colour.** Its colour class also sets `--pilot`, so the motion that says it runs (the
+  Review tool's ripple, live Ring and shimmer band) is in the colour of who runs it. Running is still shown by motion,
+  never by a colour alone, and violet stays for a person needed.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| A Pilot's colour, for what it runs | `.color0` | `--pilot: var(--mark-azure)` |
+| Its mark, drawn in it | `.bot[class*="color"]` | `color: var(--pilot)` |
 
 ## The mark
 
@@ -441,6 +449,21 @@ keeps the brand.
   with 28 px rows inside. Docked it sits on the canvas; as a drawer it is a floating panel that slides in by transform.
 - Don't: dividers between sections, a second level of cards, colour pills around monochrome server and command icons.
 
+### Code review
+
+- The Review tool opens on a brief: one flat card of 28 px rows (scope, checks, the Reviewer Pilot and its model, the
+  time it may take, and that it changes nothing), then one solid Start review.
+- The change is a map: a tile per changed file, grouped by folder, as wide as its changed lines on one scale, its added
+  share over its removed share in `--add-text` and `--del-text` tints. The project's mark shows once, beside the branch.
+- Grain is progress, on the app's dot grid (`--dots`, `--cell`): faint dots not read, the effort track's ripple in the
+  Reviewer's colour while it reads, a solid tint once read, slid in by transform. Pressing a tile shows that file's
+  findings; it is a button, so the keyboard reaches it.
+- Severity is a word in its colour, never a chip: Must fix `--del-text`, Worth a look `--warn`, Note `--t3`, and its
+  mark on the map the same. Findings are flat `--s1` cards, `--s2` on hover; a fixed or dismissed one drops to the
+  panel's ground.
+- Done is one sentence and one solid action; a fix shows as steps over the same map; a stop keeps every finding, says
+  why and offers Retry. Nothing on the panel moves while it waits for the person.
+
 ### Artifact launchers and panes
 
 - What a turn made opens from a launcher under the reply: a split pill at least 40 px tall, its kind's glyph (16 px,
@@ -469,7 +492,13 @@ keeps the brand.
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
-- Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
+- The rail shows only concentric rings, one per reporting plan, filled clockwise from the top in the same provider
+  colour as the bars. Each shows the least quota left across that plan's windows. When more than three plans report,
+  show the three with the least left. Keep figures and labels in the card.
+- Hover or keyboard focus shows every reporting account in a floating panel. A matching dot identifies the provider
+  beside the account, plan and last reading. Show pace and reset time beside each window when known. A click pins
+  the panel, which includes **Open Usage**.
+- Detailed usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
 ### Inline file chips and links

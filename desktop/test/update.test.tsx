@@ -695,3 +695,17 @@ test("the window's update calls: check waits for the check out and shows no inte
   assert.equal(await updater.answer("check", undefined, { ...ctx, found: () => undefined }), null);
   assert.throws(() => updater.answer("delete", undefined, ctx), /Unknown update request/);
 });
+
+test("version is available without an offer and a refocused app rechecks a stale feed once", async () => {
+  assert.equal(updater.answer("version", undefined, { version: () => "0.3.9" }), "0.3.9");
+  let now = 0, checks = 0;
+  const poller = updater.poll(async () => { checks++; }, globalThis, () => now);
+  try {
+    await poller.now();
+    await poller.focus();
+    assert.equal(checks, 1);
+    now += 16 * 60_000;
+    await Promise.all([poller.focus(), poller.focus()]);
+    assert.equal(checks, 2);
+  } finally { poller.stop(); }
+});

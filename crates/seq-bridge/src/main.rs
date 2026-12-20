@@ -144,6 +144,43 @@ fn request(text: &str) -> Result<(u64, String, Value), Value> {
         .to_owned();
     Ok((id, method, req["params"].take()))
 }
+// Window-scoped holds. Apply these in socket order so a slow open cannot outlive a later tab switch.
+#[derive(Default)]
+struct Watches(std::collections::BTreeMap<i64, seq_shell::peers::env::ThreadWatch>);
+
+impl Watches {
+    fn set(&mut self, api: &seq_shell::Api, params: &Value) -> R<Value> {
+        let threads = params["threads"]
+            .as_array()
+            .filter(|v| v.len() <= 2)
+            .ok_or("Expected up to two threads")?;
+        let ids = threads
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .filter(|n| *n > 0)
+                    .ok_or("Invalid thread")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.0.retain(|id, _| ids.contains(id));
+        if !ids.is_empty() {
+            let Some(env) = api
+                .live
+                .get()
+                .and_then(|l| l.peers.get())
+                .and_then(|p| p.env())
+            else {
+                return Ok(json!(false));
+            };
+            for id in ids {
+                self.0.entry(id).or_insert_with(|| env.watch_thread(id));
+            }
+        }
+        Ok(json!(true))
+    }
+}
+
 async fn run() -> R<()> {
     let mut parent = BufReader::new(tokio::io::stdin()).lines();
     let key = parent
@@ -209,6 +246,7 @@ async fn run() -> R<()> {
     let connect = connect::Client::default();
     connect::monitor(&app.api);
     let admission = Admission::new();
+    let mut watches = Watches::default();
     // The person's dev server ends with the bridge, however the loop below ends.
     let _previews = preview::Teardown;
     // And so does every project action still running.
@@ -235,6 +273,11 @@ async fn run() -> R<()> {
                         continue;
                     }
                 };
+                if method == "watch_threads" {
+                    let result = watches.set(&app.api, &params);
+                    send.send(Message::Text(response(id, result).to_string().into())).await.map_err(e)?;
+                    continue;
+                }
                 if method.starts_with("terminal.") {
                     if let Err(msg)=terminals.submit(id,method,params) {
                         send.send(Message::Text(response(id,Err(msg)).to_string().into())).await.map_err(e)?;

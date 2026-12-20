@@ -886,3 +886,23 @@ test("an online computer whose first project read races pairing gets one more re
   await tick();
   assert.deepEqual(reads.slice(5), ["joining", "offline"]);
 });
+
+test("a watched command reaches the stream before storage, completes once and clears at the next turn", () => {
+  const { store } = fixture();
+  const view = store.live("42");
+  const off = view.subscribe(listen);
+  const send = (event: Data) => store.dispatch("thread://event", { thread_id: 42, watched: true, event });
+  const command = { type: "step", id: "one", kind: "term", target: "cargo test", status: "running" };
+  send(command);
+  assert.equal(JSON.parse(view.getSnapshot()!.steps![0].body).target, "cargo test");
+  send({ type: "text", delta: "Checking" });
+  store.flush();
+  send({ ...command, status: "done" });
+  assert.equal(view.getSnapshot()!.steps!.length, 1);
+  assert.equal(JSON.parse(view.getSnapshot()!.steps![0].body).status, "done");
+  send({ type: "done" });
+  send({ type: "text", delta: "Another turn" });
+  store.flush();
+  assert.equal(view.getSnapshot()!.steps, undefined);
+  off();
+});

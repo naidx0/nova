@@ -1,3 +1,4 @@
+import { Activity, ChevronRight } from "./icons";
 import { lazy, memo, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { shortCount } from "./message";
 import type { Data, Provider } from "./api";
@@ -90,24 +91,26 @@ export const windowLabel = (w: Data) =>
 
 // One plan window on one line: its name, a bar of what is left, the percent left and when it resets. The bar's tick is
 // what even pace would leave; the pace verdict rides in the title, and the figure turns amber when ahead of it.
-export function PlanWindow({ provider, w, now = Date.now(), compact = false }: {
-  provider: string; w: Data; now?: number; compact?: boolean;
+export function PlanWindow({ provider, w, now = Date.now(), compact = false, detailed = false }: {
+  provider: string; w: Data; now?: number; compact?: boolean; detailed?: boolean;
 }) {
   const p = pace(w, now);
   const left = leftOf(w);
   const even = p.tick === undefined ? undefined : 100 - p.tick;
   const name = windowLabel(w);
   const reset = resetLabel(w.resets_at, now, compact);
+  const fraction = detailed && left === 0 && w.used_pct < 100;
   return (
-    <div className={"um is-" + p.k} title={name + ": " + left + "% left" + (p.line ? ". " + p.line : "")}>
+    <div className={"um is-" + p.k} title={detailed ? undefined : name + ": " + left + "% left" + (p.line ? ". " + p.line : "")}>
       <span className="um-l">{name}</span>
       <span className="quotaBar" data-provider={provider.split("@")[0]} role="meter"
         aria-label={nameOf(provider) + " " + name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
-        aria-valuetext={left + "% left"} style={{ "--fill": left / 100 } as React.CSSProperties}>
+        aria-valuetext={(fraction ? "<1" : left) + "% left"} style={{ "--fill": left / 100 } as React.CSSProperties}>
         <i />
         {even !== undefined && <b className="quotaPace" style={{ left: even + "%" }} title={"Even pace leaves " + Math.round(even) + "%"} />}
       </span>
-      <span className="um-f"><Figure value={left} suffix="% left" /></span>
+      <span className="um-f">{fraction ? "<1% left" : <Figure value={left} suffix="% left" />}</span>
+      {detailed && <small className="um-pace">{p.k !== "unknown" && p.line}</small>}
       {reset && (
         <small className="um-reset" title={resetLabel(w.resets_at, now) + ", " + new Date(w.resets_at).toLocaleString()}>
           {reset}
@@ -132,7 +135,7 @@ import { windowsOf, reportsLimit } from "./quota_windows";
 export { windowsOf, reportsLimit } from "./quota_windows";
 // Match the bridge's meters projection when the rail falls back to raw limits.
 // Model-specific windows belong in the Usage breakdown.
-function railAccount(a: Data) {
+function railAccount(a: Data): Data {
   const unknown = a.state?.state === "unknown" || a.state?.why;
   const windows = unknown ? [] : windowsOf(a).filter((w) =>
     !w.id || w.id === "five_hour" || w.id === "weekly" || w.id === "weekly:all_models",
@@ -170,46 +173,97 @@ function describe(accounts: Data[], percent: (w: Data) => number | string = w =>
       .join("\n\n") || "Plan quota unavailable"
   );
 }
-// The rail's bar for one plan: solid, filled to what is left, scaled from the left (theme.css .railBar), amber at a
-// fifth or less.
-function RailBar({ left }: { left: number }) {
+// The three tightest plans fit on the rail. The card and accessible name keep every plan.
+function RailRings({ plans }: { plans: { provider: string; left: number }[] }) {
+  const rings = plans.length > 3 ? plans.sort((a, b) => a.left - b.left).slice(0, 3) : plans;
   return (
-    <span className="railBar" style={{ "--v": left / 100 } as React.CSSProperties} data-high={left <= 20 || undefined}>
-      <i />
-    </span>
+    <svg className="railRings" viewBox="-18 -18 36 36" aria-hidden="true" fill="none" strokeWidth="3.5">
+      {rings.map(({ provider, left }, i) => {
+        const r = 16 - 5 * i;
+        return (
+          <g key={i} className="usageInk" data-provider={provider.split("@")[0]}>
+            <circle r={r} />
+            <circle pathLength="100" r={r} strokeDasharray={left + " 100"} />
+          </g>
+        );
+      })}
+    </svg>
   );
 }
-export function Quota({ limits, open }: Props) {
+
+export function Quota({ limits, providers, open }: Props & { providers?: Provider[] }) {
   const accounts = limits.map(railAccount);
-  const plans = accounts.flatMap(({ windows }) =>
-    windows.length ? [Math.min(...windows.map(railLeft))] : [],
-  );
-  // Keep the rail short even with many accounts. The popup still lists every plan.
-  const bars = plans.length > 3 ? plans.sort((a, b) => a - b).slice(0, 3) : plans;
-  const left = bars.length ? Math.min(...bars) : undefined;
-  const count = plans.length > 1 ? plans.length + " plans" : "";
+  const plans = accounts.flatMap(a => a.windows.length
+    ? [{ provider: a.provider, left: Math.min(...a.windows.map(railLeft)) }] : []);
   const description = describe(accounts, w => railPercent(railLeft(w)));
-  const percent = left === undefined ? undefined : railPercent(left);
-  const summary = count ? "Lowest: " + percent + "% left across " + count + ". " : "";
+  const lowest = Math.min(...plans.map(p => p.left));
+  const summary = plans.length > 1 ? "Lowest: " + railPercent(lowest) + "% left across " + plans.length + " plans. " : "";
+  const [mode, show] = useState<"" | "peek" | "pinned">("");
+  const timer = useRef(0);
+  const button = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const visible = !!mode;
+  function close() {
+    clearTimeout(timer.current);
+    show("");
+  }
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const trigger = button.current!;
+    const node = card.current!;
+    const position = () => void place(trigger, node, "right-end", 12);
+    const outside = (e: PointerEvent) => {
+      if (!trigger.parentElement!.contains(e.target as Node)) close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (node.contains(document.activeElement)) trigger.focus({ preventScroll: true });
+      close();
+    };
+    node.showPopover();
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(node);
+    window.addEventListener("resize", position);
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [visible]);
+
   return (
-    <button
-      className="usageMeter h-auto! shrink-0"
-      title="Usage"
-      onClick={open}
-      aria-label={"Usage " + summary + description}
-    >
-      {percent === undefined ? "No data" : (
-        <>
-          {bars.map((value, i) => <RailBar key={i} left={value} />)}
-          {typeof percent === "number" ? <Figure value={percent} suffix="%" /> : <span className="fig">{percent}%</span>}
-          <small className="railLeft">{count ? "min left" : "left"}</small>
-          {count && <span className="max-w-full whitespace-normal">{count}</span>}
-        </>
+    <div className="usageDock"
+      onMouseEnter={() => {
+        clearTimeout(timer.current);
+        if (!visible) timer.current = window.setTimeout(() => show("peek"), 450);
+      }}
+      onMouseLeave={() => {
+        clearTimeout(timer.current);
+        if (mode === "peek" && !button.current?.matches(":focus-visible") && !card.current?.matches(":focus-within"))
+          timer.current = window.setTimeout(close, 160);
+      }}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}>
+      <button ref={button} className="usageMeter" aria-haspopup="dialog" aria-expanded={visible}
+        aria-label={"Usage " + summary + description}
+        onFocus={e => { if (!visible && e.currentTarget.matches(":focus-visible")) show("peek"); }}
+        onClick={() => {
+          clearTimeout(timer.current);
+          show(mode === "pinned" ? "" : "pinned");
+        }}>
+        {plans.length ? <RailRings plans={plans} /> : "No data"}
+      </button>
+      {visible && (
+        <div ref={card} popover="manual" className="menu usagePop" role="dialog" tabIndex={-1} aria-label="Plan usage">
+          <div className="menu-h">Plan usage</div>
+          <UsageList limits={accounts} providers={providers} detailed open={() => { close(); open(); }} />
+        </div>
       )}
-      <span className="tooltip max-h-80 overflow-auto" role="tooltip">
-        {description.split("\n").map((line, i) => <span key={i}>{line}</span>)}
-      </span>
-    </button>
+    </div>
   );
 }
 
@@ -266,22 +320,45 @@ export function Footer({
   );
 }
 
-export function PlanBreakdown({ limits, providers }: { limits: Data[]; providers?: Provider[] }) {
+type BreakdownProps = { limits: Data[]; providers?: Provider[]; detailed?: boolean };
+export function PlanBreakdown({ limits, providers, detailed }: BreakdownProps) {
   const now = Date.now();
   const shown = limits.filter(reportsLimit);
   if (!shown.length) return <p className="muted usageNone">No plan limits reported</p>;
-  return shown.map((a) => (
-    <section key={a.provider + "/" + a.account_id} className="usageAccount">
-      <div className="usageWho">
-        <b>{providers?.find((p) => p.id === a.provider)?.name || nameOf(a.provider)}</b>
-        <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
-      </div>
-      {windowsOf(a).map((w) => (
-        <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} compact />
-      ))}
-      {!windowsOf(a).length && <p className="muted">Reset since the last reading</p>}
-    </section>
-  ));
+  return shown.map((a) => {
+    const windows = windowsOf(a);
+    const provider = a.provider.split("@")[0];
+    const stamp = a.state?.observed_at || Math.max(0, ...windows.map(w => w.observed_at || 0));
+    return (
+      <section key={a.provider + "/" + a.account_id} className="usageAccount">
+        <div className="usageWho">
+          {detailed && <i className="usageInk" data-provider={provider} />}
+          <b>{providers?.find((p) => p.id === a.provider)?.name || nameOf(provider)}</b>
+          <span className="truncate">{[a.account_label, a.plan].filter(Boolean).join("  ")}</span>
+          {detailed && stamp > 0 && (
+            <time title={new Date(stamp).toLocaleString()}>Updated {new Date(stamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+          )}
+        </div>
+        {windows.map((w) => (
+          <PlanWindow key={w.id || w.label} provider={a.provider} w={w} now={now} compact={!detailed} detailed={detailed} />
+        ))}
+        {!windows.length && <p className="muted">Reset since the last reading</p>}
+      </section>
+    );
+  });
+}
+
+export function UsageList({ limits, providers, open, detailed }: BreakdownProps & { open: () => void }) {
+  return (
+    <>
+      <PlanBreakdown limits={limits} providers={providers} detailed={detailed} />
+      <button className="wide usageOpen" onClick={open}>
+        <Activity />
+        Open Usage
+        <ChevronRight className="ml-auto" />
+      </button>
+    </>
+  );
 }
 
 type Day = {

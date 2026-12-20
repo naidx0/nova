@@ -302,7 +302,7 @@ impl Api {
                 } else {
                     t.title.clone()
                 },
-                status: row_status(t, summary, settled),
+                status: row_status(&t.status, summary, settled),
                 // A log device id groups copies in the sidebar but cannot route a preview.
                 machine_key: match owner {
                     Some(o) if !o.confirmed || o.key.is_none() => String::new(),
