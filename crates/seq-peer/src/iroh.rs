@@ -3326,6 +3326,8 @@ mod tests {
             lock(&a.shared.pending).is_empty(&id_b.key()),
             "outbox must be empty after receiver AckHead confirms all frames"
         );
+        assert!(a.stats().dials >= 2, "the lost ACK forced replay");
+        assert_eq!(b.stats().frames_in, 3);
     }
 
     fn wait_for_dial(a: &IrohNode, what: &str, ready: impl Fn() -> bool) {
@@ -3341,10 +3343,11 @@ mod tests {
         }
     }
 
-    fn paused_dial() -> (IrohNode, IrohNode, tokio::sync::oneshot::Sender<()>) {
+    fn loopback_pair(channel_queue: usize) -> (IrohNode, IrohNode) {
         let id_a = Identity::from_seed(&[81; 32]);
         let id_b = Identity::from_seed(&[82; 32]);
         let opts = IrohOptions {
+            channel_queue,
             relays: Relays::Off,
             bind: Some("127.0.0.1:0".parse().unwrap()),
             lan_discovery: false,
@@ -3364,9 +3367,131 @@ mod tests {
         }
         a.allow(id_b.key());
         b.allow(id_a.key());
+        a.add_addr(b.key(), b.addr().unwrap());
+        (a, b)
+    }
+
+    fn queue_frames(a: &IrohNode, b: &IrohNode, frames: &[Vec<u8>]) -> (u64, u64) {
+        let mut q = lock(&a.shared.pending);
+        for frame in frames {
+            q.push(b.key(), frame.clone()).unwrap();
+        }
+        let head = (q.peer_epoch(&b.key()), q.peek_head(&b.key()).unwrap().0);
+        drop(q);
+        a.shared.resume_pending(b.key(), &a.cmd);
+        head
+    }
+
+    fn next_frame(ch: &IrohChannel, sender: KeyId) -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let ev = ch.inbox.recv_timeout(deadline - Instant::now()).unwrap();
+            if let Received::Frame { from, bytes } = ev {
+                assert_eq!(from, sender);
+                return bytes;
+            }
+        }
+    }
+
+    #[test]
+    fn full_inbox_keeps_the_unaccepted_head_for_reconnect() {
+        let (a, b) = loopback_pair(1);
+        let room = b.channel("room").unwrap();
+        // Consume both link events so the first frame owns the only slot.
+        assert_eq!(room.inbox.try_recv(), Ok(Received::Link(LinkEvent::Up)));
+        a.keep(b.key());
+        assert_eq!(
+            room.inbox.recv_timeout(Duration::from_secs(10)),
+            Ok(Received::Link(LinkEvent::PeerUp(a.key())))
+        );
+        wait_for_dial(&a, "connect", || a.connected(&b.key()));
+        let second = encode("room", b"second");
+        let first = queue_frames(&a, &b, &[encode("room", b"first"), second.clone()]);
+        wait_for_dial(&b, "second hit the full inbox", || b.stats().dropped_in > 0);
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&first));
+        assert_eq!(
+            lock(&a.shared.pending).peek(&b.key()),
+            Some(second.as_slice())
+        );
+
+        // Keep the inbox full until the original stream can no longer deliver.
+        a.drop_peer(&b.key());
+        wait_for_dial(&a, "redial with the second frame pending", || {
+            a.stats().dials >= 2
+        });
+        assert_eq!(
+            lock(&a.shared.pending).peek(&b.key()),
+            Some(second.as_slice())
+        );
+        assert_eq!(next_frame(&room, a.key()), b"first");
+        assert_eq!(next_frame(&room, a.key()), b"second");
+        wait_for_dial(&a, "second ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(b.stats().frames_in, 2);
+    }
+
+    #[test]
+    fn available_inbox_accepts_and_acks_the_head() {
+        let (a, b) = loopback_pair(8);
+        let room = b.channel("room").unwrap();
+        let head = queue_frames(&a, &b, &[encode("room", b"ready")]);
+        wait_for_dial(&a, "head ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(next_frame(&room, a.key()), b"ready");
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&head));
+        assert_eq!(b.stats().frames_in, 1);
+        assert_eq!(b.stats().dropped_in, 0);
+    }
+
+    #[test]
+    fn unopened_inbox_recovers_without_a_new_send() {
+        let (a, b) = loopback_pair(8);
+        let head = queue_frames(&a, &b, &[encode("late", b"waiting")]);
+        wait_for_dial(&b, "channel absent", || b.stats().dropped_in > 0);
+        assert!(!lock(&b.shared.last_seq_in).contains_key(&a.key()));
+        let late = b.channel("late").unwrap();
+        assert_eq!(next_frame(&late, a.key()), b"waiting");
+        wait_for_dial(&a, "head ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(lock(&b.shared.last_seq_in).get(&a.key()), Some(&head));
+        assert_eq!(b.stats().frames_in, 1);
+    }
+
+    #[test]
+    fn rejected_heads_never_reach_a_channel_or_block_the_next_frame() {
+        let (a, b) = loopback_pair(8);
+        let room = b.channel("room").unwrap();
+        let private = b.channel("private").unwrap();
+        b.restrict("private", []);
+        queue_frames(
+            &a,
+            &b,
+            &[
+                vec![1, 0xff],
+                encode("private", b"denied"),
+                encode("room", b"allowed"),
+            ],
+        );
+        wait_for_dial(&a, "valid head ACK", || {
+            lock(&a.shared.pending).is_empty(&b.key())
+        });
+        assert_eq!(next_frame(&room, a.key()), b"allowed");
+        assert!(!private
+            .inbox
+            .try_iter()
+            .any(|ev| matches!(ev, Received::Frame { .. })));
+        assert_eq!(b.stats().frames_in, 1);
+        assert_eq!(b.stats().dropped_in, 1);
+        assert_eq!(b.stats().channel_refused, 1);
+    }
+
+    fn paused_dial() -> (IrohNode, IrohNode, tokio::sync::oneshot::Sender<()>) {
+        let (a, b) = loopback_pair(IrohOptions::default().channel_queue);
         let (resume, gate) = tokio::sync::oneshot::channel();
         *lock(&a.shared.setup_gate) = Some(gate);
-        a.add_addr(b.key(), b.addr().unwrap());
         a.keep(b.key());
         wait_for_dial(&a, "never reached setup", || {
             lock(&a.shared.setup_gate).is_none()
