@@ -13521,6 +13521,9 @@ mod tests {
         };
         let (desktop, _) = session_app(home, data.path(), vec![cli]);
         *desktop.store.lock().unwrap() = s;
+        let accounts = seq_accounts::Accounts::open(data.path(), data.path()).unwrap();
+        let pin = crate::accounts::use_default(&accounts, "codex", "Work", "gpt-6.1-sol").unwrap();
+        accounts.pin_thread(tid, &pin.id).unwrap();
         let mut cache = Cache::default();
         let mut model = sequence_core::providers::registry()
             .provider("codex")
@@ -13580,13 +13583,15 @@ mod tests {
         let launch = std::fs::read_to_string(data.path().join("spawns.jsonl")).unwrap();
         assert!(launch.contains("model=gpt-6.2-sol"), "{launch}");
         assert!(launch.contains("model_reasoning_effort=high"), "{launch}");
+        assert_eq!(launch.matches("model=").count(), 1, "{launch}");
         assert_eq!(
             desktop.store.lock().unwrap().thread_side(tid).unwrap(),
             Some(side)
         );
 
         // The saved model disappears. A different available model must never take its place.
-        Cache::default().save(&cache_path(data.path())).unwrap();
+        cache.providers.get_mut("codex").unwrap().models[0].id = "other-model".into();
+        cache.save(&cache_path(data.path())).unwrap();
         heard.lock().unwrap().clear();
         assert_eq!(api.v2_send_prompt_with_queue(request), Ok((copy, None)));
         assert!(pump_until(&api, &desktop, &mut now, || heard
