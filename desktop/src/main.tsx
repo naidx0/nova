@@ -997,7 +997,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   const fleetRead = link.rows.length > 0 || !!fleet.data;
   const current = home.workbench.threads.find((t) => t.id === thread);
   const hostState = detail.data?.host;
-  const copied = current?.copy && !shared;
+  const copied = !!current?.copy && !shared;
   const targets = link.status?.bound ? destinations(link.rows) : [];
   const owner = copied ? targets.find(m => m.key === current.machine_key) : undefined;
   const ownerFolder = useOwnerFolder(copied ? thread : undefined, owner,
@@ -1006,7 +1006,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     ? { thread, online: !!hostState?.online && hostState.thread === thread, folder: ownerFolder, owner: owner?.key }
     : hostState, [copied, thread, hostState, ownerFolder, owner?.key]);
   const remoteKey = thread ? current?.machine_key : machine === "local" ? undefined : machine;
-  const remote = !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
+  const remote = !!copied || !!remoteKey || !!(thread && current?.machine_transport && current.machine_transport !== "local");
   const chosen = remoteKey ? machines.find(m => !m.this && m.key === remoteKey && (!m.connection || m.state === "Active")) : undefined;
   const remoteStart = newThread && remote;
   // A repository chosen from another computer's projects, with no checkout here.
@@ -1087,11 +1087,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // A controller can use a host's advertised providers without adding them here. A host that
   // has not reported its offers has no choices yet. An existing remote thread keeps its agent.
   const choices = useMemo(() => {
+    // A synced conversation keeps its owner's seat, including models only that CLI knows.
+    if (copied) return [];
     const list = remote
       ? offered(catalog, chosen?.providers || []).filter(p => !seat?.agent || p.id === seat.agent)
       : visibleProviders(providers, prefs.hidden, seat?.agent, seat?.model);
     return list.filter(p => p.models.length);
-  }, [remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
+  }, [copied, remote, catalog, chosen?.providers, providers, prefs.hidden, seat?.agent, seat?.model]);
   const preferred = choices.find((p) => p.id === defaults?.provider);
   // A follow-up may not silently send an existing conversation to a different provider.
   const needsPick = !!seat?.agent && !preferred && choices.length > 0;
@@ -1672,6 +1674,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : needsCheckout && checkouts.error ? "Could not check this project. Refresh to try again."
     : !remote ? newThread && elsewhere ? "Choose a computer that has this project." : undefined : !chosen ? hostName + " is unavailable."
     : !chosen.online ? hostName + " is offline."
+    : copied ? undefined
     : !choices.length ? "Add a provider on " + hostName + " or choose another computer."
     : remoteStart && localPath && (checkouts.error || !localCheckout) ? "Check the project on this computer."
     : remoteStart && (origin || destination) && !hostFolder ? "Choose the computer again for this project."
@@ -1679,13 +1682,13 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     : remoteStart && !origin && !devices.data ? "Checking the work folder on " + hostName + "…"
     : remoteStart && !hostFolder ? "Choose a work folder in Machines on " + hostName + "."
     : offerNote(choices, provider?.id, chosen.providers, hostName);
-  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
-  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && models.error) || detail.error;
+  const ready = (!needsCheckout || !!checkouts.data) && !!snapshots.data && !snapshots.error && (!!channel || copied || (!!models.data && configured)) && !pendingPastes && (!thread || !!detail.data);
+  const failed = (needsCheckout && checkouts.error) || snapshots.error || (!channel && !copied && models.error) || detail.error;
   const hasDraft = !!(text.trim() || selected.length || pictures.length);
   const writable = starter && !guest && (!detail.data?.pilot || !!pilotProvider) && !detail.data?.imported && !busy && !(thread && queries.paused);
   const submitting = sendingVisit === place.current.visit;
   const canQueue = writable && !remoteStart && !ready && !failed && (hasDraft || !!pendingPastes);
-  const canSend = writable && ready && hasDraft && (!!channel || (!!model && !unoffered)) &&
+  const canSend = writable && ready && hasDraft && (!!channel || ((copied || !!model) && !unoffered)) &&
     (!thread || detail.data?.detail.thread_id === thread);
   useEffect(() => {
     if (failed || !writable) queued.current = undefined;
@@ -1750,7 +1753,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       const away = lands === "thread" && coding && location && location !== "local"
         ? (current as Data)?.machine_name || "Another computer"
         : undefined;
-      const blocked = away && switchNote(seat?.agent, provider.id, away);
+      const blocked = !copied && away && switchNote(seat?.agent, provider.id, away);
       if (blocked) return say(blocked);
       // Labels tell the agent what was picked. Only the separate uid list carries authority.
       const labels = selected.map(c => "@thread:" + c.id + " " + JSON.stringify(c.title));
@@ -1785,7 +1788,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         window.setTimeout(() => settle(id, at), LAUNCH_GRACE_MS);
         return;
       }
-      if (!model) return;
+      if (!copied && !model) return;
       // Clear at dispatch. Navigation can save a replacement under this key before the reply.
       if (draftVersion.current === version) {
         drafts.delete(draftKey);
@@ -1799,8 +1802,8 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
       const tid = await call<string>("send", {
         ...promptLocation(thread, path, machine, worktree),
         project_remote: newThread ? origin || undefined : undefined,
-        provider: provider.id,
-        model: model.id,
+        provider: copied ? undefined : provider.id,
+        model: model?.id || "",
         effort,
         text: prompt,
         mentions: selected.map(({ thread_uid }) => ({ thread_uid })),
@@ -3114,7 +3117,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                         show={(on) => menu(on ? "Pilot model" : "")}
                       />
                     )}
-                    {coding && (
+                    {coding && !copied && (
                       <button
                         className="model"
                         disabled={(!allHidden || remote) && !model && !needsPick}

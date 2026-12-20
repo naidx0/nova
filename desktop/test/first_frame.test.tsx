@@ -1525,11 +1525,23 @@ for (const theme of ["light", "dark"]) test("a synced reply leaves the model to 
   await commit();
   await app.evaluate(() => {
     const engine = globalThis as any;
-    engine.hosts = [{ key: "desk", name: "Desk", online: true, providers: [{ id: "codex" }] }];
+    engine.hosts = [
+      { key: "desk", name: "Desk", online: true, providers: [{ id: "codex" }] },
+      { key: "away", name: "Laptop", online: false, providers: [{ id: "codex" }] },
+    ];
     engine.catalog = { configured: [], providers: [], defaults: {} };
-    engine.startEngine([{ id: "4", title: "Trace", workspace: "Studio", status: "Idle", copy: true,
-      agent: "codex", machine_transport: "direct", machine_name: "Desk", machine_key: "desk" }]);
+    const copy = { workspace: "Studio", status: "Idle", copy: true, agent: "codex", machine_transport: "direct" };
+    engine.startEngine([
+      { ...copy, id: "4", title: "Trace", machine_name: "Desk", machine_key: "desk" },
+      { ...copy, id: "5", title: "Resting", machine_name: "Laptop", machine_key: "away" },
+    ]);
   });
+  await page.locator(".threadLink").getByText("Resting", { exact: true }).click();
+  await page.getByText("Laptop is offline.", { exact: true }).waitFor();
+  await box.fill("wait");
+  await box.press("Enter");
+  assert.equal(await page.locator(".composer .send").isEnabled(), false);
+  assert.deepEqual(await app.evaluate(() => (globalThis as any).sends), []);
   await page.locator(".threadLink").getByText("Trace", { exact: true }).click();
   // The harness reserves a dark launch for the update-resume test.
   if (theme === "dark") {
