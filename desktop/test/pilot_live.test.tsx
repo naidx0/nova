@@ -308,16 +308,18 @@ test("a Pilot's details beside its DM: no week tally, last active, active thread
   assert.doesNotMatch(html, /> Message<\/button>/, "the DM is already open beside it");
   assert.match(html, />Edit<\/button>/);
   assert.match(html, /<\/i>Idle<\/span>/);
+  assert.doesNotMatch(html, /shimmer/);
   assert.match(html, /Project folder/);
 });
 
 test("a Pilot's details say Working, and its mark moves, while its DM turn is in flight", () => {
   const html = details({ live: true });
-  assert.match(html, /Working/);
+  assert.match(html, /<span class="shimmer">Working<\/span>/);
   assert.doesNotMatch(html, /Idle/);
   assert.match(html, /class="profile"[\s\S]*?data-mood="working"/);
   const waiting = details({ live: true, activity: { status: [{ id: "scout", state: "waiting" }], usage: {}, outputs: {}, threads: [] } });
   assert.match(waiting, /Needs you/, "a turn that asks the person says so");
+  assert.doesNotMatch(waiting, /shimmer/);
 });
 
 test("the Project folder header puts its title on its own line so its buttons never clip at the pane's edge", () => {
