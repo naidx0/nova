@@ -5855,7 +5855,7 @@ export function TwoDoors({ busy, connect, fail, error, joining }: {
   joining?: boolean;
   busy: boolean; connect: (link: ConnectLink) => void; fail: (why: string) => void; error?: string;
 }) {
-  const [door, choose] = useState<"first" | "other">(joining ? "other" : undefined);
+  const [door, choose] = useState<"first" | "other" | undefined>(joining ? "other" : undefined);
   return <>
     <div className="connectChoices" role="group" aria-label="Which computer is this">
       <button type="button" className="sq" aria-pressed={door === "first"} onClick={() => choose("first")}>
