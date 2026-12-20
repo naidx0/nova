@@ -1738,6 +1738,7 @@ async fn run_conn(conn: Connection, dial: Option<DialGuard>, shared: Arc<Shared>
                                 let Some(ms) = delays.next() else {
                                     continue 'read;
                                 };
+                                // wait: the live channel consumer needs time to free a slot.
                                 tokio::time::sleep(Duration::from_millis(ms)).await;
                             }
                             #[cfg(test)]
