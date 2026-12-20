@@ -288,8 +288,8 @@ try {
         await checkBars(".usagePop:popover-open");
         assert.equal(await page.locator(".usageMeter").innerText(), "");
         assert.ok(await page.locator(".railRings g").evaluateAll((rings) => rings.length > 0 && rings.every((g) => {
-          const dot = document.querySelector('.usagePop .usageInk[data-provider="' + g.dataset.provider + '"]');
-          return dot && getComputedStyle(g.lastElementChild).stroke === getComputedStyle(dot).backgroundColor;
+          const fill = document.querySelector('.usagePop .quotaBar[data-provider="' + g.dataset.provider + '"] > i');
+          return fill && getComputedStyle(g.lastElementChild).stroke === getComputedStyle(fill).backgroundColor;
         })));
         await page.waitForTimeout(500);
       } else {

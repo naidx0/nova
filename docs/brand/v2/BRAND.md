@@ -441,11 +441,10 @@ Never recolour it with an accent, stretch it or add effects.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
 - The rail shows only concentric rings, one per reporting plan, filled clockwise from the top in the same provider
-  colour as the bars. Each shows the least quota left across that plan's windows. When more than three plans report,
-  show the three with the least left. Keep figures and labels in the card.
-- Hover or keyboard focus shows every reporting account in a floating panel. A matching dot identifies the provider
-  beside the account, plan and last reading. Show pace and reset time beside each window when known. A click pins
-  the panel, which includes **Open Usage**.
+  colour as the bars. Each shows the weekly quota left, falling back to the tightest remaining window when no
+  weekly reading is available. When more than three plans report, show the three with the least left.
+- Hover or keyboard focus shows every reporting account. Put weekly first, with provider-coloured bars, the percent
+  left and compact reset times such as `4d 11h`. The tick shows pace. A click pins the panel, which includes **Open Usage**.
 - Detailed usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
