@@ -1428,6 +1428,9 @@ for (const change of ["computer", "project"]) {
         { name: "Other", path: "/other", remote: "github.com/team/other" },
       ];
       engine.hosts = [{ key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] }];
+      engine.machineModels = { birch: { providers: [
+        { id: "claude", name: "Claude", models: [{ id: "host-only", name: "Host", efforts: [] }] },
+      ], effort_labels: {}, current: null } };
       engine.clones = [{ name: "work", remote: "github.com/team/atlas", path: "/work" }];
       engine.catalog = { configured: ["claude"], providers: [
         { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
@@ -1455,6 +1458,7 @@ for (const change of ["computer", "project"]) {
     await app.evaluate(() => (globalThis as any).nextSend);
     const payload = await app.evaluate(() => (globalThis as any).payload);
     assert.equal(payload.project, change === "computer" ? "/work" : "/other");
+    assert.equal(payload.model, change === "computer" ? "host-only" : "one");
   });
 }
 

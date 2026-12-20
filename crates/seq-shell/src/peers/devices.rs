@@ -13750,9 +13750,10 @@ mod tests {
             "{last}"
         );
 
+        // Use the exact Sonnet ID in the host registry, including its context suffix.
         let switch = crate::v2_bridge::V2PromptRequest {
             provider: Some("claude".into()),
-            model: "claude-sonnet-4-6".into(),
+            model: "claude-sonnet-4-6[1m]".into(),
             effort: "high".into(),
             ..request.clone()
         };
@@ -13771,7 +13772,7 @@ mod tests {
             let host = desktop.store.lock().unwrap();
             let current = host.thread_side(tid).unwrap().unwrap();
             assert_eq!(current.agent, "claude");
-            assert_eq!(current.model, "claude-sonnet-4-6");
+            assert_eq!(current.model, "claude-sonnet-4-6[1m]");
             assert_eq!(current.effort.as_deref(), Some("high"));
             host.log_linked_conversations().unwrap();
             let viewer = api.store.lock().unwrap();
