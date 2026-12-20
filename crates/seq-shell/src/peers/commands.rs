@@ -1192,6 +1192,9 @@ fn ask_target(
         DeviceTarget::Pilot(p, depth)
     });
     let (tid, task) = live.open_remote_target(parent, agent, mate, Some(&d.name), prompt, pick)?;
+    if let (DeviceTarget::Machine(None), Some(pick)) = (target, pick) {
+        live.mark_machine_pick(&task, pick);
+    }
     let sent = peers.with(|m| {
         let sent = m.device_ask_routed(
             &d.key,
@@ -1478,6 +1481,9 @@ fn reply_target(
     let from = req.prompt.from_key;
     let (local, home) = peers.with_quiet(|m| {
         m.check_device_offer(&req.chat_id, &from, provider)?;
+        if env.model.starts_with("@thread:") && !m.dev.agents.iter().any(|a| a.2 == provider) {
+            return Err(format!("This computer does not offer {provider}."));
+        }
         if m.device_of_chat(&req.chat_id) != Some(from)
             || !m.social.circle().is_some_and(|c| c.is_member(&from))
         {
@@ -1499,7 +1505,7 @@ fn reply_target(
         || !crate::v2_bridge::defaults::local_coding_thread(&s, id, Some(&local))?
         || t.kind != "chat"
         || s.imported_key(id).map_err(crate::e)?.is_some()
-        || t.agent != provider
+        || env.provider != provider
         || req.pilot.is_some()
         || req.place.folder.is_some()
         || env.work_folder.is_some()
@@ -1753,33 +1759,29 @@ pub(super) fn start_run(live: &Arc<crate::live::Live>, peers: Peers, mut req: Ru
     let here = peers.with_quiet(|m| {
         Ok((m.device_of_chat(&req.chat_id) == Some(req.prompt.from_key)).then(|| m.device_name()))
     });
-    if req
-        .envelope
-        .as_ref()
-        .is_some_and(|env| matches!(env.route, seq_peer::PilotRoute::DelegateMachine { .. }))
-    {
-        if let Err(why) = super::runner::resolve_delegate(live, &mut plan) {
-            let _ = peers.with(|m| {
-                m.fail_run(&req.chat_id, &req.run, &why, now_ms());
-                Ok(())
-            });
-            return;
+    let resolved = match req.envelope.as_ref().map(|env| &env.route) {
+        Some(seq_peer::PilotRoute::DelegateMachine { .. }) => {
+            super::runner::resolve_delegate(live, &mut plan)
         }
-    } else if let (None, Ok(Some(here)), Some(model)) = (
-        req.continuation(),
-        here,
-        req.prompt.settings.model.as_deref(),
-    ) {
-        match super::runner::sent_model(&here, &plan.provider, model) {
-            Ok(id) => plan.model = Some(id),
-            Err(why) => {
-                let _ = peers.with(|m| {
-                    m.fail_run(&req.chat_id, &req.run, &why, now_ms());
-                    Ok(())
-                });
-                return;
+        Some(seq_peer::PilotRoute::Machine) => super::runner::resolve_machine(live, &mut plan),
+        _ => match (
+            req.continuation(),
+            here,
+            req.prompt.settings.model.as_deref(),
+        ) {
+            (None, Ok(Some(here)), Some(model)) => {
+                super::runner::sent_model(&here, &plan.provider, model)
+                    .map(|id| plan.model = Some(id))
             }
-        }
+            _ => Ok(()),
+        },
+    };
+    if let Err(why) = resolved {
+        let _ = peers.with(|m| {
+            m.fail_run(&req.chat_id, &req.run, &why, now_ms());
+            Ok(())
+        });
+        return;
     }
     let live = live.clone();
     crate::rt::spawn(async move {

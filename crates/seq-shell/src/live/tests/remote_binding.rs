@@ -119,6 +119,7 @@ fn failed_setup_persistence_still_resolves_the_local_waiter() {
         title: "review".into(),
         tx,
         binding: None,
+        machine_pick: None,
     };
     fail_remote_waiter(
         &remote,

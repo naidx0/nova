@@ -207,6 +207,7 @@ before(async () => {
       if (op === "default") global.savedDefault = args;
       if (op === "v2_set_model_speed") (global.speedWrites ||= []).push(args);
       if (op === "owner_models") return global.ownerModels?.[args.thread] || null;
+      if (op === "machine_models") return global.machineModels?.[args.machine_key] || null;
       if (op === "models" && global.catalogFailed) throw Error("Provider catalog unavailable");
       if (op === "models" && global.catalog) return global.catalog;
       // These start-up fixtures have already chosen a provider. Discovery alone cannot enable Send.
@@ -1336,8 +1337,11 @@ async function remoteComposer(t: TestContext, fresh = false, git = false) {
     const speeds = [{ id: "fast", name: "Fast", desc: "Higher rate" }];
     engine.catalog = { configured: ["codex"], providers: [
       { id: "codex", name: "Codex", models: [{ id: "other", name: "Other", efforts: ["high"], speeds }] },
-      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"], speeds }, { id: "three", name: "Three", efforts: ["high"], speeds }] },
     ], defaults: { efforts: {} } };
+    const host = { providers: [
+      { id: "claude", name: "Claude", models: [{ id: "two", name: "Two", efforts: ["high"], speeds }, { id: "three", name: "Three", efforts: ["high"], speeds }] },
+    ] };
+    engine.machineModels = { birch: host, pine: host };
     engine.detailGate = Promise.resolve();
     engine.startEngine([
       { id: "3", title: "Offline", workspace: "Studio", status: "Idle", machine_transport: "relay", machine_key: "pine", machine_name: "Pine" },
@@ -1353,6 +1357,20 @@ async function remoteComposer(t: TestContext, fresh = false, git = false) {
   };
   return { ...view, model, target };
 }
+
+test("a pinned thread reads the successful model after its child finishes", async t => {
+  const view = await remoteComposer(t);
+  const { app, page, model } = view;
+  await page.locator(".threadLink").getByText("Remote", { exact: true }).click();
+  await model.filter({ hasText: "Two" }).waitFor({ timeout: 3000 });
+  await app.evaluate(() => {
+    (globalThis as any).machineModels.birch.current = { agent: "claude", model: "three", effort: "high" };
+  });
+  await deliver(view, [{ topic: "peers://device_done", payload: {
+    thread_id: 9, task_id: "child", peer_key: "birch", ok: true,
+  } }]);
+  await model.filter({ hasText: "Three" }).waitFor({ timeout: 3000 });
+});
 
 test("one project uses the selected computer's matching checkout even with a slow peer and a fork", async t => {
   const { app, page, box, target } = await remoteComposer(t, false, true);
@@ -1473,6 +1491,9 @@ for (const change of ["computer", "project"]) {
         { name: "Other", path: "/other", remote: "github.com/team/other" },
       ];
       engine.hosts = [{ key: "birch", name: "Birch", online: true, providers: [{ id: "claude" }] }];
+      engine.machineModels = { birch: { providers: [
+        { id: "claude", name: "Claude", models: [{ id: "host-only", name: "Host", efforts: [] }] },
+      ], effort_labels: {}, current: null } };
       engine.clones = [{ name: "work", remote: "github.com/team/atlas", path: "/work" }];
       engine.catalog = { configured: ["claude"], providers: [
         { id: "claude", name: "Claude", models: [{ id: "one", name: "One", efforts: [] }] },
@@ -1500,6 +1521,7 @@ for (const change of ["computer", "project"]) {
     await app.evaluate(() => (globalThis as any).nextSend);
     const payload = await app.evaluate(() => (globalThis as any).payload);
     assert.equal(payload.project, change === "computer" ? "/work" : "/other");
+    assert.equal(payload.model, change === "computer" ? "host-only" : "one");
   });
 }
 
@@ -1617,6 +1639,13 @@ test("only a local picker can write a speed, including when a remote thread is o
     else {
       await page.locator(".threadLink").getByText(name, { exact: true }).click();
       await page.locator("header").getByText(name, { exact: true }).waitFor();
+    }
+    if (name === "Offline") {
+      // No live catalog means no model or speed controls for a remote thread.
+      await model.waitFor({ state: "hidden", timeout: 3000 });
+      assert.equal(await speed.count(), 0);
+      assert.deepEqual(await writes(), local);
+      continue;
     }
     await model.filter({ hasText: "Two" }).click({ timeout: 3000 });
     await page.locator(".picker .pickModel").waitFor({ timeout: 3000 });
@@ -1763,7 +1792,8 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
   await button.filter({ hasText: "Original" }).click({ timeout: 4000 });
   await page.locator(".picker .pickModel").click();
   const rows = page.locator(".picker .modelRow button.grow");
-  assert.deepEqual(await rows.allTextContents(), ["Original", "GPT-6.2 Sol"]);
+  // A host can offer another provider absent from the controller.
+  assert.deepEqual(await rows.allTextContents(), ["Original", "GPT-6.2 Sol", "Other provider"]);
   const shots = fileURLToPath(new URL("../../target/proof/desktop/shots/", import.meta.url));
   await page.waitForFunction(() => document.querySelector(".picker")?.getAnimations().length === 0);
   await page.screenshot({ path: join(shots, "owner-picker-" + theme + ".png") });
@@ -1788,7 +1818,22 @@ for (const theme of ["light", "dark"]) test("a synced picker changes only the ow
     host.effort = "high";
   });
   await deliver({ app, page }, [{ topic: "peers://device_done", payload: { thread_id: 4, ok: true } }]);
-  await button.filter({ hasText: "GPT-6.2 Sol" }).waitFor({ timeout: 3000 });
+  await button.filter({ hasText: "GPT-6.2 Sol" }).click({ timeout: 3000 });
+  await page.locator(".picker .pickModel").click();
+  await rows.filter({ hasText: "Other provider" }).click();
+  await page.keyboard.press("Escape");
+  await box.fill("first");
+  await box.press("Enter");
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ timeout: 3000 });
+  const next = await app.evaluate(() => (globalThis as any).payload);
+  assert.deepEqual([next.thread_id, next.provider, next.model], ["4", "claude", "else"]);
+  await app.evaluate(() => (globalThis as any).finish());
+  await page.locator(".composer .send[aria-busy=true]").waitFor({ state: "detached" });
+  await app.evaluate(() => {
+    (globalThis as any).ownerModels["4"].current = { agent: "claude", model: "else" };
+  });
+  await deliver({ app, page }, [{ topic: "peers://device_done", payload: { thread_id: 4, ok: true } }]);
+  await button.filter({ hasText: "Other provider" }).waitFor({ timeout: 3000 });
   await page.locator(".threadLink").getByText("Another", { exact: true }).click();
   await button.waitFor({ state: "hidden", timeout: 3000 });
 });

@@ -45,6 +45,31 @@ impl RunPlan {
     }
 }
 
+/// A linked turn uses the host's catalog. ACP agents do not need CLI model flags.
+pub(super) fn resolve_machine(live: &crate::live::Live, plan: &mut RunPlan) -> Result<(), String> {
+    // Existing linked agents can still run when hidden from the new-thread picker.
+    let reg = crate::Api::run_models_for(Some(live));
+    let model = reg
+        .provider(&plan.provider)
+        .and_then(|p| {
+            let id = p.resolve_known_model(plan.model.as_deref()?)?;
+            p.model(&id)
+        })
+        .filter(|m| {
+            sequence_core::providers::agent_for(&plan.provider, Some(&m.id)) == plan.provider
+        })
+        .ok_or("Choose an available model on the selected computer.")?;
+    if plan
+        .effort
+        .as_ref()
+        .is_some_and(|level| !model.efforts.contains(level))
+    {
+        return Err("Choose an available effort on the selected computer.".into());
+    }
+    plan.model = Some(model.id.clone());
+    Ok(())
+}
+
 /// A machine delegate names a model only the receiving CLI may know. Resolve here before
 /// making a thread or opening a session. A missing choice takes this provider's host default.
 pub(super) fn resolve_delegate(live: &crate::live::Live, plan: &mut RunPlan) -> Result<(), String> {
