@@ -71,18 +71,6 @@
     "dark": "site-install-dark.jpg",
     "alt": "The install page"
   },
-  "build-overview": {
-    "where": "To build: the Overview",
-    "light": "build-overview-light.jpg",
-    "dark": "build-overview-dark.jpg",
-    "alt": "The Overview beside a coding thread"
-  },
-  "build-dither": {
-    "where": "To build: dither",
-    "light": "build-dither-light.jpg",
-    "dark": "build-dither-dark.jpg",
-    "alt": "The grain from the mark at 0% to solid at 100%"
-  },
   "build-plan": {
     "where": "To build: the agent plan",
     "light": "build-plan-light.jpg",
