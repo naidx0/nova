@@ -177,7 +177,6 @@ const WatchThreads = lazy(() => loadBench().then(m => ({ default: m.WatchThreads
 const UpdateHost = lazy(() => loadBench().then((m) => ({ default: m.UpdateHost })));
 const Popups = lazy(() => loadBench().then((m) => ({ default: m.Popups })));
 import { windowsOf } from "./quota_windows";
-const PlanBreakdown = lazy(() => import("./quota").then(m => ({ default: m.PlanBreakdown })));
 const Session = lazy(() => import("./session"));
 // The model picker draws only once it is opened: it loads after the first paint.
 const loadPicker = () => import("./picker");
@@ -424,18 +423,6 @@ function leave(row: Element | null, then: () => Promise<unknown>) {
     .then(() => setTimeout(() => el.isConnected && back(), 4000), back);
 }
 export { olderModels };
-function UsageList({ limits, providers, open }: { limits: Data[]; providers: Provider[]; open: () => void }) {
-  return (
-    <Suspense fallback={null}>
-      <PlanBreakdown limits={limits} providers={providers} />
-      <button className="wide usageOpen" onClick={open}>
-        <Activity />
-        Open Usage
-        <ChevronRight className="ml-auto" />
-      </button>
-    </Suspense>
-  );
-}
 type Mark = { pattern: string; tone: string };
 const projectName = (path: string) => path.split(/[\\/]/).at(-1) || path;
 type MarkThread = Pick<Thread, "workspace" | "folder" | "repo" | "copy" | "machine_key" | "thread_uid"> & { id?: string };
@@ -612,7 +599,7 @@ function stored(value: string | null) {
     return {};
   }
 }
-export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; meters: typeof import("./quota") }) {
+export function App({ launch, meters: { Quota, Footer, UsageList } }: { launch?: Launch; meters: typeof import("./quota") }) {
   const [edit, setEdit] = useState("");
   const [roomLink, setRoomLink] = useState("");
   const roomDialog = ["Join room", "Share room", "Share", "Invite person"].includes(edit);
@@ -689,12 +676,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
   // The model picker opens on effort; the model name opens the full list, and the permission glyph the modes.
   const [moding, showModes] = useState(false);
   const modeTrigger = useRef<HTMLButtonElement>(null);
-  const peekTimer = useRef(0);
-  const [peeking, peek] = useState(false);
-  const hover = (on: boolean) => {
-    clearTimeout(peekTimer.current);
-    peekTimer.current = window.setTimeout(() => peek(on), on ? 300 : 160);
-  };
   // Overview docks beside the chat where the centred column, its gutters and Overview fit (overviewFits): the column and
   // the composer keep the pane's centre and never narrow. Elsewhere Overview is a drawer over a veiled chat.
   // Measured on whichever element draws the workspace: a plain one at launch, the panes' group once it loads.
@@ -2185,7 +2166,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         if (
           popup &&
           !["Settings", "Search", "Archive", "Rename", "Clone", "New local"].includes(popup) &&
-          !(e.target as Element).closest(".menu,[data-trigger],.usageDock")
+          !(e.target as Element).closest(".menu,[data-trigger]")
         )
           menu("");
       }}
@@ -2256,16 +2237,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
           {launch && <UpdateHost thread={thread} page={page} />}
           {copied && thread && <WatchThreads thread={thread} side={child?.id} />}
         </Suspense>
-        <div className="usageDock" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
-          <Suspense fallback={null}><Quota limits={limits} open={() => menu(popup === "Usage" ? "" : "Usage")} /></Suspense>
-          {(peeking || popup === "Usage") && (
-            <div className="menu usagePop" role="dialog" aria-label="Plan usage"
-              onKeyDown={(e) => e.key === "Escape" && menu("")}>
-              <div className="menu-h">Plan usage</div>
-              <UsageList limits={limits} providers={providers} open={() => go("Usage")} />
-            </div>
-          )}
-        </div>
+        <Quota limits={limits} providers={providers} open={() => go("Usage")} />
         <button
           title="Looking Glass"
           onClick={() => {

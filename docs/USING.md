@@ -379,8 +379,13 @@ you’re on.
 
 ## Usage by account
 
-The rings on the **Usage** button show how much each plan has left. With more than three plans, you see the three
-with the least left. The number shows the lowest percentage. Open **Usage** for the full breakdown.
+Each ring on the **Usage** button uses its provider's colour and shows the lowest percentage left across that
+plan's windows. If more than three plans report, the three with the least left appear on the button.
+
+Hover over the rings or focus them with the keyboard to see every reporting account, its plan, and the time of
+the last reading. Each window shows how much is left, its pace and when it resets, where available. Click the
+rings to keep the card open. Click again, click outside or press **Escape** to close it. Choose **Open Usage**
+for the full breakdown.
 
 In **Command Center > Usage**, choose **Tokens**, then **Account** under **Breakdown**. Pick the past 24 hours
 or 7, 30 or 90 days. The table ranks accounts by tokens processed on this computer. Removing an account or
