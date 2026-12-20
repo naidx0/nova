@@ -992,12 +992,16 @@ test("Overview beside the chat is one inline panel", async () => {
   assert.match(beside, /Plan Usage/);
 });
 
-test("Control separates channel conversations from code and shows the latest change", () => {
-  const thread = { id: "9", title: "Build logs", workspace: "Studio", branch: "fix/log", machine_name: "Builder",
-    status: "Done", diff_add: 15, diff_del: 3, last_at_ms: DAY };
+// Changed expectation: Control listed every thread with its branch, diff and last change. It now draws what runs where
+// on a timeline, a thread under the computer it runs on; the branch and the diff stay in the thread and the sidebar. A
+// channel's conversation is still listed once, under Channels, never on the timeline.
+test("Control separates channel conversations from code and draws a thread on the computer it runs on", () => {
+  const thread = { id: "9", title: "Build logs", workspace: "Studio", branch: "fix/log", machine_key: "kb", machine_name: "Builder",
+    status: "Working", diff_add: 15, diff_del: 3, last_at_ms: DAY };
   const html = station({ page: "Control", home: { ...home, workbench: { threads: [thread, { ...thread, id: "7", title: "launch" }] } } });
-  for (const word of ["Build logs", "Studio", "fix/log", "Builder", "+15", "−3", new Date(DAY).toISOString(), "Channels", ">#launch<"])
-    assert.ok(html.includes(word), word);
+  const timeline = html.slice(html.indexOf('aria-label="What runs where"'), html.indexOf('class="tlLists"'));
+  for (const word of [">Build logs<", ">Builder<", ">Studio<"]) assert.ok(timeline.includes(word), word);
+  assert.ok(html.includes("Channels"));
   assert.equal(html.match(/>#?launch</g)?.length, 1);
 });
 
@@ -1416,7 +1420,8 @@ test("Control counts a thread waiting on its side threads as running", () => {
   const thread = { id: "9", title: "Fan out", workspace: "Studio", branch: "", machine_name: "", status: "Waiting",
     diff_add: 0, diff_del: 0, last_at_ms: DAY };
   const html = station({ page: "Control", home: { ...home, pending: [], workbench: { threads: [thread] } } });
-  assert.match(html, />1<\/strong>Running/);
+  // Changed expectation: Control opened on four count tiles; it now opens on one summary line, the timeline's legend.
+  assert.match(html, /<b>1<\/b> running/);
 });
 
 test("a dismissed limit card keeps an armed resume in sight with its countdown and Cancel", async () => {
