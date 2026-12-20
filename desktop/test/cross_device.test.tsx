@@ -255,8 +255,9 @@ test("the offline banner's way forward reads as two buttons, not as words on the
   const css = source("src/theme.css");
   assert.match(rule(css, ".hostOffline"), /background: var\(--s1\);/);
   assert.match(rule(css, "button.sq"), /background: color-mix\(in srgb, var\(--t1\) 9%, transparent\);/, "a wash over the banner, never its fill");
-  // Negative control: a pill rests on the very fill the banner has.
-  assert.match(rule(css, "select,\n.pill"), /background: var\(--s1\);/);
+  // Negative control: a pill rests on the very fill the banner has (the second select and pill rule; the first sets
+  // only their shape).
+  assert.match(css, /\nselect,\n\.pill \{\n  background: var\(--s1\);/);
 });
 
 // The notice that asks to admit a computer, or says this one joined, rose from the window's corner over the composer's
