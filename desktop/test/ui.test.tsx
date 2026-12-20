@@ -1031,7 +1031,10 @@ test("where the chat has no room beside it, Overview is a drawer that slides awa
   const open = renderToStaticMarkup(<bench.Overview {...props} drawer={{ open: true, hover: none }} />);
   assert.match(open, /^<aside class="overview" aria-label="Overview" data-drawer="open">/);
   assert.match(open, /title="Close overview"/);
-  assert.ok(open.indexOf("feature/titles") < open.indexOf("This computer"), "the branch leads the environment");
+  // Changed expectation: the computer's name was first found in the Environment card. A sentence above the cards now
+  // names the computer too ("2 files changed on This computer."), so the order is read inside the card.
+  const environment = open.slice(open.indexOf("<span>Environment</span>"));
+  assert.ok(environment.indexOf("feature/titles") < environment.indexOf("This computer"), "the branch leads the environment");
   // Changed expectation: plan windows read as what is left (12% used is 88% left), and every meter here, the context
   // window's too, is one solid bar instead of a grid of squares.
   assert.match(open, /Window[^]*?25%[^]*?Session[^]*?88% left[^]*?Weekly[^]*?38% left/);
