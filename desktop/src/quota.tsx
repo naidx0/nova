@@ -170,13 +170,20 @@ function describe(accounts: Data[], percent: (w: Data) => number | string = w =>
       .join("\n\n") || "Plan quota unavailable"
   );
 }
-// The rail's bar for one plan: solid, filled to what is left, scaled from the left (theme.css .railBar), amber at a
-// fifth or less.
-function RailBar({ left }: { left: number }) {
+// One circle per reporting plan, starting at twelve o'clock. A fifth or less is amber.
+function RailRings({ plans }: { plans: number[] }) {
   return (
-    <span className="railBar" style={{ "--v": left / 100 } as React.CSSProperties} data-high={left <= 20 || undefined}>
-      <i />
-    </span>
+    <svg className="railRings" viewBox="-18 -18 36 36" aria-hidden="true" fill="none" strokeWidth="3.5">
+      {plans.map((left, i) => {
+        const r = 16 - 5 * i;
+        return (
+          <g key={i} data-high={left <= 20 || undefined}>
+            <circle r={r} />
+            <circle pathLength="100" r={r} strokeDasharray={left + " 100"} />
+          </g>
+        );
+      })}
+    </svg>
   );
 }
 export function Quota({ limits, open }: Props) {
@@ -185,8 +192,8 @@ export function Quota({ limits, open }: Props) {
     windows.length ? [Math.min(...windows.map(railLeft))] : [],
   );
   // Keep the rail short even with many accounts. The popup still lists every plan.
-  const bars = plans.length > 3 ? plans.sort((a, b) => a - b).slice(0, 3) : plans;
-  const left = bars.length ? Math.min(...bars) : undefined;
+  const rings = plans.length > 3 ? plans.sort((a, b) => a - b).slice(0, 3) : plans;
+  const left = rings.length ? Math.min(...rings) : undefined;
   const count = plans.length > 1 ? plans.length + " plans" : "";
   const description = describe(accounts, w => railPercent(railLeft(w)));
   const percent = left === undefined ? undefined : railPercent(left);
@@ -200,7 +207,7 @@ export function Quota({ limits, open }: Props) {
     >
       {percent === undefined ? "No data" : (
         <>
-          {bars.map((value, i) => <RailBar key={i} left={value} />)}
+          <RailRings plans={rings} />
           {typeof percent === "number" ? <Figure value={percent} suffix="%" /> : <span className="fig">{percent}%</span>}
           <small className="railLeft">{count ? "min left" : "left"}</small>
           {count && <span className="max-w-full whitespace-normal">{count}</span>}

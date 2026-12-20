@@ -1800,8 +1800,9 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
     }
     function row(t: Thread & Data) {
       const { key, mark } = markOf(t);
-      // Another computer runs it: the row wears a quiet ring instead of that computer's name, form and folder.
       const hosted = !!(t.machine_key || t.copy);
+      const host = t.machine_key ? machines.find(m => m.key === t.machine_key) : undefined;
+      const OwnerIcon = machineIcon(hosted ? host?.form : localForm || "monitor");
       const offline = ownerOffline(machines, t.machine_key, fleetRead);
       const state = rowState(t, home.pending.some((q) => String(q.item.thread_id) === t.id), visits[t.id], thread === t.id);
       const live = state === "Working" || state === "Waiting";
@@ -1816,7 +1817,6 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
         <div
           key={t.id}
           className="threadRow"
-          data-hosted={hosted || undefined}
           onContextMenu={(e) => {
             if (!t.imported && targets.length && !sending) {
               e.preventDefault();
@@ -1879,9 +1879,10 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
               )}
             </span>
             <span className="truncate rowTitle">{t.title}</span>
-            {hosted && <span className="sr-only">{"On " + (t.machine_name || "another computer")}</span>}
             <span className="rowMeta">
-              {hosted && offline && <span className="ownerOffline">offline</span>}
+              <OwnerIcon />
+              <span className="truncate">{t.machine_name || host?.name || (hosted ? "Another computer" : "This computer")}</span>
+              {offline && <span className="ownerOffline">offline</span>}
               {!!t.running_subagents && (
                 <span>{t.running_subagents} running</span>
               )}

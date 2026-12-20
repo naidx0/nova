@@ -305,7 +305,7 @@ have different names and paths. If that computer has several matching checkouts,
 computer the one you used last is chosen first. A fork with the same name stays separate and shows its owner.
 Without a Git remote, choosing another computer uses its work folder.
 
-The sidebar shows each thread’s project name. A thin outline marks a thread that runs on another computer.
+Each sidebar row shows the project and the name and icon of the computer that runs the thread.
 If that computer is offline, the row says **offline**. Open **Files** for the folder.
 To group threads within Pinned, Active and Settled, turn on **Thread options > Group by project**.
 
@@ -378,6 +378,9 @@ You can follow their progress in the window. Use **Update this computer** separa
 you’re on.
 
 ## Usage by account
+
+The rings on the **Usage** button show how much each plan has left. With more than three plans, you see the three
+with the least left. The number shows the lowest percentage. Open **Usage** for the full breakdown.
 
 In **Command Center > Usage**, choose **Tokens**, then **Account** under **Breakdown**. Pick the past 24 hours
 or 7, 30 or 90 days. The table ranks accounts by tokens processed on this computer. Removing an account or
