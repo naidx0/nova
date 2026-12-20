@@ -4,6 +4,7 @@ import { effortLabel, modelLabels, olderModels, samePick, type Data, type Model,
 import { ArrowLeft, Check, ChevronRight, Lightning, ModeGlyph, Reset, Star } from "./icons";
 import { Item, Menu, type Mode, type Modes, type Point } from "./menu";
 import { effortName, modelChoice, modelLabel, rank, SEARCH_FROM, useScore } from "./roster";
+import { PlanLeft } from "./quota";
 // A provider's permission modes by their own names, one slot each, in place of the effort slider. A pick is kept for
 // the provider, so it is set once; Shift+Tab steps to the next mode, as it does in the CLIs.
 export function ModeSlots({ access, current, pick, step }: {
@@ -133,7 +134,7 @@ export function Speeds({ speeds, value, pick }: {
 }
 // The composer and Pilot editor share the picker. Only the composer changes account defaults and picks a speed.
 export function ModelPicker({
-  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub,
+  provider, providers, model, effort, selectModel, close, at, stars = [], save, sub, limits,
   mode, moding = false, showModes = () => {}, modeTrigger, children, speed = "", pickSpeed,
 }: {
   provider?: Provider;
@@ -148,6 +149,8 @@ export function ModelPicker({
   stars?: string[];
   save?: (patch: Partial<Prefs>) => void;
   sub?: (id: string) => Data | undefined;
+  // This computer's plan readings; left out when the thread runs on another computer, whose plans these are not.
+  limits?: Data[];
   mode?: Mode;
   moding?: boolean;
   showModes?: (on: boolean) => void;
@@ -211,11 +214,14 @@ export function ModelPicker({
                 const old = olderModels(p.models);
                 const rest = p.models.filter((m) => !stars.includes(p.id + "/" + m.id));
                 const shown = olderOpen.includes(p.id) || (provider?.id === p.id && !!model && old.has(model.id));
+                const account = sub?.(p.id);
                 return (
                   <section key={p.id} className="pickProvider">
                     <h4>
                       {p.name}
-                      <small>{sub?.(p.id)?.plan || sub?.(p.id)?.name || p.plan}</small>
+                      <small>{account?.plan || account?.name || p.plan}</small>
+                      {limits && <PlanLeft provider={p.id} plans={limits.filter((a) =>
+                        a.provider === p.id && (!account?.id || a.account_id === account.id))} />}
                     </h4>
                     {rest.filter((m) => !old.has(m.id)).map((m) => modelRow(p, m))}
                     {rest.some((m) => old.has(m.id)) && (

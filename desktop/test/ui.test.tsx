@@ -493,6 +493,51 @@ test("speed offers Default and only the speeds the model's CLI advertises, each 
   assert.ok(rule(".menu .speedSlots .item"), "speed rows are menu items");
 });
 
+test("the model list shows each provider's plan left once, in its heading, and no bar without a reading", () => {
+  const now = Date.now(), hour = 3600000;
+  const model = (id: string) => ({ id, name: id, efforts: [] });
+  const providers = [
+    { id: "claude", name: "Claude Code", plan: "", models: [model("opus"), model("sonnet")] },
+    { id: "codex", name: "Codex", plan: "", models: [model("gpt")] },
+    { id: "gemini", name: "Gemini", plan: "", models: [model("pro")] },
+  ] as never;
+  const limits = [
+    { provider: "claude", account_id: "work", plan: "Max plan",
+      session: { id: "five_hour", label: "5h", used_pct: 38, window_mins: 300, resets_at: now + 2 * hour },
+      weekly: { id: "weekly", label: "Weekly", used_pct: 21, window_mins: 10080, resets_at: now + 72 * hour } },
+    // Another Claude account is not the one this thread runs on.
+    { provider: "claude", account_id: "home", session: { id: "five_hour", used_pct: 90, window_mins: 300, resets_at: now + hour } },
+    { provider: "codex", account_id: "c", session: { id: "five_hour", used_pct: 80.4, window_mins: 300, resets_at: now + 4 * hour } },
+    // A reading the engine marks unknown is no reading: no bar, never 0%.
+    { provider: "gemini", account_id: "g", state: { state: "unknown" },
+      session: { id: "five_hour", used_pct: 10, window_mins: 300, resets_at: now + hour } },
+  ];
+  const sub = (id?: string) => (id === "claude" ? { id: "work", plan: "Max plan" } : undefined);
+  const list = renderToStaticMarkup(
+    <picker.ModelPicker providers={providers} effort="" selectModel={none} close={none} sub={sub} limits={limits} />,
+  );
+  const heads = [...list.matchAll(/<h4>([^]*?)<\/h4>/g)].map((m) => m[1]);
+  assert.equal(heads.length, 3);
+  assert.equal([...list.matchAll(/class="quotaBar"/g)].length, 2, "one bar per provider that reported, never per model");
+  assert.doesNotMatch(list.slice(list.indexOf("modelRow")), /<\/h4>[^]*?class="modelRow"[^]*?quotaBar[^]*?<\/button>/);
+  // Claude's thread account: its tightest window, 38% used, leaves 62%, behind an even pace (2 of 5 hours left).
+  assert.match(heads[0], /^Claude Code<small>Max plan<\/small><span class="planLeft is-under" title="5h: 62% left\. Behind pace">/);
+  assert.match(heads[0], /<span class="quotaBar" data-provider="claude" role="meter"[^>]*aria-valuenow="62"/);
+  assert.match(heads[0], /--fill:0\.62/);
+  assert.match(heads[0], /<b class="quotaPace" style="left:(40|39\.99\d*)%" title="Even pace leaves 40%"/);
+  assert.match(heads[0], /<span class="planLeftFigure">62% left<\/span>/);
+  // Codex runs ahead of pace: the figure turns amber.
+  assert.match(heads[1], /class="planLeft is-ahead"[^]*data-provider="codex"[^]*>20% left</);
+  assert.doesNotMatch(heads[2], /planLeft|quotaBar/);
+  // On another computer the plans are that computer's: no bar from this one's readings.
+  const away = renderToStaticMarkup(
+    <picker.ModelPicker providers={providers} effort="" selectModel={none} close={none} sub={sub} />,
+  );
+  assert.doesNotMatch(away, /planLeft|quotaBar/);
+  assert.match(rule(".planLeft .quotaBar"), /width: 56px/);
+  assert.match(css, /\.planLeft:is\(\.is-ahead, \.is-out\) \.planLeftFigure \{\n\s*color: var\(--warn\);/);
+});
+
 test("the effort slider is a tall pill track under a round knob that overhangs it above and below", () => {
   const slider = renderToStaticMarkup(<picker.Effort levels={["low", "medium", "high"]} value="medium" pick={none} />);
   assert.match(slider, /role="radiogroup" aria-label="Effort"/);

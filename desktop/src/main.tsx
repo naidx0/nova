@@ -2838,6 +2838,7 @@ export function App({ launch, meters: { Quota, Footer } }: { launch?: Launch; me
                   <ModelPicker
                     provider={needsPick ? undefined : provider} providers={choices} model={model} effort={effort}
                     selectModel={selectModel} stars={prefs.stars} save={save} sub={sub}
+                    limits={remote ? undefined : limits}
                     mode={coding ? mode : undefined} moding={moding} showModes={showModes} modeTrigger={modeTrigger}
                     speed={speedModel ? keptSpeed(models.data?.defaults, provider, speedModel) : ""}
                     pickSpeed={speedModel && ((speed) =>
