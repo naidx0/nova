@@ -309,7 +309,40 @@ A Pilot is drawn as a geometric silhouette with two eyes, on a 100 by 100 grid, 
 
 The orbital aperture, `docs/design/v2/brand/orbital-aperture.svg`, is drawn in `currentColor` on a 100 by 100 grid.
 For an icon tile use `orbital-aperture-tile-light.svg` or `orbital-aperture-tile-dark.svg` (1024 px, radius 236).
-Never recolour it with an accent, stretch it or add effects.
+Never recolour it with an accent, stretch it or add effects. The grain draws it in its dots at 0% (below).
+
+## The grain
+
+The grain is the app's one material: the effort track's soft round dots on an even grid, in one ink. It measures what
+is read live, beside the words it measures; it never decorates. `theme.css` draws it as `.grain` on an empty element,
+set by its amount (what is read, `--amount: 0.4` inline), its pitch and its ink.
+
+- **One grain.** Every dot is the effort track's own, solid to a fifth of the pitch with a soft edge; a cell is a
+  whole number of device pixels (`--cell`), so the grid stays even at any scale.
+- **Two pitches.** 4 px, and 6 px for display (`--pitch: 6`). 3 px only where the grain is dense, as in a fill.
+- **The amount fills it.** To half, dots light in Bayer order over a faint ghost grid; past half they grow, meet by
+  three quarters and close.
+- **From the mark to solid.** At 0% a field at least 48 px each way draws the orbital aperture in its dots, which hand
+  over to the grain in reverse Bayer order by 25%; a meter or a strip at 0% is its ghost grid. At 100% it is one solid
+  fill with no dots.
+- **One ink.** `--t1` while running, `--t3` once finished. Usage bars keep their provider's colour as a solid fill,
+  never as grain.
+- **The ripple runs only while work runs** (`data-running`): 24 px bands every 3.2 s ease each dot, as on the effort
+  track, and no dot switches on or off. Done (`data-done`) stops it and closes the dots into solid over `--t-fold` on
+  `--soft`, then holds still.
+- **Beside words, never behind them**, and never on a Pilot. With reduced motion it holds a still frame.
+
+Use it for a running meter's fill, an activity strip beside a run or a server, ghost rows while a section loads and the
+mark in an empty section. Never on the rail, the header, the composer, buttons or usage bars.
+
+| Part | Selector | `theme.css` sets |
+|---|---|---|
+| The grain | `.grain` | `--pitch: 4`, `--amount: 0.5`, `--ink: var(--t1)`, `container-type: size`, `background-size: calc(4 * var(--span)) calc(4 * var(--span))` |
+| The grain while work runs | `.grain[data-running]` | `animation: ripple 3.2s linear infinite` |
+| The grain once done | `.grain[data-done]` | `--ink: var(--t3)`, `mask-image: none`, `animation: none` |
+| Its close into solid | `.grain[data-done]::before` | `background: var(--ink)`, `transition: opacity var(--t-fold) var(--soft)` |
+| The mark at 0% | `.grain::after` | `mask: url("../../docs/design/v2/brand/orbital-aperture.svg") center / contain no-repeat content-box` |
+| The effort track's grain | `.effortTrack .fill > i::after` | `--pitch: 3`, `--amount: 0.5`, `--ink: color-mix(in srgb, var(--bg) 34%, transparent)`, `animation: ripple 3.2s linear infinite` |
 
 ## Spacing
 

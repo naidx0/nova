@@ -194,6 +194,8 @@ try {
     context.pages()[0] ||
     (await context.waitForEvent("page", { timeout: 15000 }));
   page.setDefaultTimeout(12000);
+  // Keep animation checks independent of the host accessibility setting.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   page.on("pageerror", (error) => console.error(error.message));
   const call = (method, params) =>
     page.evaluate(
@@ -496,6 +498,62 @@ try {
   );
   await page.keyboard.press("Escape");
   await page.locator(".picker").waitFor({ state: "detached" });
+  // The grain, the app's one material (theme.css "The grain"), on a plate of made-up readings over the main column:
+  // the mark at 0, Bayer order to half, closing to solid at 1, both pitches, a running and a finished meter, two strips.
+  await page.evaluate(() => {
+    const plate = document.body.appendChild(document.createElement("div"));
+    plate.id = "grainPlate";
+    plate.style.cssText = "position:fixed;top:72px;left:400px;z-index:90;display:grid;gap:18px;padding:20px;" +
+      "background:var(--bg);color:var(--t3);font-size:var(--f12);pointer-events:none";
+    const row = () => {
+      const r = plate.appendChild(document.createElement("div"));
+      r.style.cssText = "display:flex;gap:16px;align-items:end";
+      return r;
+    };
+    const item = (parent, label, build) => {
+      const figure = parent.appendChild(document.createElement("figure"));
+      figure.style.cssText = "margin:0;display:grid;gap:6px";
+      build(figure);
+      figure.appendChild(document.createElement("figcaption")).textContent = label;
+    };
+    const grain = (parent, style, flag) => {
+      const g = parent.appendChild(document.createElement("span"));
+      g.className = "grain";
+      g.style.cssText = "display:block;" + style;
+      if (flag) g.setAttribute("data-" + flag, "");
+    };
+    const pct = (amount) => Math.round(amount * 100) + "%";
+    const fields = row();
+    for (const amount of [0, 0.25, 0.5, 0.75, 0.9, 1])
+      item(fields, pct(amount), (f) => grain(f, "width:96px;height:96px;--amount:" + amount));
+    const display = row();
+    for (const amount of [0, 0.25, 0.6])
+      item(display, pct(amount) + " at 6 px", (f) => grain(f, "width:96px;height:96px;--pitch:6;--amount:" + amount));
+    item(display, "Running at 3 px", (f) => grain(f, "width:96px;height:96px;--pitch:3;--amount:0.8", "running"));
+    const meters = row();
+    for (const [label, width, flag] of [["Uploading 55%", "132px", "running"], ["Pushed, done", "240px", "done"]])
+      item(meters, label, (f) => {
+        const track = f.appendChild(document.createElement("span"));
+        track.style.cssText =
+          "position:relative;display:block;width:240px;height:8px;border-radius:2px;background:var(--s3);overflow:hidden";
+        grain(track, "position:absolute;inset:0 auto 0 0;border-radius:inherit;--pitch:3;--amount:0.8;width:" + width, flag);
+      });
+    for (const amount of [0, 0.3])
+      item(meters, "Strip at " + pct(amount), (f) => grain(f, "width:64px;height:12px;--amount:" + amount, "running"));
+  });
+  // Only running work ripples; done closes into solid and holds still.
+  const rippling = () => page.evaluate(() => [...document.querySelectorAll("#grainPlate .grain")].map((g) =>
+    g.getAnimations().some((a) => a.animationName === "ripple" && a.playState === "running")));
+  const activeGrain = await rippling();
+  assert.deepEqual(activeGrain, [false, false, false, false, false, false, false, false, false, true, true, false, true, true]);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("#grainPlate .grain[data-done]"), "::before").opacity === "1");
+  await snap("grain");
+  // Reduced motion holds a still frame: no grain moves.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.ok((await rippling()).every((on) => !on), "reduced motion stops the ripple");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  assert.deepEqual(await rippling(), activeGrain, "the running ripples resume");
+  await page.evaluate(() => document.getElementById("grainPlate").remove());
   // Shift+Tab in the chat box opens the picker on the provider's own modes, one slot each; there it steps.
   await page.locator("textarea").press("Shift+Tab");
   const modes = page.getByRole("radiogroup", { name: "Permissions" }).getByRole("radio");

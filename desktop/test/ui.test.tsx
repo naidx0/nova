@@ -653,19 +653,28 @@ test("the effort slider glides on the compositor under one fade and an even, qui
   // The grain is an even grid of small round dots, one every three cells on whole device pixels, in the surface's own
   // ink. Ripples roll through it by easing each dot's strength between a faint trough and a soft crest: no dot
   // switches on or off, so no wave has a ragged edge, and the dots never stand out from the fill.
+  // Changed expectation: the dots and the ripple were the track's own rule (a --dots mask over a ripple of the ground).
+  // The track now draws the app's one grain (theme.css "The grain", worked out dot by dot in grain.test.tsx): its dots
+  // drawn in the ground at 34%, every one lit, and its ripple a mask that eases them. The same promises are read from
+  // the rules the track shares with .grain.
   assert.doesNotMatch(css, /--bayer|contrast\(|--crest/);
   assert.match(css, /\n  --dots: radial-gradient\(circle at center, black calc\(0\.6 \* var\(--cell\)\), transparent calc\(1\.1 \* var\(--cell\)\)\);/);
   const grainLayer = rule(".effortTrack .fill > i::after");
-  assert.match(grainLayer, /\n\s*mask-image: var\(--dots\);\n\s*mask-size: calc\(3 \* var\(--cell\)\) calc\(3 \* var\(--cell\)\);/);
-  const wave = grainLayer.match(/\n\s*background: repeating-radial-gradient\(circle at [^,]+, (.+)\);/)![1];
-  const strengths = [...wave.matchAll(/color-mix\(in srgb, var\(--bg\) (\d+)%, transparent\)/g)].map((m) => Number(m[1]));
+  assert.match(grainLayer, /\n\s*--pitch: 3;\n\s*--amount: 0\.5;\n\s*--ink: color-mix\(in srgb, var\(--bg\) 34%, transparent\);/);
+  const shared = [...css.matchAll(/\n\.effortTrack \.fill > i::after,\n\.grain(?:\[data-running\])? \{\n([^}]*)\n\}/g)].map((m) => m[1]).join("\n");
+  assert.match(shared, /\n\s*--span: calc\(var\(--pitch\) \* var\(--cell\)\);/);
+  assert.match(shared, /\n\s*background-size: calc\(4 \* var\(--span\)\) calc\(4 \* var\(--span\)\);/);
+  const wave = shared.match(/\n\s*mask-image: repeating-radial-gradient\(circle at [^,]+, (.+)\);/)![1];
+  const depth = Function("return " + grainLayer.match(/\n\s*--depth: calc\(([\d\s/]+)\);/)![1])();
+  const strengths = [...wave.matchAll(/(?:black|color-mix\(in srgb, black calc\(((?:[^()]|\([^()]*\))*)\), transparent\)) (?:var|calc)\(/g)]
+    .map((m) => Math.round(34 * (m[1] ? Function("return " + m[1].replace(/var\(--depth\)/g, String(depth)).replace(/%/g, " / 100"))() : 1)));
   assert.ok(strengths.length >= 3, wave);
   const [trough, crest] = [Math.min(...strengths), Math.max(...strengths)];
   assert.ok(trough > 0, "the grid never vanishes in a trough");
   assert.ok(crest <= 40, "a crest stays soft: " + crest + "%");
-  assert.match(grainLayer, /\n\s*animation: ripple [\d.]+s linear infinite;/);
+  assert.match(shared, /\n\s*animation: ripple [\d.]+s linear infinite;/);
   assert.match(css, /@keyframes ripple \{\n  to \{\n    --ripple: 24px;/);
-  assert.doesNotMatch(grainLayer, /filter|blend/);
+  assert.doesNotMatch(grainLayer + shared, /filter|blend/);
   // Crisp at any scale: a dot is a whole number of device pixels, and the fill rests on whole pixels.
   assert.deepEqual([1, 1.25, 1.5, 2, 3].map(app.ditherCell), ["1px", "0.8px", "1.3333px", "1px", "1px"]);
   for (const selector of [".effortTrack .fill > i", ".effortTrack .fill > i::before", ".effortTrack .fill > i::after"])
