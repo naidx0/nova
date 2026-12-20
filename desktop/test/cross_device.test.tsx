@@ -240,3 +240,35 @@ test("the engine reads pasted pictures from the very folder the window saves the
   // Both a packaged and a development engine get it.
   assert.equal(main.match(/\.\.\.feed/g)?.length, 2);
 });
+
+// A rule's block in a stylesheet: from its selector line to its closing brace.
+const rule = (sheet: string, selector: string) => {
+  const at = sheet.indexOf("\n" + selector + " {\n");
+  assert.ok(at >= 0, selector);
+  return sheet.slice(at, sheet.indexOf("\n}", at));
+};
+
+test("the offline banner's way forward reads as two buttons, not as words on the banner's own fill", () => {
+  const html = renderToStaticMarkup(<OfflineBanner host={offline} name="Pine" check={() => {}} computers={() => {}} />);
+  // Changed expectation: they were `.pill`s, whose resting fill is --s1, the banner's own, so they read as plain words.
+  assert.match(html, /<button type="button" class="sq row">Check again<\/button><button type="button" class="sq row">Open Computers<\/button>/);
+  const css = source("src/theme.css");
+  assert.match(rule(css, ".hostOffline"), /background: var\(--s1\);/);
+  assert.match(rule(css, "button.sq"), /background: color-mix\(in srgb, var\(--t1\) 9%, transparent\);/, "a wash over the banner, never its fill");
+  // Negative control: a pill rests on the very fill the banner has.
+  assert.match(rule(css, "select,\n.pill"), /background: var\(--s1\);/);
+});
+
+// The notice that asks to admit a computer, or says this one joined, rose from the window's corner over the composer's
+// Send button and its meters. It now rides just above everything under the conversation, and keeps the corner where
+// there is no conversation.
+test("a Connect notice never covers the composer: it sits above the composer area, in the corner without one", () => {
+  const css = source("src/theme.css");
+  assert.match(rule(css, ".chat:not(.new) .composerArea"), /anchor-name: --composer-area;/);
+  const toast = rule(css, ".connectToast");
+  assert.match(toast, /position: fixed;/);
+  assert.match(toast, /position-anchor: --composer-area;/);
+  assert.match(toast, /bottom: calc\(anchor\(top, var\(--space-8\)\) \+ var\(--space-12\)\);/);
+  assert.doesNotMatch(toast, /bottom: 20px/);
+  assert.match(source("src/main.tsx"), /<div className="measure composerArea">/);
+});
