@@ -197,6 +197,7 @@ test("plan meters distinguish unreported limits from measured zero and scope the
   assert.match(rule("footer > button:not(:disabled):is(:hover, :focus-visible)"), /background: var\(--s1\)/);
   assert.doesNotMatch(css, /footer \.branch\s*\{[^}]*font:/);
   assert.equal(px(rule(".gaugeFill"), "height"), 1);
+  assert.doesNotMatch(rule(".gaugeFill"), /opacity:/, "the one-pixel meter needs the full foreground colour");
   assert.match(rule(".gaugeFill"), /width: var\(--fill\)/);
   assert.match(rule("footer .footMeters"), /background: transparent/);
   assert.match(rule("footer .footMeters"), /border: 0/);

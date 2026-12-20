@@ -2347,6 +2347,33 @@ test("switching threads while creating a thread leaves the destination open", as
   assert.equal(await box.inputValue(), "next draft");
 });
 
+for (const empty of [true, false]) test(`first run connects to an existing workspace without importing or adding a provider (empty=${empty})`, async t => {
+  const { app, page, commit } = await open(t, "light");
+  await commit();
+  await app.evaluate((_, noHistory) => {
+    const engine = globalThis as any;
+    engine.registry = { url: null, auth: ["github"], starts: [] };
+    engine.fresh = true;
+    engine.emptyScan = noHistory;
+    engine.setupCalls = [];
+    engine.catalog = { providers: [], configured: [], accounts: [], defaults: {} };
+    engine.startEngine();
+  }, empty);
+  const dialog = page.locator(".historySheet");
+  await dialog.getByRole("button", { name: "Connect computer", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  const sheet = page.locator(".sheet");
+  await sheet.getByLabel("Link from Add a device, or your Nova Connect address").waitFor();
+  assert.equal(await sheet.getByRole("button", { name: "I already use Nova on another computer" }).getAttribute("aria-pressed"), "true");
+  const state = await app.evaluate(() => {
+    const engine = globalThis as any;
+    return { done: engine.skipped, starts: engine.registry.starts, calls: engine.setupCalls };
+  });
+  assert.equal(state.done, true);
+  assert.deepEqual(state.starts, []);
+  assert.deepEqual(state.calls.filter((op: string) => ["account_set_url", "history.import", "accounts_connect", "provider_status_check_one"].includes(op)), []);
+});
+
 test("a catalog failure leaves first provider setup available after Refresh with no history", async t => {
   // The dark fixture opens a room invitation instead of starting at New thread.
   const { app, page, commit } = await open(t, "light");
@@ -2361,7 +2388,8 @@ test("a catalog failure leaves first provider setup available after Refresh with
   await page.getByText(/Provider catalog unavailable/).first().waitFor();
   await app.evaluate(() => { (globalThis as any).catalogFailed = false; });
   await page.getByTitle("Refresh", { exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Add your first provider" });
+  // A new computer can join the existing workspace without a local provider.
+  const dialog = page.getByRole("dialog", { name: setupTitle });
   await dialog.getByRole("button", { name: "Add provider" }).waitFor();
   const calls: string[] = await app.evaluate(() => (globalThis as any).setupCalls);
   assert.ok(calls.includes("history.list"));

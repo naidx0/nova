@@ -829,8 +829,13 @@ async fn headless_provider_limits_refuse_a_run_even_when_the_program_is_supplied
     assert!(live.require_provider("claude").is_ok());
     assert!(live.program_for("codex").is_none());
     let thread = thread_of(live, "codex");
-    let turn = chat_turn(live, thread, "codex", &codex, "not allowed", vec![]).await;
-    assert!(matches!(turn.outcome, fo::Outcome::Failed(e) if e.contains("codex")));
+    // The host refuses before a turn exists. The chat_turn fixture requires a successful open.
+    let run = live.run_ids.run_id(thread, "codex");
+    let opened = live
+        .open_chat("codex", codex, thread, &run, vec![], None)
+        .await;
+    assert!(opened.is_err_and(|e| e.contains("codex") && e.contains("--providers")));
+    assert!(logs.spawns().is_empty());
     assert!(logs.prompts().is_empty());
 }
 
