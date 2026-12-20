@@ -409,14 +409,17 @@ Never recolour it with an accent, stretch it or add effects.
   resets. The bar is 6 px tall with 2 px corners: an `--s3` track, filled from the left in the provider's colour on the
   compositor. A 2 px `--t1` tick marks what even pace would leave; ahead of pace the figure turns `--warn`, and the
   verdict rides in the row's title. Nothing wraps: the name and the reset shorten first.
-- What is left is the number everywhere a plan limit shows: the Limits page, the usage popovers, the composer's footer
-  and the rail. A context window still reads as how full it is.
+- What is left is the number everywhere a plan limit shows: the Limits page, the usage popovers, the composer's footer,
+  the rail and the model list, where each provider's heading shows its tightest window once, never a bar per model. A
+  context window still reads as how full it is.
 - Provider colours: Claude `--u0`, Codex `--add-text`, Gemini `--mark-azure`, Antigravity `--mark-cyan`. The same
   colour marks the provider everywhere its usage shows.
 - Daily tokens are solid columns, one per day on one scale, a segment per model; the past 24 hours is one bar split by
   model.
 - On Tokens, Breakdown switches between Model, Account and Day. This computer labels the scope. Account shows
   each active account's provider, API estimate, share and tokens for the selected range. Unknown prices read Unpriced.
+- A computer's memory, in the Run on menu, is a 4 px `--t2` bar under its reading (`6.2 of 16 GB`): neutral, never a
+  provider's colour, `--warn` past 85% in use. A computer that is offline or never sent its memory shows no bar.
 - Usage shows thick numbers and solid bars, not prose. Don't: a grid of squares, a second line under a limit, a
   percentage without its bar, a second colour for one provider, an explanatory paragraph.
 
@@ -474,6 +477,10 @@ Never recolour it with an accent, stretch it or add effects.
 | Codex's colour | `.quotaBar[data-provider="codex"]` | `--quota: var(--add-text)` |
 | Gemini's colour | `.quotaBar[data-provider="gemini"]` | `--quota: var(--mark-azure)` |
 | Antigravity's colour | `.quotaBar[data-provider="antigravity"]` | `--quota: var(--mark-cyan)` |
+| Plan left in a model list heading | `.planLeft .quotaBar` | `width: 56px` |
+| A computer's memory bar | `.memoryBar` | `height: 4px`, `border-radius: 2px`, `background: var(--s3)`, `overflow: hidden` |
+| Memory in use, filled | `.memoryBar > i` | `background: var(--t2)`, `transform: scaleX(var(--fill, 0))`, `transform-origin: left` |
+| Memory nearly full | `.computerMemory[data-warn] .memoryBar > i` | `background: var(--warn)` |
 | A file chip at rest | `article .fileRef` | `display: inline`, `border: 0`, `background: none`, `font: inherit` |
 | A file chip on hover | `article .fileRef:hover > code` | `background: var(--s2)`, `box-shadow: inset 0 0 0 1px var(--plan)` |
 | A link's or a chip's mark | `article .linkMark` | `width: 1em`, `height: 1em`, `margin-right: 0.25em`, `vertical-align: -0.125em` |
